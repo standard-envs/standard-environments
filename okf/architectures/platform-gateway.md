@@ -567,7 +567,9 @@ The gateway's own model listing (LiteLLM `/model/info`) is stored separately: on
 `gateway_platform_catalogs` row per management URL and `PLATFORM_GATEWAY_PROVIDERS`
 entry (`cheaperinference`, `deepseek`), written by the same `refresh_platform_catalogs`
 pass from the worker's start pass and the admin refresh, which accepts
-a gateway provider id; each read is stamped by the same database clock, read just
+a gateway provider id; on an isolated stack `scripts/dev_db.py` first stores a placeholder
+list for a provider with none, which a sync replaces once the gateway lists models for it;
+each read is stamped by the same database clock, read just
 before it is sent. The URL is the existing route lifecycle's `gateway_id`, so two
 processes configured with the same URL share its row; unattributable legacy gateway
 rows remain in `platform_catalogs` but are not read as gateway lists. Until the new

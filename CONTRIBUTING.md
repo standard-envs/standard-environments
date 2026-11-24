@@ -318,8 +318,8 @@ certificates Python rejects with `CA_MD_TOO_WEAK`. With Homebrew OpenSSL install
 export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 ```
 
-`mise run dev:db` creates an empty migrated local database; it does not clone the shared catalog, credentials or artifacts.
-A seeded isolated app workflow is separate follow-up work.
+`mise run dev:db` creates a migrated local database with the dev identities, one benchmark task and, when `GE_METER__LITELLM_BASE_URL` and `GE_METER__LITELLM_MASTER_KEY` are set, a fake gateway model list; it does not clone the shared catalog, credentials or artifacts.
+It seeds no execution lane.
 
 ## 6. Optional Beast access
 

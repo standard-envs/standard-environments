@@ -1,0 +1,64 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:15.682198Z"
+  kind: reread
+  status: pass
+  method: "Read the Isolated bullet and the paragraph after it against scripts/dev_db.py and services/api/tests/test_dev_db.py (identities, the dev-seed/hello-world task, the per-provider dev-seed-model rows, no .env write, what a reseed keeps). Read ge_api platform_catalogs _store_catalog for the replace-on-sync claim; did not run a sync. Did not re-read the rest of the note."
+  details: "dev:db also seeds one accepted benchmark task and, with both meter lines set, a fake gateway model list; a reseed keeps what is stored."
+- note: "okf/runbooks/main-vm.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/architectures/live-events.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/runbooks/harbor-update.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/architectures/live-events.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T02:40:26.633933Z"
+  kind: reread
+  status: pass
+  method: "Read the platform_models row in the subjects table against seed_gateway_models in scripts/dev_db.py (one notify_platform_model_pages per run, only when store_gateway_catalog reports a change), and searched the repo for every caller of notify_platform_model_pages: two sites in platform_catalogs.py and the one in scripts/dev_db.py. Did not re-read the rest of the note."
+  details: "The platform_models row no longer says refresh_platform_catalogs is the only sender; it also names the isolated-stack seed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T02:40:31.933014Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on gateway_platform_catalogs rows against seed_gateway_models (stores a list only for a provider with none under the gateway id) and against _refusal and refresh_platform_catalogs (a provider the gateway lists no models for keeps its stored row). Did not run a sync and did not re-read the rest of the note."
+  details: "The gateway-row paragraph now names the dev:db placeholder list and says a sync replaces it once the gateway lists models for that provider."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T02:40:32.821440Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Isolated bullet's sentence on what a sync replaces against _refusal and refresh_platform_catalogs (a provider the gateway lists no models for keeps its seeded model) and against seed_gateway_models. Did not run a sync and did not re-read the rest of the note."
+  details: "A seeded list is replaced once the gateway lists models for that provider; a provider it lists none for keeps its seeded model."
+- note: "okf/architectures/in-app-docs.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T02:41:04.485859Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for platform_models, refresh_platform_catalogs, notify_platform_model_pages, dev_db, dev:db, gateway_platform_catalogs and model picker, with no hits; its only mention of live-events.md is a related-resource line in its frontmatter. Did not read the rest of the note."
