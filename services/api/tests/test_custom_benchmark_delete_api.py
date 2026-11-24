@@ -32,7 +32,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import benchmark_deletion, owned_run_deletion
 from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
-from ge_api.testing import as_user
+from ge_api.testing import PROJECTION_HANG_S, as_user
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.ports.runner import RunStatus
@@ -935,12 +935,6 @@ async def test_whole_benchmark_deletion_preserves_internal_followup_chain(
     assert await session.get(CustomBenchmark, benchmark_id) is not None
     assert await session.get(Analysis, source_id) is not None
     assert await session.get(Analysis, followup_id) is not None
-
-
-# Hang guard, not a speed bound. #1158's projection runs in the writer
-# commit, before purge entry and again before delete returns. The drain ran
-# past 5s on 2026-11-24; that date stays beside this cap.
-PROJECTION_HANG_S = 30
 
 
 @pytest.mark.parametrize("finish", ["deleted", "failed", "cancelled", "disconnected"])

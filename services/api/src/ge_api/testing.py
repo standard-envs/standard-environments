@@ -67,6 +67,9 @@ if TYPE_CHECKING:
 #: suite drops and recreates schema freely, which is safe here and would not
 #: be against anything you were also developing on.
 DEFAULT_TEST_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
+# Hang guard, not a speed bound. #1158's projection runs in the writer
+# commit, before purge entry and again before delete returns. Past 5s on 2026-11-24.
+PROJECTION_HANG_S = 30
 
 API_ROOT = Path(__file__).resolve().parents[2]
 SHARED_TASK_BUNDLE_DIR = (
