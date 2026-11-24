@@ -353,6 +353,12 @@ async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
     assert not await session.scalar(
         sa.select(sa.exists().where(Trial.task_id == parent_id))
     )
+    # While the return stands, the sweep leaves the carry alone; a reopen there would
+    # be re-adopted in the same pass, so its write time is what shows it.
+    kept = tile.updated_at
+    await reconcile_campaigns(session)
+    tile = await _carried(session, started["campaign_id"], parent_id)
+    assert (tile.state, tile.trial_id, tile.updated_at) == ("finished", scored, kept)
 
     if drain in ("commit", "published"):
         undone = await client.delete(
@@ -389,10 +395,11 @@ async def test_a_tile_carried_on_its_tasks_older_version_survives_the_sweep(
     pinned = await session.scalar(sa.select(Task.version).where(Task.task_id == newer))
     assert ran < pinned
     tile = await _carried(session, campaign_id, newer)
-    held = (tile.state, tile.trial_id)
+    # A reopen would be re-adopted in the same pass, so its write time is what shows it.
+    held = (tile.state, tile.trial_id, tile.updated_at)
     assert held[0] == "finished"
 
     await reconcile_campaigns(session)
 
     tile = await _carried(session, campaign_id, newer)
-    assert (tile.state, tile.trial_id) == held
+    assert (tile.state, tile.trial_id, tile.updated_at) == held
