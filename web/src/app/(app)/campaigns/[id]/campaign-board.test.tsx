@@ -769,6 +769,7 @@ describe("the finish", () => {
   });
 
   it("rereads the ladder when a member edit moves the tiles' ordinals", async () => {
+    /** A reordered Community list changes the ordinal-to-task mapping, so the pool rereads. */
     const first = finished(0, 0.5, { taskId: "aaaaaaaa-4444-4444-8444-444444444444" });
     const second = finished(1, 0.25, { taskId: "bbbbbbbb-4444-4444-8444-444444444444" });
     const { rerender, client } = renderBoard(
@@ -795,6 +796,7 @@ describe("the finish", () => {
   });
 
   it("keeps a Library campaign's ladder when a pledge adds a tile", async () => {
+    /** A Library claim adds a tile without moving an ordinal, so the pool stays cached. */
     const { rerender, client } = renderBoard(campaign(), [finished(0, 0.5)]);
     await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1));
 
@@ -805,7 +807,7 @@ describe("the finish", () => {
       </QueryClientProvider>,
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitFor(() => expect(tileAt(1)).toBeInTheDocument());
     expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 

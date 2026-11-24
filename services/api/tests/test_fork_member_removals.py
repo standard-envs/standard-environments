@@ -1,8 +1,5 @@
-"""An admin's member edit returns each dropped fork's runs, or keeps them.
-
-The cases here cover `return_removed_forks`, which runs after the member edit
-commits: a refusal, an error, a stale return and the cleanup of one.
-"""
+"""An admin's member edit returns each dropped fork's runs, or keeps them, after
+`return_removed_forks` runs post-commit through a refusal, an error or a stale row."""
 
 from __future__ import annotations
 

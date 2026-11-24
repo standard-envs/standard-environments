@@ -8,6 +8,11 @@ from typing import Literal
 from pydantic import ValidationError
 
 from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.client import (
+    CANCELLATION_IN_PROGRESS,
+    CANCELLED,
+    DELETION_IN_PROGRESS,
+)
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import RunStatus
 
@@ -148,9 +153,7 @@ def run_group_phase_stage(
 
 #: Batch states that stopped or are stopping a phase: no container of it runs, and a
 #: stalled placement's cancellation is followed by another placement.
-_HALTING_STATES = frozenset(
-    {"CANCELLATION_IN_PROGRESS", "DELETION_IN_PROGRESS", "CANCELLED"}
-)
+_HALTING_STATES = frozenset({CANCELLATION_IN_PROGRESS, DELETION_IN_PROGRESS, CANCELLED})
 
 
 def _agent_stopped(handle: GcpBatchHandle) -> bool:
