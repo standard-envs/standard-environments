@@ -1247,30 +1247,40 @@ async def adopt_scored(
     *,
     starting: _Locked | None = None,
     skip_locked: bool = False,
+    ordinals: Collection[int] | None = None,
 ) -> set[UUID]:
-    """Finish each open task of these campaigns (every live one when None) on a counted
-    score of its setup that ran in its benchmark; `starting` is a start's own setup."""
+    """Carry counted scores matching the campaign setup and benchmark onto open tasks.
+    With *ordinals*, consider only those existing open tiles."""
     # A task fix moves open tiles under the campaign's row lock, so each campaign is
     # held before the tiles `_carry` writes are read.
     scope = await hold_campaigns(session, campaign_ids)
-    held = aliased(CampaignTask, name="held_tile")
-    # A dataset campaign has a row only for a task someone holds; a custom one pins all.
-    open_tasks = sa.union_all(
+    open_tiles = (
         sa.select(Campaign.campaign_id, CampaignTask.task_id)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
-        .where(scope, CampaignTask.state == "open"),
-        sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
-        .join(
-            CanonicalDatasetTask, CanonicalDatasetTask.dataset_id == Campaign.dataset_id
+        .where(scope, CampaignTask.state == "open")
+    )
+    if ordinals is None:
+        # Library stores only held tasks, while Community has a row for each task.
+        held = aliased(CampaignTask, name="held_tile")
+        unmaterialized = (
+            sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+            )
+            .where(
+                scope,
+                ~sa.exists().where(
+                    held.campaign_id == Campaign.campaign_id,
+                    held.task_id == CanonicalDatasetTask.task_id,
+                ),
+            )
         )
-        .where(
-            scope,
-            ~sa.exists().where(
-                held.campaign_id == Campaign.campaign_id,
-                held.task_id == CanonicalDatasetTask.task_id,
-            ),
-        ),
-    ).subquery("open_tasks")
+        open_tasks = sa.union_all(open_tiles, unmaterialized).subquery("open_tasks")
+    else:
+        open_tasks = open_tiles.where(CampaignTask.ordinal.in_(ordinals)).subquery(
+            "open_tasks"
+        )
     config = Trial.evaluation_config
     # Aliased, since the public-pool rule below reads `Task` as the trial's own task.
     tile, ran = aliased(Task, name="tile_task"), aliased(Task, name="ran_task")

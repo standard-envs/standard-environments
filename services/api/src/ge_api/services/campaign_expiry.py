@@ -20,10 +20,12 @@ from ge_api.services.ask_consumer import (
     rest,
 )
 from ge_api.services.campaign_cells import (
+    LIVE_STATUSES,
     follow_new_versions,
     open_cell,
     recount_campaigns,
 )
+from ge_api.services.campaigns import adopt_scored
 from ge_api.services.lock_order import lock_campaigns, note_key_shares
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 
@@ -70,16 +72,21 @@ async def _expire_claims(
     now: datetime,
 ) -> None:
     """Lock a campaign before its tiles and reopen only the observed generations."""
-    held = await session.scalar(
-        sa.select(Campaign.campaign_id)
+    status = await session.scalar(
+        sa.select(Campaign.status)
         .where(Campaign.campaign_id == campaign_id)
         .with_for_update(read=True, key_share=True)
     )
-    if held is None:
+    if status is None:
         return
-    note_key_shares(session, [held])
+    note_key_shares(session, [campaign_id])
     rows = await session.execute(
-        sa.select(CampaignTask.task_id, CampaignTask.join_key, CampaignTask.claimed_at)
+        sa.select(
+            CampaignTask.task_id,
+            CampaignTask.join_key,
+            CampaignTask.claimed_at,
+            CampaignTask.ordinal,
+        )
         .where(
             CampaignTask.campaign_id == campaign_id,
             CampaignTask.task_id.in_(stamps),
@@ -91,11 +98,11 @@ async def _expire_claims(
     )
     # _claim samples claimed_at before its upsert can wait on the tile lock.
     # A later commit can pass the old cutoff, so expiry must match the generation.
-    expired = [
-        task_id
-        for task_id, key, claimed_at in rows
+    expired = {
+        task_id: ordinal
+        for task_id, key, claimed_at, ordinal in rows
         if stamps[task_id] == (key, claimed_at)
-    ]
+    }
     if not expired:
         return
     await session.execute(
@@ -106,6 +113,10 @@ async def _expire_claims(
         .values(**open_cell(now))
     )
     await follow_new_versions(session, [(campaign_id, task_id) for task_id in expired])
+    if status in LIVE_STATUSES:
+        await adopt_scored(session, {campaign_id}, ordinals=list(expired.values()))
+    # Expiry writes campaign and tile rows only. It queues no scores or settlement
+    # jobs for recount to lock after the campaign key share.
     await recount_campaigns(session, {campaign_id})
 
 

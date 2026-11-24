@@ -10,13 +10,14 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_campaign_cells import _cells
+from test_campaign_cells import _cells, _land, _plain_job
 from test_campaign_reconcile import _stray_claim
 from test_campaign_returned_scores import _committed_sessions
 from test_campaigns_api import _bench, _other_run, _range, _start
 from test_campaigns_custom_api import _community
 from test_campaigns_custom_api import _start as _start_community
 from test_round_completion_api import OTHER
+from test_transaction_lock_order import _cross, _deadlocks
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables import Campaign, CampaignTask, CanonicalDatasetTask, RunGroup
@@ -25,6 +26,7 @@ from ge_api.services import campaign_expiry, campaign_reconcile, campaigns
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import as_user, statement_log
+from ge_core.ports.identity import Principal, Role
 
 
 @pytest.fixture
@@ -61,6 +63,73 @@ async def _assert_deadline_delay(factory, delay, stamp):
         now = await database_now(session)
     expected = (stamp + campaign_expiry.ABANDONED_AFTER - now).total_seconds()
     assert delay == pytest.approx(expected, abs=2)
+
+
+@pytest.mark.asyncio
+async def test_expiry_with_outside_adoption_commits_while_a_join_waits(
+    library_campaign, isolated_engine, monkeypatch
+) -> None:
+    """A join waiting on its stale claim resumes after expiry commits the carry."""
+    factory, started, run = library_campaign
+    campaign_id = UUID(started["campaign_id"])
+    async with factory() as seed:
+        ordinal = await _stray_claim(seed, started, age=timedelta(minutes=16))
+        tile = next(
+            t for t in await _cells(seed, str(campaign_id)) if t.ordinal == ordinal
+        )
+        task_id = tile.task_id
+        tile.return_count = 1
+        trial = await _land(seed, await _plain_job(seed, task_id), reward=0.75)
+
+    adopted, release = asyncio.Event(), asyncio.Event()
+    adopt = campaign_expiry.adopt_scored
+
+    async def pause_carry(*args, **kwargs):
+        """Keep the real carry's tile lock until the competing join waits on it."""
+        result = await adopt(*args, **kwargs)
+        assert result == {campaign_id}
+        adopted.set()
+        await release.wait()
+        return result
+
+    async def launch(*args, **kwargs):
+        """Fail if the join tries to launch the task covered by the carry."""
+        pytest.fail("the scored tile reached launch")
+
+    monkeypatch.setattr(campaign_expiry, "adopt_scored", pause_carry)
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with (
+            isolated_engine.connect() as connection,
+            factory(bind=connection) as joining,
+            factory() as expiry,
+            factory() as observer,
+        ):
+            pid = await joining.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def expire():
+                """Deliver the due deadline through the real expiry transaction."""
+                await campaign_expiry.expire_due_campaigns(
+                    expiry, await database_now(expiry)
+                )
+
+            async def join():
+                """Resume the old key while the uncommitted carry owns its tile."""
+                with pytest.raises(campaigns.CampaignRefused, match="no open task"):
+                    await campaigns.join_campaign(
+                        joining,
+                        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                        campaign_id,
+                        campaigns.CampaignJoinRequest.model_validate(
+                            _range(run, ordinal, ordinal, "stray")
+                        ),
+                        launch=launch,
+                    )
+
+            await _cross(expire, join, adopted, release, observer, pid)
+            assert not deadlocks, deadlocks
+            after = await observer.get(CampaignTask, (campaign_id, task_id))
+            assert after is not None
+            assert (after.state, after.trial_id) == ("finished", trial.trial_id)
 
 
 @pytest.mark.asyncio

@@ -509,7 +509,8 @@ its jobs waits for the measure instead of overlapping it. A shared worker does n
 The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
 Its first pass, reconnect and committed notices read due campaign reservations and
 claim generations. It waits until the earliest remaining deadline or the next notice.
-Each changed campaign commits separately, and the compatibility sweep calls the same
+Each changed campaign commits separately. For live campaigns, the commit includes any
+eligible outside scores for the reopened tiles. The compatibility sweep calls the same
 expiry operations. A shared worker leaves this consumer to the control worker.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
