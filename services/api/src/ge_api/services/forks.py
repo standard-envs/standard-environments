@@ -521,5 +521,9 @@ async def fork_for_user(
             # Review finding (an empty batch skips that projection) cannot happen:
             # `ForkRequest` asks for one task at least, and the builder forks only while
             # some remain.
+            # Review finding (the member insert's summary-ask trigger fires before the
+            # projection) takes no lock: it reads `run_groups` plainly and appends to
+            # `run_group_summary_asks`, which has no foreign key, as other member
+            # writes do.
             await append_forks(session, benchmark, forks)
     return ForkBatch(forks=forks, benchmark=benchmark)
