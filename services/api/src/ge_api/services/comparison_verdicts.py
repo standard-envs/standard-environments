@@ -520,6 +520,8 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
         )
         await ask_for_comparisons(session, job_ids=job_ids)
         return
+    # The verdict insert key-shares the groups and did not wait on the operator retry:
+    # test_a_regrade_drain_and_the_operator_retry_finish_without_deadlock.
     for comparison_id in comparisons:
         try:
             async with session.begin_nested():
