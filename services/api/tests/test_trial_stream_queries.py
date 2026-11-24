@@ -171,8 +171,8 @@ async def test_a_stream_loads_none_of_the_jobs_seven_eager_collections(
         client, session, stream_task, tmp_path, monkeypatch
     )
 
-    # An upper bound: an added statement fails it, a removed unrelated query does
-    # not; an equality would fail on the removal too.
+    # Six are trial, job, trial by name, gate, quality and phase digests; a collection
+    # load would be a seventh, so this bound catches it.
     assert len(opened.statements) <= 6, "\n".join(s[:110] for s in opened.statements)
 
 

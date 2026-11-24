@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the local-lane stream paragraph (about lines 586-603) against test_trial_stream_queries.py, where the four named tests now live, and against resolve_trial_stream, may_continue_trial_stream and the router's reauthorize. Did not re-read the rest of the note."
   details: "Names the module the tests moved to; the counts and the scope sentences are unchanged from the previous record."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T22:19:00.903052Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-604) against resolve_trial_stream, _may_read_job_stream (the draft branch that resolves the draft revision and get_draft) and may_continue_trial_stream (the draft branch that calls get_draft). Did not re-read the rest of the note."
+  details: "Wording only, answering a PR review finding: the six and five statement counts are stated for job streams, and a draft stream is named as outside both."
