@@ -1,0 +1,12 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "sonnet/eq/score-drain-verdict-rows"
+  at: "2026-11-24T21:26:59.117752Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Measured verdicts section against the diff of comparison_verdicts.py (follow_comparisons passes nowait, measure_comparison, _stored, _checked_groups, _key_share_groups, measure_owed's shared helper) and added the paragraph on the nowait key share; read reconcile_comparisons and measure_owed for the no-family claim. Ran on the fixed source: test_comparison_asks.py, 23 passed, including the guard and the keep-rows test; the guard is red on the unfixed source."
+- note: "okf/architectures/analyze-board.md"
+  by: "sonnet/eq/score-drain-verdict-rows"
+  at: "2026-11-24T21:27:46.128580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for follow_comparisons, measure_comparison and comparison_verdicts (lines 161, 687, 1202) and read those paragraphs against the diff: a failed measure still leaves a comparison_asks row, and a paused run still counts as unsettled. Did not read the rest of the note."
