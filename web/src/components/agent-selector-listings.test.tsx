@@ -267,6 +267,8 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     expect(onChange.mock.lastCall?.[0]).toEqual([
       expect.objectContaining({ credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/b" }),
     ]);
+    // The move names the card whose key the user picked, so the launcher saves it (PR 2707 IkB-).
+    expect(onChange.mock.lastCall?.[1]).toEqual([0]);
   });
 
   it("keeps a model the second key does not list instead of swapping in its first model", async () => {
@@ -308,6 +310,14 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     const cutList: AgentModelCatalog = { ...list, truncated: true, providerTotal: 739 };
     const cut = { ...whole, modelRoutes: [{ gateway: "litellm" as const, catalog: cutList }], gatewayModels: cutList };
     render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+    cleanup();
+    // Nor a pick on a saved key no route lists, which Run refuses for that key instead (PR 2707 review).
+    const unrouted: RunTargetSelection = { ...gone, credentialId: "unrouted-key" };
+    expect(runTargetRefusal([whole], [unrouted])).not.toBe(
+      "The platform gateway does not offer vendor/gone; pick a model it lists or another key.",
+    );
+    render(<AgentSelector {...selectorRoster([whole])} targets={[unrouted]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
     cleanup();
     // Nor of a keyless pick an own key lists, which Run asks a key for (PR 2707 r4).

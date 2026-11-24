@@ -200,7 +200,7 @@ interface CredentialSwitchInputs {
     version?: string,
   ) => Promise<AgentRosterEntry>;
   readonly setPickRefusal: (refusal: string | null) => void;
-  readonly applyToLatest: (next: readonly RunTargetSelection[], keysChosen?: boolean) => void;
+  readonly applyToLatest: (next: readonly RunTargetSelection[], keysChosen?: readonly number[]) => void;
 }
 
 /** Moves the cards onto another sign-in, or one card onto an own key's route, each from
@@ -254,12 +254,13 @@ export function useCredentialSwitch({
       // Review finding shown invalid: a sign-in still being listed is applied at once on purpose.
       // Its cards keep no model until the listings event lands, then targetsOnListedModels gives
       // them the list's first model, so no wait holds the controls meanwhile.
+      const cards = latest.current.targets;
       applyToLatest(
-        latest.current.targets.map((item) => {
+        cards.map((item) => {
           const row = fresh.get(cardRowKey(item));
           return row ? targetForCredential(row, item, credential) : item;
         }),
-        true,
+        cards.flatMap((item, at) => (fresh.has(cardRowKey(item)) ? [at] : [])),
       );
     } catch (error) {
       if (seq !== credentialSwitchSeq.current) return;
@@ -303,13 +304,13 @@ export function useCredentialSwitch({
         setPickRefusal(`${card.harness}: ${refusal || "no model available"}`);
         return;
       }
+      const moves = (item: RunTargetSelection, itemIndex: number) =>
+        itemIndex === index && cardRowKey(item) === cardRowKey(readFor);
       applyToLatest(
         latest.current.targets.map((item, itemIndex) =>
-          itemIndex === index && cardRowKey(item) === cardRowKey(readFor)
-            ? targetForByokRoute(row, item, listed, listing)
-            : item,
+          moves(item, itemIndex) ? targetForByokRoute(row, item, listed, listing) : item,
         ),
-        true,
+        latest.current.targets.flatMap((item, at) => (moves(item, at) ? [at] : [])),
       );
     } catch (error) {
       if (seq !== credentialSwitchSeq.current) return;

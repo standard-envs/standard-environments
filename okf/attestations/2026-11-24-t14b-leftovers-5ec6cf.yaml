@@ -54,3 +54,17 @@
   status: pass
   method: "reread"
   details: "Reread the launcher key paragraph against gatewayPickNotOffered, which now also returns false when byokModelProvider finds an own-key route listing the pick (PR 2707 IvA0)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:43:32.232386Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the keysChosen and not-offered sentences against asPickedCards (indices of moved cards), useCredentialSwitch and gatewayPickNotOffered (roster fill = satisfying key on no own-key route) after the headless review."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:43:33.182205Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the keysChosen and not-offered sentences against asPickedCards (indices of moved cards), useCredentialSwitch and gatewayPickNotOffered (roster fill = satisfying key on no own-key route) after the headless review."

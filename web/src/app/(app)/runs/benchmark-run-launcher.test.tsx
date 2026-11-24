@@ -20,7 +20,7 @@ import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
-import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
+import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, asPickedCards } from "./benchmark-run-launcher";
 
 const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
@@ -563,6 +563,16 @@ describe("BenchmarkRunLauncher", () => {
     }
   });
 
+  it("keeps only the keys a switch moved, so a card edited while it read keeps its fill out of the draft (PR 2707 review)", () => {
+    const filled = { harness: "aider", providerModelId: "vendor/a", gateway: "litellm" as const, credentialId: CREDENTIAL_ID };
+    const shown = [filled, { ...filled, harness: "goose" }];
+    const picked = shown.map((card) => ({ harness: card.harness, providerModelId: card.providerModelId, gateway: card.gateway }));
+    const next = [{ ...shown[0]! }, { ...shown[1]!, harnessVersion: "1.2.0" }];
+    expect(asPickedCards(next, shown, picked, [0]).map((card) => card.credentialId)).toEqual([CREDENTIAL_ID, undefined]);
+  });
+
+  // Review finding shown invalid: Hsts asked for this test of the existing r5 branch, not a fix, so it
+  // fails only when the `keptFill` branch of `asPickedCards` returns an edited card unchanged.
   it("keeps a keyless card keyless when its model changes, though the roster filled its key (PR 2707 Hsts)", async () => {
     const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
     writeLaunchDraft(slot, {

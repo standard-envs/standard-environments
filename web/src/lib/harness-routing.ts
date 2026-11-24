@@ -449,12 +449,15 @@ export function gatewayPickNotOffered(
   gateway: "litellm" | undefined,
   credentialId: string | undefined,
 ): boolean {
-  if (!agent || !providerModelId || gateway !== "litellm" || credentialId || agent.state !== "available") {
+  // The roster's own key on no own-key route is its fill, not a key the user picked (PR 2707 Hstw).
+  const filled = credentialId === agent?.satisfyingCredentialId &&
+    !(agent?.modelRoutes ?? []).some((route) => isByokRoute(route) && route.credentialId === credentialId);
+  if (!agent || !providerModelId || gateway !== "litellm" || (credentialId && !filled) || agent.state !== "available") {
     return false;
   }
   // A cut page proves no absence, and a model an own-key route lists is asked a key for (PR 2707 r4, IvA0).
   const whole = gatewayListLoaded(agent) && agent.gatewayModels?.truncated !== true;
-  return whole && !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId) &&
+  return whole && !agentUsesGatewayRoute(agent, providerModelId, gateway) &&
     !byokModelProvider(agent, providerModelId);
 }
 
