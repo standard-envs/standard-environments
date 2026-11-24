@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane7/lane7-purge-hang-guard"
+  at: "2026-11-24T08:22:13.069633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched skill2env-authoring.md for poll_once, the observer, timeout=2, PROJECTION_HANG, and a 2 second wait. The worker lifecycle paragraph does not name that wait. Not re-read otherwise."
+  details: "The observer test's hang guard moved to PROJECTION_HANG_S. The note lists the test and does not state that budget."
