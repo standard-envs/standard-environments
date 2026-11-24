@@ -321,14 +321,21 @@ A comparison's measured verdict is kept the same way (revision `d5a31c7e9b24`, 2
 a measure fails (naming the comparison), and a run end that no score event reports, such as an
 automatic-retry decision that leaves no replacement or a cancel of a group whose last job
 awaits its retry, appends one naming the comparisons of the jobs it settles
-(`ask_after_retry_decisions`). The row's trigger sends `queue:comparison-asks`. The worker's
+(`ask_after_retry_decisions`). Every scheduled retry decision of a comparison's job writes one,
+including a decision that started a replacement, which the consumer then releases. The
+operator-retry credential refusal (`run_group_retries.py`) writes none, so a comparison
+waiting on it stays unmeasured until the sweep. The row's trigger sends
+`queue:comparison-asks`. The worker's
 control consumer `comparison_asks` finishes each ask in its own commit: it locks the ask, takes
 the score locks of the families of the comparison's run groups (`lock_families`, the lock a
 score drain of any of its jobs takes first), measures each comparison and deletes the ask. A
 comparison that is still running, or whose last job awaits its retry decision, is released with
 no failure, and its own retry decision or cancel asks again. An ask that fails on every attempt
 stays and is retried on `serve_asks`' backoff (1 to 30 seconds), as the sweep retried it every
-five minutes; no cap bounds it. Nothing on the page subscribes to it.
+five minutes; no cap bounds it, and the pass goes on to the asks behind it. Asks are not
+merged per comparison, so a measure that always fails leaves one ask per later event of that
+comparison, each retried on every pass. That is reasoned from the code, not measured, and
+comparisons are rare. Nothing on the page subscribes to it.
 
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,

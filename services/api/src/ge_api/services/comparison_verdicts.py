@@ -460,8 +460,8 @@ async def ask_for_comparisons(
 async def ask_after_settlement(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> None:
-    """Ask for the comparisons of *job_ids* whose retry decision or cancel changed no
-    status, so no score event measures them; a job in no comparison writes no ask."""
+    """Ask for the comparisons of *job_ids* on a retry decision or cancel, which may
+    change no status and reach no score event; a job in no comparison writes no ask."""
     if comparisons := await _comparisons_of(session, job_ids):
         await ask_for_comparisons(session, comparison_ids=comparisons)
 
