@@ -40,3 +40,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for timeout text; neither names a workflow cap, so the removal does not change their words (dependency-only)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:20:54.135114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the workflow job caps; neither names one (the migration and deploy timeouts were job-level only), so their words stand (dependency-only)."
+- note: "okf/runbooks/main-vm.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:20:54.135114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the workflow job caps; neither names one (the migration and deploy timeouts were job-level only), so their words stand (dependency-only)."
