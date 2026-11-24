@@ -127,6 +127,10 @@ def test_every_workflow_timeout_has_a_dated_incident():
                 path.name,
                 line.strip(),
             )
+            assert any(
+                re.search(r"incident|measured|trial|failure|failed", row, re.I)
+                for row in above
+            ), (path.name, line.strip())
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
     assert "--timeout=60" in step["run"]
