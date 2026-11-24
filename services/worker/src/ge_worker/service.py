@@ -7086,6 +7086,8 @@ class JobService:
                     return 0, True
                 if await self._held_group_head(session, group) != head_id:
                     continue
+                # Review: asks carry no predecessor deadline across mixed versions;
+                # an armed head keeps its retry, and an unarmed head is armed now.
                 if head.runner_image_retry_at is None:
                     now = await session.scalar(sa.select(sa.func.clock_timestamp()))
                     assert now is not None
