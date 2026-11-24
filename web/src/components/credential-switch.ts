@@ -200,7 +200,7 @@ interface CredentialSwitchInputs {
     version?: string,
   ) => Promise<AgentRosterEntry>;
   readonly setPickRefusal: (refusal: string | null) => void;
-  readonly applyToLatest: (next: readonly RunTargetSelection[]) => void;
+  readonly applyToLatest: (next: readonly RunTargetSelection[], keysChosen?: boolean) => void;
 }
 
 /** Moves the cards onto another sign-in, or one card onto an own key's route, each from
@@ -259,6 +259,7 @@ export function useCredentialSwitch({
           const row = fresh.get(cardRowKey(item));
           return row ? targetForCredential(row, item, credential) : item;
         }),
+        true,
       );
     } catch (error) {
       if (seq !== credentialSwitchSeq.current) return;
@@ -308,6 +309,7 @@ export function useCredentialSwitch({
             ? targetForByokRoute(row, item, listed, listing)
             : item,
         ),
+        true,
       );
     } catch (error) {
       if (seq !== credentialSwitchSeq.current) return;

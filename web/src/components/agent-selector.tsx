@@ -624,7 +624,8 @@ export function AgentSelector({
   /** List rows this bundle could not read; shown disabled. */
   unreadable?: readonly UnreadableAgent[];
   targets: readonly RunTargetSelection[];
-  onTargetsChange: (targets: readonly RunTargetSelection[]) => void;
+  /** `keysChosen` is true when the user picked the changed cards' keys (a sign-in or own-key switch). */
+  onTargetsChange: (targets: readonly RunTargetSelection[], keysChosen?: boolean) => void;
   isLoading?: boolean;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
@@ -691,9 +692,10 @@ export function AgentSelector({
   const emitCarried = (
     base: readonly RunTargetSelection[],
     next: readonly RunTargetSelection[],
+    keysChosen?: boolean,
   ) => {
     const carried = carryHarnessVersions(base, next);
-    emitTargets(carried);
+    emitTargets(carried, keysChosen);
     return carried;
   };
   const onTargetsChange = (next: readonly RunTargetSelection[]) =>
@@ -909,8 +911,8 @@ export function AgentSelector({
   }, [rows, targets]);
   /** Emits `next`, built from the latest cards, with those cards' releases, not the ones from the
    *  render that started the read. Sets `latest` so a pick landing before the re-render sees it. */
-  const applyToLatest = (next: readonly RunTargetSelection[]) => {
-    latest.current = { ...latest.current, targets: emitCarried(latest.current.targets, next) };
+  const applyToLatest = (next: readonly RunTargetSelection[], keysChosen?: boolean) => {
+    latest.current = { ...latest.current, targets: emitCarried(latest.current.targets, next, keysChosen) };
   };
   /** The sign-in or own key a new card joins, which is the one the run's other cards are on (#1784). */
   const joinOf = (current: readonly RunTargetSelection[]) => {
@@ -1425,11 +1427,17 @@ export function AgentSelector({
             });
             return blocked ? `cannot run ${blocked.harness}` : undefined;
           };
-          const routeValue: string =
+          // A gateway card's key is its own-key route only when one lists it; else it is a roster fill
+          // on the platform gateway, which proves the gateway nothing (PR 2707 Hstw).
+          const byokKey =
             target.gateway === "litellm" &&
             target.credentialId &&
             byokRoutes.some((r) => r.credentialId === target.credentialId)
-              ? `byok:${target.credentialId}`
+              ? target.credentialId
+              : undefined;
+          const routeValue: string =
+            byokKey
+              ? `byok:${byokKey}`
               : selfHostedListed
                 ? `self-hosted:${selfHostedSource(endpoints, target.providerModelId).key}`
                 : target.gateway === "litellm"
@@ -1816,7 +1824,7 @@ export function AgentSelector({
                       credentialListings={credentialListings}
                       notOffered={
                         ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
-                        gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId)
+                        gatewayPickNotOffered(agent, target.providerModelId, target.gateway, byokKey)
                       }
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here

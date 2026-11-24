@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:32:14.070984Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against asPickedCards keysChosen, switchCredential and pickByokRoute in credential-switch.ts, and byokKey feeding gatewayPickNotOffered in agent-selector.tsx (PR 2707 IkB-, Hstw)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:32:53.588301Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the per-card row reads and credential-switch paragraph against useCredentialSwitch (switchCredential, pickByokRoute now pass keysChosen to applyToLatest)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:34:00.078753Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched note bodies for asPickedCards, keysChosen, switchCredential, pickByokRoute, gatewayPickNotOffered, 'not offered', 'roster fill' and 'satisfying'; the one match (campaigns.md round conversion) is unrelated, and no claim rests on the launcher's key handling. Rest of each note not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:34:01.024142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched note bodies for asPickedCards, keysChosen, switchCredential, pickByokRoute, gatewayPickNotOffered, 'not offered', 'roster fill' and 'satisfying'; the one match (campaigns.md round conversion) is unrelated, and no claim rests on the launcher's key handling. Rest of each note not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:34:01.984995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched note bodies for asPickedCards, keysChosen, switchCredential, pickByokRoute, gatewayPickNotOffered, 'not offered', 'roster fill' and 'satisfying'; the one match (campaigns.md round conversion) is unrelated, and no claim rests on the launcher's key handling. Rest of each note not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:34:02.942477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched note bodies for asPickedCards, keysChosen, switchCredential, pickByokRoute, gatewayPickNotOffered, 'not offered', 'roster fill' and 'satisfying'; the one match (campaigns.md round conversion) is unrelated, and no claim rests on the launcher's key handling. Rest of each note not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:34:03.885977Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched note bodies for asPickedCards, keysChosen, switchCredential, pickByokRoute, gatewayPickNotOffered, 'not offered', 'roster fill' and 'satisfying'; the one match (campaigns.md round conversion) is unrelated, and no claim rests on the launcher's key handling. Rest of each note not read."

@@ -125,16 +125,18 @@ function asPicked(target: RunTargetSelection, picked: RunTargetSelection | undef
   return next;
 }
 
-/** The selector's next cards as picked: an untouched card maps back to its pick, an edit that kept
- *  a card's filled key on its route drops it, and a switch to that key's route keeps it (PR 2707 r4, r5). */
+/** The selector's next cards as picked: an untouched card maps back to its pick, a key the user chose
+ *  stays (PR 2707 IkB-), and an edit that kept a card's filled key on its route drops it (PR 2707 r4, r5). */
 function asPickedCards(
   next: readonly RunTargetSelection[],
   shown: readonly RunTargetSelection[],
   picked: readonly RunTargetSelection[],
+  keysChosen?: boolean,
 ): RunTargetSelection[] {
   return next.map((target, index) => {
     const at = shown.indexOf(target);
     if (at >= 0) return picked[at] ?? target;
+    if (keysChosen) return target;
     const was = next.length === shown.length ? shown[index] : undefined;
     const keptFill = was && target.credentialId === was.credentialId && target.gateway === was.gateway;
     return keptFill ? asPicked(target, picked[index]) : target;
@@ -960,7 +962,8 @@ function BenchmarkRunLauncherIntent({
               rowErrors={agents.rowErrors}
               unreadable={agents.unreadable}
               targets={targets}
-              onTargetsChange={(next) => changeIntent(() => setTargets(asPickedCards(next, targets, rawTargets)))}
+              onTargetsChange={(next, keysChosen) =>
+                changeIntent(() => setTargets(asPickedCards(next, targets, rawTargets, keysChosen)))}
               isLoading={agents.isPending || isSubmitting}
               devUserId={devUserId}
               credentials={credentialSnapshot}
