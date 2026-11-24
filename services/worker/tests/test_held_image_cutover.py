@@ -565,7 +565,8 @@ async def test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing(lane) -
 
     stale = [i for i, (name, _) in enumerate(seen) if name == removed]
     fired = [i for i, (name, _) in enumerate(seen) if name == survivor]
-    assert stale
+    # Both rows are due every tick: three survivor runs leave two stale failures.
+    assert len(stale) >= 2
     for i in stale:
         error = seen[i][1]
         assert error is not None

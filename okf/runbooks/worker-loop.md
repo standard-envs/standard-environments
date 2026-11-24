@@ -1341,8 +1341,9 @@ look-triggered wakes, including recovery looks, log `source=look`. A successful 
 head=<id> followers=<count>` after commit; each signalled follower still waiting on
 an image logs `runner image wake delivered job-<id>`. The recurring
 `held-preparation-retry` row and its handler are removed; a reconcile input that still
-lists the row fails that row's child with an `AttributeError` each tick until a control
-worker's start configures the loop. The loop's other rows keep running.
+lists the row fails that row's child with an `AttributeError` each time its 30 s
+period comes due, until a control worker's start configures the loop. The loop's other
+rows keep running.
 Cancellation or a missing workflow transfers the earlier retry to the next head.
 An owned pending registration with a retry follows registered holds in that group and
 can inherit the departing head's deadline before its registration finishes.

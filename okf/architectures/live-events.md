@@ -947,8 +947,8 @@ authorization and durable evidence rules.
    without an ask relies on startup recovery.
    A NOT_FOUND wake leaves its owner for orphan reconciliation to confirm and release.
    The `held-preparation-retry` handler is removed; a reconcile input that still lists
-   its row fails that row's child each tick until a control worker's start configures
-   the loop.
+   its row fails that row's child each time its 30 s period comes due, until a control
+   worker's start configures the loop.
    The one numeric image wait left is the 10 s
    `PREPARATION_RETRY_SECONDS` backoff of a launch that met a pending image, batched by the
    dispatcher's due pass. Job status and cancellation reads are also repeated by other

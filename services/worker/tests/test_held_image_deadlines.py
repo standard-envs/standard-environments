@@ -695,6 +695,10 @@ async def test_due_pass_skips_cancel_requested_head(
             await session.commit()
         assert await lane.service.held_preparation_heads() == [successor.job_id]
     else:
+        # The ask stands in for the one a cancelled head commits. The real `cancel`
+        # runs in `test_cancelled_unarmed_head_arms_follower_immediately`
+        # (test_held_image_handoffs.py); this test covers the due pass skipping the
+        # cancelled head.
         async with sessions() as session:
             session.add(
                 HeldImageHandoffAsk(
@@ -908,6 +912,12 @@ async def test_distinct_pinned_digest_does_not_wait_for_missing_head(
     held = await _rows(sessions, [head, follower])
     assert all(row.due_at == row.runner_image_retry_at for row in held)
     assert all(row.due_at is not None for row in held)
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await _deliver_looks(activities, client, [head, follower])
     async with sessions() as session:
         await session.execute(
             sa.update(JobSubmission)
@@ -918,11 +928,6 @@ async def test_distinct_pinned_digest_does_not_wait_for_missing_head(
             )
         )
         await session.commit()
-    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
-    client = _SignalClient()
-    activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
-    )
     await activities.wake_due()
     assert sorted(client.woken) == sorted([f"job-{head}", f"job-{follower}"])
     assert await lane.service.prepare_wait(head, "run-1") is True
