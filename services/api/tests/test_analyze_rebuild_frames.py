@@ -18,7 +18,7 @@ from ge_api.services.analyze_rebuild import (
 
 
 async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
-    isolated_engine, monkeypatch
+    isolated_engine, monkeypatch, caplog
 ):
     """A released savepoint unions its causes into the outer ask, a rolled-back one
     discards its causes, run-end flag, mark and ask, and outer rollback starts none."""
@@ -35,8 +35,10 @@ async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
     async with factory() as session:
         await analyze_parts.mark_boards(session, [board_a])
         request_rebuilds(session, [owner_a], cause="definition")
+        analyze_rebuild.note_held_scores(session, [owner_b, owner_b])
         async with session.begin_nested():
             request_rebuilds(session, [owner_a], cause="removal")
+            analyze_rebuild.note_held_scores(session, [owner_b])
         with pytest.raises(RuntimeError):
             async with session.begin_nested():
                 await analyze_parts.mark_boards(session, [board_b])
@@ -46,10 +48,14 @@ async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
                     run_finished=True,
                     cause="run_completion",
                 )
+                analyze_rebuild.note_held_scores(session, [owner_b])
                 raise RuntimeError("this family failed")
         assert analyze_rebuild.rebuild_causes(session) == {
             owner_a: ("definition", "removal")
         }
+        assert not [
+            r for r in caplog.records if r.name == analyze_rebuild._ask_line.name
+        ]
         await session.commit()
         assert analyze_rebuild.rebuild_causes(session) == {}
     async with factory() as session:
@@ -62,10 +68,20 @@ async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
             request_rebuilds(
                 session, [owner_b], run_finished=True, cause="run_completion"
             )
+            analyze_rebuild.note_held_scores(session, [owner_b])
         await session.rollback()
         assert analyze_rebuild.rebuild_causes(session) == {}
     await background.drain_beside()
     assert started == [(*owner_a, False)]
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == analyze_rebuild._ask_line.name
+    ] == [
+        f"analyze rebuild ask kind=benchmark owner={owner_a[1]} "
+        "reasons=definition,removal gap_bypass=false",
+        f"analyze held score kind=benchmark owner={owner_b[1]} arrivals=2",
+    ]
 
 
 async def test_closing_a_session_or_savepoint_discards_uncommitted_rebuild_asks(
@@ -151,7 +167,7 @@ async def test_an_ask_made_before_the_first_statement_starts_at_the_commit(
 
 
 async def test_a_released_savepoint_carries_the_run_end_flag_to_the_outer_commit(
-    isolated_engine, monkeypatch
+    isolated_engine, monkeypatch, caplog
 ):
     """A released savepoint's run-end flag merges into the outer ask, so its owner's
     rebuild starts past the gap once the outer commit succeeds."""
@@ -173,6 +189,14 @@ async def test_a_released_savepoint_carries_the_run_end_flag_to_the_outer_commit
         await session.commit()
     await background.drain_beside()
     assert started == [(*owner, True)]
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == analyze_rebuild._ask_line.name
+    ] == [
+        f"analyze rebuild ask kind=benchmark owner={owner[1]} "
+        "reasons=unknown gap_bypass=true"
+    ]
 
 
 async def test_a_savepoint_released_inside_a_savepoint_asks_at_the_outer_commit(

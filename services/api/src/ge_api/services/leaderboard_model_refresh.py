@@ -49,6 +49,7 @@ from ge_api.services.pass_timing import (
     drain_board_lap,
     pass_count,
     pass_lap,
+    pass_marks,
 )
 from ge_api.services.run_groups import canonical_run_group_digest
 
@@ -439,6 +440,7 @@ async def rebuild_model_group_settings(
                 )
                 # Read before the build: a mark set while it runs moves the digest.
                 marks = await marks_of(session, boards)
+                pass_marks(marks)
                 token = SCORED.set(await scored_changes(session, boards))
                 kept: set[UUID] = set()
                 holding = HELD.set(kept)
@@ -545,6 +547,8 @@ async def _mark_unstored_setups(sessions: async_sessionmaker[AsyncSession]) -> i
             if unstored:
                 await mark_setups(session, kind, [i for i, _ in unstored])
                 owners = sorted({cast(UUID, o) for _, o in unstored})
-                request_rebuilds(session, [(kind, o) for o in owners])
+                request_rebuilds(
+                    session, [(kind, o) for o in owners], cause="setup_backfill"
+                )
             done += len(unstored)
     return done

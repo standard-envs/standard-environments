@@ -150,6 +150,7 @@ from ge_api.services.pass_timing import (
     drain_board_lap,
     pass_count,
     pass_lap,
+    pass_marks,
 )
 
 # Review (this import closes a cycle through the retry scheduler) does not hold: the
@@ -1748,7 +1749,7 @@ async def mark_dataset_boards(
             (await _dataset_header_boards(session, [dataset_id])).values(),
             DEFINITION,
         )
-    request_rebuilds(session, [("dataset", dataset_id)])
+    request_rebuilds(session, [("dataset", dataset_id)], cause="definition")
 
 
 async def _dataset_holdings(
@@ -1796,7 +1797,9 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
                         sa.select(table.board_id).where(column == owner_id, *old)
                     )
                     await mark_boards(session, boards, DATA)
-                    request_rebuilds(session, [(owner.kind, owner_id)])
+                    request_rebuilds(
+                        session, [(owner.kind, owner_id)], cause="page_backfill"
+                    )
                     done += 1
             except Exception as exc:
                 logger.warning(
@@ -1864,7 +1867,11 @@ async def _mark_pages(
                     )
                 )
                 await mark_boards(session, boards, DATA)
-                request_rebuilds(session, [(owner.kind, h) for h in sorted(holders)])
+                request_rebuilds(
+                    session,
+                    [(owner.kind, h) for h in sorted(holders)],
+                    cause="page_backfill",
+                )
                 marked += len(boards)
             # A model setup's page is stored as a Standard board's is: checked alike.
             for kind, setup in SETUP_KINDS.items():
@@ -1877,7 +1884,11 @@ async def _mark_pages(
                         setup.table.settings_id.in_(ids)
                     )
                 )
-                request_rebuilds(session, [(kind, owner) for owner in set(owners)])
+                request_rebuilds(
+                    session,
+                    [(kind, owner) for owner in set(owners)],
+                    cause="page_backfill",
+                )
                 await mark_setups(session, kind, ids)
                 marked += len(ids)
     except Exception as exc:
@@ -2024,7 +2035,9 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
         )
         if boards:
             await mark_boards(session, boards, DATA)
-            request_rebuilds(session, await marked_owners(session, boards))
+            request_rebuilds(
+                session, await marked_owners(session, boards), cause="page_backfill"
+            )
         marked = len(boards)
         # A model setup's board is built as a Standard board's is: checked alike.
         for kind, setup in SETUP_KINDS.items():
@@ -2041,7 +2054,11 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             ).all()
             if held:
                 await mark_setups(session, kind, [settings for settings, _ in held])
-                request_rebuilds(session, [(kind, o) for o in {o for _, o in held}])
+                request_rebuilds(
+                    session,
+                    [(kind, o) for o in {o for _, o in held}],
+                    cause="page_backfill",
+                )
                 marked += len(held)
     return marked
 
@@ -2081,17 +2098,23 @@ async def mark_saved_groups(
         )
     )
     await mark_boards(session, judge, DATA)
-    request_rebuilds(session, [("benchmark", benchmark.benchmark_id)])
+    request_rebuilds(
+        session, [("benchmark", benchmark.benchmark_id)], cause="definition"
+    )
 
 
 async def mark_member_boards(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     changed: Mapping[UUID, Family] | None = None,
+    *,
+    cause: str = "definition",
 ) -> None:
     """Mark the legacy group, each saved group naming a `changed` (added or dropped)
     member version or comparing its family, and every model setup, by definition."""
-    await mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
+    await mark_member_boards_batch(
+        session, [benchmark.benchmark_id], changed, cause=cause
+    )
 
 
 async def _member_group_definitions(
@@ -2114,6 +2137,8 @@ async def mark_member_boards_batch(
     session: AsyncSession,
     benchmark_ids: Collection[UUID],
     changed: Mapping[UUID, Family] | None = None,
+    *,
+    cause: str = "definition",
 ) -> None:
     """Mark member-dependent groups and model setups across these benchmarks."""
     # Review finding shown invalid: member and score board marking live together here;
@@ -2139,6 +2164,7 @@ async def mark_member_boards_batch(
         request_rebuilds(
             session,
             [("benchmark", row.custom_benchmark_id) for row in settings],
+            cause=cause,
         )
     changed = changed or {}
     families = set(changed.values())
@@ -2252,7 +2278,7 @@ async def mark_member_boards_batch(
         )
     )
     await mark_boards(session, judge, DATA)
-    request_rebuilds(session, [("benchmark", owner) for owner in affected])
+    request_rebuilds(session, [("benchmark", owner) for owner in affected], cause=cause)
 
 
 async def _owner_marks(
@@ -2336,6 +2362,8 @@ async def _rebuild_marked(
     async with sessions() as session:
         rows, marks = await _owner_marks(session, groups)
         judge_rows, judge_marks = await _owner_marks(session, judges)
+        pass_marks(marks)
+        pass_marks(judge_marks)
         # After the marks: a mark seen here has its group in this list, and a save this
         # read missed moves or adds a mark, which keeps it and runs one more pass.
         saved = await read_saved(session)
@@ -2532,6 +2560,7 @@ async def _rebuild_rounds_header(
     ).where(StoredDatasetRounds.dataset_id == dataset_id)
     async with sessions() as session:
         rows, marks = await _owner_marks(session, header)
+    pass_marks(marks)
     if not marks:
         return RebuildPass()
 

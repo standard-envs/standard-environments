@@ -268,8 +268,8 @@ def _usage_count(
 
 def object_metadata(record: dict) -> dict[str, str]:
     """The fields the record table is built from, as GCS object metadata."""
-    # Not capped (review 2026-11-10): session and agent ids are UUIDs and a saved key's
-    # name is at most 120 characters, far under GCS's 8 KiB of custom metadata.
+    # GCS caps metadata at 8 KiB. Only the transcript row and minted_at use the record.
+    # The 2026-11-24 search found no upload rejections in two weeks of production logs.
     usage = record["usage"]
     error = record.get("error")
     fields = {

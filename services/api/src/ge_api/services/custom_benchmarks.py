@@ -539,7 +539,10 @@ async def update_custom_benchmark(
 
 
 async def refresh_listings(
-    session: AsyncSession, where: sa.ColumnElement[bool]
+    session: AsyncSession,
+    where: sa.ColumnElement[bool],
+    *,
+    cause: str = "listing_metadata",
 ) -> None:
     """Ask the refresh of each listing whose benchmark *where* picks: its card and task
     list copy names and taxonomy labels that no score change rewrites."""
@@ -552,7 +555,7 @@ async def refresh_listings(
         .where(where)
     )
     if owners := [(LISTING, benchmark_id) for benchmark_id in listed]:
-        request_rebuilds(session, owners)
+        request_rebuilds(session, owners, cause=cause)
 
 
 async def publication_changed(session: AsyncSession) -> None:

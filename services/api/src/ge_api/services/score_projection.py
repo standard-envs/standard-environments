@@ -891,7 +891,7 @@ async def skip_unscored(
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
-                request_rebuilds(session, owners)
+                request_rebuilds(session, owners, cause="score_data")
     except LockOrderError:
         raise
     except Exception as exc:
@@ -1102,6 +1102,7 @@ class _Plan:
     rows: list[Any]
     jobs: set[UUID] = field(default_factory=set)
     marks_family: bool = False
+    removes: bool = False
     closed: set[UUID] = field(default_factory=set)
     going: bool = False
     holds: bool = False
@@ -1170,9 +1171,8 @@ async def _decide(
     rows, (org, name) = plan.rows, (plan.rows[0].task_org, plan.rows[0].task_name)
     # A removal or any family-wide row marks the family's boards, an insert's too: it
     # only waits for the drain, a board still reads it.
-    plan.marks_family = await _removes(session, rows) or any(
-        row.job_id is None for row in rows
-    )
+    plan.removes = await _removes(session, rows)
+    plan.marks_family = plan.removes or any(row.job_id is None for row in rows)
     # Read even beside a family-wide row: a run's last job in the same batch still ends
     # the run for the other families it touched.
     with _lap(laps, "run_lock"):
@@ -1197,7 +1197,7 @@ async def _project_and_mark(
     and dequeue its rows; every lock it needs is held already."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_parts import SCORE
-    from ge_api.services.analyze_rebuild import request_rebuilds
+    from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
 
     rows, jobs = plan.rows, plan.jobs
@@ -1207,6 +1207,7 @@ async def _project_and_mark(
         )
     _note_projection(session.sync_session, tally.line)
     owners: list[tuple[str, UUID]] = []
+    causes: dict[tuple[str, UUID], set[str]] = {}
     # Review (a run end that skips the drain strands a held mark) does not hold: a
     # status change drains, a retry decision asks, a cancel asks at its commit, a
     # deletion asks as a removal, and a failed drain keeps its row for the next change.
@@ -1218,10 +1219,11 @@ async def _project_and_mark(
         # Review (name a returned fork's parent in the change) does not hold: a board
         # files a fork's trial under the fork's own family (843 of 843 on the
         # 2026-11-10 copy), and those are the cells this recalculates.
-        # Review (`mark_family_boards`'s owners are dropped) does not hold: it lists
-        # them in the loop that writes the marks, so dropping them skips no read.
-        await mark_family_boards(
-            session, {(org, name)}, SCORE, [(org, name, scored)], jobs=jobs
+        note_held_scores(
+            session,
+            await mark_family_boards(
+                session, {(org, name)}, SCORE, [(org, name, scored)], jobs=jobs
+            ),
         )
     elif plan.holds or plan.closed:
         # Review (#1830, skip the run-end call when no run closed) does not hold:
@@ -1230,21 +1232,30 @@ async def _project_and_mark(
             # Review (#1830, merge these two calls) kept: an owner named twice is asked
             # once (`request_rebuilds` keeps a set), and Evidence rule 4 asks for a
             # measured slow drain first.
-            owners = [
-                *await mark_family_boards(session, {(org, name)}),
-                *await mark_family_boards(session, plan.ended, jobs=plan.finished),
-            ]
+            changed = await mark_family_boards(session, {(org, name)})
+            ended = await mark_family_boards(session, plan.ended, jobs=plan.finished)
+            owners = [*changed, *ended]
+            for owner in changed:
+                causes.setdefault(owner, set()).add(
+                    "removal" if plan.removes else "score_data"
+                )
+            for owner in ended:
+                causes.setdefault(owner, set()).add("run_completion")
         else:
             owners = await mark_family_boards(
                 session, plan.marks, jobs=jobs | plan.finished
             )
+            for owner in owners:
+                causes.setdefault(owner, set()).add(
+                    "run_completion" if plan.closed else "score_data"
+                )
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.
     # Review (#1525, cap this fan-out) does not hold: this is the pass a reader already
     # started, one per owner at a time. Production holds 14 saved groups, at most 6 on a
     # benchmark (2026-11-06), and a cap needs a measured reason.
-    request_rebuilds(session, owners, run_finished=bool(plan.closed))
+    request_rebuilds(session, owners, run_finished=bool(plan.closed), causes=causes)
     await _dequeue(session, [row.queue_id for row in rows])
 
 
@@ -1265,7 +1276,7 @@ async def _mark_skipped(
         # only families whose rows are all job-less task changes and that hold no trial
         # or job, so no account's run is behind this family-wide mark.
         if owners := await mark_family_boards(session, set(skipped)):
-            request_rebuilds(session, owners)
+            request_rebuilds(session, owners, cause="score_data")
 
     error = await _isolated(session, work)
     if error is not None:

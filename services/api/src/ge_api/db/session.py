@@ -252,12 +252,15 @@ def _start_rebuilds_after_commit(session: Session) -> None:
     """Merge a released savepoint's asks into its parent, or start on outer commit."""
     from ge_api.services.analyze_rebuild import (
         commit_rebuild_frame,
+        log_rebuild_frame,
         start_rebuilds,
     )
 
     frame = commit_rebuild_frame(session)
-    if frame is not None and frame.owners:
-        start_rebuilds(frame.owners, frame.run_finished)
+    if frame is not None:
+        log_rebuild_frame(frame)
+        if frame.owners:
+            start_rebuilds(frame.owners, frame.run_finished)
 
 
 @event.listens_for(Session, "after_transaction_end")

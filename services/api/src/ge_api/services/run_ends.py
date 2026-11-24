@@ -175,7 +175,7 @@ async def ask_after_retry_decisions(
         marked = await mark_family_boards(
             session, ended, jobs=await run_jobs(session, closed)
         )
-        request_rebuilds(session, marked, run_finished=True)
+        request_rebuilds(session, marked, run_finished=True, cause="retry_decision")
 
 
 async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
@@ -185,12 +185,14 @@ async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
     families = await run_families(session, runs)
     jobs = await run_jobs(session, runs)
     if held := await mark_family_boards(session, families, jobs=jobs, held_only=True):
-        request_rebuilds(session, held, run_finished=True)
+        request_rebuilds(session, held, run_finished=True, cause="pause_release")
     # A listing holds its parts in its refresh, with no mark to read, so a pause asks
     # it alone, as a rename does; `_ask_listings` asks it with a held board's pass.
     owners = await family_owners(session, families)
     benchmarks = [owner for kind, owner in owners if kind == "benchmark"]
-    await refresh_listings(session, CustomBenchmark.benchmark_id.in_(benchmarks))
+    await refresh_listings(
+        session, CustomBenchmark.benchmark_id.in_(benchmarks), cause="pause_release"
+    )
 
 
 async def ask_settled_now(session: AsyncSession) -> None:

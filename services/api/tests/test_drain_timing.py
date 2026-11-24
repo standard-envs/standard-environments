@@ -27,9 +27,12 @@ from test_custom_benchmark_rounds_api import (
     _trial as _score_trial,
 )
 from test_leaderboard_model_refresh import _settings as _model_settings
+from test_run_ends import _slot
 
+from ge_api.db import background
 from ge_api.db.tables import ScoreRefreshQueue, TrialOutcome, User
 from ge_api.services import (
+    analyze_rebuild,
     analyze_stats,
     campaign_cells,
     comparison_verdicts,
@@ -542,3 +545,50 @@ async def test_a_successful_drain_does_not_report_a_commit_on_outer_rollback(
     fields = _fields(line)
     assert fields["jobs"] == 1
     assert fields["projection_to_commit_ms"] == 0
+
+
+async def test_a_held_projection_logs_an_arrival_then_its_run_end_asks_once(
+    isolated_engine, caplog, monkeypatch
+) -> None:
+    """A held projection logs an owner arrival. The run's end asks once."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        started = []
+
+        async def start(kind, owner, run_finished):
+            """Count the starts produced by the held write and its run's end."""
+            started.append((kind, owner, run_finished))
+
+        monkeypatch.setattr(analyze_rebuild, "_starter", start)
+        caplog.clear()
+        job, _trial_row = await _score_trial(session, group, task, reward=0.5)
+        job.status = RunStatus.RUNNING
+        await _slot(session, group, task, job)
+        await session.commit()
+        await background.drain_beside()
+        assert started == []
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == analyze_rebuild._ask_line.name
+        ] == [
+            f"analyze held score kind=benchmark owner={group.custom_benchmark_id} "
+            "arrivals=1"
+        ]
+
+        caplog.clear()
+        job.status = job.terminal_status = RunStatus.SUCCEEDED
+        await session.commit()
+        await background.drain_beside()
+        assert started == [("benchmark", group.custom_benchmark_id, True)]
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == analyze_rebuild._ask_line.name
+        ] == [
+            f"analyze rebuild ask kind=benchmark owner={group.custom_benchmark_id} "
+            "reasons=run_completion gap_bypass=true"
+        ]

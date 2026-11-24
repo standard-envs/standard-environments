@@ -14,6 +14,7 @@ import leaderboard_groups_support as seed_support
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import seed_board_evidence
+from public_analysis_support import _labelled, _pass
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_analyze_board import _scored
 from test_analyze_board_public import _dataset, _group, _round
@@ -39,7 +40,9 @@ from ge_api.testing import drain_score_queue, worker_sessions
 #: The pass's one line, every field present.
 REBUILD_LINE = re.compile(
     r"analyze rebuild kind=(\w+) owner=([0-9a-f-]{36}) again=(\d+) groups=(\d+)"
-    r" partitions=(\d+) held=(\d+) setups=(\d+) groups_ms=\d+ judge_ms=\d+"
+    r" partitions=(\d+) held=(\d+) setups=(\d+)"
+    r" mark_score=\d+ mark_data=\d+ mark_definition=\d+"
+    r" listing_hold_analysis=\d+ listing_hold_measures=\d+ groups_ms=\d+ judge_ms=\d+"
     r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ other_ms=\d+"
     r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
@@ -154,6 +157,7 @@ async def test_a_pass_over_a_saved_group_logs_one_line_under_each_process_root_l
     assert [(f["kind"], f["owner"], f["groups"]) for f in found] == [
         ("benchmark", str(benchmark.benchmark_id), 1)
     ]
+    assert found[0]["mark_data"] > 0
 
 
 async def test_each_phase_counts_its_own_time_and_the_phases_sum_to_the_total(
@@ -222,6 +226,14 @@ async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
             first_lapped.set()
             await second_open.wait()
             pass_timing.pass_count("groups")
+            pass_timing.pass_marks(
+                {
+                    UUID(int=3): ("digest-a", "score"),
+                    UUID(int=4): ("digest-b", "data"),
+                    UUID(int=5): ("digest-c", "definition"),
+                    UUID(int=6): ("digest-d", "data"),
+                }
+            )
         first_done.set()
 
     async def second() -> None:
@@ -241,6 +253,8 @@ async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
     a, b = lines[str(one)], lines[str(two)]
     assert [a["groups_ms"], a["judge_ms"], a["groups"], a["held"]] == [1000, 0, 1, 0]
     assert [b["groups_ms"], b["judge_ms"], b["groups"], b["held"]] == [0, 2000, 0, 1]
+    assert [a[f"mark_{why}"] for why in ("score", "data", "definition")] == [1, 2, 1]
+    assert [b[f"mark_{why}"] for why in ("score", "data", "definition")] == [0, 0, 0]
 
 
 async def test_each_step_counts_its_own_time(
@@ -336,7 +350,7 @@ async def test_a_board_held_for_a_run_going_is_counted_and_builds_no_statistics(
     await drain_score_queue(session)
 
     fields = _the_pass(caplog)
-    assert (fields["held"], fields["statistics_ms"]) == (1, 0)
+    assert (fields["held"], fields["statistics_ms"], fields["mark_score"]) == (1, 0, 1)
 
 
 async def test_a_dataset_pass_logs_the_same_line_with_its_own_locks_and_reads(
@@ -361,11 +375,30 @@ async def test_a_dataset_pass_logs_the_same_line_with_its_own_locks_and_reads(
         str(dataset),
         1,
     )
+    assert fields["mark_data"] > 0
     # A lock in each of the header's, group's and judge's steps: only the group's is
     # lock time, and the header's is rounds time.
     assert len(locks) == 3
     assert (fields["lock_ms"], fields["rounds_ms"]) == (1000, 1000)
     assert fields["leaderboard_ms"] == 2000 * len(reads)
+
+
+async def test_a_dataset_rounds_header_counts_its_mark(session, users, caplog) -> None:
+    """A dataset with no group still contributes its rounds header's mark."""
+    dataset, members, _ = await _dataset(session)
+    await _round(session, members)
+    await drain_score_queue(session, rebuild=False)
+    caplog.clear()
+
+    with pass_timing.timed_pass("dataset", dataset):
+        await analyze_stats._rebuild_rounds_header(worker_sessions(session), dataset)
+
+    fields = _the_pass(caplog)
+    assert (fields["kind"], fields["owner"], fields["mark_data"]) == (
+        "dataset",
+        str(dataset),
+        1,
+    )
 
 
 async def test_a_dirty_dataset_setup_is_counted_too(
@@ -387,6 +420,11 @@ async def test_a_dirty_dataset_setup_is_counted_too(
         "dataset",
         1,
         1000,
+    )
+    assert (fields["mark_data"], fields["mark_definition"], fields["mark_score"]) == (
+        1,
+        0,
+        0,
     )
 
 
@@ -470,6 +508,7 @@ async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
         2000,
     )
     assert fields["setups_ms"] == 3000
+    assert fields["mark_definition"] == 1
 
 
 async def test_a_setup_whose_build_fails_still_counts_with_the_time_it_took(
@@ -545,3 +584,35 @@ async def test_the_cli_logs_the_worker_line_for_the_board_then_the_listing(
         0,
     )
     assert listing["again"] == 1
+
+
+async def test_listing_holds_are_counted_per_part_only_when_that_part_waits(
+    session, users, caplog, monkeypatch
+) -> None:
+    """A listing's pass counts analysis and measures holds separately under its owner,
+    and an unchanged part contributes no hold even while a run is going."""
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    original = dict(listing.source_digests)
+
+    async def going(*_args: object) -> bool:
+        """Keep the existing listing hold decision on its going-run branch."""
+        return True
+
+    monkeypatch.setattr(public_benchmarks, "run_going_on", going)
+    observed = []
+    for part in ("analysis", "measures", None):
+        listing.source_digests = original | ({part: "0" * 64} if part else {})
+        await session.flush()
+        caplog.clear()
+        with pass_timing.timed_pass(LISTING, benchmark.benchmark_id):
+            await public_benchmarks.refresh_listing(session, listing)
+        fields = _the_pass(caplog)
+        assert (fields["kind"], fields["owner"]) == (
+            LISTING,
+            str(benchmark.benchmark_id),
+        )
+        observed.append(
+            (fields["listing_hold_analysis"], fields["listing_hold_measures"])
+        )
+    assert observed == [(1, 0), (0, 1), (0, 0)]
