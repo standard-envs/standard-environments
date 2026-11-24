@@ -284,3 +284,16 @@ async def test_appends_preserve_benchmark_wide_capacity(
         )
         == 2
     )
+
+
+async def test_a_commit_after_a_member_mark_keeps_the_lock_order(session, users):
+    """A fork's queued score, then an append that marks, then the request's commit:
+    the commit's projection must not ask a score family after the marks."""
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    benchmark = await custom_benchmarks.create_custom_benchmark(session, owner, FIELDS)
+    [fork] = await _forks(session, OWNER, 1)
+    locked = await custom_benchmarks.load_owned(
+        session, owner, benchmark.benchmark_id, for_update=True
+    )
+    await custom_benchmarks.append_forks(session, locked, [fork])
+    await session.commit()

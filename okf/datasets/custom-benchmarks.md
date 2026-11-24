@@ -806,7 +806,9 @@ takes the identity lock before its base task, and a fork draft's parent before
 the identity, as resuming that fork draft does), and the save's repoint locks the
 owner's benchmarks sorted by id whatever the query plan, after projecting the transaction's
 queued scores so no score-family lock is asked once a board is marked (stage order in
-analyze-board.md). The save locks the task
+analyze-board.md). Every member write that marks (a create, an append of owned tasks or
+forks, a reorder, a replace) projects them the same way first (`_mark_member_boards`,
+2026-11-24). The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
