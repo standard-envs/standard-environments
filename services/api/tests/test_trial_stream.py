@@ -1020,11 +1020,15 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
     )
     try:
         await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
+        if request.done() and not entered.is_set():
+            request.result()  # a request that failed early raises its own error
         assert entered.is_set()
         health = await client.get("/health")
         assert health.status_code == 200
     finally:
         release.set()
+        if not entered.is_set():
+            request.cancel()  # a request stalled before the read ignores release
         entered.set()
         await asyncio.gather(entry, request, return_exceptions=True)
     response = await request
@@ -1062,17 +1066,21 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     )
     try:
         await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
+        if request.done() and not entered.is_set():
+            request.result()  # a request that failed early raises its own error
         assert entered.is_set()
         health = await client.get("/health")
         assert health.status_code == 200
     finally:
         release.set()
+        if not entered.is_set():
+            request.cancel()  # a request stalled before the read ignores release
         entered.set()
         await asyncio.gather(entry, request, return_exceptions=True)
     response = await request
     assert response.status_code == 200
-    # A read run on the event loop fails here once the guard ends (checked
-    # 2026-11-24: 1 failed, no hang); a fail-fast bound would be a speed deadline.
+    # A read run on the event loop fails here once the guard ends, without a hang;
+    # a fail-fast bound would be a speed deadline.
     assert not timed_out
 
 
