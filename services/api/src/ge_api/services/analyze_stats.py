@@ -2673,6 +2673,8 @@ async def _held_boards(
     return boards
 
 
+# Review (#2716, these wrappers are dead) does not hold: `mark_saved_groups` and
+# `mark_dataset_boards` call them for one owner's saved groups.
 async def _group_boards(
     session: AsyncSession, benchmark_id: UUID, groups: Sequence[UUID]
 ) -> list[UUID]:
@@ -2698,7 +2700,8 @@ async def _dataset_boards(
             )
         )
     )
-    views: dict[UUID, tuple[LeaderboardGroup, CountedBy | None]] = {}
+    # A group id is unique only within its dataset, so the dataset keys it too.
+    views: dict[tuple[UUID, UUID], tuple[LeaderboardGroup, CountedBy | None]] = {}
     for g in await session.scalars(
         sa.select(LeaderboardGroup)
         .where(LeaderboardGroup.dataset_id == sa.any_(uuid_array(published)))
@@ -2708,7 +2711,7 @@ async def _dataset_boards(
         if _compared_families(g) & families:
             counted = holders[g.dataset_id]
             on = None if counted is None else counted.on(_compared_families(g))
-            views[g.group_id] = (g, on)
+            views[g.dataset_id, g.group_id] = (g, on)
     await CountedBy.read_all(
         session, [(on, _dataset_builder(g)) for g, on in views.values()]
     )
@@ -2911,6 +2914,8 @@ async def _rounds_owners(
     return found
 
 
+# Review (#2716, move these mark helpers to their own module) kept: this PR changes
+# how they read, and a move is its own purpose under Git rule 3.
 async def mark_family_boards(
     session: AsyncSession,
     families: Iterable[Family],

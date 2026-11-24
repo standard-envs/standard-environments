@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
 from ge_api.services.identity import read_principals
 from ge_api.services.lock_order import reach
@@ -361,7 +361,7 @@ class CountedBy:
         session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
     ) -> None:
         """Answer each (view, builder) not yet read: for each change, one read of its
-        builders' accounts, then one select with an `exists` per answer."""
+        builders' accounts, then one select with a row per answer that counts."""
         changes: dict[
             int, dict[tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy]
         ] = {}
@@ -385,7 +385,10 @@ class CountedBy:
         ],
     ) -> None:
         """Answer one change's unread keys in one account read and one select."""
-        cache = next(iter(missing.values()))._cache
+        view = next(iter(missing.values()))
+        cache = view._cache
+        # A change's views share its jobs, so one bind serves every key.
+        jobs = Trial.job_id == sa.any_(uuid_array(view.jobs))
         unread = {b for b, _ in missing if b is not None and b not in cache.principals}
         if unread:
             found = await read_principals(session, unread)
@@ -402,16 +405,21 @@ class CountedBy:
             if builder not in clauses:
                 clauses[builder] = counted_trials(principal)
             checks[builder, families] = sa.exists().where(
-                Trial.job_id == sa.any_(uuid_array(view.jobs)),
-                clauses[builder],
-                view._on_families(),
+                jobs, clauses[builder], view._on_families()
             )
-        # Review (pre-push, one select can pass the bind or 1,664-column limit) kept: a
-        # key is one (builder, families) pair a change asks, a few hundred at most in
-        # the worst logged drain, and Code rule 12 asks a measured need to split it.
-        if checks:
-            row = (await session.execute(sa.select(*checks.values()))).one()
-            cache.counts.update(zip(checks, map(bool, row), strict=True))
+        if not checks:
+            return
+        # A row per key that counts, not a column per key: saved groups have no count
+        # limit and a select takes at most 1,664 columns.
+        keys = list(checks)
+        rows: sa.CompoundSelect[tuple[int]] = sa.union_all(
+            *(
+                sa.select(sa.literal_column(str(i))).where(check)
+                for i, check in enumerate(checks.values())
+            )
+        )
+        counted = set((await session.scalars(rows)).all())
+        cache.counts.update({key: i in counted for i, key in enumerate(keys)})
 
     def _on_families(self) -> sa.ColumnElement[bool]:
         """A trial on one of the held families or on a returned fork of one, which a
@@ -420,15 +428,19 @@ class CountedBy:
             return sa.true()
         held = sorted(self.families)
         own = aliased(Task)
+
+        # Two array binds however many, as one select asks every holder's families.
+        orgs, names = text_array(o for o, _ in held), text_array(n for _, n in held)
+
+        def named(org: Any, name: Any) -> sa.ColumnElement[bool]:
+            """These columns name one of the held families."""
+            return in_arrays((org, name), orgs, names)
+
         return sa.or_(
-            sa.exists().where(
-                own.task_id == Trial.task_id, sa.tuple_(own.org, own.name).in_(held)
-            ),
+            sa.exists().where(own.task_id == Trial.task_id, named(own.org, own.name)),
             sa.exists().where(
                 TaskRunReturn.fork_task_id == Trial.task_id,
-                sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
-                    held
-                ),
+                named(TaskRunReturn.parent_org, TaskRunReturn.parent_name),
             ),
         )
 

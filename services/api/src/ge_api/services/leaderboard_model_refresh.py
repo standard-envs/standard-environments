@@ -197,6 +197,8 @@ async def mark_model_settings_of(
     timing = DRAIN_BOARD_TIMING.get()
     with drain_board_lap("mark_select"):
         # A setup already storing a trial of the change is marked whoever builds it.
+        # Review (#2716, owners may hold views of different changes) does not hold: the
+        # callers pass views of one change, and `stored_on` reads only its shared jobs.
         counting = [o for o, counted in owners.items() if counted is not None]
         change = owners[counting[0]] if counting else None
         stored = (
