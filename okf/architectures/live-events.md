@@ -345,8 +345,10 @@ its comparisons, measures those comparisons once and keeps the first ask, narrow
 comparisons that failed, so a measure that always fails costs one measure per comparison per
 pass, not one per event. An ask that shares a comparison only with a merged ask, not with the
 triggering one, is finished on its own, so that comparison is measured again in the same
-pass, and an ask that fails as a whole, before any comparison is measured, is still tried once
-per ask and holds back every ask it was merged with until the backoff retries it. An ask a
+pass. An ask that names only jobs (written when the comparison lookup failed) merges with
+no ask, so a direct ask for its comparison measures it again. An ask that fails as a whole,
+before any comparison is measured, keeps every ask it was merged with; each later ask among
+them retries it in the same pass, and the pass rests the backoff either way. An ask a
 score event commits after the consumer locked its asks is not in that set, and the next pass
 measures it. The cost in production is reasoned from the code, not timed. Nothing on the
 page subscribes to it.

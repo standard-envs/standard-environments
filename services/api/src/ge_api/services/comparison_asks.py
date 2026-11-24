@@ -31,6 +31,9 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> bool:
     # Review finding shown invalid (index `comparison_ids`): the table holds only
     # unfinished asks and a pass collapses them to one per comparison, so the scan
     # stays small; an index is a migration, and no measured delay asks for one.
+    # Review note (PR 2761): an ask naming only jobs (written when the comparison lookup
+    # failed) merges with no ask, so a direct ask for its comparison measures it again;
+    # that is one more measure, and merging them would repeat the lookup that failed.
     asks = list(
         await session.scalars(
             sa.select(ComparisonAsk)
@@ -48,8 +51,8 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> bool:
     if all(ask.ask_id != ask_id for ask in asks):
         return True
     # Review note (PR 2761): setup covers the whole union, rows then families as in
-    # `lock_order.STAGES`; a setup failure keeps every ask and retries on the pass
-    # backoff, so asks sharing a comparison wait together and none is lost.
+    # `lock_order.STAGES`; a setup failure keeps every ask, a later ask of the pass
+    # naming the same comparison retries it at once, and none is lost.
     failed = await measure_owed(
         session,
         sorted({job for ask in asks for job in ask.job_ids}),

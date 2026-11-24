@@ -49,13 +49,20 @@
   by: "claude/eq-c5-ask-merge"
   at: "2026-11-24T15:28:25.761791Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the comparison-ask paragraph against finish_ask and measure_owed after the Devin review; did not reread the rest of the note."
-  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it."
+  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it.\nRetraction: Retracted: the sentence it vouched for said merged asks wait for the backoff, and a later ask of the same pass retries them at once."
 - note: "okf/architectures/live-events.md"
   by: "claude/eq-c5-ask-merge"
   at: "2026-11-24T15:28:51.568149Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the comparison-ask paragraph against finish_ask and measure_owed after the Devin review; did not reread the rest of the note."
-  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it."
+  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it.\nRetraction: Retracted: the sentence it vouched for said merged asks wait for the backoff, and a later ask of the same pass retries them at once."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:36:31.080625Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph against finish_ask, drain_comparison_asks and follow_comparisons after the second review round; did not reread the rest of the note."
+  details: "A whole-ask failure keeps every merged ask and a later ask of the pass retries it at once; an ask naming only jobs merges with no ask."
