@@ -376,7 +376,7 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
 
 def _family_statement(
     org: str, name: str, scope: Sequence[UUID] | None
-) -> sa.Select[Any]:
+) -> sa.CompoundSelect[Any]:
     """Trials, their round facts and trial-less jobs as one statement.
     The ungraded lineage, the detail select and the jobs read fold into it."""
     ranked = family_round_rows(_family_scope(org, name, scope))
@@ -430,7 +430,7 @@ def _family_statement(
 
 
 async def _read_family(
-    session: AsyncSession, statement: sa.Select[Any], *, family_wide: bool
+    session: AsyncSession, statement: sa.CompoundSelect[Any], *, family_wide: bool
 ) -> list[Any]:
     """Run the family's one read. Family-wide lineage turns nested loops off;
     a scoped read keeps them on (0.21 s against 0.88 s off, production 2026-10-22)."""
