@@ -78,9 +78,12 @@ def identity_sync_every(
 
 
 def housekeeping(
-    settings: WorkerSettings, identity_sync: timedelta | None = None
+    settings: WorkerSettings,
+    identity_sync: timedelta | None = None,
+    review_runners: bool = False,
 ) -> tuple[Sweep, ...]:
-    """The Schedule rows; the reconcile interval paces the estate."""
+    """The Schedule rows; the reconcile interval paces the estate, and *review_runners*
+    says the review-runner App's settings are all set."""
     reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
     rows = [
         Sweep(
@@ -193,6 +196,16 @@ def housekeeping(
                 "WorkOS can lose a `user.deleted` webhook.",
             )
         )
+    if review_runners:
+        rows.append(
+            Sweep(
+                "review-runner-relaunch",
+                timedelta(minutes=5),
+                "relaunch_review_runners",
+                Kind.OUTSIDE_SYSTEM,
+                "GitHub sends a job's queued delivery once and never resends it.",
+            )
+        )
     if settings.harness_release_sync_interval_seconds > 0:
         sync_every = timedelta(
             seconds=max(settings.harness_release_sync_interval_seconds, 60)
@@ -266,11 +279,12 @@ async def ensure_reconcile(
     deployment: str,
     dispatcher_id: str,
     identity_sync: timedelta | None = None,
+    review_runners: bool = False,
 ) -> None:
     """Delete this deployment's retired recurring Schedules (or a pre-deployment,
     unsuffixed one) and end its retired workflows, then start its one reconcile loop
     or hand the running one the current registry."""
-    rows = housekeeping(settings, identity_sync)
+    rows = housekeeping(settings, identity_sync, review_runners)
     await _end_retired_workflows(client, task_queue)
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None

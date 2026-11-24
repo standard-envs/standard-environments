@@ -1,0 +1,42 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T10:23:16.862660Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md and temporal-orchestration.md changed; this PR changes neither in-app guides nor capacity figures. Searched both notes for review-runner and relaunch with no hits; the notes themselves were not re-read."
+  details: "No change: the dependent notes gained one registry row in their lists."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T10:23:16.862660Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md and temporal-orchestration.md changed; this PR changes neither in-app guides nor capacity figures. Searched both notes for review-runner and relaunch with no hits; the notes themselves were not re-read."
+  details: "No change: the dependent notes gained one registry row in their lists."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T10:23:19.480001Z"
+  kind: reread
+  status: pass
+  method: "Re-read Flow, One runner one job, What the route answers, the recovery paragraphs, Settings and Turning it on and off against services/api/src/ge_api/services/review_runners.py, routers/review_runners.py and services/worker/src/ge_worker/schedules.py; the runner image, VM account and first-run sections were not re-read."
+  details: "Adds A lost delivery: the review-runner-relaunch row, its open-pull-request filter, RELAUNCH_AFTER with its 2026-11-24 measurement, held-name and leftover-runner clearing, and points the route table and recovery text at it."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T10:43:28.330101Z"
+  kind: reread
+  status: pass
+  method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (installations, repositories, waiting, left_over, relaunch, relaunch_waiting) after the pre-push review fixes; the other sections were not re-read again."
+  details: "A lost delivery now names suspended installations, the fork pull request exclusion, a refused runner list, and a late delivery taking the name or id back between clearing and launching."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T11:32:57.307604Z"
+  kind: reread
+  status: pass
+  method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (runs, waiting, left_over, held, relaunch, relaunch_waiting) after review round 1; the other sections were not re-read again."
+  details: "A lost delivery now states the open pull request filter exactly (a job is relaunched when its run's head branch or SHA has an open pull request, a closed one sharing that head included), the held-name check before deleting a found Batch job, and a refused run read as its own failure."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T12:28:04.857694Z"
+  kind: reread
+  status: pass
+  method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (idle, finished, relaunch_waiting) after splitting left_over into idle and a per-runner finished check; the other sections were not re-read again."
+  details: "The failure paragraph now names a runner whose job status GitHub will not report as one more failure that stops none of the others."

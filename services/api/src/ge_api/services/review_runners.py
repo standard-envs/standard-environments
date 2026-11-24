@@ -7,17 +7,27 @@ import hashlib
 import hmac
 import json
 import logging
+import re
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import httpx
 
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import gcp_worker_credentials
+from ge_core.config import GcpBatchSettings, Settings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
+    DELETION_IN_PROGRESS,
     LIVE_STATES,
+    BatchJobExists,
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
+    GoogleBatchClient,
 )
 from ge_core.github_app import API, HEADERS, GithubAppConfig, app_jwt
 
@@ -25,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 #: The `runs-on` labels that ask for one of these runners.
 LABELS = frozenset({"self-hosted", "review"})
+#: Of 167 review jobs served on 2026-11-24, the median started 1.8 min after queueing
+#: and the slowest 3.4 min, so a job still waiting after this lost its delivery.
+RELAUNCH_AFTER = timedelta(minutes=5)
 #: A runner's name and its Batch job's id, followed by the workflow job's id.
 RUNNER_PREFIX = "review-runner-"
 #: The workflows stop a job at 60 minutes; the VM is deleted five minutes after that.
@@ -148,11 +161,50 @@ class Jobs(Protocol):
         ...
 
 
+class Installed(Runners, Protocol):
+    """GitHub's side of a reconcile pass: the App's repositories and what waits."""
+
+    async def installations(self) -> list[int]:
+        """The id of each installation of the App that is not suspended."""
+        ...
+
+    async def repositories(self, installation_id: int) -> list[str]:
+        """Each repository the installation covers."""
+        ...
+
+    async def runs(self, installation_id: int, repository: str) -> list[int]:
+        """The id of each queued or in-progress run whose head has an open PR."""
+        ...
+
+    async def waiting(
+        self,
+        installation_id: int,
+        repository: str,
+        run_id: int,
+        queued_before: datetime,
+    ) -> list[ReviewJob]:
+        """The run's review jobs queued before *queued_before* that still wait."""
+        ...
+
+    async def idle(self, installation_id: int, repository: str) -> list[ReviewJob]:
+        """The job each idle review runner GitHub lists is named for."""
+        ...
+
+    async def finished(self, job: ReviewJob) -> bool:
+        """Whether the job completed; a number naming no job here has not."""
+        ...
+
+    async def held(self, job: ReviewJob) -> bool:
+        """Whether GitHub lists a runner under the job's runner name."""
+        ...
+
+
 class GithubRunners:
     """The runners' own GitHub App, which may administer the repository it is on."""
 
     def __init__(self, app_id: int, private_key: str, client: httpx.AsyncClient):
-        """One instance serves one delivery; `client` is the caller's to close."""
+        """One instance serves one delivery or one reconcile pass; `client` is the
+        caller's to close."""
         # This App signs in only as itself, so its OAuth client fields stay empty.
         self._config = GithubAppConfig(
             app_id=app_id,
@@ -162,11 +214,13 @@ class GithubRunners:
             client_secret="",
         )
         self._client = client
-        self._token: str | None = None
+        #: One token per repository, so each repository's calls carry its own token.
+        self._tokens: dict[str, str] = {}
 
     async def _headers(self, job: ReviewJob) -> dict[str, str]:
         """Headers carrying an hour's token for the job's repository alone."""
-        if self._token is None:
+        token = self._tokens.get(job.repository)
+        if token is None:
             response = await self._client.post(
                 f"{API}/app/installations/{job.installation_id}/access_tokens",
                 headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
@@ -176,8 +230,142 @@ class GithubRunners:
                 },
             )
             response.raise_for_status()
-            self._token = str(response.json()["token"])
-        return {**HEADERS, "Authorization": f"Bearer {self._token}"}
+            token = self._tokens[job.repository] = str(response.json()["token"])
+        return {**HEADERS, "Authorization": f"Bearer {token}"}
+
+    async def _pages(
+        self,
+        url: str,
+        key: str | None,
+        headers: dict[str, str],
+        params: dict[str, str] | None = None,
+    ) -> list[Any]:
+        """Every item of a GitHub list read 100 per page, from the body itself or from
+        the list under *key*."""
+        items: list[Any] = []
+        page = 1
+        while True:
+            response = await self._client.get(
+                url,
+                headers=headers,
+                params={**(params or {}), "per_page": "100", "page": str(page)},
+            )
+            response.raise_for_status()
+            batch = response.json() if key is None else response.json()[key]
+            items.extend(batch)
+            if len(batch) < 100:
+                return items
+            page += 1
+
+    async def installations(self) -> list[int]:
+        """The id of each installation of the App that is not suspended; a suspended
+        one mints no token."""
+        app = {**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"}
+        listed = await self._pages(f"{API}/app/installations", None, app)
+        return [int(i["id"]) for i in listed if not i.get("suspended_at")]
+
+    async def repositories(self, installation_id: int) -> list[str]:
+        """Each repository the installation covers."""
+        app = {**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"}
+        token = await self._client.post(
+            f"{API}/app/installations/{installation_id}/access_tokens",
+            headers=app,
+            json={"permissions": {"metadata": "read"}},
+        )
+        token.raise_for_status()
+        listed = await self._pages(
+            f"{API}/installation/repositories",
+            "repositories",
+            {**HEADERS, "Authorization": f"Bearer {token.json()['token']}"},
+        )
+        return [str(r["full_name"]) for r in listed]
+
+    async def runs(self, installation_id: int, repository: str) -> list[int]:
+        """The id of each queued or in-progress run whose head branch or SHA has an
+        open pull request."""
+        scope = ReviewJob("queued", 0, repository, installation_id, ())
+        headers = await self._headers(scope)
+        runs: list[Any] = []
+        # A run whose earlier job finished is in progress while its review job waits.
+        for status in ("queued", "in_progress"):
+            runs += await self._pages(
+                f"{API}/repos/{repository}/actions/runs",
+                "workflow_runs",
+                headers,
+                {"status": status},
+            )
+        # Review finding kept as is: GitHub lists each open PR whose head branch or
+        # SHA matches the run's. A closed PR's job still runs when an open PR shares
+        # its head, as its own lost delivery would have launched it. The filter only
+        # skips runs that no open PR matches.
+        return [int(run["id"]) for run in runs if run["pull_requests"]]
+
+    async def waiting(
+        self,
+        installation_id: int,
+        repository: str,
+        run_id: int,
+        queued_before: datetime,
+    ) -> list[ReviewJob]:
+        """The run's review jobs queued before *queued_before* that still wait."""
+        scope = ReviewJob("queued", 0, repository, installation_id, ())
+        headers = await self._headers(scope)
+        waiting: list[ReviewJob] = []
+        # Review finding shown invalid: the pass reads every listed run's jobs, because
+        # only a job's labels mark it as a review job in an installed repository. At
+        # 11:10 on 2026-11-24 that was 6 runs, so 6 reads a pass.
+        for job in await self._pages(
+            f"{API}/repos/{repository}/actions/runs/{run_id}/jobs", "jobs", headers
+        ):
+            labels = tuple(str(label) for label in job["labels"])
+            # Review finding shown invalid: a `needs:` job can look overdue as soon
+            # as it queues, but a pass racing its delivery still leaves one runner
+            # (the second register gets 409, or a later pass clears the VM), and
+            # neither review workflow has a `needs:` job.
+            queued_at = datetime.fromisoformat(job["created_at"])
+            if (
+                job["status"] == "queued"
+                and set(labels) >= LABELS
+                and queued_at < queued_before
+            ):
+                waiting.append(
+                    ReviewJob(
+                        "queued", int(job["id"]), repository, installation_id, labels
+                    )
+                )
+        return waiting
+
+    async def idle(self, installation_id: int, repository: str) -> list[ReviewJob]:
+        """The job each idle review runner GitHub lists is named for; `finished` says
+        which ended, so `retire` can remove that runner and its VM."""
+        scope = ReviewJob("completed", 0, repository, installation_id, ())
+        headers = await self._headers(scope)
+        named: list[ReviewJob] = []
+        # Review finding shown invalid: once GitHub drops an ended job's runner, its
+        # VM has exited or met MAX_RUN_SECONDS, and Batch has deleted it. The finished
+        # job record holds no VM, and its id belongs to that one job.
+        for runner in await self._pages(
+            f"{API}/repos/{repository}/actions/runners", "runners", headers
+        ):
+            # A repository's admins name runners too: only the exact name `launch`
+            # gives (no padding or sign) is read as a job id.
+            number = str(runner["name"]).removeprefix(RUNNER_PREFIX)
+            if runner["busy"] or not re.fullmatch(r"[1-9][0-9]*", number):
+                continue
+            job = ReviewJob("completed", int(number), repository, installation_id, ())
+            if str(runner["name"]) == job.runner:
+                named.append(job)
+        return named
+
+    async def finished(self, job: ReviewJob) -> bool:
+        """Whether the job completed; GitHub's 404 means the runner's number names no
+        job in this repository, so that runner is not ours to retire."""
+        try:
+            return await self.ended(job)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                return False
+            raise
 
     async def _status(self, job: ReviewJob) -> str:
         """GitHub's status for the job: `queued`, `in_progress` or `completed`."""
@@ -222,18 +410,24 @@ class GithubRunners:
         )
         response.raise_for_status()
 
-    async def remove_unused(self, job: ReviewJob) -> bool:
-        """Remove the job's runner if GitHub still lists it; False when it is
-        running a job, as listed or as GitHub's refusal says."""
+    async def _named(self, job: ReviewJob) -> list[dict[str, Any]]:
+        """The runners GitHub lists under exactly the job's runner name."""
         listed = await self._client.get(
             f"{API}/repos/{job.repository}/actions/runners",
             headers=await self._headers(job),
             params={"name": job.runner},
         )
         listed.raise_for_status()
-        for runner in listed.json()["runners"]:
-            if runner["name"] != job.runner:
-                continue
+        return [r for r in listed.json()["runners"] if r["name"] == job.runner]
+
+    async def held(self, job: ReviewJob) -> bool:
+        """Whether GitHub lists a runner under the job's runner name."""
+        return bool(await self._named(job))
+
+    async def remove_unused(self, job: ReviewJob) -> bool:
+        """Remove the job's runner if GitHub still lists it; False when it is
+        running a job, as listed or as GitHub's refusal says."""
+        for runner in await self._named(job):
             if runner["busy"]:
                 return False
             response = await self._client.delete(
@@ -360,3 +554,129 @@ async def retire(
     else:
         return
     await jobs.delete_job(shape.job_name(runner))
+
+
+def runner_settings(
+    api: ApiSettings, batch: GcpBatchSettings
+) -> tuple[int, str, str, RunnerShape] | None:
+    """The App's id, key and webhook secret, and the runners' Batch shape; None while
+    any setting is unset, which turns off both the route and the relaunch row."""
+    secret, key = api.review_runners_webhook_secret, api.review_runners_private_key
+    secret_value = secret.get_secret_value() if secret is not None else ""
+    key_value = key.get_secret_value() if key is not None else ""
+    image, account = api.review_runners_image, api.review_runners_service_account
+    project, region = batch.project, batch.region
+    app_id = api.review_runners_app_id
+    if not (secret_value and key_value and app_id and image and account):
+        return None
+    if not (project and region):
+        return None
+    network, subnetwork = batch.network, batch.subnetwork
+    return (
+        app_id,
+        key_value,
+        secret_value,
+        RunnerShape(
+            image=image,
+            service_account=account,
+            machine_type=api.review_runners_machine_type,
+            project=project,
+            region=region,
+            boot_image=batch.boot_image,
+            boot_disk_gb=batch.boot_disk_gb,
+            network=f"global/networks/{network}"
+            if network and "/" not in network
+            else network,
+            subnetwork=f"regions/{region}/subnetworks/{subnetwork}"
+            if subnetwork and "/" not in subnetwork
+            else subnetwork,
+            external_ip=batch.external_ip,
+        ),
+    )
+
+
+@asynccontextmanager
+async def connected(
+    app_id: int, key: str, shape: RunnerShape, settings: Settings
+) -> AsyncIterator[tuple[GithubRunners, GoogleBatchClient]]:
+    """The App's GitHub side and a Batch client in the runners' project, both closed
+    when the caller is done."""
+    batch = GoogleBatchClient(
+        project=shape.project,
+        region=shape.region,
+        credentials=await gcp_worker_credentials(settings),
+    )
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            yield GithubRunners(app_id, key, client), batch
+    finally:
+        await batch.close()
+
+
+async def relaunch(
+    job: ReviewJob, runners: Installed, jobs: Jobs, shape: RunnerShape
+) -> bool:
+    """Launch a job whose queued delivery was lost, first removing a held runner name
+    or Batch job that cannot serve it; while Batch holds the id, a later pass does."""
+    try:
+        return await launch(job, runners, jobs, shape)
+    except RunnerWithoutVm:
+        # A late delivery may still be starting this runner. Its VM then cannot
+        # connect, and a later pass deletes that VM and launches the job.
+        if not await runners.remove_unused(job):
+            return False
+    except BatchJobExists:
+        pass  # `launch` removed the runner it registered, so that Batch job has none.
+    name = shape.job_name(job.runner)
+    try:
+        vm = await jobs.get_job(name)
+    except BatchJobMissing:
+        try:
+            return await launch(job, runners, jobs, shape)
+        except (BatchJobExists, RunnerWithoutVm):
+            # A late delivery took the name or id; the next pass relaunches if it waits.
+            return False
+    # Batch frees the id only when its delete ends, so a later pass launches the job.
+    # A runner that holds the name again is a late delivery's, which may own this VM.
+    if vm.state != DELETION_IN_PROGRESS and not await runners.held(job):
+        await jobs.delete_job(name)
+    return False
+
+
+async def relaunch_waiting(
+    github: Installed, jobs: Jobs, shape: RunnerShape, now: datetime
+) -> int:
+    """Launch each review job still waiting `RELAUNCH_AFTER` past its queueing, then
+    retire runners their ended jobs left; returns how many it launched."""
+    launched = 0
+    failed: list[str] = []
+
+    async def attempt[T](name: str, step: Awaitable[T]) -> T | None:
+        """Await one step; a failure is logged and added to `failed` under *name*, and
+        the pass goes on to the next installation, repository, run, job or runner."""
+        try:
+            return await step
+        except Exception as exc:
+            logger.exception("review runner pass: %s failed", name)
+            failed.append(f"{name}: {type(exc).__name__}")
+            return None
+
+    for installation in await github.installations():
+        listed = github.repositories(installation)
+        for repository in await attempt(f"installation {installation}", listed) or []:
+            queued_before = now - RELAUNCH_AFTER
+            runs = github.runs(installation, repository)
+            for run in await attempt(repository, runs) or []:
+                waiting = github.waiting(installation, repository, run, queued_before)
+                for job in await attempt(f"{repository} run {run}", waiting) or []:
+                    launched += bool(
+                        await attempt(job.runner, relaunch(job, github, jobs, shape))
+                    )
+            idle = github.idle(installation, repository)
+            for job in await attempt(f"{repository} runners", idle) or []:
+                if await attempt(job.runner, github.finished(job)):
+                    await attempt(job.runner, retire(job, github, jobs, shape))
+    # The pass raises only once every repository, run, job and runner was tried.
+    if failed:
+        raise RuntimeError("review runner relaunch failed -- " + "; ".join(failed))
+    return launched

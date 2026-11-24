@@ -44,7 +44,9 @@ from ge_worker.workflows.reconcile import (
 
 #: Every optional row on, so no setting-gated row escapes a check.
 ALL_ROWS = housekeeping(
-    WorkerSettings(usage_close_enabled=True), identity_sync=timedelta(minutes=5)
+    WorkerSettings(usage_close_enabled=True),
+    identity_sync=timedelta(minutes=5),
+    review_runners=True,
 )
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.

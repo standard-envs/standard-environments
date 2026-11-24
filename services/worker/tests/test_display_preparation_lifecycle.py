@@ -6,13 +6,14 @@ import signal
 from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import SecretStr
 
 from ge_api.settings import ApiSettings
-from ge_core.config import TemporalSettings
+from ge_core.config import GcpBatchSettings, TemporalSettings
 from ge_worker import main
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
@@ -36,6 +37,7 @@ async def lifecycle(monkeypatch, tmp_path):
         job_temporal=TemporalSettings().for_deployment("test"),
         deployment="test",
         identity=SimpleNamespace(workos_client_id=None),
+        gcpbatch=GcpBatchSettings(),
     )
     api = ApiSettings(
         _env_file=None,
@@ -345,6 +347,32 @@ async def test_the_control_worker_starts_the_reconcile_with_the_identity_cadence
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         assert main.ensure_reconcile.await_args.kwargs["identity_sync"] == cadence
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(("project", "relaunch"), [("proj", True), (None, False)])
+async def test_the_control_worker_starts_the_reconcile_with_the_review_runner_row(
+    lifecycle, project, relaunch
+):
+    """The `review-runner-relaunch` row exists only if `main` finds every runner
+    setting, the Batch project included."""
+    lifecycle.api.review_runners_app_id = 5772031
+    lifecycle.api.review_runners_private_key = SecretStr("key")
+    lifecycle.api.review_runners_webhook_secret = SecretStr("secret")
+    lifecycle.api.review_runners_image = "image"
+    lifecycle.api.review_runners_service_account = "runner@proj.iam.gserviceaccount.com"
+    lifecycle.core.gcpbatch = GcpBatchSettings(project=project, region="us-east1")
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        reconcile = cast(AsyncMock, main.ensure_reconcile)
+        assert reconcile.await_args is not None
+        assert reconcile.await_args.kwargs["review_runners"] is relaunch
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

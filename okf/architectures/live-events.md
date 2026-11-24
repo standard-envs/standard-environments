@@ -1087,10 +1087,11 @@ authorization and durable evidence rules.
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 13 unconditional rows and six that settings gate (`remote-lane-reconcile`,
+  holds 13 unconditional rows and seven that settings gate (`remote-lane-reconcile`,
   `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
   when the WorkOS key and client id are set, `plugin-trigger-renew` when
-  `plugin_trigger_project` is set). An owner that
+  `plugin_trigger_project` is set, and `review-runner-relaunch` while the review-runner App's
+  settings are set, `okf/architectures/review-runners.md`). An owner that
   needs lost-notice recovery adds a `Sweep(row id, cadence, method, kind, reason)` line
   (the kinds are in `okf/architectures/temporal-orchestration.md`) and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a

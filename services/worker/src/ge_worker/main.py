@@ -45,6 +45,7 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
+from ge_api.services.review_runners import runner_settings
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
@@ -512,6 +513,10 @@ async def serve(settings: WorkerSettings) -> None:
                 identity_sync=identity_sync_every(
                     get_api_settings(), get_settings().identity
                 ),
+                review_runners=runner_settings(
+                    get_api_settings(), get_settings().gcpbatch
+                )
+                is not None,
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds

@@ -148,6 +148,10 @@ class FakeRunners:
         self.removed.append(job.runner)
         return True
 
+    async def held(self, job: ReviewJob) -> bool:
+        """Whether a runner is registered under the job's runner name."""
+        return job.runner in self.registered
+
 
 class FakeBatch:
     """Batch's job API: records each request, or raises what it was told to."""
