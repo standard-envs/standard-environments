@@ -780,15 +780,22 @@ async def _purged_carry(session, started: dict, ordinal: int) -> None:
     await session.commit()
 
 
+@pytest.mark.parametrize("status", ["open", "filling"])
 async def test_a_sweep_restore_completes_nothing_before_a_dead_carry_reopens(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, status
 ) -> None:
-    """The pass's restore counts tile 0 but leaves completion to its final recount,
-    after tile 1's purged carry reopens, so the campaign stays open for that task."""
+    """The pass's restore counts tile 0 but leaves completing or firing to its final
+    recount, after tile 1's purged carry reopens, so the campaign keeps its status."""
     started, jobs = await _campaign(client, session, fake_catalogs, total=2)
     await _land(session, jobs[0], reward=0.5, configured=False)
     await _hand_back(session, started)
     await _purged_carry(session, started, ordinal=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status=status)
+    )
+    await session.commit()
 
     await reconcile_campaigns(session)
 
@@ -796,7 +803,7 @@ async def test_a_sweep_restore_completes_nothing_before_a_dead_carry_reopens(
     assert (restored.state, restored.reward) == ("finished", 0.5)
     assert (reopened.state, reopened.trial_id) == ("open", None)
     campaign = await _fresh_campaign(session, started)
-    assert (campaign.status, campaign.finished_count) == ("open", 1)
+    assert (campaign.status, campaign.finished_count) == (status, 1)
 
 
 async def test_a_returned_tile_whose_dead_carry_reopens_goes_back_to_its_own_group(
