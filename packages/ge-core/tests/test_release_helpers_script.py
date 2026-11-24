@@ -254,6 +254,8 @@ def test_an_older_same_head_digest_is_kept_when_the_newest_omits_it(
             "payload": {
                 "commit": older,
                 "alembic_head": "head-same",
+                # Review (2026-11-24): this token matches the file's other
+                # billing_job values. The lookup returns the field as stored.
                 "billing_job": "sha256:kept",
             },
         },
@@ -317,6 +319,49 @@ def test_a_later_digest_is_used_when_the_commits_own_release_omits_it(
     assert json.loads(payload.stdout) == own
     assert digest.returncode == 0, digest.stderr
     assert json.loads(digest.stdout)["billing_job"] == "sha256:later"
+
+
+def test_the_commits_own_digest_wins_over_a_newer_same_head(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The commit's own success names billing_job.
+    A newer same-head success does not replace that digest."""
+    schema, newer = "7" * 40, "8" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 22, "sha": newer, "task": release},
+            {"id": 21, "sha": schema, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/22/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "success"}])
+    own = {
+        "commit": schema,
+        "alembic_head": "head-db",
+        "billing_job": "sha256:own",
+    }
+    _api(tmp_path, f"{repo}/deployments/21", {"id": 21, "payload": own})
+    _api(
+        tmp_path,
+        f"{repo}/deployments/22",
+        {
+            "id": 22,
+            "payload": {
+                "commit": newer,
+                "alembic_head": "head-db",
+                "billing_job": "sha256:newer",
+            },
+        },
+    )
+
+    digest = _last(github, "billing-digest", schema)
+
+    assert digest.returncode == 0, digest.stderr
+    assert json.loads(digest.stdout) == own
 
 
 def test_a_commit_never_released_successfully_is_refused(
