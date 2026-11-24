@@ -109,6 +109,30 @@ async def test_the_sweep_finishes_a_task_scored_outside_the_campaign(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
+async def test_a_two_attempt_campaign_leaves_a_task_scored_outside_open(
+    client, session, users, fake_catalogs
+) -> None:
+    """One independent score cannot finish a tile that owes two attempts."""
+    benchmark, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark, {**run, "n_attempts": 2})
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark}, run, [tasks[2]]
+    )
+    score = await _land(session, job, reward=0.5)
+
+    outcome = await session.get_one(TrialOutcome, score.trial_id)
+    assert (outcome.authoritative, outcome.eligible, outcome.score_reward) == (
+        True,
+        True,
+        0.5,
+    )
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.setup["n_attempts"] == 2
+    tile = (await _cells(session, started["campaign_id"]))[2]
+    assert (tile.state, tile.trial_id) == ("open", None)
+    assert campaign.finished_count == 0
+
+
 async def test_a_filling_campaign_completes_when_its_last_task_is_scored_outside(
     client, session, users, fake_catalogs
 ) -> None:

@@ -72,8 +72,10 @@ Each rule holds on every lane.
   A new fork return takes its parent and fork score-family keys together, after the return insert and before queuing the parent.
   A replacement grade takes the same fork key, so the return's first carry is ordered before or after that grade, still before campaign and tile locks and recount.
 
-  A replay for a parent family locks its returned fork families in the same pass as the parent.
-  If a return adds an unlocked family between that read and the locks, the worker retains the ask and retries after its usual failure backoff.
+  A replay locks the families named by the ask or its jobs, including a returned job's parent and the forks returned to each affected parent.
+  The candidate read checks that whole scope again under the locks. If the scope grew while the worker waited, it retains the ask for its usual failure backoff.
+  The ordinary drain holds the Library dataset owner's lock before selecting its returned scores. A fork's replacement grade takes that same lock.
+  A benchmark unpublish can reach the same Library follow without that lock. An unfenced returned winner defers the follow through a durable ask before any tile can keep its score.
 
   A score event that finds an unmaterialized Library tile prepares its Library carries together after the campaign holds.
   It inserts finished tiles in the same ordinal order as a join, locking existing conflicts for a fresh check of their state and own-group score.

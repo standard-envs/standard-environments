@@ -27,7 +27,6 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     ScoreRefreshQueue,
     Task,
-    TaskRunReturn,
     Trial,
     TrialCriterionResult,
     TrialGrade,
@@ -857,7 +856,7 @@ async def unscored_families(
     session: AsyncSession, queued: Sequence[Any]
 ) -> set[tuple[str, str]]:
     """The families whose queue rows all change a task and nothing else (no job) and
-    with no trial, Harbor job, stored outcome or scored return: no readers to move."""
+    that hold no trial, Harbor job or stored outcome row: nothing to score or clear."""
     families = {(row.task_org, row.task_name) for row in queued}
     families -= {(row.task_org, row.task_name) for row in queued if row.job_id}
     if not families:
@@ -902,27 +901,6 @@ async def unscored_families(
             sa.and_(candidates.c.org == Task.org, candidates.c.name == Task.name),
         )
         .where(JobSubmission.kind == HARBOR_RUN_KIND),
-        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
-        .join(
-            candidates,
-            sa.and_(
-                candidates.c.org == TaskRunReturn.parent_org,
-                candidates.c.name == TaskRunReturn.parent_name,
-            ),
-        )
-        .join(
-            Trial,
-            sa.and_(
-                Trial.task_id == TaskRunReturn.fork_task_id,
-                Trial.task_digest == TaskRunReturn.fork_digest,
-            ),
-        )
-        .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
-        .where(
-            TrialOutcome.authoritative,
-            TrialOutcome.eligible,
-            TrialOutcome.score_reward.is_not(None),
-        ),
     )
     return families - {(org, name) for org, name in await session.execute(scored)}
 

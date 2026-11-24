@@ -76,7 +76,11 @@ from ge_api.services.evaluation_config import (
     same_options,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
-from ge_api.services.lock_order import lock_campaigns, note_key_shares
+from ge_api.services.lock_order import (
+    lock_campaigns,
+    note_key_shares,
+    returned_score_is_fenced,
+)
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
     RunGroupForbidden,
@@ -1410,9 +1414,10 @@ def _outside_score_reads(
         TrialOutcome.contributor_user_id.is_not(None),
     )
 
-    def scored(version: Any) -> sa.Select[Any]:
+    def scored(version: Any, *, fork: bool = False) -> sa.Select[Any]:
         """Each open task with a column for the score read beside it, counted at
-        `version` of the task's family."""
+        `version` of its family, and the lock identity of a returned score."""
+        absent = sa.cast(sa.null(), sa.Text)
         return (
             sa.select(
                 Campaign,
@@ -1423,6 +1428,8 @@ def _outside_score_reads(
                 config["model_name"].astext.label("scored_model"),
                 config["agent_options"].label("scored_options"),
                 config["judge"].label("scored_judge"),
+                (TrialOutcome.task_org if fork else absent).label("fork_org"),
+                (TrialOutcome.task_name if fork else absent).label("fork_name"),
             )
             .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
             .join(tile, tile.task_id == open_tasks.c.task_id)
@@ -1451,7 +1458,7 @@ def _outside_score_reads(
     # The Library leaderboard also counts a returned fork's run on its parent, at the
     # parent's version (`run_family`); a Community score runs in the benchmark's group.
     returned = (
-        scored(TaskRunReturn.parent_version)
+        scored(TaskRunReturn.parent_version, fork=True)
         .join(
             TaskRunReturn,
             sa.and_(
@@ -1491,7 +1498,10 @@ def _outside_score_reads(
 
 
 def _pick_outside_scores(
-    rows: list[Any], starting: _Locked | None = None
+    rows: list[Any],
+    starting: _Locked | None = None,
+    *,
+    follow_session: AsyncSession | None = None,
 ) -> dict[UUID, tuple[Campaign, dict[UUID, UUID]]]:
     """Keep the newest version's first score that fits each exact campaign setup."""
     # A fix's own score comes before an earlier version's, then the earliest.
@@ -1506,7 +1516,18 @@ def _pick_outside_scores(
         )
     )
     found: dict[UUID, tuple[Campaign, dict[UUID, UUID]]] = {}
-    for campaign, task_id, trial_id, _, _, model_name, recorded, graded_by in rows:
+    for (
+        campaign,
+        task_id,
+        trial_id,
+        _,
+        _,
+        model_name,
+        recorded,
+        graded_by,
+        fork_org,
+        fork_name,
+    ) in rows:
         options, judge, attempts = starting or _locked(campaign.setup)
         _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
         if (
@@ -1517,6 +1538,14 @@ def _pick_outside_scores(
             and same_judge(judge, graded_by)
             and _fits(campaign.harness, options, recorded)
         ):
+            if follow_session is not None and fork_org is not None:
+                # The ordinary drain holds the parent dataset owner for both families;
+                # a close straight from publication may hold neither source fence.
+                assert campaign.dataset_id is not None
+                if not returned_score_is_fenced(
+                    follow_session, (fork_org, fork_name), campaign.dataset_id
+                ):
+                    raise RuntimeError("returned-fork score needs a fenced follow")
             picked[task_id] = trial_id
     return found
 
@@ -1541,6 +1570,8 @@ async def follow_score_candidates(
         score_rows.c.scored_model,
         score_rows.c.scored_options,
         score_rows.c.scored_judge,
+        score_rows.c.fork_org,
+        score_rows.c.fork_name,
     )
     no_score = tuple(sa.cast(sa.null(), column.type) for column in detail)
     merged = sa.union_all(
@@ -1584,7 +1615,9 @@ async def follow_score_candidates(
         (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
     }
     setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
-    winners = _pick_outside_scores([row[:8] for row in rows if row.kind == "outside"])
+    winners = _pick_outside_scores(
+        [row[: 2 + len(detail)] for row in rows if row.kind == "outside"]
+    )
     outside = {
         (campaign_id, tile_id)
         for campaign_id, (_, picked) in winners.items()
@@ -1646,10 +1679,14 @@ async def prepare_library_follow_tiles(
             scored.c.scored_model,
             scored.c.scored_options,
             scored.c.scored_judge,
+            scored.c.fork_org,
+            scored.c.fork_name,
         ).execution_options(populate_existing=True)
     )
     prepared: dict[tuple[UUID, UUID], dict[str, Any]] = {}
-    for campaign_id, (campaign, picked) in _pick_outside_scores(list(rows)).items():
+    for campaign_id, (campaign, picked) in _pick_outside_scores(
+        list(rows), follow_session=session
+    ).items():
         if not picked:
             continue
         options, judge, _ = _locked(campaign.setup)
@@ -1703,7 +1740,7 @@ async def adopt_follow_tiles(
     session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
 ) -> set[UUID]:
     """Re-read fitting scores for exact pairs under the follow's campaign holds."""
-    return await _adopt_open_tasks(session, _follow_open_tiles(pairs))
+    return await _adopt_open_tasks(session, _follow_open_tiles(pairs), follow=True)
 
 
 async def adopt_scored(
@@ -1757,6 +1794,7 @@ async def _adopt_open_tasks(
     *,
     starting: _Locked | None = None,
     skip_locked: bool = False,
+    follow: bool = False,
 ) -> set[UUID]:
     """Pick and write the same scores for the sweep, admission and score events."""
     rows = [
@@ -1764,7 +1802,9 @@ async def _adopt_open_tasks(
         for statement in _outside_score_reads(open_tasks)
         for row in await session.execute(statement)
     ]
-    found = _pick_outside_scores(rows, starting)
+    found = _pick_outside_scores(
+        rows, starting, follow_session=session if follow else None
+    )
     filled: set[UUID] = set()
     for _, (campaign, picked) in sorted(found.items()):
         options, judge, _ = starting or _locked(campaign.setup)

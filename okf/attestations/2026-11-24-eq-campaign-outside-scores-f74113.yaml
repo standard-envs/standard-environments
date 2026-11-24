@@ -75,3 +75,31 @@
   status: pass
   method: "Read outside-score follow and close against follow_jobs, follow_new_versions and the shared carry."
   details: "Ordinary follow rechecks reopened tiles by current task ID before recount, retaining own-group precedence."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:47.965657Z"
+  kind: reread
+  status: pass
+  method: "Reread outside-score selection and withdrawal ordering against follow_jobs, the final winner check and the lock ledger."
+  details: "Withdrawal locks stay in campaign-id order. A returned Library score without a source fence defers through the existing follow ask."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:48.895400Z"
+  kind: reread
+  status: pass
+  method: "Read the follow and failure recovery sections against finish_ask, follow_queued_jobs and the worker's existing ask backoff."
+  details: "A replay locks the sorted task-family union before projection and verifies its scope in the candidate query. The ordinary drain can use the owner fence it already holds."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:48.895400Z"
+  kind: reread
+  status: pass
+  method: "Read the follow and failure recovery sections against finish_ask, follow_queued_jobs and the worker's existing ask backoff."
+  details: "A replay locks the sorted task-family union before projection and verifies its scope in the candidate query. The ordinary drain can use the owner fence it already holds."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:49.763998Z"
+  kind: reread
+  status: pass
+  method: "Read the documented skip rule against unscored_families and the drain failure handling on 2b03dd6d6e."
+  details: "A stored trial or job outcome still prevents a skip. Score projection keeps its main behavior and a skipped family is still followed by the campaign hook."

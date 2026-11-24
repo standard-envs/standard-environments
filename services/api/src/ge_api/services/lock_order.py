@@ -123,7 +123,31 @@ async def _lock_sorted(
 
 async def lock_families(session: AsyncSession, families: Iterable[Family]) -> None:
     """Take the score locks of these families, sorted; one held is not asked again."""
-    await _lock_sorted(session, "families", (f"score:{o}/{n}" for o, n in families))
+    await _lock_sorted(session, "families", map(_family_key, families))
+
+
+def _family_key(family: Family) -> str:
+    """The advisory key every projection of this family shares."""
+    return f"score:{family[0]}/{family[1]}"
+
+
+def _owner_key(owner: UUID) -> str:
+    """The advisory key a board owner and its score writers share."""
+    return f"analyze-judge:{owner}"
+
+
+def returned_score_is_fenced(
+    session: AsyncSession, family: Family, dataset_id: UUID
+) -> bool:
+    """Whether this transaction holds the fork family or its Library owner's lock."""
+    chain = _open(session)
+    if not chain:
+        return False
+    keys = {("families", _family_key(family)), ("owners", _owner_key(dataset_id))}
+    return any(
+        (stage, key) in keys and _outermost(transaction) is chain[-1]
+        for stage, key, transaction in session.info.get(_LOCKS, ())
+    )
 
 
 async def lock_runs(session: AsyncSession, runs: Iterable[UUID]) -> None:
@@ -135,9 +159,7 @@ async def lock_runs(session: AsyncSession, runs: Iterable[UUID]) -> None:
 async def lock_owners(session: AsyncSession, owners: Iterable[UUID]) -> None:
     """Take the owner locks of these benchmarks or datasets and the plan's, sorted."""
     planned = session.info.get(PLAN_OWNERS, ())
-    await _lock_sorted(
-        session, "owners", (f"analyze-judge:{o}" for o in {*owners, *planned})
-    )
+    await _lock_sorted(session, "owners", map(_owner_key, {*owners, *planned}))
 
 
 def note_key_shares(session: AsyncSession, campaigns: Iterable[UUID]) -> None:

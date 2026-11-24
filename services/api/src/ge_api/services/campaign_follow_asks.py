@@ -14,8 +14,10 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignFollowAsk,
+    JobSubmission,
     Task,
     TaskRunReturn,
+    Trial,
     TrialOutcome,
 )
 from ge_api.services.ask_consumer import AskQueue, serve_asks
@@ -29,37 +31,95 @@ logger = logging.getLogger(__name__)
 FOLLOW_SUBJECT = "queue:campaign-follows"
 
 
-def _returned_families(
-    orgs: sa.ColumnExpressionArgument[Any], names: sa.ColumnExpressionArgument[Any]
-) -> sa.Select[Any]:
-    """Read the fork families behind the given parent family arrays."""
-    parents = sa.select(sa.func.unnest(orgs), sa.func.unnest(names)).correlate(
-        CampaignFollowAsk
+def _follow_families(
+    jobs: sa.ColumnExpressionArgument[Any],
+    orgs: sa.ColumnExpressionArgument[Any],
+    names: sa.ColumnExpressionArgument[Any],
+) -> sa.Subquery:
+    """Read the direct, mapped parent and returned fork families these inputs reach."""
+    outcomes = (
+        sa.select(
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            TrialOutcome.task_id,
+            TrialOutcome.task_digest,
+        )
+        .where(
+            sa.or_(
+                TrialOutcome.job_id == sa.any_(jobs),
+                sa.and_(
+                    sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(
+                        sa.select(
+                            sa.func.unnest(orgs), sa.func.unnest(names)
+                        ).correlate(CampaignFollowAsk)
+                    ),
+                    TrialOutcome.authoritative,
+                    TrialOutcome.eligible,
+                    TrialOutcome.score_reward.is_not(None),
+                ),
+            )
+        )
+        .correlate(CampaignFollowAsk)
     )
-    return (
+    source_jobs = sa.union(
+        sa.select(sa.func.unnest(jobs)).correlate(CampaignFollowAsk),
+        sa.select(JobSubmission.source_agent_job_id)
+        .where(JobSubmission.job_id == sa.any_(jobs))
+        .correlate(CampaignFollowAsk),
+    )
+    physical = (
+        sa.select(Task.org, Task.name, Task.task_id, Task.digest)
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .where(JobSubmission.job_id.in_(source_jobs))
+        .correlate(CampaignFollowAsk)
+    )
+    retried = (
+        sa.select(Task.org, Task.name, Trial.task_id, Trial.task_digest)
+        .join(Trial, Trial.task_id == Task.task_id)
+        .join(JobSubmission, JobSubmission.retry_of_trial_id == Trial.trial_id)
+        .where(JobSubmission.job_id == sa.any_(jobs))
+        .correlate(CampaignFollowAsk)
+    )
+    sources = sa.union(outcomes, physical, retried).subquery()
+    parents = sa.union(
+        sa.select(
+            sa.func.unnest(orgs).label("org"), sa.func.unnest(names).label("name")
+        ).correlate(CampaignFollowAsk),
+        sa.select(sources.c.task_org, sources.c.task_name),
+        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name).join(
+            sources,
+            sa.and_(
+                sources.c.task_id == TaskRunReturn.fork_task_id,
+                sources.c.task_digest == TaskRunReturn.fork_digest,
+            ),
+        ),
+    ).subquery()
+    returned = (
         sa.select(Task.org, Task.name)
         .select_from(TaskRunReturn)
         .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
         .where(
-            sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(parents)
+            sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
+                sa.select(parents.c.org, parents.c.name)
+            )
         )
     )
+    return sa.union(sa.select(parents.c.org, parents.c.name), returned).subquery()
 
 
 async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     """Follow and recount one ask, retaining one publish ask per eligible campaign."""
-    returned = (
-        _returned_families(
-            CampaignFollowAsk.family_orgs, CampaignFollowAsk.family_names
-        )
-        .with_only_columns(
-            sa.func.jsonb_agg(sa.func.jsonb_build_array(Task.org, Task.name))
-        )
-        .scalar_subquery()
+    scope = _follow_families(
+        CampaignFollowAsk.job_ids,
+        CampaignFollowAsk.family_orgs,
+        CampaignFollowAsk.family_names,
     )
+    planned = sa.select(
+        sa.func.jsonb_agg(sa.func.jsonb_build_array(scope.c.org, scope.c.name))
+    ).scalar_subquery()
     row = (
         await session.execute(
-            sa.select(CampaignFollowAsk, returned)
+            sa.select(CampaignFollowAsk, planned)
             .where(CampaignFollowAsk.ask_id == ask_id)
             .with_for_update(of=CampaignFollowAsk)
             .execution_options(populate_existing=True)
@@ -67,36 +127,27 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     ).one_or_none()
     if row is None:
         return []
-    ask, forks = row
+    ask, planned_families = row
     families = set(zip(ask.family_orgs, ask.family_names, strict=True))
-    job_families = (
-        (
-            await session.execute(
-                sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
-                .where(TrialOutcome.job_id == sa.any_(uuid_array(ask.job_ids)))
-                .distinct()
-            )
-        ).all()
-        if ask.job_ids
-        else ()
-    )
     # The drain already holds score-family locks. A replay must fence a newer grade
     # before it reads eligibility and takes its campaign and tile locks.
-    fork_families = {(org, name) for org, name in forks or ()}
-    locked = families | fork_families | {(org, name) for org, name in job_families}
+    locked = {(org, name) for org, name in planned_families or ()}
     await lock_families(session, locked)
     await project_before_locks(session)
     unfenced_return = None
-    if families:
-        parent_orgs, parent_names = zip(*families, strict=True)
-        locked_orgs, locked_names = zip(*locked, strict=True)
+    if ask.job_ids or families:
+        current = _follow_families(
+            uuid_array(ask.job_ids),
+            text_array(ask.family_orgs),
+            text_array(ask.family_names),
+        )
         unfenced_return = (
-            _returned_families(text_array(parent_orgs), text_array(parent_names))
+            sa.select(current.c.org, current.c.name)
             .where(
                 ~in_arrays(
-                    (Task.org, Task.name),
-                    text_array(locked_orgs),
-                    text_array(locked_names),
+                    (current.c.org, current.c.name),
+                    text_array(org for org, _ in sorted(locked)),
+                    text_array(name for _, name in sorted(locked)),
                 )
             )
             .exists()
