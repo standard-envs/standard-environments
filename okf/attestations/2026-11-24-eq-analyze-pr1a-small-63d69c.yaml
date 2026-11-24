@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched benchmark service, listing publication and security-approval sections. The benchmark diff only labels existing listing refresh asks. Conversion and authorization were not exercised or reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T04:27:08.748511Z"
+  kind: reread
+  status: pass
+  method: "Read the R1 reason descriptions against the existing settlement listener, the visibility-triggered listing refresh, and the two real-path red and green witnesses. The request flow and stored results are unchanged."

@@ -70,7 +70,7 @@ def _starts(monkeypatch):
 
 
 async def test_cancelling_a_run_whose_last_job_awaits_its_retry_ends_it(
-    session, users, monkeypatch
+    session, users, monkeypatch, caplog
 ):
     """A cancel settles a failed job still awaiting its automatic retry and changes no
     status, so the cancel's commit ends the run and asks once, past the gap."""
@@ -79,14 +79,27 @@ async def test_cancelling_a_run_whose_last_job_awaits_its_retry_ends_it(
     await _slot(session, launch, tasks[1], job)
     assert await _drained(session) == (set(), set())
     started = _starts(monkeypatch)
+    caplog.clear()
     await request_group_cancel(session, launch)
     await session.commit()
     owner = ("benchmark", benchmark.benchmark_id)
     assert started == [({owner}, {owner})]
+    assert [
+        message
+        for message in caplog.messages
+        if message.startswith("analyze rebuild ask ")
+    ] == [
+        f"analyze rebuild ask kind=benchmark owner={benchmark.benchmark_id} "
+        "reasons=run_settlement gap_bypass=true"
+    ]
     # A second cancel of the ended run asks for nothing more.
+    caplog.clear()
     await request_group_cancel(session, launch)
     await session.commit()
     assert started == [({owner}, {owner})]
+    assert not any(
+        message.startswith("analyze rebuild ask ") for message in caplog.messages
+    )
 
 
 async def test_a_cancel_that_ends_a_run_reaches_its_listing(

@@ -175,7 +175,7 @@ async def ask_after_retry_decisions(
         marked = await mark_family_boards(
             session, ended, jobs=await run_jobs(session, closed)
         )
-        request_rebuilds(session, marked, run_finished=True, cause="retry_decision")
+        request_rebuilds(session, marked, run_finished=True, cause="run_settlement")
 
 
 async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:

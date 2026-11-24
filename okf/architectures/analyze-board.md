@@ -1423,8 +1423,10 @@ The mark counts come from the initial snapshots of Standard, Model, judge and da
 rounds header boards.
 The listing counts record whether the pass chose to hold Analysis and Measures.
 `analyze rebuild ask` logs `kind`, `owner`, distinct `reasons` and `gap_bypass` at
-outer commit. `analyze held score` counts committed score arrivals that asked nothing
-while a run was going, once per affected owner for each family on that path.
+outer commit. `run_settlement` covers both cancellation and a retry decision that ends
+a run through the settlement listener. `listing_publication` records visibility changes
+that can add or remove runs from listings. `analyze held score` counts committed
+arrivals on the held-score path once per affected owner and family.
 `analyze rebuild recovery` logs the attempts the start pass makes from its usual scan.
 For the 24-hour recount, aggregate by owner kind, owner ID and UTC hour. A worker may
 coalesce asks or repeat a pass, so the counts support comparison at the hourly grain.

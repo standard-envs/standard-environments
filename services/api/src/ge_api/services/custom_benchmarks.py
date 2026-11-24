@@ -561,7 +561,7 @@ async def refresh_listings(
 async def publication_changed(session: AsyncSession) -> None:
     """Ask every listing for a pass once a benchmark opens or closes to every reader: a
     published benchmark lends its groups' runs to any listing holding the same tasks."""
-    await refresh_listings(session, sa.true())
+    await refresh_listings(session, sa.true(), cause="listing_publication")
 
 
 async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:
