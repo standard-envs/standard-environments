@@ -24,6 +24,7 @@ from run_groups_api_support import (
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
 from ge_api.db.tables import (
     Job,
     JobGatewayRoute,
@@ -1477,8 +1478,6 @@ async def test_a_named_retry_decision_fails_once_a_lock_outlasts_its_timeout(
 ) -> None:
     """A lock held past the decision's lock timeout ends the wait with Postgres's
     lock-timeout error, a failure its caller backs off on, never a hung connection."""
-    from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
-
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["named-limit"])
 
@@ -1585,8 +1584,6 @@ async def test_a_named_retry_decision_holds_the_lower_group_while_waiting_on_hig
 ) -> None:
     """Groups lock in id order whatever order the sources failed in, so a call queued on
     the higher group already holds the lower one and two calls never deadlock."""
-    from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
-
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     (lower_group, lower), (higher_group, higher) = sorted(
         await _failed_retry_sources(api_app, factory, ["order-low", "order-high"])
@@ -1625,10 +1622,11 @@ def _result_unless_lock_timed_out(
 ) -> AutomaticRetryBatchResult | None:
     """A gathered decision's result, or None when its lock wait ran past the 2 s
     `lock_timeout` (SQLSTATE 55P03); any other exception is re-raised."""
-    from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
-
     if not isinstance(outcome, BaseException):
         return outcome
+    # Review note: a deadlock (40P01) is not retried, since groups lock in id order
+    # (test_a_named_retry_decision_holds_the_lower_group_while_waiting_on_higher), so
+    # a deadlock here would be a lock-order regression to report.
     if (
         isinstance(outcome, sa.exc.DBAPIError)
         and getattr(outcome.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
@@ -1666,7 +1664,9 @@ async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
     )
     decided = [_result_unless_lock_timed_out(outcome) for outcome in outcomes]
     # The blocker commits as soon as both calls wait, so only the call queued behind
-    # the other may time out.
+    # the other may time out. Review note: that call timing out while the other decides
+    # is the service's contract (wait 2 s, then fail for the caller to retry), so this
+    # test does not time the decision.
     assert decided.count(None) <= 1, outcomes
     # Both calls have ended, so a retry runs after the other call's commit.
     results = [
