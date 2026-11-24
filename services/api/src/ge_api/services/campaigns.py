@@ -501,7 +501,7 @@ async def _hold_open(session: AsyncSession, join: _Join) -> str:
         .with_for_update(read=True, key_share=True)
     )
     note_key_shares(session, [join.campaign_id])
-    if status not in PINNED_STATUSES:
+    if status is None or status not in PINNED_STATUSES:
         raise CampaignRefused(f"this campaign is {status}")
     return status
 
@@ -540,6 +540,8 @@ async def _preclaim_returned(
     pairs = [(cid, tid) for cid, tid in candidates]
     restored = await adopt_returned_locked(session, pairs, datetime.now(UTC))
     if restored:
+        # The claim writes only campaign_tasks and campaigns, which queue no score, so
+        # this recount's projection after the key share asks for no families.
         await recount_campaigns(session, restored)
     return restored, {tid for _, tid in pairs}
 
@@ -826,7 +828,8 @@ async def _bind(
     group_id: UUID,
     generations: Mapping[UUID, tuple[datetime, int]],
 ) -> int:
-    """Point this join's exact unbound claim generation at its run group."""
+    """Point this join's exact claim generation at its run group, unbound or already
+    bound there by a repeat of its key."""
     stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
     if not stamps:
         return 0
@@ -835,7 +838,8 @@ async def _bind(
         .where(
             *_this_join(join, principal.user_id),
             CampaignTask.state == "claimed",
-            CampaignTask.group_id.is_(None),
+            # A repeat of the same key re-binds the rows its twin already bound here.
+            sa.or_(CampaignTask.group_id.is_(None), CampaignTask.group_id == group_id),
             _matching_claim_stamps(stamps),
             CampaignTask.task_id == RunGroupJob.task_id,
             RunGroupJob.group_id == group_id,

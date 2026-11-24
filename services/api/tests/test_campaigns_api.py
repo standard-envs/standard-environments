@@ -921,12 +921,12 @@ async def test_two_joins_over_one_range_never_share_a_task(race_database) -> Non
         async def overlapping() -> list[tuple[UUID, int]]:
             """The second join, in its own transaction, over the first's tail."""
             async with sessions() as session:
-                taken = await _claim(session, join("second", 1, 4), people[1])
+                taken, _, _ = await _claim(session, join("second", 1, 4), people[1])
                 await session.commit()
                 return taken
 
         async with sessions() as session:
-            mine = await _claim(session, join("first", 0, 2), people[0])
+            mine, _, _ = await _claim(session, join("first", 0, 2), people[0])
             waiting = asyncio.create_task(overlapping())
             await asyncio.sleep(0.5)
             assert not waiting.done()
@@ -977,13 +977,13 @@ async def test_a_join_that_loses_its_rows_claims_the_next_open_ones(
             """The second join, over the tasks the first still holds uncommitted."""
             async with sessions() as session:
                 claim = _race_join(campaign_id, dataset_id, "second", 0, 4)
-                taken = await _claim(session, claim, people[1])
+                taken, _, _ = await _claim(session, claim, people[1])
                 await session.commit()
                 return taken
 
         async with sessions() as session:
             first = _race_join(campaign_id, dataset_id, "first", 0, 1)
-            mine = await _claim(session, first, people[0])
+            mine, _, _ = await _claim(session, first, people[0])
             waiting = asyncio.create_task(overlapping())
             await asyncio.sleep(0.5)
             assert not waiting.done()

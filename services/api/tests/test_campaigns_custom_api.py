@@ -907,6 +907,7 @@ async def test_custom_campaign_returned_scores_respect_exact_and_moved_versions(
     )
 
     # 2. Tile 1 fails/returns and moves to pushed_1; old version score leaves it open.
+    await session.refresh(job_1)
     job_1.status = job_1.terminal_status = RunStatus.FAILED
     job_1.failure_stage = "agent"
     job_1.failure_reason = "runner_transport"
@@ -922,7 +923,9 @@ async def test_custom_campaign_returned_scores_respect_exact_and_moved_versions(
     await session.commit()
     await reconcile_campaigns(session)
     pushed_1 = await _push_fix(client, session, tmp_path, tasks[1])
-    await _land(session, job_1, reward=1.0, configured=False)
+    # The worker promotes no job with a failure reason (`_promote_graded_agent_errors`),
+    # so a late trial on this runner-transport failure leaves the job failed.
+    await _land(session, job_1, status=RunStatus.FAILED, reward=1.0, configured=False)
     [_, c1_moved, _] = await _cells(session, started["campaign_id"])
     assert (c1_moved.state, c1_moved.task_id) == ("open", pushed_1)
 

@@ -22,6 +22,7 @@ from test_campaign_cells import (
 from test_campaign_reconcile import _hand_back
 from test_campaigns_api import ADMIN, _bench, _other_run, _range, _start
 from test_round_completion_api import OTHER
+from test_transaction_lock_order import _waits_on_a_lock
 
 from ge_api.db import session as db_session
 from ge_api.db.tables import (
@@ -164,12 +165,9 @@ async def test_join_waits_on_returned_tile_lock_and_reads_fresh_committed_score(
         join_task: asyncio.Task[object] | None = None
 
         def on_sql(_conn: object, _cursor: object, sql: str, *_rest: object) -> None:
-            """Signal when the join sends its `FOR UPDATE OF campaign_tasks`."""
-            if (
-                join_task is not None
-                and asyncio.current_task() is join_task
-                and "FOR UPDATE OF CAMPAIGN_TASKS" in sql.upper()
-            ):
+            """Signal when the join sends its `FOR UPDATE OF campaign_tasks`; the app
+            runs in a middleware task, and the writer sends nothing until its commit."""
+            if join_task is not None and "FOR UPDATE OF CAMPAIGN_TASKS" in sql.upper():
                 join_waiting.set()
 
         sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", on_sql)
@@ -182,6 +180,8 @@ async def test_join_waits_on_returned_tile_lock_and_reads_fresh_committed_score(
                 )
             )
             await asyncio.wait_for(join_waiting.wait(), timeout=5.0)
+            async with sessions() as observer:
+                await _waits_on_a_lock(observer, join_task)
             assert not join_task.done()
             await writer.commit()
             response = await asyncio.wait_for(join_task, timeout=10.0)
@@ -296,7 +296,9 @@ async def test_late_score_at_bind_fence_rolls_back_paid_launch_and_replays_join_
                 )
             )
             assert other_jobs == []
-            [first, second] = await _cells(check, started["campaign_id"])
+            # The released claim stays as an open tile, as `_release` leaves one.
+            [first, second, released] = await _cells(check, started["campaign_id"])
+            assert (released.state, released.group_id) == ("open", None)
             assert (first.state, first.reward) == ("finished", 0.75)
             assert (first.trial_id, first.job_id) == (landed_trial_id, first_job_id)
             assert first.group_id == UUID(started["group_id"])
@@ -435,11 +437,11 @@ async def test_late_score_preserves_bound_pledges_newer_claims_and_other_refusal
         assert (c2.state, c2.claimed_at) == ("claimed", newer_stamp)
 
 
-async def test_returned_tile_outcomes_regrades_outsiders_attempts_and_all_restored(
+async def test_returned_tile_outcomes_regrades_outsiders_and_all_restored(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """Zero rewards, void runs, regrades, outsiders, 2-attempt tasks, all-restored
-    live joins, and hand-back cancellation follow the returned-score rules."""
+    """Zero rewards, void runs, regrades, outsiders and all-restored live joins follow
+    the returned-score rules."""
     # 1. Zero reward finishes, void without score stays open, regrade lineage restores.
     dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
     started = await _start(client, dataset_id, run, last=2)
@@ -469,6 +471,8 @@ async def test_returned_tile_outcomes_regrades_outsiders_attempts_and_all_restor
     assert (c0.state, c0.reward) == ("finished", 0.0)
     assert (c1.state, c1.reward) == ("open", None)
     assert (c2.state, c2.reward, c2.trial_id) == ("finished", 0.9, regraded.trial_id)
+    # A carried or regraded score from another judge finishes but is marked uncounted.
+    assert c0.last_failure == c2.last_failure == campaign_cells.NOT_COMPARABLE
 
     # 2. Ineligible outsider (campaign_id=None) on c1's task is ignored here.
     outsider = await _plain_job(session, c1.task_id)
@@ -498,6 +502,12 @@ async def test_returned_tile_outcomes_regrades_outsiders_attempts_and_all_restor
     assert (c1_restored.state, c1_restored.reward) == ("finished", 0.4)
     assert (await _fresh_campaign(session, started)).status == "complete"
 
+
+async def test_two_attempt_returned_tiles_finish_on_the_mean_and_cancel_blocks_retry(
+    client, session, users, fake_catalogs
+) -> None:
+    """A returned tile owing two attempts finishes only on both, at their mean, and a
+    hand-back cancel stamps its job and blocks the automatic retry."""
     # 4. n_attempts=2: 1 of 2 stays open on score & join; 2 of 2 finishes with mean.
     multi, multi_jobs = await _campaign(
         client, session, fake_catalogs, tasks=2, total=2, attempts=2
@@ -511,10 +521,12 @@ async def test_returned_tile_outcomes_regrades_outsiders_attempts_and_all_restor
     assert (m0_done.state, m0_done.reward) == ("finished", pytest.approx(0.6))
 
     # 5. Hand-back cancel stamps cancel_requested_at and blocks automatic retry.
+    await session.refresh(multi_jobs[1])
+    second_job_id, second_task_id = multi_jobs[1].job_id, multi_jobs[1].task_id
     cancelled = await client.post(
         f"/run-groups/{multi['group_id']}/cancel", headers=as_user(USER)
     )
-    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.status_code == 202, cancelled.text
     session.expire_all()
     slot_awaiting = await session.scalar(
         sa.select(awaiting_automatic_retry())
@@ -538,9 +550,9 @@ async def test_returned_tile_outcomes_regrades_outsiders_attempts_and_all_restor
         )
         .where(
             RunGroupAttemptSlot.group_id == UUID(multi["group_id"]),
-            RunGroupAttemptSlot.task_id == multi_jobs[1].task_id,
+            RunGroupAttemptSlot.task_id == second_task_id,
         )
     )
-    refreshed_job = await session.get(JobSubmission, multi_jobs[1].job_id)
+    refreshed_job = await session.get(JobSubmission, second_job_id)
     assert refreshed_job is not None and refreshed_job.cancel_requested_at is not None
     assert bool(slot_awaiting) is False
