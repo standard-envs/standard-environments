@@ -108,7 +108,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
-from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.group_owners import benchmark_owner, benchmarks_hold
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_evidence_parts import split_evidence, store_evidence
 from ge_api.services.leaderboard_groups import (
@@ -258,6 +258,23 @@ def _saved_compared(
     if group.legacy:
         return None
     return set(selected_families(stored, group, rows).values())
+
+
+def _groups_compared(
+    stored: Mapping[UUID, list[dict[str, Any]]],
+    saved: Mapping[UUID, list[LeaderboardComparisonGroup]],
+    rows: list[Any],
+) -> dict[tuple[UUID, UUID], set[Family] | None]:
+    """Each holder's saved groups' compared families, each group given only its own
+    task *rows*, so the work grows with the rows rather than groups times rows."""
+    by_task = {row[0].task_id: row for row in rows}
+    return {
+        (owner, group.group_id): _saved_compared(
+            stored[owner], group, [by_task[t] for t in group.task_ids if t in by_task]
+        )
+        for owner, groups in saved.items()
+        for group in groups
+    }
 
 
 async def _compared_task_ids(
@@ -2574,12 +2591,9 @@ async def _benchmark_boards(
         return {}
     builders = {benchmark.benchmark_id: benchmark.owner_id for benchmark in benchmarks}
     stored: dict[UUID, list[dict[str, Any]]] = {owner: [] for owner in builders}
-    # Review (pre-push, an OR per benchmark grows with holders) kept: `holds()` owns
-    # which groups a benchmark holds (Code rule 3), and each branch is one bind, far
-    # under asyncpg's 32,767 at the hundreds of holders the worst logged drain implies.
     for owner, definition in await session.execute(
         sa.select(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.definition)
-        .where(sa.or_(*(benchmark_owner(b).holds() for b in benchmarks)))
+        .where(benchmarks_hold(list(builders)))
         .order_by(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.position)
     ):
         stored[owner].append(definition)
@@ -2587,11 +2601,7 @@ async def _benchmark_boards(
     rows = await _group_tasks(
         session, [g for groups in saved.values() for g in groups if not g.legacy]
     )
-    compared = {
-        (owner, group.group_id): _saved_compared(stored[owner], group, rows)
-        for owner, groups in saved.items()
-        for group in groups
-    }
+    compared = _groups_compared(stored, saved, rows)
     # Each group counts only the change's trials on the families it compares.
     views = {
         key: None if (c := holders[key[0]]) is None or held is None else c.on(held)

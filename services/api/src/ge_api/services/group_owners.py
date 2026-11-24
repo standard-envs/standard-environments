@@ -8,6 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import CustomBenchmark, LeaderboardGroup
 
 
@@ -61,6 +62,12 @@ class GroupOwner:
 def benchmark_owner(benchmark: CustomBenchmark) -> GroupOwner:
     """The owner of a custom benchmark's saved groups."""
     return GroupOwner(benchmark.benchmark_id)
+
+
+def benchmarks_hold(benchmark_ids: list[UUID]) -> sa.ColumnElement[bool]:
+    """The rows these custom benchmarks saved, as `holds()` for each, in one array
+    bind however many there are."""
+    return LeaderboardGroup.custom_benchmark_id == sa.any_(uuid_array(benchmark_ids))
 
 
 def dataset_owner(dataset_id: UUID, kind: str, created_by: str) -> GroupOwner:

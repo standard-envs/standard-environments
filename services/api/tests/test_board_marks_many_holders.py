@@ -1,13 +1,14 @@
 """One change marks every owner holding its family in a fixed number of statements, and
 each owner's boards exactly as its own builder may count the change (issue 1830)."""
 
+import time
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
-from test_analyze_board_public import _dataset, _group
+from test_analyze_board_public import _dataset, _group, _round
 from test_board_marks_privacy import _private, _public
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
 from test_custom_benchmark_rounds_api import _benchmark as _bench
@@ -27,6 +28,7 @@ from ge_api.db.tables import (
     Identity,
     IdentityDeletion,
     LeaderboardGroup,
+    Task,
     User,
 )
 from ge_api.services import analyze_parts, analyze_stats
@@ -34,6 +36,7 @@ from ge_api.services.analyze_parts import DATA, SCORE, CountedBy
 from ge_api.services.analyze_stats import mark_family_boards
 from ge_api.services.group_owners import dataset_owner
 from ge_api.services.identity import DatabasePrincipalRepository, read_principals
+from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.services.leaderboard_model_refresh import (
     mark_model_settings_of,
     mark_setups,
@@ -320,6 +323,57 @@ async def test_a_score_read_takes_more_boards_than_one_statement_can_bind(
     assert families == {board: [("org", "a")] for board in boards}
 
 
+async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind(
+    session, users
+):
+    """A family listed by more benchmarks than asyncpg's 32,767 parameters still finds
+    each holder's boards, as any contributor may make that many private benchmarks."""
+    benchmark, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    family = {(tasks[0].org, tasks[0].name)}
+    held = await _holder(session, tasks, False)
+    await _statements(session, family, [job.job_id])
+    many = [uuid4() for _ in range(32_768)]
+    await session.execute(
+        sa.insert(CustomBenchmark),
+        [
+            {
+                "benchmark_id": b,
+                "owner_id": STRANGER,
+                "name": f"holder-{b.hex}",
+                "domain_keys": ["software_computing"],
+                "capability_keys": ["coding_software_maintenance"],
+                "taxonomy_version": "v1",
+            }
+            for b in many
+        ],
+    )
+    holders = dict.fromkeys([held, *many])
+    assert held in await analyze_stats._benchmark_boards(session, holders, family)
+
+
+def test_each_saved_group_reads_only_its_own_task_rows():
+    """200 saved groups of 200 tasks each resolve their own families in time that grows
+    with the rows, as a drain hands every holder's task rows to one pass."""
+    owner = uuid4()
+    groups = [
+        [Task(task_id=uuid4(), org="org", name=f"g{g}-t{i}") for i in range(200)]
+        for g in range(200)
+    ]
+    stored = {owner: [_saved(tasks) for tasks in groups]}
+    saved = {owner: saved_groups(stored[owner])}
+    rows = [(task,) for tasks in groups for task in tasks]
+    start = time.perf_counter()
+    compared = analyze_stats._groups_compared(stored, saved, rows)
+    elapsed = time.perf_counter() - start
+    expected = {frozenset((t.org, t.name) for t in tasks) for tasks in groups}
+    assert {frozenset(families or ()) for families in compared.values()} == expected
+    # Every group scanning all 40,000 rows takes seconds; its own 200 take milliseconds.
+    assert elapsed < 1.0
+
+
 async def test_one_setup_mark_takes_more_setups_than_one_statement_can_bind(
     session, users
 ):
@@ -352,17 +406,15 @@ async def test_one_ask_on_more_families_than_one_statement_can_bind(session, use
     assert await CountedBy([job.job_id]).on(held)(session, None) is True
 
 
-async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, users):
-    """A group id is unique only within its dataset, so two datasets holding a scored
-    family and saving one id over it each get a board to mark."""
-    first, members, families = await _dataset(session)
-    group = await _group(session, first, members)
+async def _dataset_copy(session, first: UUID, group: UUID, seed: str) -> UUID:
+    """Another published dataset pinning *first*'s member tasks and saving its public
+    group under the same id: a second holder of its families."""
     definition = await session.scalar(
         sa.select(LeaderboardGroup.definition).where(
             LeaderboardGroup.dataset_id == first
         )
     )
-    second = await _publication(session, name="copy", seed="q", task_count=2)
+    second = await _publication(session, name=f"copy-{seed}", seed=seed, task_count=2)
     pinned = await session.scalars(
         sa.select(CanonicalDatasetTask).where(CanonicalDatasetTask.dataset_id == first)
     )
@@ -372,9 +424,35 @@ async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, u
         session.add(CanonicalDatasetTask(**{**values, "dataset_id": second}))
     session.add(dataset_owner(second, "public", None).row(group, 0, definition))
     await session.flush()
+    return second
+
+
+async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, users):
+    """A group id is unique only within its dataset, so two datasets holding a scored
+    family and saving one id over it each get a board to mark."""
+    first, members, families = await _dataset(session)
+    group = await _group(session, first, members)
+    second = await _dataset_copy(session, first, group, "q")
     held = await analyze_stats._dataset_holdings(session, families)
     boards = await analyze_stats._dataset_boards(session, dict.fromkeys(held), families)
     assert {first, second} <= set(boards)
+
+
+async def test_a_change_marks_every_dataset_holder_in_statements_that_do_not_grow(
+    session, users
+):
+    """Two datasets holding a scored family or seven, each saving a group over it, cost
+    one change the same reads and writes."""
+    first, members, families = await _dataset(session)
+    group = await _group(session, first, members)
+    jobs = [job for _, job in await _round(session, members)]
+    held = [first, await _dataset_copy(session, first, group, "q0")]
+    few, _ = await _statements(session, families, jobs)
+    held += [await _dataset_copy(session, first, group, f"q{i}") for i in range(1, 6)]
+    many, marked = await _statements(session, families, jobs)
+    assert many == few
+    # A flat count must not come from skipping the added holders.
+    assert set(held) <= marked
 
 
 async def test_one_ask_of_more_answers_than_a_select_has_columns(session, users):

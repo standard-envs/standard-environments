@@ -181,9 +181,9 @@ the commit (see "Marks and the rebuild"). The writers:
   at once: their benchmarks or datasets, saved groups, the groups' tasks, boards, stored
   trials, model setups, the mark upsert and the /rounds check. The ids go in as one array
   each, the mark upsert too (`mark_boards` inserts from `unnest`), so their holder count
-  never reaches asyncpg's 32,767-parameter limit. The benchmark saved-group read is the
-  exception: it ORs one `holds()` match per benchmark, one bind each, and a family's
-  benchmark holders, hundreds in the worst drain logged, stay far under that limit. Read
+  never reaches asyncpg's 32,767-parameter limit; the benchmark saved-group read matches
+  every holder with one array (`group_owners.benchmarks_hold`), since any contributor may
+  list a public task in as many private benchmarks as they like. Read
   one owner at a time, a family held by 30 benchmarks ran 544 statements a drain
   (2026-11-23), which held `trial_outcomes` past
   a migration's 2 s lock wait. Whether each builder may count the change is batched too:
@@ -192,7 +192,9 @@ the commit (see "Marks and the rebuild"). The writers:
   `can_sign_in` admits) and one select with one arm per builder, returning the index of
   each pair that counts. A builder's pairs go in as rows of one `unnest` of three arrays
   (pair index, org, name), joined to the families that builder's counted trials ran on (a
-  returned fork's under its parent), read once per builder (`_counted_families`), so the
+  returned fork's under its parent). `_counted_families` reads them once per builder as
+  one union that scans its counted trials twice, once for their own tasks and once for
+  returned forks' parents, so the
   select grows with trials plus pairs, not their product: a 500-trial change against 180
   groups of 500 families took 3,363 ms checking each pair, 45 ms joined (2026-11-24).
   No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767

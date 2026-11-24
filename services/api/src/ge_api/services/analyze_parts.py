@@ -450,7 +450,7 @@ class CountedBy:
 
 def _counted_families(counted: sa.ColumnElement[bool]) -> sa.Subquery:
     """The families the *counted* trials ran on, a returned fork's under its parent too,
-    so a board's holder counts it; read once per builder, then joined to its keys."""
+    so a board's holder counts it: one union per builder, joined to its keys."""
     own = aliased(Task)
     return sa.union(
         sa.select(own.org.label("org"), own.name.label("name"))
