@@ -1989,6 +1989,8 @@ async def fail_fast_queued_run_group_siblings(
     )
     finished_at = datetime.now(UTC)
     for sibling in siblings:
+        # Review: the caller is Docker-only and group jobs and retries share its lane;
+        # runner-image holds belong to the GCP Batch lane.
         sibling.status = RunStatus.CANCELLED
         sibling.last_error = root_reason
         sibling.finished_at = finished_at

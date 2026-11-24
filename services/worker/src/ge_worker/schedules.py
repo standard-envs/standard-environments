@@ -120,14 +120,6 @@ def housekeeping(
             Kind.OWN_EVENT,
             "A build's finish seals its progress stream; this seals a missed one.",
         ),
-        # Failure-only retry for a held runner image: no event says a registry is back.
-        Sweep(
-            "held-preparation-retry",
-            HELD_PREPARATION_RETRY,
-            "retry_held_preparation",
-            Kind.OUTSIDE_SYSTEM,
-            "A registry sends no message when it is back.",
-        ),
         Sweep(
             "orphan-reconcile",
             timedelta(minutes=5),
