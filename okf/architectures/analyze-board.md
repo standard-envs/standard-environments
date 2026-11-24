@@ -384,6 +384,13 @@ rounds read, whether or not a saved group compares the family: a family event on
 published dataset (`_dataset_boards`, when the event can change a community-pool trial),
 and a publish, which marks it `definition`; a group save does not. A marker selects the
 header and inserts it only when none exists, so it takes no lock on an existing header.
+A marking pass reads the headers of every pooled dataset in one select
+(`_dataset_header_boards`) and makes the missing ones in one insert, so the header adds
+two statements to an event's marking, or four with headers missing, however many
+datasets, rounds or benchmark holders there are (measured against `f46c0b6237`,
+2026-11-24). The rows written grow by one mark per dataset. A scored trial marks a
+published dataset's header before any group exists, so a rolled-back campaign publish
+leaves that one mark and none of a group board's.
 `rebuild_dataset` writes the rows first, before the group boards, in one commit under the
 dataset's advisory lock (`_rebuild_rounds_header`, the `rounds` lap of the timing line).
 `build_dataset_rounds` takes the header row, scores, replaces the rows and `clear_mark`
