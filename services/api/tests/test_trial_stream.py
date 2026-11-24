@@ -1026,9 +1026,15 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
     assert response.status_code == 200
 
 
+# A hang guard, not a speed bound: 2026-11-24 the request took 2-3 s to reach
+# read_steps at load 85-150, so a 1 s deadline failed here without any code fault.
+STREAM_HANG_GUARD_SECONDS = 30
+
+
 async def test_stream_file_reads_do_not_block_unrelated_requests(
     client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:
+    """A held trial-file read leaves the event loop free, however slow the request."""
     import ge_api.routers.trials as trials_router
 
     job, trial = await _stream_job(session, stream_task, tmp_path)
@@ -1037,31 +1043,41 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     release = threading.Event()
     timed_out = False
     original_read_steps = trials_router.read_steps
+    original_resolve = trials_router.resolve_trial_stream
+
+    async def slow_resolve(*args, **kwargs):
+        """Authorize late, as a loaded host does."""
+        await asyncio.sleep(1.5)
+        return await original_resolve(*args, **kwargs)
 
     def blocking_read_steps(*args, **kwargs):
+        """Hold the read until /health was served, or the hang guard ends."""
         nonlocal timed_out
         entered.set()
-        if not release.wait(timeout=1):
+        if not release.wait(timeout=STREAM_HANG_GUARD_SECONDS):
             timed_out = True
         return original_read_steps(*args, **kwargs)
 
+    monkeypatch.setattr(trials_router, "resolve_trial_stream", slow_resolve)
     monkeypatch.setattr(trials_router, "read_steps", blocking_read_steps)
     request = asyncio.create_task(
         client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
     )
+    entry = asyncio.create_task(
+        asyncio.to_thread(entered.wait, STREAM_HANG_GUARD_SECONDS)
+    )
     try:
-        for _ in range(100):
-            if entered.is_set():
-                break
-            await asyncio.sleep(0.01)
+        await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
         assert entered.is_set()
-        assert not timed_out
         health = await client.get("/health")
         assert health.status_code == 200
     finally:
         release.set()
+        entered.set()
+        await entry
     response = await request
     assert response.status_code == 200
+    assert not timed_out
 
 
 async def test_degraded_stream_recovers_on_the_same_connection(
