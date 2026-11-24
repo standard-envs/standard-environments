@@ -577,7 +577,8 @@ async def test_a_family_whose_lock_failed_is_not_locked_again_at_commit(
         reach(committing, "marks", "board")
 
     assert len(calls) == score_projection.TRANSIENT_ATTEMPTS
-    assert all(row.failed_at for row in await _queued(session, task))
+    rows = await _queued(session, task)
+    assert rows and all(row.failed_at for row in rows)
     assert await _outcome(session, trial) is None
     monkeypatch.undo()
     _second_job, second = await _trial(session, group, task, reward=0.7)
@@ -637,7 +638,8 @@ async def test_a_family_whose_projection_failed_is_not_projected_again_at_commit
     kept = await session.get(Trial, trial.trial_id)
     assert (error, kept is not None) == (None, True)
     assert len(calls) == 1
-    assert all(row.failed_at for row in await _queued(session, task))
+    rows = await _queued(session, task)
+    assert rows and all(row.failed_at for row in rows)
     assert await _outcome(session, trial) is None
     _second_job, second = await _trial(session, group, task, reward=0.7)
     await _commit(session)
@@ -660,7 +662,8 @@ async def test_a_skipped_family_whose_marks_failed_is_not_marked_again_at_commit
     kept = await session.get(Task, task.task_id)
     assert (error, kept is not None) == (None, True)
     assert len(calls) == 1
-    assert all(row.failed_at for row in await _queued(session, task))
+    rows = await _queued(session, task)
+    assert rows and all(row.failed_at for row in rows)
     _job, trial = await _trial(session, group, task, reward=0.5)
     await _commit(session)
     assert await _queued(session, task) == []
