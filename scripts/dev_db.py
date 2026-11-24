@@ -1,10 +1,11 @@
-"""Seed an isolated `ge_test*` database with the dev identities the dev header signs in;
-`mise run dev:db` runs it after migrating (runbook: isolated-worktree-dev-stack)."""
+"""Seed an isolated `ge_test*` database with the dev identities, a benchmark task and a
+gateway model list; `mise run dev:db` runs it (runbook: isolated-worktree-dev-stack)."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -20,11 +21,34 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
     create_async_engine,
 )
 
-from ge_api.db.tables import User, UserCapability  # noqa: E402
+from ge_api.db.clock import database_now  # noqa: E402
+from ge_api.db.tables import Task, User, UserCapability  # noqa: E402
+from ge_api.services.platform_catalogs import (  # noqa: E402
+    gateway_providers,
+    store_gateway_catalog,
+)
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES  # noqa: E402
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient  # noqa: E402
+from ge_core.config import get_settings  # noqa: E402
+from ge_core.models.credential import CredentialProvider  # noqa: E402
+from ge_core.models.platform_gateway_providers import (  # noqa: E402
+    PLATFORM_GATEWAY_PROVIDERS,
+)
+from ge_core.models.review import ReviewState  # noqa: E402
+from ge_core.models.task import TaskProvenance  # noqa: E402
+from ge_core.ports.model_gateway import (  # noqa: E402
+    CatalogFreshness,
+    CatalogModel,
+    ModelCatalog,
+)
 
 #: The hosts `services/zero/src/launcher.ts` accepts for a local database.
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "[::1]"}
+#: The one task the launcher lists; a reseed finds it again by this key.
+SEED_TASK = {"org": "dev-seed", "name": "hello-world", "version": 1}
+#: The fake model id each gateway provider lists; a provider whose reviewed shape
+#: refuses it makes the seed fail rather than store a row the app would not take.
+SEED_MODEL_ID = "dev-seed-model"
 
 
 class Refused(Exception):
@@ -71,14 +95,76 @@ async def seed_identities(session: AsyncSession) -> None:
     )
 
 
-async def _seed(url: URL) -> None:
-    """Seed *url* in one committed transaction."""
+async def seed_task(session: AsyncSession) -> None:
+    """Write the one accepted benchmark task the launcher lists; a row already there
+    stays as it is. The archive digest makes it runnable, with no bundle to read."""
+    digest = "sha256:" + hashlib.sha256(b"dev-seed task").hexdigest()
+    await session.execute(
+        insert(Task)
+        .values(
+            **SEED_TASK,
+            digest=digest,
+            archive_digest=digest,
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            contributor_id=DEFAULT_FIXTURES[0].user_id,
+            title="Dev seed task",
+        )
+        .on_conflict_do_nothing()
+    )
+
+
+def configured_gateway_id() -> str | None:
+    """The gateway address the app keys its model rows by, or None when the stack names
+    no gateway (both meter settings are needed, as the app's own factory requires)."""
+    meter = get_settings().meter
+    if not (meter.litellm_base_url and meter.litellm_master_key):
+        return None
+    return LiteLlmProxyClient(
+        base_url=meter.litellm_base_url, master_key=meter.litellm_master_key
+    ).base_url
+
+
+async def seed_gateway_models(session: AsyncSession, gateway_id: str) -> None:
+    """List one fake model per gateway provider under *gateway_id*, the row key the
+    picker reads; the gateway's own sync replaces them once it answers."""
+    observed_at = await database_now(session)
+    for provider_id in gateway_providers():
+        alias = PLATFORM_GATEWAY_PROVIDERS[provider_id].model_name(SEED_MODEL_ID)
+        model = CatalogModel(
+            provider_model_id=alias,
+            harbor_model_name=f"openai/{alias}",
+            provider=provider_id,
+            display_name=alias,
+        )
+        catalog = ModelCatalog(
+            provider=CredentialProvider(provider_id),
+            credential_id=None,
+            endpoint="platform-gateway",
+            freshness=CatalogFreshness.FRESH,
+            models=(model,),
+            observed_at=observed_at,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=1,
+        )
+        await store_gateway_catalog(session, gateway_id, provider_id, catalog)
+
+
+async def _seed(url: URL) -> str | None:
+    """Seed *url* in one committed transaction; the gateway id its models are listed
+    under, or None when the stack names no gateway."""
+    gateway_id = configured_gateway_id()
     engine = create_async_engine(url)
     try:
         async with async_sessionmaker(engine)() as session, session.begin():
             await seed_identities(session)
+            await seed_task(session)
+            if gateway_id is not None:
+                await seed_gateway_models(session, gateway_id)
     finally:
         await engine.dispose()
+    return gateway_id
 
 
 def main(argv: Sequence[str]) -> int:
@@ -91,9 +177,19 @@ def main(argv: Sequence[str]) -> int:
     except Refused as refusal:
         print(f"dev db: {refusal}", flush=True)
         return 1
-    asyncio.run(_seed(url))
+    gateway_id = asyncio.run(_seed(url))
     names = ", ".join(p.user_id for p in DEFAULT_FIXTURES)
     print(f"dev db: dev identities present: {names}", flush=True)
+    task = f"{SEED_TASK['org']}/{SEED_TASK['name']}"
+    print(f"dev db: seed task present: {task}", flush=True)
+    if gateway_id is None:
+        print(
+            "dev db: no gateway models: set GE_METER__LITELLM_BASE_URL and "
+            "GE_METER__LITELLM_MASTER_KEY in .env, then run dev:db again",
+            flush=True,
+        )
+    else:
+        print(f"dev db: gateway models listed under {gateway_id}", flush=True)
     return 0
 
 

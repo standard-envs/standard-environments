@@ -94,7 +94,7 @@ uv run python scripts/migrations_report.py "$@"
 """
 
 [tasks."dev:db"]
-description = "Create, migrate and seed the dev identities of this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
+description = "Create, migrate and seed the dev identities, a benchmark task and a gateway model list into this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
 shell = "bash -c"
 run = """
 set -euo pipefail

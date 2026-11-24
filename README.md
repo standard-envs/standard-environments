@@ -189,7 +189,9 @@ database: `GE_API_DATABASE_URL` must be set. Copy one of the three blocks in
   startup checks.
 - **Isolated mode** (experiments, and branches that add a migration): `mise run dev:db`
   creates and migrates your own `ge_test_dev_<user>` database on the local
-  PostgreSQL and prints its `GE_API_DATABASE_URL`. Use it with local storage, file
+  PostgreSQL, seeds the dev identities, one benchmark task and a fake gateway model
+  list (when the two `GE_METER__LITELLM_*` settings are set), and prints its
+  `GE_API_DATABASE_URL`. Use it with local storage, file
   secrets and the loopback Temporal server. This is the "own database" local
   development that [ADR-0011](okf/adrs/adr-0011-main-vm-hosting.md) allows; it never
   holds the shared application data, which stays on Cloud SQL, and its name is one

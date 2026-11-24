@@ -42,8 +42,14 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   runs a worker needs its own name. Pages read REST here by design (section 2a).
 - **Isolated** (experiments, and branches that add a migration): `mise run dev:db` creates
   and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
-  of `DEFAULT_FIXTURES` as `users` rows (`scripts/dev_db.py`, loopback `ge_test*` only),
-  and prints its URL; storage is local and the vault is the file vault. It runs its own
+  of `DEFAULT_FIXTURES` as `users` rows and one accepted benchmark task
+  (`dev-seed/hello-world`, listed by the launcher's corpus query), and, when
+  `GE_METER__LITELLM_BASE_URL` and `GE_METER__LITELLM_MASTER_KEY` are both in `.env`,
+  one fake `dev-seed-model` per gateway provider under that base URL, so a gateway-only
+  harness has a model to pick (`scripts/dev_db.py`, loopback `ge_test*` only; it never
+  writes `.env`), and prints its URL; storage is local and the vault is the file vault.
+  A reseed leaves the identities and the task as they are and restamps the models, which
+  the app's own gateway sync replaces once a gateway answers. It runs its own
   listing consumer for the loopback `ge_test_dev_<user>` database and its own Zero
   (section 2a). Shared and developer databases do not enable the local consumer.
   Zero's authorize step reads the signed-in identity from `users`, so
@@ -141,7 +147,7 @@ branch applies its migration, every other worktree's worker refuses that
 database until it carries the same head. Either accept that only one branch's
 worker runs at a time, or give a schema-changing branch isolated mode
 (`mise run dev:db` creates `ge_test_dev_<user>` on the local Postgres) and
-import the rows it needs. Shared mode needs `GE_API_CLOUD_SQL_INSTANCE` and
+import any rows it needs beyond the seed above. Shared mode needs `GE_API_CLOUD_SQL_INSTANCE` and
 `GE_API_CLOUD_SQL_IMPERSONATE` in the worktree's `.env`; the app opens Cloud SQL
 in-process, with no proxy or socket. In isolated mode the file vault lives under
 `GE_DATA_DIR` (`.ge-data`), so a worktree starts with an empty vault unless
