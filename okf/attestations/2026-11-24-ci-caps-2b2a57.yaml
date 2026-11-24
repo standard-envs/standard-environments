@@ -76,3 +76,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for workflow caps; it names no ci.yml timeout, so its text stands (dependency-only)."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T13:03:28.464805Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review step's timeout paragraph against the kept 60-minute job cap and its dated note."
