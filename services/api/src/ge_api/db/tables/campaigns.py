@@ -167,8 +167,8 @@ class CampaignTask(Base):
 
 
 class CampaignFollowAsk(Base):
-    """A campaign follow that failed after its score committed, retried by the worker.
-    Append-only with no foreign key, so a failing follow waits on no other row."""
+    """A campaign follow or publication owed after its writer commits.
+    No foreign key, so a failing follow waits on no other row."""
 
     __tablename__ = "campaign_follow_asks"
 
@@ -176,7 +176,7 @@ class CampaignFollowAsk(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
-    #: Campaigns the follow already moved, recounted even when no tile moves again.
+    #: Campaigns to recount or publish, even when no tile moves again.
     campaign_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
     #: The task families the follow was given, as parallel org and name arrays.
     family_orgs: Mapped[list[str]] = mapped_column(

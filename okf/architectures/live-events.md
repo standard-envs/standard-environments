@@ -310,11 +310,13 @@ long. Nothing on the page subscribes to it.
 A campaign follow that fails after its score commits leaves an ask the same way (revision
 `c2f0a5b1d7e3`, 2026-11-24, `okf/architectures/campaigns.md`). The score's commit appends
 one row to `campaign_follow_asks`, naming its jobs, task families (revision `c3a9e4f1b726`)
-and moved campaigns, and the row's trigger sends `queue:campaign-follows`. The worker's
-control consumer `campaign_follows` then follows and recounts each ask in its own
-commit and deletes it. A failed pass keeps its ask until the backoff retry, and a start or
-reconnect drains what waits. The consumer has no stale-row pass, because every ask is already
-a stored row. Nothing on the page subscribes to it.
+and moved campaigns, and the row's trigger sends `queue:campaign-follows`. A recount of a
+complete unpublished campaign also writes an ask in its own transaction. The worker's control
+consumer `campaign_follows` first commits the follow and recount, retaining one publication ask
+per eligible campaign, then publishes in a fresh transaction and acknowledges the ask. A
+blocked or split campaign rests until an event asks again; a failed publish keeps its ask for
+the failure backoff. A start or reconnect drains what waits, with no stale-row pass. Nothing
+on the page subscribes to this queue.
 
 A comparison's measured verdict is kept the same way (revision `d5a31c7e9b24`, 2026-11-24,
 `okf/strategy/ge-analyze-implementation.md`). `follow_comparisons` appends one row to
@@ -324,8 +326,9 @@ automatic-retry decision that leaves no replacement or a cancel of a group whose
 awaits its retry, appends one naming the comparisons of the jobs it settles
 (`ask_after_retry_decisions`). Every scheduled retry decision of a comparison's job writes one,
 including a decision that started a replacement, which the consumer then releases. The
-operator-retry credential refusal (`run_group_retries.py`) writes none, so a comparison
-waiting on it stays unmeasured until the sweep. The row's trigger sends
+operator-retry credential refusal (`run_group_retries.py`) writes none. An uncancelled
+operator retry cannot act on an undecided automatic failure, so its refusal cannot be that
+failure's first settlement decision. The row's trigger sends
 `queue:comparison-asks`. The worker's
 control consumer `comparison_asks` finishes a comparison's asks together in one commit: it
 locks the ask and every ask naming one of its comparisons in one statement, in id order,

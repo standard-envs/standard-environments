@@ -49,6 +49,7 @@ _FINISHED_JOB = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _NOT_PUBLISHED = "this campaign's tasks ran under more than one setup"
 _PUBLISH_FAILED = "the leaderboard group could not be saved"
 _State = Literal["ineligible", "blocked", "split", "ready"]
+_PublishOutcome = Literal["published", "finished", "retry"]
 #: A campaign's one setup: its digest and (harness, version, provider, model).
 _Setup = tuple[str, tuple[str, str, str, str]]
 
@@ -220,6 +221,13 @@ async def publish_campaign(
 ) -> bool:
     """Publish one campaign: stage its group and marks, lock its row, recheck and stamp
     it in one commit; True only for the call that stamped it."""
+    return await publish_campaign_outcome(session, campaign_id, now) == "published"
+
+
+async def publish_campaign_outcome(
+    session: AsyncSession, campaign_id: UUID, now: datetime
+) -> _PublishOutcome:
+    """Publish one campaign or say whether its durable ask must retry."""
     dataset_id = await session.scalar(
         sa.select(Campaign.dataset_id).where(Campaign.campaign_id == campaign_id)
     )
@@ -252,14 +260,14 @@ async def publish_campaign(
         campaign.published_at = now
         campaign.publish_error = None
         await session.commit()
-        return True
+        return "published"
     # The rollback frees the row lock, but the group lock holds to this commit and only
     # the stamp above writes `published_at`, so no one stamps before `_record` commits.
     if savepoint is not None:
         await savepoint.rollback()
     _record(campaign, state, failed=failed)
     await session.commit()
-    return False
+    return "retry" if state == "ready" else "finished"
 
 
 async def _publish(session: AsyncSession, now: datetime) -> int:

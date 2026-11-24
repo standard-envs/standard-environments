@@ -1,0 +1,77 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:57.386542Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign publication and follow sections against recount_campaigns, finish_ask, publish_campaign_outcome, their real-database witnesses and the operator retry guard."
+  details: "Document the durable publication ask, two commits, retry and operator retry exclusion."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:57.386542Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign publication and follow sections against recount_campaigns, finish_ask, publish_campaign_outcome, their real-database witnesses and the operator retry guard."
+  details: "Document the durable publication ask, two commits, retry and operator retry exclusion."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:58.412294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for campaign guides, seed handling and live-event dependency; the remaining note was not reread."
+  details: "The campaign guide changes only its retry timing wording; live-events updates the campaign queue."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:58.412294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for campaign guides, seed handling and live-event dependency; the remaining note was not reread."
+  details: "The campaign guide changes only its retry timing wording; live-events updates the campaign queue."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:59.435385Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator retry, automatic retry, undecided and settlement; the remaining note was not reread."
+  details: "The retry source gains a two-line explanation and its existing behavior gains a guard test."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:59.435385Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator retry, automatic retry, undecided and settlement; the remaining note was not reread."
+  details: "The retry source gains a two-line explanation and its existing behavior gains a guard test."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:59.435385Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator retry, automatic retry, undecided and settlement; the remaining note was not reread."
+  details: "The retry source gains a two-line explanation and its existing behavior gains a guard test."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:59.435385Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator retry, automatic retry, undecided and settlement; the remaining note was not reread."
+  details: "The retry source gains a two-line explanation and its existing behavior gains a guard test."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:14:59.435385Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator retry, automatic retry, undecided and settlement; the remaining note was not reread."
+  details: "The retry source gains a two-line explanation and its existing behavior gains a guard test."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:27:16.382074Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rebased campaign follow and comparison-ask sections against score_projection, comparison_asks, campaign_follow_asks and the publication code."
+  details: "Re-verify the C3 skipped-family follow and comparison ask merge wording after rebase, alongside durable campaign publication."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:27:16.382074Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rebased campaign follow and comparison-ask sections against score_projection, comparison_asks, campaign_follow_asks and the publication code."
+  details: "Re-verify the C3 skipped-family follow and comparison ask merge wording after rebase, alongside durable campaign publication."

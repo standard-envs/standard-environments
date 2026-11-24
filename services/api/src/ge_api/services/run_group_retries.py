@@ -209,6 +209,8 @@ class RunGroupCredentialRefused(RunGroupRefused):
 def _operator_retry_eligible_clause() -> sa.ColumnElement[bool]:
     """445: the operator may act once the automatic scheduler has decided, whatever
     it decided; an undecided registry failure is still the scheduler's."""
+    # Settlement waits on undecided automatic failures; an uncancelled operator
+    # retry excludes them, so its refusal cannot become their first decision.
     return RunGroupAttemptExecution.automatic_retry_decision.is_not(None)
 
 
