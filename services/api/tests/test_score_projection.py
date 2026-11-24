@@ -151,6 +151,43 @@ async def test_running_job_and_short_inventory_are_not_eligible(session, users):
         ).eligible
 
 
+async def test_a_job_spanning_two_families_stays_eligible_in_each(session, users):
+    """Eligibility counts every trial of the job, including another family's.
+    Each family's stored row still counts only the trials of that family."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    job, home = await _trial(session, group, tasks[0], reward=0.4)
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name=f"trial-{uuid4().hex[:8]}",
+            started_at=home.started_at,
+            finished_at=home.finished_at,
+            task_id=tasks[1].task_id,
+            task_name=tasks[1].name,
+            task_digest=tasks[1].digest,
+            agent_name=home.agent_name,
+            model_name=home.model_name,
+            model_provider=home.model_provider,
+            evaluation_config=home.evaluation_config,
+            evaluation_config_digest=home.evaluation_config_digest,
+            submitted_by=home.submitted_by,
+            credential_source=home.credential_source,
+            harbor_payload=dict(home.harbor_payload),
+        )
+    )
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    for task in tasks:
+        await project_family(session, task.org, task.name)
+        stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+        assert stored.eligible
+        assert stored.trial_count == 1
+
+
 async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(
     session, users
 ):

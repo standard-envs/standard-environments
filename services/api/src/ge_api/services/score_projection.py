@@ -278,18 +278,49 @@ class _LoadedJob:
     status: Any
     purged_at: Any
     n_total: Any
+    trial_count: Any
+    counted: Any
+
+
+def _job_inventory() -> tuple[Any, Any]:
+    """The job's trial count, and whether any of its trials is counted.
+    Both cover the whole job, so a trial in another family still counts."""
+    inventory = sa.orm.aliased(Trial, name="job_inventory")
+    counted = sa.orm.aliased(Trial, name="job_counted_trial")
+    total = (
+        sa.select(sa.func.count(inventory.trial_id))
+        .where(inventory.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
+        .label("job_trial_count")
+    )
+    has_counted = (
+        sa.exists()
+        .where(
+            counted.job_id == JobSubmission.job_id,
+            authoritative_trial(counted),
+            counted_trial(counted),
+        )
+        .correlate(JobSubmission)
+        .label("job_has_counted")
+    )
+    return total, has_counted
 
 
 def _job_eligible(
-    status: Any, purged_at: Any, n_total: Any, members: Sequence[Any]
+    status: Any,
+    purged_at: Any,
+    n_total: Any,
+    trial_count: Any,
+    counted: Any,
 ) -> bool:
-    """A live succeeded job with a full inventory and a counted trial.
-    The jobs read's flag, from the rows this drain already loaded."""
+    """A live succeeded job whose whole inventory holds a counted trial.
+    The count is the job's, so a trial in another family still makes it full."""
     if purged_at is not None or status != RunStatus.SUCCEEDED:
         return False
-    if not n_total or n_total != len(members):
+    if not n_total or n_total != trial_count:
         return False
-    return any(bool(trial.authoritative) and bool(trial.counted) for trial in members)
+    return bool(counted)
 
 
 def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Select[Any]:
@@ -329,6 +360,7 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             JobSubmission.status.label("job_status"),
             JobSubmission.purged_at,
             Job.n_total_trials,
+            *_job_inventory(),
         )
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .join(Task, Task.task_id == Trial.task_id)
@@ -430,7 +462,12 @@ async def _load_family(
     for row in rows:
         if row.job_id not in jobs:
             jobs[row.job_id] = _LoadedJob(
-                row.job_id, row.job_status, row.purged_at, row.n_total_trials
+                row.job_id,
+                row.job_status,
+                row.purged_at,
+                row.n_total_trials,
+                row.job_trial_count,
+                row.job_has_counted,
             )
         if row.trial_id is None:
             continue
@@ -652,7 +689,9 @@ async def compute_family(
             "job_id": job.job_id,
             "task_org": org,
             "task_name": name,
-            "eligible": _job_eligible(job.status, job.purged_at, job.n_total, members),
+            "eligible": _job_eligible(
+                job.status, job.purged_at, job.n_total, job.trial_count, job.counted
+            ),
             "best_display_reward": best,
             "solved": solved,
             "trial_count": len(members),
