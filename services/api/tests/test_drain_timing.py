@@ -8,6 +8,7 @@ import logging
 import re
 import time as clock
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -30,7 +31,7 @@ from test_leaderboard_model_refresh import _settings as _model_settings
 from test_run_ends import _slot
 
 from ge_api.db import background
-from ge_api.db.tables import ScoreRefreshQueue, TrialOutcome, User
+from ge_api.db.tables import ScoreRefreshQueue, Task, TrialOutcome, User
 from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
@@ -592,3 +593,53 @@ async def test_a_held_projection_logs_an_arrival_then_its_run_end_asks_once(
             f"analyze rebuild ask kind=benchmark owner={group.custom_benchmark_id} "
             "reasons=run_completion gap_bypass=true"
         ]
+
+
+async def test_task_insert_and_removal_log_their_exact_rebuild_reasons(
+    isolated_engine, caplog
+) -> None:
+    """A task version insert adds family data, while its delete removes data."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        await _score_trial(session, group, task, reward=0.5)
+        await session.commit()
+
+        added = Task(
+            org=task.org,
+            name=task.name,
+            version=task.version + 1,
+            digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            contributor_id=task.contributor_id,
+            title=task.title,
+        )
+        caplog.clear()
+        session.add(added)
+        await session.commit()
+        await background.drain_beside()
+        data_asks = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == analyze_rebuild._ask_line.name
+        ]
+
+        caplog.clear()
+        await session.delete(added)
+        await session.commit()
+        await background.drain_beside()
+        removal_asks = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == analyze_rebuild._ask_line.name
+        ]
+
+    expected_prefix = (
+        f"analyze rebuild ask kind=benchmark owner={group.custom_benchmark_id} "
+    )
+    assert (data_asks, removal_asks) == (
+        [expected_prefix + "reasons=score_data gap_bypass=false"],
+        [expected_prefix + "reasons=removal gap_bypass=false"],
+    )
