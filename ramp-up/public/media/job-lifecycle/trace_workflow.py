@@ -479,10 +479,9 @@ async def submit(**knobs) -> UUID:
 async def activities_in_history(job_id: UUID) -> list[str]:
     """Activity names Temporal recorded for the job, in order, across the runs a
     wait continued as new (each run names its predecessor)."""
-    # A terminated job restarts as a new chain, which this does not follow; scenario 5,
-    # the only one that terminates a job, never calls it. Callers pause 0.3 s after the
-    # row succeeds; job_finish and job_release_gateway are in-process fakes, and every
-    # history printed in ten runs held both.
+    # Review: a terminated job's new chain is not followed, and scenario 5 never calls
+    # this. Callers' 0.3 s pause after a success outlasts the last two steps, which are
+    # in-process fakes.
     names: list[str] = []
     run_id: str | None = None
     while True:
@@ -538,15 +537,14 @@ async def main() -> None:
                 id="job-dispatcher",
                 task_queue=QUEUE,
             )
-            # The worker's own reconcile loop nudges the dispatcher: every 3 s here,
-            # schedules.DISPATCHER_NUDGE in production, since the demo's 5 s retry is
-            # shorter. The dispatcher outlives it, so its revive row
-            # (HousekeepingWorkflow) never starts.
+            # The worker's own reconcile nudges the dispatcher every 3 s here, against
+            # schedules.DISPATCHER_NUDGE in production; the demo's retry is only 5 s.
             await client.start_workflow(
                 ReconcileWorkflow.run,
                 ReconcileInput(
                     tick_seconds=1.0,
                     deployment="local",
+                    # Review: the dispatcher outlives this, so no revive row starts.
                     rows=[],
                     dispatcher_id="job-dispatcher",
                     wake_every_ticks=3,
