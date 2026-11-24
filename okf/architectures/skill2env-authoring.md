@@ -829,6 +829,9 @@ The D1 cutover stamps `tasks.generated_origin` from the retained origin rows.
 Visibility checks and the database publication guards read the mark. The existing
 lineage trigger writes both the successor's origin row and its unapproved mark
 in the same transaction. Old API workers can still read origin rows during deployment.
+The prebuilt-task test in `test_skill2env_local_runs.py` now clears the mark as well as
+deleting the origin row, so it models an ordinary version; a marked version with no receipt
+is refused by the receipt gate.
 
 Benchmark append pins the exact owned task version without a preliminary fork.
 Sorted task locks precede the benchmark lock, matching private-save membership
