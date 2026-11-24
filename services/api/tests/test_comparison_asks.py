@@ -631,6 +631,9 @@ async def test_two_workers_of_one_comparison_ask_measure_it_once(
         for _ in range(extra_asks):
             await ask_for_comparisons(probe, comparison_ids=[comparison_id])
         await probe.commit()
+        # Review finding shown invalid (PR 2761): this test inserts the extra asks, so
+        # extra_asks=2 always has distinct ids; locking only the selected ask fails it,
+        # which it could not if both workers shared one ask.
         ask_ids = list(
             await probe.scalars(
                 sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
