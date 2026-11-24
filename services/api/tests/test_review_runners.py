@@ -831,9 +831,13 @@ class FakeInstalled(FakeRunners):
         self.registered.extend(held)
         self.asked_before: list[datetime] = []
 
-    async def repositories(self) -> list[tuple[int, str]]:
-        """The one repository the App is installed on."""
-        return [(77, REPOSITORY)]
+    async def installations(self) -> list[int]:
+        """The App's one installation."""
+        return [77]
+
+    async def repositories(self, installation_id: int) -> list[str]:
+        """The one repository that installation covers."""
+        return [REPOSITORY]
 
     async def waiting(
         self, installation_id: int, repository: str, queued_before: datetime
@@ -996,7 +1000,10 @@ class Estate:
         if path.endswith("/access_tokens"):
             return httpx.Response(201, json={"token": "ghs_fixture"})
         if path == "/app/installations":
-            return httpx.Response(200, json=[{"id": 77}])
+            suspended = {"id": 76, "suspended_at": "2026-11-20T00:00:00Z"}
+            return httpx.Response(
+                200, json=[suspended, {"id": 77, "suspended_at": None}]
+            )
         if path == "/installation/repositories":
             return httpx.Response(
                 200, json={"repositories": [{"full_name": REPOSITORY}]}
@@ -1060,10 +1067,14 @@ async def test_only_an_old_waiting_review_job_on_an_open_pull_request_is_waiting
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
         github = GithubRunners(5772031, pem, client)
-        installed = await github.repositories()
+        installed = await github.installations()
+        repositories = await github.repositories(77)
         waiting = await github.waiting(77, REPOSITORY, NOW - timedelta(minutes=5))
 
-    assert installed == [(77, REPOSITORY)]
+    # A suspended installation cannot mint a token, so the pass never asks it.
+    assert installed == [77]
+    assert repositories == [REPOSITORY]
+    assert not any("/installations/76/" in r.url.path for r in estate.seen)
     assert waiting == [JOB, later]
     asked = [
         r.url.params["status"] for r in estate.seen if r.url.path.endswith("/runs")
@@ -1122,9 +1133,13 @@ async def test_one_repositorys_failure_skips_no_other_repository() -> None:
     class TwoRepositories(FakeInstalled):
         """The App on two repositories, the first of which cannot be listed."""
 
-        async def repositories(self) -> list[tuple[int, str]]:
-            """Widgets first, then gadgets."""
-            return [(77, REPOSITORY), (78, "acme/gadgets")]
+        async def installations(self) -> list[int]:
+            """Widgets' installation first, then gadgets'."""
+            return [77, 78]
+
+        async def repositories(self, installation_id: int) -> list[str]:
+            """Each installation's one repository."""
+            return [REPOSITORY if installation_id == 77 else "acme/gadgets"]
 
         async def waiting(
             self, installation_id: int, repository: str, queued_before: datetime
@@ -1140,6 +1155,88 @@ async def test_one_repositorys_failure_skips_no_other_repository() -> None:
         await relaunch_waiting(github, batch, SHAPE, NOW)
 
     assert [request.job_id for request in batch.requests] == [other.runner]
+
+
+async def test_one_installations_failure_skips_no_other_installation() -> None:
+    """An installation whose repositories cannot be listed still lets the next
+    installation's jobs start, and the pass fails once every one was read."""
+    other = ReviewJob("queued", 5151, "acme/gadgets", 78, LABELS)
+
+    class TwoInstallations(FakeInstalled):
+        """The App on two installations, the first of which lists nothing."""
+
+        async def installations(self) -> list[int]:
+            """Widgets' installation first, then gadgets'."""
+            return [77, 78]
+
+        async def repositories(self, installation_id: int) -> list[str]:
+            """Fail for widgets' installation; gadgets' has one repository."""
+            if installation_id == 77:
+                raise RuntimeError("token refused")
+            return ["acme/gadgets"]
+
+        async def waiting(
+            self, installation_id: int, repository: str, queued_before: datetime
+        ) -> list[ReviewJob]:
+            """Gadgets has one waiting job."""
+            return [other]
+
+    github, batch = TwoInstallations(), FakeBatch()
+
+    with pytest.raises(RuntimeError, match="installation 77: RuntimeError"):
+        await relaunch_waiting(github, batch, SHAPE, NOW)
+
+    assert [request.job_id for request in batch.requests] == [other.runner]
+
+
+async def test_a_failed_runner_listing_still_starts_the_waiting_jobs() -> None:
+    """Leftover runners are read apart from waiting jobs, so a refused runner list
+    costs only the cleanup, and the pass reports it."""
+
+    class RunnersRefused(FakeInstalled):
+        """GitHub refuses the repository's runner list."""
+
+        async def left_over(
+            self, installation_id: int, repository: str
+        ) -> list[ReviewJob]:
+            """Refuse, as a 403 on the runner list would."""
+            raise RuntimeError("runners refused")
+
+    github, batch = RunnersRefused(waiting=(JOB,)), FakeBatch()
+
+    with pytest.raises(RuntimeError, match="acme/widgets runners: RuntimeError"):
+        await relaunch_waiting(github, batch, SHAPE, NOW)
+
+    assert [request.job_id for request in batch.requests] == [JOB.runner]
+
+
+class Retaken(FakeInstalled):
+    """A late delivery registers the name again as soon as the pass removes it."""
+
+    async def remove_unused(self, job: ReviewJob) -> bool:
+        """Record the removal; the name stays taken."""
+        return await FakeRunners.remove_unused(self, job)
+
+
+@pytest.mark.parametrize(
+    ("github", "batch"),
+    [
+        (
+            FakeInstalled(waiting=(JOB,), held=(JOB.runner,)),
+            FakeBatch(BatchJobExists(VM)),
+        ),
+        (Retaken(waiting=(JOB,), held=(JOB.runner,)), FakeBatch()),
+    ],
+    ids=["batch id taken", "name taken again"],
+)
+async def test_a_late_delivery_taking_the_job_back_is_left_to_the_next_pass(
+    github: FakeInstalled, batch: FakeBatch
+) -> None:
+    """Between clearing a held name and launching, a late delivery can take the name
+    or the Batch id; the pass starts nothing, raises nothing, and the next pass sees."""
+    assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.requests == []
 
 
 async def test_each_repository_in_a_pass_gets_a_token_for_itself(app_key) -> None:

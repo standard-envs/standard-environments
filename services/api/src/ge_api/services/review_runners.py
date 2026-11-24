@@ -8,7 +8,7 @@ import hmac
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -164,8 +164,12 @@ class Jobs(Protocol):
 class Installed(Runners, Protocol):
     """GitHub's side of a reconcile pass: the App's repositories and what waits."""
 
-    async def repositories(self) -> list[tuple[int, str]]:
-        """Each repository the App is installed on, with its installation's id."""
+    async def installations(self) -> list[int]:
+        """The id of each installation of the App that is not suspended."""
+        ...
+
+    async def repositories(self, installation_id: int) -> list[str]:
+        """Each repository the installation covers."""
         ...
 
     async def waiting(
@@ -237,24 +241,28 @@ class GithubRunners:
                 return items
             page += 1
 
-    async def repositories(self) -> list[tuple[int, str]]:
-        """Each repository the App is installed on, with its installation's id."""
+    async def installations(self) -> list[int]:
+        """The id of each installation of the App that is not suspended; a suspended
+        one mints no token."""
         app = {**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"}
-        found: list[tuple[int, str]] = []
-        for installation in await self._pages(f"{API}/app/installations", None, app):
-            token = await self._client.post(
-                f"{API}/app/installations/{installation['id']}/access_tokens",
-                headers=app,
-                json={"permissions": {"metadata": "read"}},
-            )
-            token.raise_for_status()
-            listed = await self._pages(
-                f"{API}/installation/repositories",
-                "repositories",
-                {**HEADERS, "Authorization": f"Bearer {token.json()['token']}"},
-            )
-            found += [(int(installation["id"]), str(r["full_name"])) for r in listed]
-        return found
+        listed = await self._pages(f"{API}/app/installations", None, app)
+        return [int(i["id"]) for i in listed if not i.get("suspended_at")]
+
+    async def repositories(self, installation_id: int) -> list[str]:
+        """Each repository the installation covers."""
+        app = {**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"}
+        token = await self._client.post(
+            f"{API}/app/installations/{installation_id}/access_tokens",
+            headers=app,
+            json={"permissions": {"metadata": "read"}},
+        )
+        token.raise_for_status()
+        listed = await self._pages(
+            f"{API}/installation/repositories",
+            "repositories",
+            {**HEADERS, "Authorization": f"Bearer {token.json()['token']}"},
+        )
+        return [str(r["full_name"]) for r in listed]
 
     async def waiting(
         self, installation_id: int, repository: str, queued_before: datetime
@@ -283,6 +291,10 @@ class GithubRunners:
                 headers,
             ):
                 labels = tuple(str(label) for label in job["labels"])
+                # Review finding shown invalid: a `needs:` job can look overdue as soon
+                # as it queues, but a pass racing its delivery still leaves one runner
+                # (the second register gets 409, or a later pass clears the VM), and
+                # neither review workflow has a `needs:` job.
                 queued_at = datetime.fromisoformat(job["created_at"])
                 if (
                     job["status"] == "queued"
@@ -583,7 +595,11 @@ async def relaunch(
     try:
         vm = await jobs.get_job(name)
     except BatchJobMissing:
-        return await launch(job, runners, jobs, shape)
+        try:
+            return await launch(job, runners, jobs, shape)
+        except (BatchJobExists, RunnerWithoutVm):
+            # A late delivery took the name or id; the next pass relaunches if it waits.
+            return False
     # Batch frees the id only when its delete ends, so a later pass launches the job.
     if vm.state != DELETION_IN_PROGRESS:
         await jobs.delete_job(name)
@@ -597,29 +613,30 @@ async def relaunch_waiting(
     retire runners their ended jobs left; returns how many it launched."""
     launched = 0
     failed: list[str] = []
-    for installation_id, repository in await github.repositories():
+
+    async def attempt[T](name: str, step: Awaitable[T]) -> T | None:
+        """Await one step of the pass; a failure is logged and added to `failed` under
+        *name*, and the pass goes on to the next installation, repository or job."""
         try:
-            waiting = await github.waiting(
-                installation_id, repository, now - RELAUNCH_AFTER
-            )
-            left = await github.left_over(installation_id, repository)
+            return await step
         except Exception as exc:
-            logger.exception("review runners of %s were not read", repository)
-            failed.append(f"{repository}: {type(exc).__name__}")
-            continue
-        for job in waiting:
-            try:
-                launched += await relaunch(job, github, jobs, shape)
-            except Exception as exc:
-                logger.exception("review runner %s did not relaunch", job.runner)
-                failed.append(f"{job.runner}: {type(exc).__name__}")
-        for job in left:
-            try:
-                await retire(job, github, jobs, shape)
-            except Exception as exc:
-                logger.exception("review runner %s was not retired", job.runner)
-                failed.append(f"{job.runner}: {type(exc).__name__}")
-    # A failed repository or job does not stop the others; the pass raises at the end.
+            logger.exception("review runner pass: %s failed", name)
+            failed.append(f"{name}: {type(exc).__name__}")
+            return None
+
+    for installation in await github.installations():
+        listed = github.repositories(installation)
+        for repository in await attempt(f"installation {installation}", listed) or []:
+            queued_before = now - RELAUNCH_AFTER
+            waiting = github.waiting(installation, repository, queued_before)
+            for job in await attempt(repository, waiting) or []:
+                launched += bool(
+                    await attempt(job.runner, relaunch(job, github, jobs, shape))
+                )
+            left = github.left_over(installation, repository)
+            for job in await attempt(f"{repository} runners", left) or []:
+                await attempt(job.runner, retire(job, github, jobs, shape))
+    # The pass raises only after it has tried every installation, repository and job.
     if failed:
         raise RuntimeError("review runner relaunch failed -- " + "; ".join(failed))
     return launched

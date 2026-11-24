@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read Flow, One runner one job, What the route answers, the recovery paragraphs, Settings and Turning it on and off against services/api/src/ge_api/services/review_runners.py, routers/review_runners.py and services/worker/src/ge_worker/schedules.py; the runner image, VM account and first-run sections were not re-read."
   details: "Adds A lost delivery: the review-runner-relaunch row, its open-pull-request filter, RELAUNCH_AFTER with its 2026-11-24 measurement, held-name and leftover-runner clearing, and points the route table and recovery text at it."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T10:43:28.330101Z"
+  kind: reread
+  status: pass
+  method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (installations, repositories, waiting, left_over, relaunch, relaunch_waiting) after the pre-push review fixes; the other sections were not re-read again."
+  details: "A lost delivery now names suspended installations, the fork pull request exclusion, a refused runner list, and a late delivery taking the name or id back between clearing and launching."
