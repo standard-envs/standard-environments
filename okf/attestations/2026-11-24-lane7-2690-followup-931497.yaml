@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "lane7/lane7-2690-followup"
+  at: "2026-11-24T03:57:00.855721Z"
+  kind: reread
+  status: pass
+  method: "Reread the billing-digest sentences against last-release.sh and deploy.yml lines 273-280. NOT reread: the rest of main-vm.md."
+  details: "billing-digest skips a same-head release that names no billing_job. payload stays the commit's own release, and an empty billing_job leaves the job on its current image."

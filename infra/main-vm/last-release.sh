@@ -64,18 +64,27 @@ commit_head() {
   done
 }
 
-# `<id>:<sha>` of the newest successful release whose payload records alembic head $1.
-success_with_head() {
-  local listed deployment state head
+# Tab-separated alembic head and billing_job of Deployment $1. Either field may be empty.
+release_fields() {
+  gh api "repos/${repo}/deployments/$1" \
+    --jq '[.payload.alembic_head // "", .payload.billing_job // ""] | join("\t")'
+}
+
+# `<id>:<sha>` of the newest successful release that recorded alembic head $1 and names billing_job.
+success_with_billing() {
+  local listed deployment state fields head job
   listed="$(gh api --paginate \
     "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
     --jq '.[] | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     state="$(state_of "${deployment%%:*}")" || return 1
     [[ "${state}" == success ]] || continue
-    head="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
-      --jq '.payload.alembic_head // empty')" || return 1
-    if [[ "${head}" == "$1" ]]; then
+    fields="$(release_fields "${deployment%%:*}")" || return 1
+    head="${fields%%$'\t'*}"
+    job="${fields#*$'\t'}"
+    # Review (2026-11-24), shown not a defect: prune may delete this digest.
+    # The scan does not read the registry, so a missing image fails the update.
+    if [[ "${head}" == "$1" && -n "${job}" ]]; then
       echo "${deployment}"
       return 0
     fi
@@ -124,12 +133,24 @@ if [[ "${mode}" == billing-digest && -z "${want}" ]]; then
   exit 2
 fi
 release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
-if [[ -z "${release}" && "${mode}" == billing-digest ]]; then
-  # A failed release. A later success with the same head has a compatible image.
-  # `payload` does not do this: a rollback reads that commit's own release.
-  recorded="$(commit_head "${want}")" || exit 1
-  if [[ -n "${recorded}" ]]; then
-    release="$(success_with_head "${recorded}")" || exit 1
+if [[ "${mode}" == billing-digest ]]; then
+  # The commit's own success wins when it names billing_job. Otherwise the newest
+  # same-head success that names one does. `payload` does not do this.
+  recorded=""
+  if [[ -n "${release}" ]]; then
+    fields="$(release_fields "${release%%:*}")" || exit 1
+    if [[ -z "${fields#*$'\t'}" ]]; then
+      recorded="${fields%%$'\t'*}"
+      release=""
+    fi
+  fi
+  if [[ -z "${release}" ]]; then
+    if [[ -z "${recorded}" ]]; then
+      recorded="$(commit_head "${want}")" || exit 1
+    fi
+    if [[ -n "${recorded}" ]]; then
+      release="$(success_with_billing "${recorded}")" || exit 1
+    fi
   fi
 fi
 if [[ -z "${release}" ]]; then

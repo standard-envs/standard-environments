@@ -56,6 +56,21 @@ def _api(tmp_path: Path, path: str, body: object) -> None:
     (tmp_path / "api" / f"{path.replace('/', '_')}.json").write_text(json.dumps(body))
 
 
+def _payload(commit: str, head: str, billing: str | None = None) -> dict[str, str]:
+    """The fields deploy.yml stores. None is a release from before billing_job."""
+    body = {
+        "commit": commit,
+        "control_plane": billing or "sha256:control",
+        "web": "sha256:web",
+        "plugin_run": "sha256:plugin",
+        "zero": "sha256:zero",
+        "alembic_head": head,
+    }
+    if billing is not None:
+        body["billing_job"] = billing
+    return body
+
+
 @pytest.fixture
 def github(tmp_path: Path) -> dict[str, str]:
     (tmp_path / "api").mkdir()
@@ -142,39 +157,15 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     _api(
         tmp_path,
         f"{repo}/deployments/6",
-        {
-            "id": 6,
-            "payload": {
-                "commit": newer,
-                "alembic_head": "head-9",
-                "billing_job": "sha256:other",
-            },
-        },
+        {"id": 6, "payload": _payload(newer, "head-9", "sha256:other")},
     )
     _api(
         tmp_path,
         f"{repo}/deployments/5",
-        {
-            "id": 5,
-            "payload": {
-                "commit": migrated,
-                "alembic_head": "head-2",
-                "billing_job": "sha256:unreleased",
-            },
-        },
+        {"id": 5, "payload": _payload(migrated, "head-2", "sha256:unreleased")},
     )
-    _api(
-        tmp_path,
-        f"{repo}/deployments/2",
-        {
-            "id": 2,
-            "payload": {
-                "commit": NEW,
-                "alembic_head": "head-2",
-                "billing_job": "sha256:matched",
-            },
-        },
-    )
+    matched = _payload(NEW, "head-2", "sha256:matched")
+    _api(tmp_path, f"{repo}/deployments/2", {"id": 2, "payload": matched})
 
     rollback = _last(github, "payload", migrated)
     digest = _last(github, "billing-digest", migrated)
@@ -182,11 +173,226 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     assert rollback.returncode == 1
     assert "no successful production release" in rollback.stderr
     assert digest.returncode == 0, digest.stderr
-    assert json.loads(digest.stdout) == {
-        "commit": NEW,
-        "alembic_head": "head-2",
-        "billing_job": "sha256:matched",
-    }
+    assert json.loads(digest.stdout) == matched
+
+
+def test_a_recorded_head_absent_from_successful_releases_yields_no_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed release whose head no success recorded yields no digest.
+    The command prints no payload."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments/3",
+        {"id": 3, "payload": _payload(FAILED, "head-absent")},
+    )
+
+    done = _last(github, "billing-digest", FAILED)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+
+
+def test_an_older_same_head_digest_is_kept_when_the_newest_omits_it(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The newest same-head success can omit billing_job.
+    An older success that names one is the digest."""
+    target, older = "c" * 40, "d" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 8, "sha": NEW, "task": release},
+            {"id": 7, "sha": target, "task": release},
+            {"id": 6, "sha": older, "task": release},
+            {"id": 5, "sha": OLD, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/8/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/7/statuses", [{"state": "failure"}])
+    _api(tmp_path, f"{repo}/deployments/6/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/5/statuses", [{"state": "success"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/8",
+        {"id": 8, "payload": _payload(NEW, "head-same")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/7",
+        {"id": 7, "payload": _payload(target, "head-same", "sha256:unreleased")},
+    )
+    # Review (2026-11-24): this token matches the file's other
+    # billing_job values. The lookup returns the field as stored.
+    kept = _payload(older, "head-same", "sha256:kept")
+    _api(tmp_path, f"{repo}/deployments/6", {"id": 6, "payload": kept})
+    _api(
+        tmp_path,
+        f"{repo}/deployments/5",
+        {"id": 5, "payload": _payload(OLD, "head-other", "sha256:other")},
+    )
+
+    done = _last(github, "billing-digest", target)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["billing_job"] == "sha256:kept"
+
+
+def test_a_later_digest_is_used_when_the_commits_own_release_omits_it(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The schema commit's own success can predate billing_job.
+    Payload stays that release, and the digest is the later same-head one."""
+    schema, later = "e" * 40, "f" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 12, "sha": later, "task": release},
+            {"id": 11, "sha": schema, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/12/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/11/statuses", [{"state": "success"}])
+    own = _payload(schema, "head-db")
+    _api(tmp_path, f"{repo}/deployments/11", {"id": 11, "payload": own})
+    _api(
+        tmp_path,
+        f"{repo}/deployments/12",
+        {"id": 12, "payload": _payload(later, "head-db", "sha256:later")},
+    )
+
+    payload = _last(github, "payload", schema)
+    digest = _last(github, "billing-digest", schema)
+
+    assert payload.returncode == 0, payload.stderr
+    recorded = json.loads(payload.stdout)
+    assert recorded == own
+    assert recorded["plugin_run"] == "sha256:plugin"
+    assert recorded["zero"] == "sha256:zero"
+    assert "billing_job" not in recorded
+    assert digest.returncode == 0, digest.stderr
+    assert json.loads(digest.stdout)["billing_job"] == "sha256:later"
+
+
+def test_the_commits_own_digest_wins_over_a_newer_same_head(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The commit's own success names billing_job.
+    A newer same-head success does not replace that digest."""
+    schema, newer = "7" * 40, "8" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 22, "sha": newer, "task": release},
+            {"id": 21, "sha": schema, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/22/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "success"}])
+    own = _payload(schema, "head-db", "sha256:own")
+    _api(tmp_path, f"{repo}/deployments/21", {"id": 21, "payload": own})
+    _api(
+        tmp_path,
+        f"{repo}/deployments/22",
+        {"id": 22, "payload": _payload(newer, "head-db", "sha256:newer")},
+    )
+
+    digest = _last(github, "billing-digest", schema)
+
+    assert digest.returncode == 0, digest.stderr
+    assert json.loads(digest.stdout) == own
+
+
+def test_a_failed_read_of_a_same_head_candidate_is_not_an_older_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed read of a successful candidate is a lookup error.
+    It is not treated as a missing billing_job."""
+    schema, newer, older = "6" * 40, "9" * 40, "a" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 42, "sha": newer, "task": release},
+            {"id": 41, "sha": schema, "task": release},
+            {"id": 40, "sha": older, "task": release},
+        ],
+    )
+    for number in (42, 41, 40):
+        _api(tmp_path, f"{repo}/deployments/{number}/statuses", [{"state": "success"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/41",
+        {"id": 41, "payload": _payload(schema, "head-db")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/40",
+        {"id": 40, "payload": _payload(older, "head-db", "sha256:older")},
+    )
+    (tmp_path / "api" / f"{repo.replace('/', '_')}_deployments_42.json.err").write_text(
+        "gh: HTTP 500\n"
+    )
+
+    done = _last(github, "billing-digest", schema)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "HTTP 500" in done.stderr
+
+
+def test_same_head_successes_that_name_no_billing_job_yield_no_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Every successful release of the head can omit billing_job.
+    The lookup then prints no payload."""
+    schema, other = "b" * 40, "c" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 52, "sha": other, "task": release},
+            {"id": 51, "sha": schema, "task": release},
+            {"id": 50, "sha": schema, "task": release},
+        ],
+    )
+    for number in (52, 51, 50):
+        _api(tmp_path, f"{repo}/deployments/{number}/statuses", [{"state": "success"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/52",
+        {"id": 52, "payload": _payload(other, "head-other", "sha256:other")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/51",
+        {"id": 51, "payload": _payload(schema, "head-db")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/50",
+        {"id": 50, "payload": _payload(schema, "head-db")},
+    )
+
+    done = _last(github, "billing-digest", schema)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "no successful production release" in done.stderr
 
 
 def test_a_commit_never_released_successfully_is_refused(
