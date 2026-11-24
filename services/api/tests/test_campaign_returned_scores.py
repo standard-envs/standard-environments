@@ -1,0 +1,546 @@
+"""Returned-score reuse across claim locks, bind fences, and score commits."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import USER
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_campaign_cells import (
+    _campaign,
+    _cells,
+    _fresh_campaign,
+    _grading,
+    _land,
+    _plain_job,
+    _trial,
+)
+from test_campaign_reconcile import _hand_back
+from test_campaigns_api import ADMIN, _bench, _other_run, _range, _start
+from test_round_completion_api import OTHER
+
+from ge_api.db import session as db_session
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    Contributor,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    User,
+    UserCapability,
+)
+from ge_api.db.tables.catalog import EnvironmentImage
+from ge_api.deps import get_session
+from ge_api.routers import campaigns as campaigns_router
+from ge_api.services import campaign_cells
+from ge_api.services.run_group_settlement import awaiting_automatic_retry
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.harbor.scaffold import DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
+from ge_core.models.user import Capability, ContributorStatus
+from ge_core.ports.identity import Role
+
+
+async def _committed_sessions(
+    api_app, isolated_engine, monkeypatch
+) -> async_sessionmaker[AsyncSession]:
+    """Wire `api_app` onto committed `isolated_engine` sessions with base fixtures."""
+    factory = async_sessionmaker(
+        isolated_engine,
+        expire_on_commit=False,
+        autoflush=db_session.SESSION_AUTOFLUSH,
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as setup:
+        setup.add_all(
+            [
+                User(
+                    user_id=USER,
+                    role=Role.CONTRIBUTOR,
+                    display_name="Dev Contributor",
+                ),
+                User(
+                    user_id=OTHER,
+                    role=Role.CONTRIBUTOR,
+                    display_name="Dev Reviewer",
+                ),
+                User(user_id=ADMIN, role=Role.ADMIN, display_name="Dev Admin"),
+            ]
+        )
+        await setup.flush()
+        setup.add(UserCapability(user_id=OTHER, capability=Capability.CAN_REVIEW))
+        setup.add_all(
+            [
+                Contributor(
+                    user_id=USER,
+                    handle="dev-contributor",
+                    status=ContributorStatus.ACTIVE,
+                ),
+                Contributor(
+                    user_id=OTHER,
+                    handle="dev-reviewer",
+                    status=ContributorStatus.CORE,
+                ),
+            ]
+        )
+        for index, reference in enumerate(
+            ("python:3.12-slim", DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE)
+        ):
+            name, tag = reference.rsplit(":", 1)
+            setup.add(
+                EnvironmentImage(
+                    reference=reference,
+                    repository=f"{CENTRAL_REPOSITORY}/{name.rsplit('/', 1)[-1]}",
+                    tag=tag,
+                    registry_host=CENTRAL_REPOSITORY.split("/", 1)[0],
+                    resolved_digest="sha256:" + str(5 + index) * 64,
+                    digest_source=ImageDigestSource.REGISTRY_DIGEST,
+                    image_origin=ImageOrigin.PLATFORM,
+                )
+            )
+        await setup.commit()
+    return factory
+
+
+async def test_join_waits_on_returned_tile_lock_and_reads_fresh_committed_score(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A join waiting on an uncommitted returned-tile row lock re-reads scores in a
+    fresh post-lock statement, restoring the tile and charging only open work."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, last=1)
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        cells = await _cells(setup, started["campaign_id"])
+        first_job_id = cells[0].job_id
+        first_task_id = cells[0].task_id
+        await _hand_back(setup, started, ordinal=0, last_failure="failed")
+        join_run = await _other_run(client, setup, run)
+        await setup.commit()
+
+    join_waiting = asyncio.Event()
+
+    async with sessions() as writer:
+        await campaign_cells.hold_campaigns(writer, {UUID(started["campaign_id"])})
+        await writer.execute(
+            sa.select(CampaignTask.task_id)
+            .where(
+                CampaignTask.campaign_id == UUID(started["campaign_id"]),
+                CampaignTask.task_id == first_task_id,
+            )
+            .with_for_update()
+        )
+        job_row = await writer.get(JobSubmission, first_job_id)
+        assert job_row is not None
+        # Bypass follow_jobs so tile 0 stays open in writer; _preclaim_returned must
+        # wait on writer's row lock and read the committed score in a fresh statement.
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                campaign_cells,
+                "follow_jobs",
+                lambda *_a, **_k: asyncio.sleep(0, result=set()),
+            )
+            trial = await _trial(writer, job_row, reward=0.8, configured=False)
+            await drain_score_queue(writer, rebuild=False)
+
+        join_task: asyncio.Task[object] | None = None
+
+        def on_sql(_conn: object, _cursor: object, sql: str, *_rest: object) -> None:
+            """Signal when the join sends its `FOR UPDATE OF campaign_tasks`."""
+            if (
+                join_task is not None
+                and asyncio.current_task() is join_task
+                and "FOR UPDATE OF CAMPAIGN_TASKS" in sql.upper()
+            ):
+                join_waiting.set()
+
+        sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", on_sql)
+        try:
+            join_task = asyncio.create_task(
+                client.post(
+                    f"/campaigns/{started['campaign_id']}/joins",
+                    json=_range(join_run, 0, 2, "wait-key"),
+                    headers=as_user(OTHER),
+                )
+            )
+            await asyncio.wait_for(join_waiting.wait(), timeout=5.0)
+            assert not join_task.done()
+            await writer.commit()
+            response = await asyncio.wait_for(join_task, timeout=10.0)
+        finally:
+            sa.event.remove(
+                isolated_engine.sync_engine, "before_cursor_execute", on_sql
+            )
+
+    assert response.status_code == 202, response.text
+    joined = response.json()
+    assert (joined["claimed"], joined["last_ordinal"]) == (1, 2)
+    async with sessions() as check:
+        [first, second, third] = await _cells(check, started["campaign_id"])
+        assert (first.state, first.reward) == ("finished", 0.8)
+        assert (first.trial_id, first.job_id) == (trial.trial_id, first_job_id)
+        assert first.group_id == UUID(started["group_id"])
+        assert (first.contributor_user_id, first.contributor_ref) == (
+            USER,
+            second.contributor_ref,
+        )
+        assert (first.last_failure, first.return_count) == ("not_comparable", 1)
+        assert third.group_id == UUID(joined["group_id"])
+        charged = list(
+            await check.scalars(
+                sa.select(RunGroupJob.task_id).where(
+                    RunGroupJob.group_id == UUID(joined["group_id"])
+                )
+            )
+        )
+        assert charged == [third.task_id]
+        campaign = await _fresh_campaign(check, started)
+        assert (campaign.finished_count, campaign.claimed_count) == (1, 2)
+
+
+async def test_late_score_at_bind_fence_rolls_back_paid_launch_and_replays_join_key(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A late score during launch rolls back uncommitted jobs without dispatch, restores
+    the tile, and lets a replay of the same join key launch remaining open work."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, last=1)
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        cells = await _cells(setup, started["campaign_id"])
+        first_job_id = cells[0].job_id
+        await _hand_back(setup, started, ordinal=0, last_failure="failed")
+        join_run = await _other_run(client, setup, run)
+        await setup.commit()
+
+    dispatched = 0
+
+    async def count_wake() -> None:
+        """Count dispatcher wakes emitted by outer commits."""
+        nonlocal dispatched
+        dispatched += 1
+
+    db_session.set_dispatcher_waker(count_wake)
+    real_submit = campaigns_router.submit_group
+    landed_trial_id: UUID | None = None
+
+    async def submit_then_score(*args, **kwargs):
+        """Land the returned task's score on an independent connection mid-launch."""
+        nonlocal dispatched, landed_trial_id
+        group = await real_submit(*args, **kwargs)
+        if landed_trial_id is None:
+            async with sessions() as score_session:
+                job_row = await score_session.get(JobSubmission, first_job_id)
+                assert job_row is not None
+                made = await _land(
+                    score_session, job_row, reward=0.75, configured=False
+                )
+                await drain_score_queue(score_session, rebuild=False)
+                await score_session.commit()
+                landed_trial_id = made.trial_id
+            dispatched = 0
+        return group
+
+    monkeypatch.setattr(campaigns_router, "submit_group", submit_then_score)
+    try:
+        dispatched = 0
+        refused = await client.post(
+            f"/campaigns/{started['campaign_id']}/joins",
+            json=_range(join_run, 0, 2, "fence-key"),
+            headers=as_user(OTHER),
+        )
+        assert refused.status_code == 409, refused.text
+        assert dispatched == 0
+
+        async with sessions() as check:
+            other_groups = list(
+                await check.scalars(
+                    sa.select(RunGroup.group_id).where(
+                        RunGroup.campaign_id == UUID(started["campaign_id"]),
+                        RunGroup.submitted_by == OTHER,
+                    )
+                )
+            )
+            assert other_groups == []
+            other_jobs = list(
+                await check.scalars(
+                    sa.select(JobSubmission.job_id).where(
+                        JobSubmission.submitted_by == OTHER
+                    )
+                )
+            )
+            assert other_jobs == []
+            [first, second] = await _cells(check, started["campaign_id"])
+            assert (first.state, first.reward) == ("finished", 0.75)
+            assert (first.trial_id, first.job_id) == (landed_trial_id, first_job_id)
+            assert first.group_id == UUID(started["group_id"])
+            assert (first.contributor_user_id, first.contributor_ref) == (
+                USER,
+                second.contributor_ref,
+            )
+            assert (first.last_failure, first.return_count) == ("not_comparable", 1)
+            assert second.state == "claimed"
+            campaign = await _fresh_campaign(check, started)
+            assert (campaign.finished_count, campaign.claimed_count) == (1, 1)
+
+        replayed = await client.post(
+            f"/campaigns/{started['campaign_id']}/joins",
+            json=_range(join_run, 0, 2, "fence-key"),
+            headers=as_user(OTHER),
+        )
+        assert replayed.status_code == 202, replayed.text
+        body = replayed.json()
+        assert (body["claimed"], body["last_ordinal"]) == (1, 2)
+        async with sessions() as check:
+            [first, second, third] = await _cells(check, started["campaign_id"])
+            assert first.group_id == UUID(started["group_id"])
+            assert second.group_id == UUID(started["group_id"])
+            assert third.group_id == UUID(body["group_id"])
+            charged = list(
+                await check.scalars(
+                    sa.select(RunGroupJob.task_id).where(
+                        RunGroupJob.group_id == UUID(body["group_id"])
+                    )
+                )
+            )
+            assert charged == [third.task_id]
+    finally:
+        db_session.set_dispatcher_waker(None)
+
+
+async def test_late_score_preserves_bound_pledges_newer_claims_and_other_refusals(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """Bound pledges and newer claim generations are never mutated by late scores or
+    cleanup, and non-score launch refusals stay on the existing `_release` path."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=4)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, last=1)
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        cells = await _cells(setup, started["campaign_id"])
+        first_job_id = cells[0].job_id
+        second_job_id = cells[1].job_id
+        await _hand_back(setup, started, ordinal=0, last_failure="failed")
+        await _hand_back(setup, started, ordinal=1, last_failure="failed")
+        join_run = await _other_run(client, setup, run)
+        await setup.commit()
+
+    # 1. Non-score refusal (mismatched effort) releases unbound claims via _release.
+    mismatched = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range({**join_run, "model_effort": "low"}, 0, 1, "bad-setup"),
+        headers=as_user(OTHER),
+    )
+    assert mismatched.status_code == 409, mismatched.text
+    async with sessions() as check:
+        [c0, c1] = await _cells(check, started["campaign_id"])
+        assert (c0.state, c1.state) == ("open", "open")
+
+    # 2. Bound pledge on tile 0 is NOT overwritten when starter's late score lands.
+    bound = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 0, "bound-key"),
+        headers=as_user(OTHER),
+    )
+    assert bound.status_code == 202, bound.text
+    bound_group = UUID(bound.json()["group_id"])
+    async with sessions() as score_session:
+        job_0 = await score_session.get(JobSubmission, first_job_id)
+        assert job_0 is not None
+        await _land(score_session, job_0, reward=1.0, configured=False)
+        await drain_score_queue(score_session, rebuild=False)
+        await score_session.commit()
+    async with sessions() as check:
+        [c0, _] = await _cells(check, started["campaign_id"])
+        assert (c0.state, c0.group_id, c0.contributor_user_id) == (
+            "claimed",
+            bound_group,
+            OTHER,
+        )
+
+    # 3. Newer claim stamp on tile 2 is NOT freed by _release_after_late_score.
+    real_submit = campaigns_router.submit_group
+    newer_stamp = datetime(2030, 1, 1, tzinfo=UTC)
+
+    async def submit_with_late_score_and_newer_claim(*args, **kwargs):
+        """Land tile 1's score and advance tile 2's claim generation mid-launch."""
+        group = await real_submit(*args, **kwargs)
+        async with sessions() as other_conn:
+            job_1 = await other_conn.get(JobSubmission, second_job_id)
+            assert job_1 is not None
+            await _land(other_conn, job_1, reward=0.6, configured=False)
+            await drain_score_queue(other_conn, rebuild=False)
+            await other_conn.execute(
+                sa.update(CampaignTask)
+                .where(
+                    CampaignTask.campaign_id == UUID(started["campaign_id"]),
+                    CampaignTask.ordinal == 2,
+                )
+                .values(claimed_at=newer_stamp)
+            )
+            await other_conn.commit()
+        return group
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            campaigns_router, "submit_group", submit_with_late_score_and_newer_claim
+        )
+        refused = await client.post(
+            f"/campaigns/{started['campaign_id']}/joins",
+            json=_range(join_run, 1, 2, "newer-gen-key"),
+            headers=as_user(OTHER),
+        )
+    assert refused.status_code == 409, refused.text
+    async with sessions() as check:
+        [_, c1, c2] = await _cells(check, started["campaign_id"])
+        assert (c1.state, c1.group_id, c1.reward) == (
+            "finished",
+            UUID(started["group_id"]),
+            0.6,
+        )
+        assert (c2.state, c2.claimed_at) == ("claimed", newer_stamp)
+
+
+async def test_returned_tile_outcomes_regrades_outsiders_attempts_and_all_restored(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Zero rewards, void runs, regrades, outsiders, 2-attempt tasks, all-restored
+    live joins, and hand-back cancellation follow the returned-score rules."""
+    # 1. Zero reward finishes, void without score stays open, regrade lineage restores.
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=2)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    jobs = [await session.get(JobSubmission, cell.job_id) for cell in cells]
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+    await _hand_back(session, started, ordinal=1, last_failure="failed")
+    await _hand_back(session, started, ordinal=2, last_failure="failed")
+
+    await _land(session, jobs[0], reward=0.0, configured=False)
+    await _land(session, jobs[1], reward=None, exception="RuntimeError")
+    unscored_root = await _trial(
+        session, jobs[2], reward=None, exception="VerifierError"
+    )
+    await drain_score_queue(session, rebuild=False)
+    await session.commit()
+    regrade_job = await _grading(session, jobs[2], unscored_root)
+    regraded = await _land(session, regrade_job, reward=0.9, configured=False)
+
+    [c0, c1, c2] = await _cells(session, started["campaign_id"])
+    assert (c0.state, c0.reward) == ("finished", 0.0)
+    assert (c1.state, c1.reward) == ("open", None)
+    assert (c2.state, c2.reward, c2.trial_id) == ("finished", 0.9, regraded.trial_id)
+
+    # 2. Ineligible outsider (campaign_id=None) on c1's task is ignored here.
+    outsider = await _plain_job(session, c1.task_id)
+    await _land(session, outsider, reward=1.0, configured=False)
+    [_, c1_after_outsider, _] = await _cells(session, started["campaign_id"])
+    assert c1_after_outsider.state == "open"
+
+    # 3. Live join where the only open task in range restores commits it before 409.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            campaign_cells,
+            "follow_jobs",
+            lambda *_a, **_k: asyncio.sleep(0, result=set()),
+        )
+        await _trial(session, jobs[1], reward=0.4, configured=False)
+        await drain_score_queue(session, rebuild=False)
+        await session.commit()
+    join_run = await _other_run(client, session, run)
+    none_left = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 2, "all-restored"),
+        headers=as_user(OTHER),
+    )
+    assert none_left.status_code == 409, none_left.text
+    assert "no open task in this range; 0 still open" in none_left.json()["detail"]
+    [c0, c1_restored, c2] = await _cells(session, started["campaign_id"])
+    assert (c1_restored.state, c1_restored.reward) == ("finished", 0.4)
+    assert (await _fresh_campaign(session, started)).status == "complete"
+
+    # 4. n_attempts=2: 1 of 2 stays open on score & join; 2 of 2 finishes with mean.
+    multi, multi_jobs = await _campaign(
+        client, session, fake_catalogs, tasks=2, total=2, attempts=2
+    )
+    await _hand_back(session, multi, ordinal=0, last_failure="failed")
+    await _land(session, multi_jobs[0], reward=0.4, configured=False)
+    [m0, _] = await _cells(session, multi["campaign_id"])
+    assert (m0.state, m0.reward) == ("open", None)
+    await _land(session, multi_jobs[0], reward=0.8, configured=False)
+    [m0_done, _] = await _cells(session, multi["campaign_id"])
+    assert (m0_done.state, m0_done.reward) == ("finished", pytest.approx(0.6))
+
+    # 5. Hand-back cancel stamps cancel_requested_at and blocks automatic retry.
+    cancelled = await client.post(
+        f"/run-groups/{multi['group_id']}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    session.expire_all()
+    slot_awaiting = await session.scalar(
+        sa.select(awaiting_automatic_retry())
+        .select_from(RunGroupAttemptSlot)
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+            ),
+        )
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .where(
+            RunGroupAttemptSlot.group_id == UUID(multi["group_id"]),
+            RunGroupAttemptSlot.task_id == multi_jobs[1].task_id,
+        )
+    )
+    refreshed_job = await session.get(JobSubmission, multi_jobs[1].job_id)
+    assert refreshed_job is not None and refreshed_job.cancel_requested_at is not None
+    assert bool(slot_awaiting) is False

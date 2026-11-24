@@ -859,3 +859,100 @@ async def test_a_complete_custom_campaign_publishes_without_a_saved_group(
     campaign = await session.get(Campaign, UUID(started["campaign_id"]))
     assert campaign.published_at is not None
     assert campaign.publish_error is None
+
+
+async def test_custom_campaign_returned_scores_respect_exact_and_moved_versions(
+    client, session, users, fake_catalogs, tmp_path, monkeypatch
+) -> None:
+    """Community campaigns reuse returned scores on exact pinned versions, ignore old
+    version scores after a fix, and restore moved versions on `Use latest version`."""
+    from test_campaign_cells import _trial
+    from test_campaign_reconcile import _hand_back
+
+    from ge_api.services import campaign_cells
+    from ge_api.testing import drain_score_queue
+
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    job_0 = await session.get(JobSubmission, cells[0].job_id)
+    job_1 = await session.get(JobSubmission, cells[1].job_id)
+    assert job_0 is not None and job_1 is not None
+
+    # 1. Exact pinned version on tile 0 restores before join without reconcile.
+    await _trial(session, job_0, reward=0.75, configured=False)
+    await drain_score_queue(session, rebuild=False)
+    await session.commit()
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+
+    join_run = await _other_run(client, session, run)
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 2, "comm-join"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    assert (joined.json()["claimed"], joined.json()["last_ordinal"]) == (1, 2)
+    [c0, _, _] = await _cells(session, started["campaign_id"])
+    assert (c0.state, c0.reward, c0.group_id) == (
+        "finished",
+        0.75,
+        UUID(started["group_id"]),
+    )
+
+    # 2. Tile 1 fails/returns and moves to pushed_1; old version score leaves it open.
+    job_1.status = job_1.terminal_status = RunStatus.FAILED
+    job_1.failure_stage = "agent"
+    job_1.failure_reason = "runner_transport"
+    job_1.failure_retryable = True
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == job_1.job_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    await reconcile_campaigns(session)
+    pushed_1 = await _push_fix(client, session, tmp_path, tasks[1])
+    await _land(session, job_1, reward=1.0, configured=False)
+    [_, c1_moved, _] = await _cells(session, started["campaign_id"])
+    assert (c1_moved.state, c1_moved.task_id) == ("open", pushed_1)
+
+    # 3. OTHER runs pushed_1, hands it back, and scores; Use latest restores & 409s.
+    took_fix = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 1, 1, "take-fix"),
+        headers=as_user(OTHER),
+    )
+    assert took_fix.status_code == 202, took_fix.text
+    [_, c1_taken, _] = await _cells(session, started["campaign_id"])
+    other_fix_job = await session.get(JobSubmission, c1_taken.job_id)
+    assert other_fix_job is not None
+    await _hand_back(session, started, ordinal=1, last_failure="failed")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            campaign_cells,
+            "follow_jobs",
+            lambda *_a, **_k: asyncio.sleep(0, result=set()),
+        )
+        await _trial(session, other_fix_job, reward=0.5, configured=False)
+        await drain_score_queue(session, rebuild=False)
+        await session.commit()
+
+    assert await _newer_ids(client, started["group_id"]) == [str(pushed_1)]
+    use_latest = await _use_latest(client, started["group_id"], "latest-restores")
+    assert use_latest.status_code == 409, use_latest.text
+    [_, c1_restored, _] = await _cells(session, started["campaign_id"])
+    assert (c1_restored.state, c1_restored.reward, c1_restored.group_id) == (
+        "finished",
+        0.5,
+        UUID(took_fix.json()["group_id"]),
+    )

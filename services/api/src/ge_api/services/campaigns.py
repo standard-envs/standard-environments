@@ -3,7 +3,6 @@ with a server-set `campaign_id`, so every launch rule comes along unchanged."""
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -16,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -52,10 +51,15 @@ from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaign_cells import (
     LIVE_STATUSES,
     PINNED_STATUSES,
+    adopt_returned_locked,
+    adopt_returned_tiles_locked,
     carried_tile,
+    contributor_ref,
     follow_new_versions,
+    hold_campaigns,
     open_cell,
     recount_campaigns,
+    returned_finished_tiles,
 )
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
@@ -117,6 +121,10 @@ _JUDGE_SELECTORS = frozenset(
 
 class CampaignRefused(RunGroupRefused):
     """A campaign rule refused the request; it answers as any launch refusal does."""
+
+
+class _LateReturnedScoreRefused(CampaignRefused):
+    """A returned tile's own campaign score landed before this join bound its group."""
 
 
 class CampaignNotFound(RunGroupNotFound):
@@ -220,11 +228,6 @@ def neutral_model(harness: str, model: str) -> tuple[str, str]:
     if not separator:
         raise CampaignRefused(f"{model} does not name its provider")
     return prefix, name
-
-
-def contributor_ref(campaign_id: UUID, user_id: str) -> str:
-    """Tells contributors apart on one board and cannot link them across campaigns."""
-    return hashlib.sha256(f"{campaign_id}:{user_id}".encode()).hexdigest()[:16]
 
 
 def resolved_setup(
@@ -447,13 +450,6 @@ async def _replay(
     )
 
 
-async def _held_claims(
-    session: AsyncSession, join: _Join, principal: Principal
-) -> list[tuple[UUID, int]]:
-    """Tasks this join claimed in an earlier try, so a repeat replays the same tasks."""
-    return await held_claims(session, join.campaign_id, join.key, principal.user_id)
-
-
 async def held_claims(
     session: AsyncSession, campaign_id: UUID, key: str, user_id: str
 ) -> list[tuple[UUID, int]]:
@@ -467,7 +463,36 @@ async def held_claims(
     return [(task_id, ordinal) for task_id, ordinal in rows]
 
 
-async def _hold_open(session: AsyncSession, join: _Join) -> None:
+async def _held_claim_generations(
+    session: AsyncSession, join: _Join, principal: Principal
+) -> tuple[list[tuple[UUID, int]], dict[UUID, tuple[datetime, int]]]:
+    """Unbound tasks this join claimed earlier, with `(claimed_at, return_count)`."""
+    rows = (
+        await session.execute(
+            sa.select(
+                CampaignTask.task_id,
+                CampaignTask.ordinal,
+                CampaignTask.claimed_at,
+                CampaignTask.return_count,
+            )
+            .where(
+                *_this_join(join, principal.user_id),
+                CampaignTask.state == "claimed",
+                CampaignTask.group_id.is_(None),
+            )
+            .order_by(CampaignTask.ordinal)
+        )
+    ).all()
+    tasks = [(task_id, ordinal) for task_id, ordinal, _, _ in rows]
+    generations = {
+        task_id: (claimed_at, return_count)
+        for task_id, _, claimed_at, return_count in rows
+        if claimed_at is not None
+    }
+    return tasks, generations
+
+
+async def _hold_open(session: AsyncSession, join: _Join) -> str:
     """Refuse a closed campaign and hold it open until this commit: a key share blocks
     an end's row lock and lets a recount through, so a big join never holds one up."""
     status = await session.scalar(
@@ -478,6 +503,94 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
     note_key_shares(session, [join.campaign_id])
     if status not in PINNED_STATUSES:
         raise CampaignRefused(f"this campaign is {status}")
+    return status
+
+
+async def _preclaim_returned(
+    session: AsyncSession, join: _Join, principal: Principal, *, live: bool
+) -> tuple[set[UUID], set[UUID]]:
+    """Lock returned candidates in range/`only` or this join's unbound claims and
+    restore any whose campaign score has landed; caller holds `_hold_open`."""
+    if not live:
+        return set(), set()
+    in_scope = (
+        CampaignTask.task_id == sa.any_(uuid_array(join.only))
+        if join.only is not None
+        else CampaignTask.ordinal.between(join.from_ordinal, join.to_ordinal)
+    )
+    candidates = (
+        await session.execute(
+            sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
+            .where(
+                CampaignTask.campaign_id == join.campaign_id,
+                CampaignTask.return_count > 0,
+                sa.or_(
+                    sa.and_(CampaignTask.state == "open", in_scope),
+                    sa.and_(
+                        *_this_join(join, principal.user_id),
+                        CampaignTask.state == "claimed",
+                        CampaignTask.group_id.is_(None),
+                    ),
+                ),
+            )
+            .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
+            .with_for_update(of=CampaignTask)
+        )
+    ).all()
+    pairs = [(cid, tid) for cid, tid in candidates]
+    restored = await adopt_returned_locked(session, pairs, datetime.now(UTC))
+    if restored:
+        await recount_campaigns(session, restored)
+    return restored, {tid for _, tid in pairs}
+
+
+def _matching_claim_stamps(
+    stamps: Mapping[UUID, datetime],
+) -> sa.ColumnElement[bool]:
+    """Match exact `(task_id, claimed_at)` pairs from one claim generation."""
+    pairs = list(stamps.items())
+    return in_arrays(
+        (CampaignTask.task_id, CampaignTask.claimed_at),
+        uuid_array(task_id for task_id, _ in pairs),
+        sa.literal(
+            [claimed_at for _, claimed_at in pairs],
+            sa.ARRAY(sa.DateTime(timezone=True)),
+        ),
+    )
+
+
+async def _lock_generation_claims(
+    session: AsyncSession,
+    join: _Join,
+    user_id: str,
+    generations: Mapping[UUID, tuple[datetime, int]],
+    *,
+    returned_only: bool = False,
+) -> list[tuple[UUID, int]]:
+    """Lock still-unbound claims matching this exact launch generation in `ordinal`
+    order, returning `(task_id, return_count)` for each still-held row."""
+    stamps = {
+        task_id: claimed_at
+        for task_id, (claimed_at, return_count) in generations.items()
+        if not returned_only or return_count > 0
+    }
+    if not stamps:
+        return []
+    rows = (
+        await session.execute(
+            sa.select(CampaignTask.task_id, CampaignTask.return_count)
+            .where(
+                *_this_join(join, user_id),
+                CampaignTask.state == "claimed",
+                CampaignTask.group_id.is_(None),
+                *((CampaignTask.return_count > 0,) if returned_only else ()),
+                _matching_claim_stamps(stamps),
+            )
+            .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
+            .with_for_update(of=CampaignTask)
+        )
+    ).all()
+    return [(task_id, return_count) for task_id, return_count in rows]
 
 
 def _claimable(join: _Join, members: sa.Subquery) -> sa.ColumnElement[bool]:
@@ -498,11 +611,14 @@ def _claimable(join: _Join, members: sa.Subquery) -> sa.ColumnElement[bool]:
 
 
 async def _claim(
-    session: AsyncSession, join: _Join, principal: Principal
-) -> list[tuple[UUID, int]]:
-    """Claim the range's open tasks in order, up to one launch or the join's count.
-    A row lost to another join is replaced, so it stops short only with none left."""
-    await _hold_open(session, join)
+    session: AsyncSession,
+    join: _Join,
+    principal: Principal,
+    *,
+    checked_returned: set[UUID] | None = None,
+) -> tuple[list[tuple[UUID, int]], dict[UUID, tuple[datetime, int]], set[UUID]]:
+    """Claim the range's open tasks in order, up to one launch or the join's count;
+    caller already holds `_hold_open`."""
     display_name = await session.scalar(
         sa.select(User.display_name).where(User.user_id == principal.user_id)
     )
@@ -535,34 +651,65 @@ async def _claim(
     )
     wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
     tasks: list[tuple[UUID, int]] = []
+    generations: dict[UUID, tuple[datetime, int]] = {}
+    restored: set[UUID] = set()
     # An overlapping join waits on the key, then finds the row no longer open. The next
     # statement sees its commit, so this ends with a full launch or nothing open.
     while len(tasks) < wanted and await session.scalar(sa.select(open_tasks.exists())):
         statement = insert(CampaignTask).from_select(
             list(fields), open_tasks.limit(wanted - len(tasks))
         )
-        rows = await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
-                set_={
-                    **{
-                        name: statement.excluded[name]
-                        for name in (
-                            "state",
-                            "contributor_user_id",
-                            "contributor_ref",
-                            "contributor_label",
-                            "join_key",
-                            "claimed_at",
-                        )
+        rows = (
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+                    set_={
+                        **{
+                            name: statement.excluded[name]
+                            for name in (
+                                "state",
+                                "contributor_user_id",
+                                "contributor_ref",
+                                "contributor_label",
+                                "join_key",
+                                "claimed_at",
+                            )
+                        },
+                        "updated_at": now,
                     },
-                    "updated_at": now,
-                },
-                where=CampaignTask.state == "open",
-            ).returning(CampaignTask.task_id, CampaignTask.ordinal)
+                    where=CampaignTask.state == "open",
+                ).returning(
+                    CampaignTask.task_id,
+                    CampaignTask.ordinal,
+                    CampaignTask.claimed_at,
+                    CampaignTask.return_count,
+                )
+            )
+        ).all()
+        if checked_returned is not None:
+            unchecked = [
+                (join.campaign_id, task_id)
+                for task_id, _, _, return_count in rows
+                if return_count > 0 and task_id not in checked_returned
+            ]
+            if unchecked:
+                checked_returned.update(task_id for _, task_id in unchecked)
+                adopted = await adopt_returned_tiles_locked(session, unchecked, now)
+                if adopted:
+                    restored.add(join.campaign_id)
+                    adopted_ids = {task_id for _, task_id in adopted}
+                    rows = [row for row in rows if row[0] not in adopted_ids]
+        tasks.extend((task_id, ordinal) for task_id, ordinal, _, _ in rows)
+        generations.update(
+            {
+                task_id: (claimed_at, return_count)
+                for task_id, _, claimed_at, return_count in rows
+                if claimed_at is not None
+            }
         )
-        tasks.extend((task_id, ordinal) for task_id, ordinal in rows)
-    return sorted(tasks, key=lambda r: r[1])
+    if restored:
+        await recount_campaigns(session, restored)
+    return sorted(tasks, key=lambda r: r[1]), generations, restored
 
 
 async def _open_count(session: AsyncSession, join: _Join) -> int:
@@ -601,6 +748,58 @@ async def _release(session: AsyncSession, join: _Join, principal: Principal) -> 
     await session.commit()
 
 
+async def _release_after_late_score(
+    session: AsyncSession,
+    join: _Join,
+    principal: Principal,
+    generations: Mapping[UUID, tuple[datetime, int]],
+) -> None:
+    """Roll back a late-scored join's launch, restore still-live matching returned
+    claims, release only its remaining unbound claims, and commit."""
+    await session.rollback()
+    live = await session.scalar(
+        sa.select(Campaign.campaign_id)
+        .where(
+            Campaign.campaign_id == join.campaign_id,
+            Campaign.status.in_(LIVE_STATUSES),
+        )
+        .with_for_update(read=True, key_share=True)
+    )
+    locked_claims = await _lock_generation_claims(
+        session, join, principal.user_id, generations
+    )
+    now = datetime.now(UTC)
+    restored: set[UUID] = set()
+    if live is not None:
+        returned_tiles = [
+            (join.campaign_id, task_id)
+            for task_id, return_count in locked_claims
+            if return_count > 0
+        ]
+        restored = await adopt_returned_locked(session, returned_tiles, now)
+    stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
+    if stamps:
+        freed = list(
+            await session.scalars(
+                sa.update(CampaignTask)
+                .where(
+                    *_this_join(join, principal.user_id),
+                    CampaignTask.state == "claimed",
+                    CampaignTask.group_id.is_(None),
+                    _matching_claim_stamps(stamps),
+                )
+                .values(**open_cell(now))
+                .returning(CampaignTask.task_id)
+            )
+        )
+        await follow_new_versions(
+            session, [(join.campaign_id, task_id) for task_id in freed]
+        )
+    if restored:
+        await recount_campaigns(session, restored)
+    await session.commit()
+
+
 async def _launched_snapshot(
     session: AsyncSession, group: RunGroupRead
 ) -> ExecutionSnapshot:
@@ -621,14 +820,23 @@ async def _launched_snapshot(
 
 
 async def _bind(
-    session: AsyncSession, join: _Join, principal: Principal, group_id: UUID
+    session: AsyncSession,
+    join: _Join,
+    principal: Principal,
+    group_id: UUID,
+    generations: Mapping[UUID, tuple[datetime, int]],
 ) -> int:
-    """Point this join's claims at its run group."""
+    """Point this join's exact unbound claim generation at its run group."""
+    stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
+    if not stamps:
+        return 0
     bound = await session.execute(
         sa.update(CampaignTask)
         .where(
             *_this_join(join, principal.user_id),
             CampaignTask.state == "claimed",
+            CampaignTask.group_id.is_(None),
+            _matching_claim_stamps(stamps),
             CampaignTask.task_id == RunGroupJob.task_id,
             RunGroupJob.group_id == group_id,
         )
@@ -651,11 +859,25 @@ async def _claim_launch_bind(
 ) -> tuple[CampaignJoinRead, dict[str, Any]]:
     """Claim and commit first, so overlapping joiners never wait on a long launch, then
     launch and bind in one commit. A refusal gives the claims back and re-raises."""
-    tasks = await _held_claims(session, join, principal) or await _claim(
-        session, join, principal
+    status = await _hold_open(session, join)
+    live = status in LIVE_STATUSES
+    restored, checked_returned = await _preclaim_returned(
+        session, join, principal, live=live
     )
+    tasks, generations = await _held_claim_generations(session, join, principal)
     if not tasks:
-        raise await _empty_range(session, join)
+        tasks, generations, claim_restored = await _claim(
+            session,
+            join,
+            principal,
+            checked_returned=checked_returned if live else None,
+        )
+        restored |= claim_restored
+    if not tasks:
+        refusal = await _empty_range(session, join)
+        if restored:
+            await session.commit()
+        raise refusal
     await session.commit()
     try:
         group = await launch(
@@ -691,10 +913,30 @@ async def _claim_launch_bind(
         # commit and the repoint's first FOR UPDATE waits on it. An end takes no
         # benchmark lock, so this join projects its families before the key share.
         await project_before_locks(session)
-        await _hold_open(session, join)
-        if await _bind(session, join, principal, group.group_id) != len(tasks):
+        bind_status = await _hold_open(session, join)
+        if bind_status in LIVE_STATUSES:
+            held_returned = await _lock_generation_claims(
+                session,
+                join,
+                principal.user_id,
+                generations,
+                returned_only=True,
+            )
+            if await returned_finished_tiles(
+                session,
+                [(join.campaign_id, task_id) for task_id, _ in held_returned],
+            ):
+                raise _LateReturnedScoreRefused(
+                    "this join lost its claims; try the range again"
+                )
+        if await _bind(session, join, principal, group.group_id, generations) != len(
+            tasks
+        ):
             raise CampaignRefused("this join lost its claims; try the range again")
         await recount_campaigns(session, {join.campaign_id})
+    except _LateReturnedScoreRefused:
+        await _release_after_late_score(session, join, principal, generations)
+        raise
     except Exception:
         await _release(session, join, principal)
         raise
@@ -940,29 +1182,6 @@ def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
     if setup["reasoning_effort"] is not None:
         options[reasoning_effort_kwarg(setup["harness"])] = setup["reasoning_effort"]
     return options
-
-
-async def hold_campaigns(
-    session: AsyncSession, campaign_ids: Collection[UUID] | None = None
-) -> sa.ColumnElement[bool]:
-    """Hold these campaigns (every live one when None) as a claim does, so no task fix
-    moves their open tiles before this commit; hands back the scope it held."""
-    scope = (
-        Campaign.status.in_(LIVE_STATUSES)
-        if campaign_ids is None
-        else sa.and_(
-            Campaign.campaign_id == sa.any_(uuid_array(campaign_ids)),
-            Campaign.status.in_(PINNED_STATUSES),
-        )
-    )
-    held = await session.scalars(
-        sa.select(Campaign.campaign_id)
-        .where(scope)
-        .order_by(Campaign.campaign_id)
-        .with_for_update(read=True, key_share=True)
-    )
-    note_key_shares(session, held)
-    return scope
 
 
 async def adopt_scored(

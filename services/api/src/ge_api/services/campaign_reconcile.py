@@ -19,28 +19,25 @@ from ge_api.db.tables import (
     CampaignTask,
     JobSubmission,
     RunGroup,
-    RunGroupAttemptExecution,
     ScoreRefreshQueue,
     Trial,
     TrialOutcome,
-    User,
 )
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CARRIED_GRADE_COLUMNS,
     CELL_COLUMNS,
-    LIVE_STATUSES,
     NOT_COMPARABLE,
-    finished_cells,
     follow_carried,
     follow_new_versions,
+    hold_campaigns,
     open_cell,
+    readopt_open_returned,
     recompute_cells,
     recount_campaigns,
 )
-from ge_api.services.campaigns import adopt_scored, contributor_ref, hold_campaigns
+from ge_api.services.campaigns import adopt_scored
 from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
-from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.lock_order import lock_campaigns
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
@@ -165,74 +162,7 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
 async def _readopt_returned(session: AsyncSession, now: datetime) -> set[UUID]:
     """Finish each handed-back task on the run group of its campaign that scored it,
     so a score that lands or counts after the hand-back is never run again."""
-    # Review finding shown invalid: a scored trial the leaderboard cannot count yet is
-    # adopted on purpose (owner's rule, 2026-11-11: a campaign's own scored run always
-    # counts), and the claim it restores is the one its group's launch already passed.
-    scored = sa.exists().where(
-        RunGroupAttemptExecution.group_id == RunGroup.group_id,
-        RunGroupAttemptExecution.task_id == CampaignTask.task_id,
-        Trial.job_id == RunGroupAttemptExecution.job_id,
-        TrialOutcome.root_trial_id == Trial.trial_id,
-        TrialOutcome.authoritative,
-        TrialOutcome.outcome_class == "scored",
-    )
-    # A tile someone re-claimed is not open, and one moved to a newer task version
-    # has no run of that version, so neither is read here.
-    returned = (
-        await session.execute(
-            sa.select(
-                CampaignTask.campaign_id,
-                CampaignTask.task_id,
-                RunGroup.group_id,
-                RunGroup.n_attempts,
-                RunGroup.submitted_by,
-                RunGroup.created_at,
-                User.display_name,
-            )
-            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
-            .join(RunGroup, RunGroup.campaign_id == CampaignTask.campaign_id)
-            .join(User, User.user_id == RunGroup.submitted_by)
-            .where(
-                CampaignTask.state == "open",
-                CampaignTask.return_count > 0,
-                Campaign.status.in_(LIVE_STATUSES),
-                scored,
-            )
-            .order_by(
-                CampaignTask.campaign_id, CampaignTask.ordinal, RunGroup.created_at
-            )
-            .with_for_update(of=CampaignTask, skip_locked=True)
-        )
-    ).all()
-    if not returned:
-        return set()
-    finished = await finished_cells(
-        session, {(row.group_id, row.task_id): row.n_attempts for row in returned}
-    )
-    adopted: set[tuple[UUID, UUID]] = set()
-    for row in returned:
-        tile = (row.campaign_id, row.task_id)
-        cell = finished.get((row.group_id, row.task_id))
-        if cell is None or tile in adopted:
-            continue
-        adopted.add(tile)
-        await session.execute(
-            sa.update(CampaignTask)
-            .where(
-                CampaignTask.campaign_id == row.campaign_id,
-                CampaignTask.task_id == row.task_id,
-            )
-            .values(
-                **cell,
-                group_id=row.group_id,
-                contributor_user_id=row.submitted_by,
-                contributor_ref=contributor_ref(row.campaign_id, row.submitted_by),
-                contributor_label=contributor_label(row.display_name, attributed=True),
-                claimed_at=row.created_at,
-                updated_at=now,
-            )
-        )
-    return {campaign_id for campaign_id, _ in adopted}
+    return await readopt_open_returned(session, now)
 
 
 async def _classify(

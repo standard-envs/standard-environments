@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/eq-campaign-c1-returned-score"
+  at: "2026-11-20T02:41:57Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/campaigns.md in full and verified _preclaim_returned, _claim_launch_bind, _release_after_late_score, follow_jobs, adopt_returned_locked and readopt_open_returned against campaigns.py, campaign_cells.py and campaign_reconcile.py."
+  details: "Campaign C1: reuse returned scores before paid launch across _preclaim_returned, score-commit follow_jobs, and the bind-fence rollback under campaign-before-tile lock order, keeping reconcile_campaigns as recovery."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/eq-campaign-c1-returned-score"
+  at: "2026-11-20T02:43:55Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md in full (lines 1-146) against services/api/src/ge_api/docs_seed/campaigns.json and verified test_docs_seed_content.py and test_owner_keys_copy.py pass; no authoring/import/target claim in docs-authoring.md moved."
+  details: "Update Scored tasks rule in services/api/src/ge_api/docs_seed/campaigns.json for returned-score reuse before paid launch."

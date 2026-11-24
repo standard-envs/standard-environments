@@ -3,6 +3,7 @@ commit that changed them, and the campaign's counts are recounted once per drain
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -28,9 +29,11 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialOutcome,
+    User,
 )
+from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import same_judge
-from ge_api.services.lock_order import LockOrderError, lock_campaigns
+from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_shares
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
@@ -311,6 +314,175 @@ async def finished_cells(
     }
 
 
+def contributor_ref(campaign_id: UUID, user_id: str) -> str:
+    """Tells contributors apart on one board and cannot link them across campaigns."""
+    return hashlib.sha256(f"{campaign_id}:{user_id}".encode()).hexdigest()[:16]
+
+
+async def hold_campaigns(
+    session: AsyncSession, campaign_ids: Collection[UUID] | None = None
+) -> sa.ColumnElement[bool]:
+    """Hold these campaigns (every live one when None) as a claim does, so no task fix
+    moves their open tiles before this commit; hands back the scope it held."""
+    scope = (
+        Campaign.status.in_(LIVE_STATUSES)
+        if campaign_ids is None
+        else sa.and_(
+            Campaign.campaign_id == sa.any_(uuid_array(campaign_ids)),
+            Campaign.status.in_(PINNED_STATUSES),
+        )
+    )
+    held = await session.scalars(
+        sa.select(Campaign.campaign_id)
+        .where(scope)
+        .order_by(Campaign.campaign_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    note_key_shares(session, held)
+    return scope
+
+
+def _returned_scored_exists() -> sa.Exists:
+    """Whether any run group of `CampaignTask`'s campaign scored its task."""
+    return (
+        sa.exists()
+        .where(
+            RunGroup.campaign_id == CampaignTask.campaign_id,
+            RunGroupAttemptExecution.group_id == RunGroup.group_id,
+            RunGroupAttemptExecution.task_id == CampaignTask.task_id,
+            Trial.job_id == RunGroupAttemptExecution.job_id,
+            TrialOutcome.root_trial_id == Trial.trial_id,
+            TrialOutcome.authoritative,
+            TrialOutcome.score_reward.is_not(None),
+            sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
+        )
+        .correlate(CampaignTask)
+    )
+
+
+async def returned_finished_tiles(
+    session: AsyncSession, tiles: Sequence[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], dict[str, Any]]:
+    """Fresh post-lock read of finished columns and original provenance for each locked
+    `(campaign_id, task_id)` tile whose campaign already scored its task."""
+    if not tiles:
+        return {}
+    scored = (
+        sa.exists()
+        .where(
+            RunGroupAttemptExecution.group_id == RunGroup.group_id,
+            RunGroupAttemptExecution.task_id == CampaignTask.task_id,
+            Trial.job_id == RunGroupAttemptExecution.job_id,
+            TrialOutcome.root_trial_id == Trial.trial_id,
+            TrialOutcome.authoritative,
+            TrialOutcome.score_reward.is_not(None),
+            sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
+        )
+        .correlate(RunGroup, CampaignTask)
+    )
+    returned = (
+        await session.execute(
+            sa.select(
+                CampaignTask.campaign_id,
+                CampaignTask.task_id,
+                RunGroup.group_id,
+                RunGroup.n_attempts,
+                RunGroup.submitted_by,
+                RunGroup.created_at,
+                User.display_name,
+            )
+            .join(RunGroup, RunGroup.campaign_id == CampaignTask.campaign_id)
+            .join(User, User.user_id == RunGroup.submitted_by)
+            .where(
+                in_arrays(
+                    (CampaignTask.campaign_id, CampaignTask.task_id),
+                    uuid_array(campaign_id for campaign_id, _ in tiles),
+                    uuid_array(task_id for _, task_id in tiles),
+                ),
+                scored,
+            )
+            .order_by(
+                CampaignTask.campaign_id,
+                CampaignTask.ordinal,
+                RunGroup.created_at,
+                RunGroup.group_id,
+            )
+        )
+    ).all()
+    if not returned:
+        return {}
+    finished = await finished_cells(
+        session, {(row.group_id, row.task_id): row.n_attempts for row in returned}
+    )
+    restored: dict[tuple[UUID, UUID], dict[str, Any]] = {}
+    for row in returned:
+        tile = (row.campaign_id, row.task_id)
+        cell = finished.get((row.group_id, row.task_id))
+        if cell is None or tile in restored:
+            continue
+        restored[tile] = {
+            **cell,
+            "group_id": row.group_id,
+            "join_key": None,
+            "contributor_user_id": row.submitted_by,
+            "contributor_ref": contributor_ref(row.campaign_id, row.submitted_by),
+            "contributor_label": contributor_label(row.display_name, attributed=True),
+            "claimed_at": row.created_at,
+        }
+    return restored
+
+
+async def adopt_returned_tiles_locked(
+    session: AsyncSession, tiles: Sequence[tuple[UUID, UUID]], now: datetime
+) -> set[tuple[UUID, UUID]]:
+    """Restore each locked `(campaign_id, task_id)` tile whose own campaign run group
+    finished its task; caller holds campaign key share and tile locks."""
+    restored = await returned_finished_tiles(session, tiles)
+    for (campaign_id, task_id), values in restored.items():
+        await session.execute(
+            sa.update(CampaignTask)
+            .where(
+                CampaignTask.campaign_id == campaign_id,
+                CampaignTask.task_id == task_id,
+            )
+            .values(**values, updated_at=now)
+        )
+    return set(restored)
+
+
+async def adopt_returned_locked(
+    session: AsyncSession, tiles: Sequence[tuple[UUID, UUID]], now: datetime
+) -> set[UUID]:
+    """Campaign IDs touched by `adopt_returned_tiles_locked`."""
+    return {
+        campaign_id
+        for campaign_id, _ in await adopt_returned_tiles_locked(session, tiles, now)
+    }
+
+
+async def readopt_open_returned(session: AsyncSession, now: datetime) -> set[UUID]:
+    """Finish open returned tiles of live campaigns whose own run groups scored them,
+    skipping locked rows; caller already holds `hold_campaigns`."""
+    # Review finding shown invalid: a scored trial the leaderboard cannot count yet is
+    # adopted on purpose (owner's rule, 2026-11-11: a campaign's own scored run always
+    # counts), and the claim it restores is the one its group's launch already passed.
+    tiles = (
+        await session.execute(
+            sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
+            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+            .where(
+                CampaignTask.state == "open",
+                CampaignTask.return_count > 0,
+                Campaign.status.in_(LIVE_STATUSES),
+                _returned_scored_exists(),
+            )
+            .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
+            .with_for_update(of=CampaignTask, skip_locked=True)
+        )
+    ).all()
+    return await adopt_returned_locked(session, [(cid, tid) for cid, tid in tiles], now)
+
+
 def _next_cell(cell: Any, attempts: _Attempts, now: datetime) -> dict[str, Any]:
     """What changes on a cell, nothing when it already says so; a recomputation from
     the rows, so a redelivery, a retry or a void all land on the same answer."""
@@ -356,8 +528,8 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
 
 
 async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[UUID]:
-    """Recompute the cells these jobs touch, through a slot's execution, which covers
-    retries, or a regrade's agent job; a carried tile follows its trial's regrade."""
+    """Recompute bound cells, carried regrades and open returned tiles these jobs
+    touch, locking campaigns before tiles in `(campaign_id, ordinal)` order."""
     jobs = uuid_array(job_ids)
     executed = sa.union(
         sa.select(
@@ -369,9 +541,12 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
             JobSubmission.source_agent_job_id == RunGroupAttemptExecution.job_id,
         )
         .where(JobSubmission.job_id == sa.any_(jobs)),
+        sa.select(RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id)
+        .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
+        .join(TrialOutcome, TrialOutcome.root_trial_id == Trial.trial_id)
+        .where(TrialOutcome.job_id == sa.any_(jobs)),
     ).subquery()
-    # Every commit pays for this step, so a group's cells and the carried tiles a
-    # regrade re-scored are found in one read.
+    # Every commit pays for this step, so non-campaign jobs stop after one read.
     touched = sa.union(
         sa.select(CampaignTask.campaign_id, CampaignTask.task_id).join(
             executed,
@@ -383,12 +558,35 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
         _regraded_carry(
             sa.select(CampaignTask.campaign_id, CampaignTask.task_id), jobs
         ),
+        sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
+        .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+        .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
+        .join(
+            executed,
+            sa.and_(
+                executed.c.group_id == RunGroup.group_id,
+                executed.c.task_id == CampaignTask.task_id,
+            ),
+        )
+        .where(
+            CampaignTask.state == "open",
+            CampaignTask.return_count > 0,
+            Campaign.status.in_(LIVE_STATUSES),
+        ),
     ).subquery()
+    candidates = (
+        await session.execute(sa.select(touched.c.campaign_id, touched.c.task_id))
+    ).all()
+    if not candidates:
+        return set()
+    await hold_campaigns(session, {campaign_id for campaign_id, _ in candidates})
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     rows = (
         await session.execute(
             sa.select(
                 *CELL_COLUMNS,
+                CampaignTask.return_count,
+                Campaign.status.label("campaign_status"),
                 graded.trial_id.label("graded_trial"),
                 graded.job_id.label("graded_job"),
                 graded.eligible.label("graded_eligible"),
@@ -399,13 +597,6 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 *CARRIED_GRADE_COLUMNS,
             )
             .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
-            .join(
-                touched,
-                sa.and_(
-                    touched.c.campaign_id == CampaignTask.campaign_id,
-                    touched.c.task_id == CampaignTask.task_id,
-                ),
-            )
             .outerjoin(RunGroup, RunGroup.group_id == CampaignTask.group_id)
             .outerjoin(
                 held, sa.and_(carried_tile(), held.trial_id == CampaignTask.trial_id)
@@ -419,14 +610,34 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 ),
             )
             .outerjoin(Trial, Trial.trial_id == graded.trial_id)
+            .where(
+                in_arrays(
+                    (CampaignTask.campaign_id, CampaignTask.task_id),
+                    uuid_array(campaign_id for campaign_id, _ in candidates),
+                    uuid_array(task_id for _, task_id in candidates),
+                )
+            )
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask)
         )
     ).all()
     cells = [row for row in rows if row.group_id is not None]
     moved = await recompute_cells(session, cells) if cells else set()
+    now = datetime.now(UTC)
     carried = [row for row in rows if row.group_id is None and row.graded_trial]
-    return moved | await follow_carried(session, carried, datetime.now(UTC))
+    if carried:
+        moved |= await follow_carried(session, carried, now)
+    returned = [
+        (row.campaign_id, row.task_id)
+        for row in rows
+        if row.group_id is None
+        and row.state == "open"
+        and row.return_count > 0
+        and row.campaign_status in LIVE_STATUSES
+    ]
+    if returned:
+        moved |= await adopt_returned_locked(session, returned, now)
+    return moved
 
 
 async def follow_carried(
