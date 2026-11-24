@@ -570,6 +570,28 @@ async def test_the_pass_returns_seconds_to_the_next_future_look(sessions) -> Non
     )
 
 
+async def test_a_look_that_falls_due_during_the_pass_is_still_reported(
+    sessions, monkeypatch
+) -> None:
+    """A look due between the due scan and the future read is reported at zero, so
+    the dispatcher looks again instead of sleeping with nothing to wake it."""
+    await _row(sessions, look_at=await _db_now(sessions) + timedelta(seconds=1))
+    activities = _activities(sessions, _Client())
+    wake_rows = activities._wake_rows
+    slowed = False
+
+    async def slow(rows, *args, **kwargs):
+        """Let the look pass its time once the due scan has found nothing."""
+        nonlocal slowed
+        if not rows and not slowed:
+            slowed = True
+            await asyncio.sleep(1.5)
+        return await wake_rows(rows, *args, **kwargs)
+
+    monkeypatch.setattr(activities, "_wake_rows", slow)
+    assert await activities.wake_due() == 0.0
+
+
 async def test_unowned_and_finished_rows_are_not_woken(sessions) -> None:
     """A row with no workflow or a finished status is never signalled."""
     due = datetime.now(UTC) - timedelta(seconds=1)

@@ -222,7 +222,9 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
     first_after = observed["first_after"]
     assert isinstance(first_wait, float) and isinstance(first_before, datetime)
     assert isinstance(first_after, datetime)
-    assert first_wait > 0
+    # Zero is a look that came due in a slow pass; the bounds below and test_look_at's
+    # `wait > 0` future-row tests still pin the value.
+    assert first_wait >= 0
     assert (later_retry - first_after).total_seconds() - 1 <= first_wait
     assert first_wait <= (later_retry - first_before).total_seconds() + 1
     assert len(due_reads) == 2
