@@ -340,11 +340,15 @@ last job awaits its retry decision, is released with no failure, and its own ret
 cancel asks again. An ask that fails as a whole, or whose comparisons fail on every attempt,
 stays and is retried on `serve_asks`' backoff (1 to 30 seconds), as the sweep retried it every
 five minutes; no cap bounds it, and the pass goes on to the asks behind it. Asks are
-merged when finished, not when inserted: of the asks naming a comparison, the pass measures it
-once and keeps the first, narrowed to the comparisons that failed, so a measure that always fails
-costs one measure per comparison per pass, not one per event. An ask a score event commits
-after the consumer locked its asks is not in that set, and the next pass measures it. The
-cost in production is reasoned from the code, not timed. Nothing on the page subscribes to it.
+merged when finished, not when inserted: the pass locks the ask and every ask naming one of
+its comparisons, measures those comparisons once and keeps the first ask, narrowed to the
+comparisons that failed, so a measure that always fails costs one measure per comparison per
+pass, not one per event. An ask that shares a comparison only with a merged ask, not with the
+triggering one, is finished on its own, so that comparison is measured again in the same
+pass, and an ask that fails as a whole, before any comparison is measured, is still tried once
+per ask. An ask a score event commits after the consumer locked its asks is not in that set,
+and the next pass measures it. The cost in production is reasoned from the code, not timed.
+Nothing on the page subscribes to it.
 
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,

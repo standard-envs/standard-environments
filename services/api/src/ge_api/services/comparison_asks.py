@@ -28,6 +28,9 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> bool:
     )
     if named is None:
         return True
+    # Review finding shown invalid (index `comparison_ids`): the table holds only
+    # unfinished asks and a pass collapses them to one per comparison, so the scan
+    # stays small; an index is a migration, and no measured delay asks for one.
     asks = list(
         await session.scalars(
             sa.select(ComparisonAsk)

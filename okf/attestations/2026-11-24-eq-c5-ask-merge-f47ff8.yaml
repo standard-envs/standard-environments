@@ -31,3 +31,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because live-events.md and ge-analyze-implementation.md changed; searched docs_seed for comparison_asks (no match) and read analyze-board.md's comparison-ask line; did not read the rest."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:20:21.005539Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph in each note against finish_ask and drain_comparison_asks after the headless review; did not reread the rest of either note."
+  details: "Scoped the one-measure claim: a whole-ask failure is still tried once per ask, and an ask sharing a comparison only with a merged ask is finished on its own."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:20:21.005539Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph in each note against finish_ask and drain_comparison_asks after the headless review; did not reread the rest of either note."
+  details: "Scoped the one-measure claim: a whole-ask failure is still tried once per ask, and an ask sharing a comparison only with a merged ask is finished on its own."
