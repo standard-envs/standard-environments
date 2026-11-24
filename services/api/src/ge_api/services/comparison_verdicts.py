@@ -477,6 +477,14 @@ async def measure_owed(
     found = await _comparisons_of(session, job_ids) if job_ids else []
     owed = sorted({*comparison_ids, *found})
     groups = {group for owed_id in owed for group in await _siblings(session, owed_id)}
+    # Rows before families (`lock_order.STAGES`): a verdict insert key-shares its
+    # groups, so an operator retry's FOR UPDATE on one waits here, before the families.
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(RunGroup.group_id == sa.any_(uuid_array(sorted(groups))))
+        .order_by(RunGroup.group_id)
+        .with_for_update(read=True, key_share=True)
+    )
     # Locked first, so a score committing meanwhile is measured after, not before.
     await lock_families(session, await run_families(session, groups))
     failed: list[UUID] = []

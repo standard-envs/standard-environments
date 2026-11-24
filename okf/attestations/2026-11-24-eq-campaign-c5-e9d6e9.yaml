@@ -99,3 +99,17 @@
   status: pass
   method: "Reread the comparison ask paragraph in live-events.md against the migration's AFTER INSERT trigger and comparison_asks.finish_ask's in-place update; the rest of the note was not reread."
   details: "States that the in-place narrowing sends no wake because the trigger fires on insert only."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:35:10.720909Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask consumer paragraph (key share on the run groups, then the family locks, then the savepoint measures) against comparison_verdicts.measure_owed and comparison_asks.finish_ask; the rest of the note was not reread."
+  details: "The consumer key-shares the comparison's run groups before it locks their families, so an operator retry holding a group does not deadlock with it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:35:11.686945Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask consumer paragraph against comparison_verdicts.measure_owed; the rest of the runbook was not reread."
+  details: "The ask is finished under a key share on the run groups and the family score locks."

@@ -326,11 +326,14 @@ including a decision that started a replacement, which the consumer then release
 operator-retry credential refusal (`run_group_retries.py`) writes none, so a comparison
 waiting on it stays unmeasured until the sweep. The row's trigger sends
 `queue:comparison-asks`. The worker's
-control consumer `comparison_asks` finishes each ask in its own commit: it locks the ask, takes
-the score locks of the families of the comparison's run groups (`lock_families`, the lock a
-score drain of any of its jobs takes first), measures each comparison in a savepoint of its own
-and deletes the ask. A comparison that fails keeps its older rows and holds back none of the
-others in its ask. The consumer updates the ask in place, which sends no wake because the trigger
+control consumer `comparison_asks` finishes each ask in its own commit: it locks the ask,
+key-shares the comparison's run groups, takes the score locks of their families
+(`lock_families`, the lock a score drain of any of its jobs takes first), measures each
+comparison in a savepoint of its own and deletes the ask. The groups come first, in lock-stage
+order (rows, then families), because a verdict insert key-shares them: an operator retry that
+holds one waits at that key share instead of deadlocking with the measure. A score drain still
+takes its families before its verdict inserts. A comparison that fails keeps its older rows
+and holds back none of the others in its ask. The consumer updates the ask in place, which sends no wake because the trigger
 fires on insert only, to name only the failed comparisons, and the pass reports the failure. A comparison that is still running, or whose
 last job awaits its retry decision, is released with no failure, and its own retry decision or
 cancel asks again. An ask that fails as a whole, or whose comparisons fail on every attempt,

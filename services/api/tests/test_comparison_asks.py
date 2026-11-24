@@ -43,11 +43,16 @@ from ge_api.services import (
     score_projection,
 )
 from ge_api.services.comparison_asks import drain_comparison_asks, finish_ask
-from ge_api.services.comparison_verdicts import ask_for_comparisons
+from ge_api.services.comparison_verdicts import ask_for_comparisons, measure_owed
 from ge_api.services.run_ends import run_families
+from ge_api.services.run_group_retries import (
+    OperatorRetryResult,
+    retry_run_group_failures,
+)
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import as_user
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 #: A failure the registry retries on its own, so the job awaits a retry decision.
@@ -309,25 +314,34 @@ async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backo
 async def test_the_consumer_locks_every_family_a_drain_of_its_jobs_locks(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """Each drain of a job of the comparison locks that task's family, and the families
-    the worker locks for the comparison's runs are all of them."""
-    locked: set[tuple[str, str]] = set()
-    original = score_projection.lock_families
+    """Each drain of a job of the comparison locks that task's family, and the worker's
+    `measure_owed` locks that same set."""
+    drained: set[tuple[str, str]] = set()
+    owed: set[tuple[str, str]] = set()
 
-    async def watched(session, families) -> None:
-        """Note the families a drain locks, then lock them."""
-        families = list(families)
-        locked.update(families)
-        await original(session, families)
+    def watch(module, found: set[tuple[str, str]]) -> None:
+        """Record the families *module* locks, then lock them."""
+        original = module.lock_families
 
-    monkeypatch.setattr(score_projection, "lock_families", watched)
+        async def watched(session, families) -> None:
+            """Note the families, then lock them."""
+            families = list(families)
+            found.update(families)
+            await original(session, families)
+
+        monkeypatch.setattr(module, "lock_families", watched)
+
+    watch(score_projection, drained)
+    watch(comparison_verdicts, owed)
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
     await _land_arm(session, edit, [0.7, 0.8, 0.75])
+    assert not owed
 
+    assert await measure_owed(session, [], [comparison_id]) == []
     groups = await comparison_verdicts._siblings(session, comparison_id)
-    assert locked and locked == await run_families(session, groups)
-    assert len(locked) == 3
+    assert drained and owed == drained == await run_families(session, groups)
+    assert len(drained) == 3
 
 
 async def _committed_launch(client, seed, fake_catalogs):
@@ -380,6 +394,44 @@ async def _committed_failed_measure(
         _fail_once(monkeypatch, comparison_verdicts, "measure_comparison")
         await _land_ids(landing, edit_ids[2:], [0.75])
     return factory, comparison_id, issue_id, edit_ids
+
+
+async def _committed_refused_retry(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+):
+    """A committed comparison whose last edit job failed on a retryable reason the
+    scheduler declined to retry, its ask left: the factory, the comparison id and the
+    failed edit group's id."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        comparison_id, (base, edit) = await _committed_launch(
+            client, seed, fake_catalogs
+        )
+        group_id = (await _group_of(seed, edit[2])).group_id
+        base_ids, edit_ids = (
+            [job.job_id for job in base],
+            [job.job_id for job in edit],
+        )
+    async with factory() as landing:
+        await _land_ids(landing, base_ids, [0.2, 0.3, 0.1])
+        await _land_ids(landing, edit_ids[:2], [0.7, 0.8])
+        await _finish(
+            landing,
+            await landing.get_one(JobSubmission, edit_ids[2]),
+            RunStatus.FAILED,
+            **RETRYABLE,
+        )
+        execution = await landing.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == edit_ids[2]
+            )
+        )
+        execution.automatic_retry_decision = "replacement_refused"
+        execution.automatic_retry_error = "capacity unavailable"
+        execution.automatic_retry_evaluated_at = datetime.now(UTC)
+        ask_at_commit(landing, [edit_ids[2]])
+        await landing.commit()
+    return factory, comparison_id, group_id
 
 
 async def _land_ids(session, job_ids, rewards) -> None:
@@ -482,6 +534,58 @@ async def test_the_worker_and_a_score_drain_of_one_comparison_finish_without_dea
 
             await _cross(finish, regrade_lands, reached, release, observer, pid)
             assert not deadlocks, deadlocks
+    async with factory() as check:
+        assert await _asks(check) == []
+        rows = await check.scalars(
+            sa.select(ComparisonVerdict).where(
+                ComparisonVerdict.comparison_id == comparison_id
+            )
+        )
+        assert list(rows)
+
+
+async def test_the_operator_retry_and_the_worker_finish_one_comparison_without_deadlock(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """The operator retry locks a group row, then its replacement's families at commit;
+    the worker takes the group first, so its verdict insert and the retry commit."""
+    factory, comparison_id, group_id = await _committed_refused_retry(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    async with factory() as probe:
+        (ask_id,) = await probe.scalars(sa.select(ComparisonAsk.ask_id))
+    retried: list[OperatorRetryResult] = []
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as worker, factory() as retry, factory() as observer:
+            reached, release, _measured = await _holding(monkeypatch, worker)
+            pid = await retry.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def finish() -> None:
+                """Finish the ask as the worker does and commit."""
+                async with worker.begin_nested():
+                    await finish_ask(worker, ask_id)
+                await worker.commit()
+
+            async def retries() -> None:
+                """Press Retry on the failed group as the operator does, and commit."""
+                retried.append(
+                    await retry_run_group_failures(
+                        retry,
+                        group_id,
+                        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                        meter=api_app.state.services.meter,
+                        idempotency_key="operator-retry",
+                        reason_codes=None,
+                        max_replacements=1,
+                        now=datetime.now(UTC),
+                        may_spend_owner_keys=True,
+                    )
+                )
+                await retry.commit()
+
+            await _cross(finish, retries, reached, release, observer, pid)
+        assert not deadlocks, deadlocks
+    assert [(r.created_count, r.skipped_count) for r in retried] == [(1, 0)]
     async with factory() as check:
         assert await _asks(check) == []
         rows = await check.scalars(
