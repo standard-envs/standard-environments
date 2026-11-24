@@ -541,3 +541,292 @@ async def test_interrupted_postcommit_handoff_recovers(
     [recovered] = await _rows(sessions, [follower.job_id])
     assert recovered.runner_image_retry_at is not None
     assert recovered.due_at == recovered.runner_image_retry_at
+
+
+async def test_bulk_cancel_follower_first_keeps_heads_retry(lane, sessions) -> None:
+    """Cancelling siblings together keeps the oldest head's retry for a survivor."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, sibling, survivor = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    async with sessions() as session:
+        deadline = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        deadline += timedelta(seconds=30)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(runner_image_retry_at=deadline, due_at=deadline)
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_([head.job_id, sibling.job_id]))
+            .values(cancel_requested_at=sa.func.now())
+        )
+        await session.commit()
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(sibling.job_id, "run-1")
+    rows = {row.job_id: row for row in await _rows(sessions, ids)}
+    assert rows[head.job_id].runner_image_retry_at == deadline
+    assert rows[survivor.job_id].runner_image_retry_at is None
+    assert rows[survivor.job_id].due_at is None
+    await lane.service.cancel(head.job_id, "run-1")
+    [after] = await _rows(sessions, [survivor.job_id])
+    assert (after.runner_image_retry_at, after.due_at) == (deadline, deadline)
+
+
+async def test_new_authorization_is_not_delayed_by_head_cancellation(
+    lane, sessions
+) -> None:
+    """A policy or build authorization keeps its due time during a later handoff."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    async with sessions() as session:
+        old_due = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        old_due += timedelta(seconds=60)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(
+                runner_image_retry_at=old_due,
+                due_at=old_due,
+                cancel_requested_at=sa.func.now(),
+            )
+        )
+        await session.commit()
+    await lane.service._authorize_held_preparations([follower.job_id])
+    [authorized] = await _rows(sessions, [follower.job_id])
+    assert authorized.runner_image_retry_at is not None
+    assert authorized.due_at == authorized.runner_image_retry_at
+    assert authorized.due_at < old_due
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(head.job_id, "run-1")
+    [after] = await _rows(sessions, [follower.job_id])
+    assert after.runner_image_retry_at == authorized.runner_image_retry_at
+    assert after.due_at == authorized.due_at
+
+
+async def test_cancelling_follower_preserves_current_head_deadlines(
+    lane, sessions
+) -> None:
+    """Cancelling an unarmed follower leaves the head's retry and delivery unchanged."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    async with sessions() as session:
+        deadline = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        deadline += timedelta(seconds=30)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(
+                runner_image_retry_at=deadline, due_at=deadline + timedelta(seconds=15)
+            )
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == follower.job_id)
+            .values(cancel_requested_at=sa.func.now())
+        )
+        await session.commit()
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(follower.job_id, "run-1")
+    [after] = await _rows(sessions, [head.job_id])
+    assert after.runner_image_retry_at == deadline
+    assert after.due_at == deadline + timedelta(seconds=15)
+
+
+@pytest.mark.parametrize("changed", ["status", "digest", "deadline"])
+async def test_orphan_handoff_rechecks_generation_after_group_lock_wait(
+    lane, sessions, changed
+) -> None:
+    """An orphan observed before a lock wait cannot release a newer hold."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    waiting = asyncio.Event()
+
+    def watch_group(_conn, _cursor, statement, _parameters, _context, _many):
+        """Notice the orphan's attempt to acquire the already-held group lock."""
+        if "pg_advisory_xact_lock" in statement:
+            waiting.set()
+
+    engine = sessions.kw["bind"].sync_engine
+    async with sessions() as holder:
+        await lane.service._lock_held_preparation_group(
+            holder, _held_image_group_of(head)
+        )
+        sa.event.listen(engine, "before_cursor_execute", watch_group)
+        task = asyncio.create_task(
+            lane.service.release_orphaned_job(head.job_id, "run-1")
+        )
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=10)
+            # Digest remains fenced by the group check without the generation check.
+            values = {
+                "status": {"status": RunStatus.RUNNING},
+                "digest": {
+                    "runner_image_digest": "registry.test/ge/runner@sha256:" + "c" * 64
+                },
+                "deadline": {
+                    "due_at": sa.func.clock_timestamp() + timedelta(seconds=60)
+                },
+            }[changed]
+            await holder.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == head.job_id)
+                .values(**values)
+            )
+            await holder.commit()
+            assert await asyncio.wait_for(task, timeout=10) is False
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", watch_group)
+            if not task.done():
+                task.cancel()
+    rows = {row.job_id: row for row in await _rows(sessions, ids)}
+    assert rows[head.job_id].workflow_run_id == "run-1"
+    assert rows[follower.job_id].runner_image_retry_at is None
+    assert rows[follower.job_id].due_at is None
+
+
+async def test_live_head_departure_skips_older_cancelling_hold(lane, sessions) -> None:
+    """An orphaned live head hands off its retry despite an older cancelling hold."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    old, head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        stale = now + timedelta(seconds=60)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == old.job_id)
+            .values(
+                cancel_requested_at=sa.func.now(),
+                runner_image_retry_at=stale,
+                due_at=stale,
+            )
+        )
+        await session.commit()
+    await lane.service._authorize_held_preparations([head.job_id])
+    [before] = await _rows(sessions, [head.job_id])
+    assert before.runner_image_retry_at is not None
+    assert before.due_at == before.runner_image_retry_at
+    assert before.due_at < stale
+    assert await lane.service.release_orphaned_job(head.job_id, "run-1") is True
+    [after] = await _rows(sessions, [follower.job_id])
+    assert after.runner_image_retry_at == before.runner_image_retry_at
+    assert after.due_at == before.due_at
+
+
+async def test_bulk_cancel_head_first_keeps_heads_retry(lane, sessions) -> None:
+    """Processing the older cancelled sibling first cannot advance its handoff."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, sibling, survivor = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    async with sessions() as session:
+        deadline = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        deadline += timedelta(seconds=30)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(runner_image_retry_at=deadline, due_at=deadline)
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_([head.job_id, sibling.job_id]))
+            .values(cancel_requested_at=sa.func.now())
+        )
+        await session.commit()
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(head.job_id, "run-1")
+    [after_head] = await _rows(sessions, [survivor.job_id])
+    assert (after_head.runner_image_retry_at, after_head.due_at) == (deadline, deadline)
+    await lane.service.cancel(sibling.job_id, "run-1")
+    [after_sibling] = await _rows(sessions, [survivor.job_id])
+    assert (after_sibling.runner_image_retry_at, after_sibling.due_at) == (
+        deadline,
+        deadline,
+    )
+
+
+async def test_cancelled_authorized_follower_hands_off_before_old_head(
+    lane, sessions
+) -> None:
+    """A newer authorization survives both cancellations and an older wake backoff."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    old, authorized, survivor = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        old_retry = now - timedelta(seconds=5)
+        old_due = now + timedelta(seconds=25)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == old.job_id)
+            .values(
+                cancel_requested_at=sa.func.now(),
+                runner_image_retry_at=old_retry,
+                due_at=old_due,
+            )
+        )
+        await session.commit()
+    await lane.service._authorize_held_preparations([authorized.job_id])
+    [before] = await _rows(sessions, [authorized.job_id])
+    assert before.runner_image_retry_at is not None
+    assert before.due_at == before.runner_image_retry_at
+    assert old_retry < before.runner_image_retry_at < old_due
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == authorized.job_id)
+            .values(cancel_requested_at=sa.func.now())
+        )
+        await session.commit()
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(authorized.job_id, "run-1")
+    [first] = await _rows(sessions, [survivor.job_id])
+    assert first.runner_image_retry_at == before.runner_image_retry_at
+    assert first.due_at == before.due_at
+    await lane.service.cancel(old.job_id, "run-1")
+    [after] = await _rows(sessions, [survivor.job_id])
+    assert after.runner_image_retry_at == old_retry
+    assert after.due_at == before.due_at

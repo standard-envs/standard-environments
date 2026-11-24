@@ -823,18 +823,15 @@ def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
 
 
 def _eligible_held_preparation(
-    deployment: str, *, departing: UUID | None = None
+    deployment: str, *, include_cancelling: bool = False
 ) -> sa.ColumnElement[bool]:
-    """Select retry-eligible holds and an optional head being handed off."""
+    """Select owned pending holds, including cancelling ones for a handoff."""
     return sa.and_(
         JobSubmission.deployment == deployment,
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.status == RunStatus.PENDING,
-        sa.or_(
-            JobSubmission.cancel_requested_at.is_(None),
-            JobSubmission.job_id == departing,
-        )
-        if departing is not None
+        sa.true()
+        if include_cancelling
         else JobSubmission.cancel_requested_at.is_(None),
     )
 
@@ -6283,6 +6280,8 @@ class JobService:
                 return False
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
+                # Review: main already clears the dead owner's hold on rebind;
+                # test_a_replacement_bind_does_not_inherit_a_stale_retry covers it.
                 if (
                     row.runner_image_held_at is not None
                     or row.runner_image_retry_at is not None
@@ -6508,6 +6507,8 @@ class JobService:
                 await session.commit()
                 token = await self._held_preparation_token(job_id, run_id, group)
                 if token is None:
+                    # Review: a follower without a token cannot run the step below or
+                    # depart here; an earlier cancelled head changes eligibility.
                     if await self._consume_ready_held_verdict(job_id, run_id, group):
                         return None
                     return HOLD_RETRY
@@ -6910,30 +6911,48 @@ class JobService:
             {"deployment": f"held-image:{self.deployment}", "group": group},
         )
 
-    async def _held_group_head(
-        self, session: AsyncSession, group: str, *, departing: UUID | None = None
-    ) -> UUID | None:
-        """Return the oldest eligible hold, including a specified departing row."""
-        return await session.scalar(
-            sa.select(JobSubmission.job_id)
+    def _held_group_query(
+        self, group: str, *, include_cancelling: bool = False
+    ) -> sa.Select[tuple[JobSubmission]]:
+        """Select the oldest hold under the requested cancellation rule."""
+        return (
+            sa.select(JobSubmission)
             .where(
-                _eligible_held_preparation(self.deployment, departing=departing),
+                _eligible_held_preparation(
+                    self.deployment, include_cancelling=include_cancelling
+                ),
                 _held_image_group() == group,
+                # Review: a not-yet-registered hold retains its retry on main too;
+                # the main/B witness and 35d-held-followup track that gap.
                 JobSubmission.runner_image_held_at.is_not(None),
             )
             .order_by(JobSubmission.runner_image_held_at, JobSubmission.job_id)
             .limit(1)
         )
 
+    async def _held_group_head(
+        self, session: AsyncSession, group: str, *, include_cancelling: bool = False
+    ) -> UUID | None:
+        """Return the oldest eligible hold's job id."""
+        return await session.scalar(
+            self._held_group_query(
+                group, include_cancelling=include_cancelling
+            ).with_only_columns(JobSubmission.job_id)
+        )
+
     async def _transfer_held_head(
         self, session: AsyncSession, row: JobSubmission, group: str
     ) -> None:
-        """Transfer a departing head's deadlines while its group lock is held."""
-        was_head = (
-            await self._held_group_head(session, group, departing=row.job_id)
-            == row.job_id
-        )
+        """Transfer a departing hold's retry while its group lock is held."""
         retry_at, due_at = row.runner_image_retry_at, row.due_at
+        was_head = retry_at is not None or (
+            await self._held_group_head(session, group) == row.job_id
+        )
+        if not was_head and row.cancel_requested_at is not None:
+            was_head = (
+                await self._held_group_head(session, group, include_cancelling=True)
+                == row.job_id
+            )
         row.runner_image_held_at = None
         row.runner_image_retry_at = None
         row.due_at = None
@@ -6949,19 +6968,12 @@ class JobService:
         retry_at: datetime | None,
         due_at: datetime | None,
     ) -> None:
-        """Arm the oldest eligible hold without postponing an earlier retry."""
+        """Keep the earlier retry and armed successor's due; otherwise inherit.
+        An older due can delay newer authorization when its retry already passed."""
         successor = await session.scalar(
-            sa.select(JobSubmission)
-            .where(
-                JobSubmission.deployment == self.deployment,
-                _held_image_group() == group,
-                JobSubmission.status == RunStatus.PENDING,
-                JobSubmission.workflow_run_id.is_not(None),
-                JobSubmission.runner_image_held_at.is_not(None),
-                JobSubmission.cancel_requested_at.is_(None),
-            )
-            .order_by(JobSubmission.runner_image_held_at, JobSubmission.job_id)
-            .limit(1)
+            self._held_group_query(group)
+            # Review: without read=True this is FOR NO KEY UPDATE, conflicting
+            # with the wake acknowledgment's same-strength SKIP LOCKED read.
             .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
@@ -6970,17 +6982,23 @@ class JobService:
         now = await session.scalar(sa.select(sa.func.clock_timestamp()))
         assert now is not None
         transferred_retry = retry_at or now
-        if successor.runner_image_retry_at is None:
-            successor.runner_image_retry_at = transferred_retry
-        else:
-            successor.runner_image_retry_at = min(
-                successor.runner_image_retry_at, transferred_retry
+        already_armed = successor.runner_image_retry_at is not None
+        if retry_at is None and already_armed:
+            wake_dispatcher_on_commit(session.sync_session)
+            return
+        if (
+            successor.runner_image_retry_at is not None
+            and successor.runner_image_retry_at <= transferred_retry
+        ):
+            wake_dispatcher_on_commit(session.sync_session)
+            return
+        successor.runner_image_retry_at = transferred_retry
+        if not already_armed or successor.due_at is None:
+            successor.due_at = max(
+                value
+                for value in (successor.due_at, due_at, successor.runner_image_retry_at)
+                if value is not None
             )
-        successor.due_at = max(
-            value
-            for value in (successor.due_at, due_at, successor.runner_image_retry_at)
-            if value is not None
-        )
         wake_dispatcher_on_commit(session.sync_session)
 
     async def release_orphaned_job(
