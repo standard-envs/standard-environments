@@ -346,9 +346,10 @@ comparisons that failed, so a measure that always fails costs one measure per co
 pass, not one per event. An ask that shares a comparison only with a merged ask, not with the
 triggering one, is finished on its own, so that comparison is measured again in the same
 pass, and an ask that fails as a whole, before any comparison is measured, is still tried once
-per ask. An ask a score event commits after the consumer locked its asks is not in that set,
-and the next pass measures it. The cost in production is reasoned from the code, not timed.
-Nothing on the page subscribes to it.
+per ask and holds back every ask it was merged with until the backoff retries it. An ask a
+score event commits after the consumer locked its asks is not in that set, and the next pass
+measures it. The cost in production is reasoned from the code, not timed. Nothing on the
+page subscribes to it.
 
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,

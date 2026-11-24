@@ -45,3 +45,17 @@
   status: pass
   method: "Reread the comparison-ask paragraph in each note against finish_ask and drain_comparison_asks after the headless review; did not reread the rest of either note."
   details: "Scoped the one-measure claim: a whole-ask failure is still tried once per ask, and an ask sharing a comparison only with a merged ask is finished on its own."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:28:25.761791Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph against finish_ask and measure_owed after the Devin review; did not reread the rest of the note."
+  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:28:51.568149Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph against finish_ask and measure_owed after the Devin review; did not reread the rest of the note."
+  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it."

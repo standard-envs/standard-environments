@@ -304,14 +304,16 @@ async def test_an_ask_present_before_the_worker_starts_is_finished_with_no_new_e
 async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backoff(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """A pass whose first ask fails whole keeps it and finishes the one behind it, which
+    """A pass whose first ask fails whole keeps it and measures the one behind it, which
     names another comparison; the consumer rests exactly 1.0 s, with no second pass."""
     comparison_id, _pair, _issue_row = await _failed_measure(
         session, client, fake_catalogs, monkeypatch
     )
-    # The ask behind names a deleted comparison; one comparison's asks finish as one.
-    await ask_for_comparisons(session, comparison_ids=[uuid4()])
+    # The ask behind names another comparison, so it is not merged with the first.
+    behind_comparison = uuid4()
+    await ask_for_comparisons(session, comparison_ids=[behind_comparison])
     await session.commit()
+    measure = _Measure(monkeypatch, set())
     failing, _behind = list(
         await session.scalars(
             sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
@@ -344,6 +346,7 @@ async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backo
     assert passes == [(True, True)]
     assert rests == [1.0]
     assert list(await session.scalars(sa.select(ComparisonAsk.ask_id))) == [failing]
+    assert measure.asked == [behind_comparison]
     assert await _verdicts(session, comparison_id) == {}
 
 

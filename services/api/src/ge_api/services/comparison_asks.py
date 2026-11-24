@@ -47,6 +47,9 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> bool:
     )
     if all(ask.ask_id != ask_id for ask in asks):
         return True
+    # Review note (PR 2761): setup covers the whole union, rows then families as in
+    # `lock_order.STAGES`; a setup failure keeps every ask and retries on the pass
+    # backoff, so asks sharing a comparison wait together and none is lost.
     failed = await measure_owed(
         session,
         sorted({job for ask in asks for job in ask.job_ids}),
