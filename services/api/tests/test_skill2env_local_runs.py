@@ -296,6 +296,8 @@ async def test_prebuilt_task_never_resolves_source_helper(
     task = await generated_task(session, users)
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
     await session.delete(origin)
+    # An ordinary task has no generated_origin mark and no Skill2EnvTaskOrigin row.
+    task.generated_origin = None
     await session.flush()
     task.archive_digest = "sha256:" + "d" * 64
     root = tmp_path / "prebuilt"
@@ -319,3 +321,25 @@ async def test_prebuilt_task_never_resolves_source_helper(
     assert await resolve_sandbox(
         None, settings=settings, storage=bundle_storage, task=task, session=session
     ) == ("docker", {"images": {image: image}})
+
+
+async def test_marked_version_without_origin_row_is_refused(
+    session, users, bundle_storage
+):
+    """A generated_origin mark with no origin row is refused, never run as ordinary."""
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_sandbox
+    from ge_core.config import Settings
+
+    task = await generated_task(session, users)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    await session.delete(origin)
+    await session.flush()
+    with pytest.raises(JobSubmissionRefused, match="no valid Skill2Env receipt"):
+        await resolve_sandbox(
+            None,
+            settings=Settings(_env_file=None),
+            storage=bundle_storage,
+            task=task,
+            session=session,
+        )
