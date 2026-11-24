@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/flake-gcp2s"
+  at: "2026-11-24T13:50:29.520254Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for test_run_groups_api_intent, liveness, gcpbatch_submit, promptly, elapsed and wall-clock terms: the file is named only in the source list (line 19) and in earlier attestation records, and no passage describes the gcpbatch submit test or the registry probe. Did not read the rest of the 250-line ADR."
+  details: "Named only because test_run_groups_api_intent.py changed: one test now proves submit never waits on the registry liveness probe by event, not by a 2 s stopwatch; the ADR's explicit-credential retry decision is untouched."
