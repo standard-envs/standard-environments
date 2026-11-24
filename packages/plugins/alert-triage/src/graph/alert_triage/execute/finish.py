@@ -89,6 +89,10 @@ class OpenPullRequestRefused(RuntimeError):
         self.url = url
 
 
+#: Deploy's trailing-marker shape (`trailing_marker` in scripts/resolve_error_groups.py).
+TRAILING_MARKER = re.compile(r"\n\nError-Group:\s*(projects/[^/\s]+/(?:locations/[^/\s]+/)?groups/[^/\s]+)\s*$")
+
+
 def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
     """The branch's pull request URL, opened when it has none; an open one gets its marker
     rewritten, and a failed read or edit raises `OpenPullRequestRefused` with that URL."""
@@ -101,20 +105,9 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
         if current.returncode != 0:
             raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
         existing = current.stdout
-        # Only the trailing marker is the deploy's; a body may quote one in prose.
-        lines = existing.rstrip().split("\n") if existing.strip() else []
-        if (
-            lines
-            and (len(lines) == 1 or not lines[-2].strip())
-            and re.fullmatch(
-                r"[ \t]*Error-Group:[ \t]*projects/[^/\s]+/(?:locations/[^/\s]+/)?groups/[^/\s]+[ \t]*",
-                lines[-1],
-            )
-        ):
-            lines.pop()
-            while lines and not lines[-1].strip():
-                lines.pop()
-        cleaned = "\n".join(lines).rstrip()
+        # Only deploy's own trailing marker is ours; prose keeps its text.
+        trailing = TRAILING_MARKER.search(existing.rstrip())
+        cleaned = (existing[: trailing.start()] if trailing else existing).rstrip()
         wanted = f"{cleaned}\n\n{marker.group(0)}\n" if marker else f"{cleaned}\n"
         if wanted.rstrip("\n") != existing.rstrip("\n"):
             edited = _gh(
@@ -204,10 +197,11 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
             raise ValueError("the last publish's Error-Group marker was not updated: republish to record it")
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
     if state == "ready" and (marker := error_group_marker(out)) is not None:
-        # Do not trust `outcome.json` alone: the PR must carry this run's marker.
+        # Do not trust `outcome.json` alone: the PR must carry deploy's trailing marker.
         current = _gh(Path.cwd(), "pr", "view", last.pr_url, "--json", "body", "-q", ".body")
-        carried = current.stdout.rstrip().split("\n")[-1].strip() if current.returncode == 0 else ""
-        if carried != marker:
+        found = TRAILING_MARKER.search(current.stdout) if current.returncode == 0 else None
+        expected = marker.removeprefix("Error-Group:").strip()
+        if found is None or found[1] != expected:
             raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
     return _write(
         out,

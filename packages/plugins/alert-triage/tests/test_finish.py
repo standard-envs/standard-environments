@@ -516,6 +516,37 @@ def test_ready_is_refused_when_the_pr_lacks_this_runs_marker(repo, run_dir, targ
         report(run_dir / "out", state="ready", rounds=1, note="")
 
 
+def test_ready_accepts_the_marker_the_pr_carries(repo, run_dir, target, signed_in, gh):
+    """A body ending in deploy's trailing marker lets a marked run be ready."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    gh.open_body = f"## Existing\n\nError-Group: {group}\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    outcome = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert outcome.state == "ready" and outcome.pr_url == URL
+
+
+def test_ready_accepts_deploy_spacing_and_refuses_a_missing_blank_line(repo, run_dir, target, signed_in, gh):
+    """Deploy's trailing shape allows spaces after the colon but needs the blank line."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    gh.open_body = f"## Existing\n\nError-Group:  {group}\n"
+    assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    gh.open_body = f"## Existing\nError-Group: {group}\n"
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
     """A republish that failed keeps the earlier PR's link, but the fix it carried never
     went up, so `ready` is refused until a publish succeeds (PR 1773 review)."""

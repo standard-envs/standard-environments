@@ -1392,8 +1392,9 @@ for arg in "$@"; do
 done
 case "$*" in
   *--trusted-pulls*) echo {group} ;;
-  *--write-checkpoint*) printf '%s\\n' {group} > "$out" ;;
-  *--mark-retry*) echo retry >> "$out"; echo mark >> {log} ;;
+  *--write-checkpoint*) printf '%s\t%s\t0\n' {group} 0 > "$out" ;;
+  *--mark-retry*) sed -i '' 's/\t0$/\t1/' "$out" 2>/dev/null ||
+                  sed -i 's/\t0$/\t1/' "$out"; echo mark >> {log} ;;
 esac""",
     )
     copies = tmp_path / "copies"
@@ -1430,5 +1431,7 @@ esac""",
     after = calls[calls.index("mark") + 1 :]
     assert "cp gs://bucket/alert-triage-fresh.txt" in after
     fresh = copies / "gs___bucket_alert-triage-fresh.txt"
-    assert "retry" in fresh.read_text()
+    state = copies / "gs___bucket_alert-triage-unresolved.txt"
+    for uploaded in (fresh, state):
+        assert uploaded.read_text().rstrip().splitlines()[-1].endswith("\t1"), uploaded
     assert "::warning title=Error group not resolved::" in done.stdout

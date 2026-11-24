@@ -1,0 +1,12 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "lane8/2639-followup"
+  at: "2026-11-24T04:28:10.588866Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for deploy/control-plane notes the alert-triage runbook requires; did not read gcp-control-plane (dependency-only)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane8/2639-followup"
+  at: "2026-11-24T04:31:42.333934Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app docs rule against the new guide sentence; the sentence follows the seed format and names the check."
