@@ -89,7 +89,10 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
             .with_for_update(of=CampaignTask, skip_locked=True)
         )
     ).all()
-    return await recompute_cells(session, stale) if stale else set()
+    if not stale:
+        return set()
+    campaigns, _ = await recompute_cells(session, stale)
+    return campaigns
 
 
 async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
@@ -117,7 +120,10 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
             lost_carries().with_for_update(of=CampaignTask, skip_locked=True)
         )
     ).all()
-    return await follow_carried(session, rows, now) if rows else set()
+    if not rows:
+        return set()
+    campaigns, _ = await follow_carried(session, rows, now)
+    return campaigns
 
 
 async def _classify(

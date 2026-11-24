@@ -1527,6 +1527,8 @@ async def follow_score_candidates(
     setup_carries: sa.Select[Any],
     jobs: Any,
     families: Collection[tuple[str, str]],
+    *,
+    unfenced_return: sa.ColumnElement[bool] | None = None,
 ) -> tuple[set[tuple[UUID, UUID]], set[tuple[UUID, UUID]], set[UUID]]:
     """Read ordinary, outside-score and setup-only follow keys in one statement."""
     score_rows = sa.union_all(
@@ -1556,16 +1558,28 @@ async def follow_score_candidates(
         ),
         setup_carries.add_columns(*no_score, sa.literal("setup")),
     ).subquery()
-    rows = (
-        await session.execute(
-            sa.select(
-                Campaign,
-                merged.c.tile_id,
-                *(merged.c[column.key] for column in detail),
-                merged.c.kind,
-            ).join(merged, merged.c.campaign_id == Campaign.campaign_id)
+    fields: tuple[sa.ColumnElement[Any] | type[Campaign], ...] = (
+        Campaign,
+        merged.c.tile_id,
+        *(merged.c[column.key] for column in detail),
+        merged.c.kind,
+    )
+    if unfenced_return is None:
+        query = sa.select(*fields).join(
+            merged, merged.c.campaign_id == Campaign.campaign_id
         )
-    ).all()
+    else:
+        # The check shares the candidates' snapshot and survives an empty candidate set.
+        checked = sa.select(unfenced_return.label("unfenced_return")).subquery()
+        candidates = merged.join(Campaign, merged.c.campaign_id == Campaign.campaign_id)
+        query = sa.select(*fields, checked.c.unfenced_return).select_from(
+            checked.outerjoin(candidates, sa.true())
+        )
+    rows = (await session.execute(query)).all()
+    if unfenced_return is not None and rows[0].unfenced_return:
+        raise RuntimeError(
+            "a fork returned while the campaign follow planned its locks"
+        )
     ordinary = {
         (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
     }

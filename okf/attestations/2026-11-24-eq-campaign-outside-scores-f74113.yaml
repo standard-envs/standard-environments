@@ -54,3 +54,24 @@
   status: pass
   method: "Read Returning a fork's runs against return_runs, revalidate_returns and both replacement-grade order tests."
   details: "Registration takes the parent and fork score-family locks before it queues the parent. Image revalidation starts after that transaction commits."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:40:13.536815Z"
+  kind: reread
+  status: pass
+  method: "Read registration and replay lock order against finish_ask, the guarded candidate read and the existing failure retry. Verified the waiting-grade and crossed-registration tests and the replay SQL counts."
+  details: "Parent-family replay fences returned fork scores before it writes a tile. A crossed registration leaves the ask to retry."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:49:22.968730Z"
+  kind: reread
+  status: pass
+  method: "Read both unscored-family claims against score_projection.unscored_families."
+  details: "Stored trial and job outcomes count without a reward. The returned fork must have a counted score."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:49:23.906632Z"
+  kind: reread
+  status: pass
+  method: "Read outside-score follow and close against follow_jobs, follow_new_versions and the shared carry."
+  details: "Ordinary follow rechecks reopened tiles by current task ID before recount, retaining own-group precedence."

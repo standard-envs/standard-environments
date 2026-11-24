@@ -52,13 +52,21 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     Skill2EnvTaskOrigin,
     Task,
+    TaskRunReturn,
     Trial,
     TrialOutcome,
 )
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.routers import forks
-from ge_api.services import campaign_cells, campaign_expiry, campaigns, score_projection
+from ge_api.services import (
+    campaign_cells,
+    campaign_expiry,
+    campaign_follow_asks,
+    campaigns,
+    score_projection,
+)
 from ge_api.services.campaign_follow_asks import drain_follow_asks, finish_ask
+from ge_api.services.evaluation_config import same_judge
 from ge_api.services.lock_order import lock_families
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
@@ -373,6 +381,22 @@ async def test_community_regrade_that_first_scores_fills_the_open_tile(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
+async def _register_fork_return(client, monkeypatch, fork_id, *, defer: bool) -> None:
+    """Register a real return and optionally preserve its failed follow ask."""
+
+    async def fail_follow(*args, **kwargs):
+        """Leave the committed registration's parent family in its durable ask."""
+        raise RuntimeError("fork return follow failed")
+
+    with monkeypatch.context() as failed:
+        if defer:
+            failed.setattr(campaign_cells, "follow_jobs", fail_follow)
+        returned = await client.post(
+            f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
+        )
+    assert returned.status_code == 200, returned.text
+
+
 @pytest.mark.parametrize("replay", [False, True], ids=["commit", "family-only-ask"])
 async def test_registering_a_fork_return_carries_its_existing_score(
     client, session, users, fake_catalogs, monkeypatch, replay
@@ -387,17 +411,7 @@ async def test_registering_a_fork_return_carries_its_existing_score(
     await _score_kept(session, trial.trial_id)
     assert await session.get(CampaignTask, key) is None
 
-    async def fail_follow(*args, **kwargs):
-        """Leave the committed registration's parent family in its durable ask."""
-        raise RuntimeError("fork return follow failed")
-
-    with monkeypatch.context() as failed:
-        if replay:
-            failed.setattr(campaign_cells, "follow_jobs", fail_follow)
-        returned = await client.post(
-            f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR)
-        )
-    assert returned.status_code == 200, returned.text
+    await _register_fork_return(client, monkeypatch, fork.task_id, defer=replay)
     if replay:
         assert await session.get(CampaignTask, key) is None
         [ask] = await session.scalars(sa.select(CampaignFollowAsk))
@@ -419,6 +433,202 @@ async def test_registering_a_fork_return_carries_its_existing_score(
         None,
     )
     assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
+async def test_wrong_judge_regrade_adopts_the_alternate_outside_score_immediately(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A lost fork carry is replaced by an independent matching score in that follow."""
+    started, parent = await _library(client, session, fake_catalogs, count=2)
+    key = (UUID(started["campaign_id"]), parent.task_id)
+    fork = await _fork(session, parent)
+    fork_job = await _plain_job(session, fork.task_id, by=CURATOR)
+    carried = await _land(session, fork_job, reward=0.5)
+    await _score_kept(session, carried.trial_id)
+    await _register_fork_return(client, monkeypatch, fork.task_id, defer=False)
+
+    tile = await session.get_one(CampaignTask, key, populate_existing=True)
+    assert (tile.state, tile.trial_id) == ("finished", carried.trial_id)
+
+    independent_job = await _plain_job(session, parent.task_id)
+    alternate = await _land(session, independent_job, reward=0.75)
+    await _score_kept(session, alternate.trial_id)
+    tile = await session.get_one(CampaignTask, key, populate_existing=True)
+    assert (tile.state, tile.trial_id) == ("finished", carried.trial_id)
+
+    replacement = await _grading(session, fork_job, carried, judge=OTHER_JUDGE["env"])
+    wrong_judge = await _trial(session, replacement, reward=0.25)
+    wrong_judge.evaluation_config = {
+        **wrong_judge.evaluation_config,
+        "judge": OPUS_JUDGE,
+    }
+    await _finish(session, replacement)
+
+    await _score_kept(session, wrong_judge.trial_id)
+    original_outcome = await session.get_one(
+        TrialOutcome, carried.trial_id, populate_existing=True
+    )
+    assert not original_outcome.authoritative
+    campaign = await _fresh_campaign(session, started)
+    assert same_judge(campaign.setup["judge"], alternate.evaluation_config["judge"])
+    assert not same_judge(
+        campaign.setup["judge"], wrong_judge.evaluation_config["judge"]
+    )
+    assert wrong_judge.evaluation_config == {
+        **alternate.evaluation_config,
+        "judge": OPUS_JUDGE,
+    }
+    tile = await session.get_one(CampaignTask, key, populate_existing=True)
+    assert (tile.state, tile.job_id, tile.trial_id, tile.reward, tile.group_id) == (
+        "finished",
+        independent_job.job_id,
+        alternate.trial_id,
+        0.75,
+        None,
+    )
+    assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
+async def test_a_parent_replay_fences_a_returned_forks_replacement_grade(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """Replay holds the source family's key through the insert and recount."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as seed:
+        started, parent = await _library(client, seed, fake_catalogs, count=2)
+        key = (UUID(started["campaign_id"]), parent.task_id)
+        fork = await _fork(seed, parent)
+        job = await _plain_job(seed, fork.task_id, by=CURATOR)
+        original = await _land(seed, job, reward=0.5)
+        await _score_kept(seed, original.trial_id)
+        await _register_fork_return(client, monkeypatch, fork.task_id, defer=True)
+        [ask] = await seed.scalars(sa.select(CampaignFollowAsk))
+        assert (ask.job_ids, ask.family_orgs, ask.family_names) == (
+            [],
+            [parent.org],
+            [parent.name],
+        )
+        assert await seed.get(CampaignTask, key) is None
+        assert (await _fresh_campaign(seed, started)).fired_at is None
+
+    prepared, release = asyncio.Event(), asyncio.Event()
+    prepare = campaigns.prepare_library_follow_tiles
+    async with sessions() as replay, sessions() as grader, sessions() as observer:
+
+        async def pause_after_preparation(session, pairs):
+            """Hold replay after selecting the stored grade and before writing it."""
+            rows = await prepare(session, pairs)
+            if session is replay and key in rows:
+                prepared.set()
+                await release.wait()
+            return rows
+
+        async def replay_ask() -> None:
+            """Run the retained ask through its real follow and recount."""
+            await finish_ask(replay, ask.ask_id)
+            await replay.commit()
+
+        monkeypatch.setattr(
+            campaigns, "prepare_library_follow_tiles", pause_after_preparation
+        )
+        grader_pid = await grader.scalar(sa.select(sa.func.pg_backend_pid()))
+        replay_pid = await replay.scalar(sa.select(sa.func.pg_backend_pid()))
+        replacement = await _grading(
+            grader,
+            await grader.get_one(JobSubmission, job.job_id),
+            await grader.get_one(Trial, original.trial_id),
+            judge=OTHER_JUDGE["env"],
+        )
+        graded = await _trial(grader, replacement, reward=0.75)
+        graded.evaluation_config = {**graded.evaluation_config, "judge": OPUS_JUDGE}
+        replaying = asyncio.create_task(replay_ask())
+        grading = None
+        waited_on_fork = False
+        try:
+            await asyncio.wait_for(prepared.wait(), 20)
+            grading = asyncio.create_task(_finish(grader, replacement))
+            try:
+                await _wait_locked(observer, grader_pid, grading)
+            except AssertionError:
+                if not grading.done():
+                    raise
+                await grading
+                assert not (
+                    await observer.get_one(TrialOutcome, original.trial_id)
+                ).authoritative
+                assert await observer.get(CampaignTask, key) is None
+            else:
+                waited_on_fork = bool(
+                    await observer.scalar(
+                        sa.text(
+                            "SELECT wait_event = 'advisory'"
+                            " AND :replay = ANY(pg_blocking_pids(pid))"
+                            " FROM pg_stat_activity WHERE pid = :grader"
+                        ).bindparams(replay=replay_pid, grader=grader_pid)
+                    )
+                )
+            release.set()
+            await asyncio.wait_for(asyncio.gather(replaying, grading), 30)
+        finally:
+            release.set()
+            active = [task for task in (replaying, grading) if task is not None]
+            for unfinished in active:
+                if not unfinished.done():
+                    unfinished.cancel()
+            await asyncio.gather(*active, return_exceptions=True)
+
+    async with sessions() as check:
+        await _score_kept(check, graded.trial_id)
+        tile = await check.get_one(CampaignTask, key)
+        assert (tile.state, tile.trial_id) == ("open", None)
+        assert await check.get(CampaignFollowAsk, ask.ask_id) is None
+        assert waited_on_fork
+
+
+async def test_a_return_crossing_replay_lock_planning_keeps_the_original_ask(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A fork registered after the planning read must wait for a newly fenced replay."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as seed:
+        started, parent = await _library(client, seed, fake_catalogs, count=2)
+        key = (UUID(started["campaign_id"]), parent.task_id)
+        fork = await _fork(seed, parent)
+        job = await _plain_job(seed, fork.task_id, by=CURATOR)
+        trial = await _land(seed, job, reward=0.5)
+        await _score_kept(seed, trial.trial_id)
+        await _register_fork_return(client, monkeypatch, fork.task_id, defer=True)
+        [ask_id] = await seed.scalars(sa.select(CampaignFollowAsk.ask_id))
+        undone = await client.delete(
+            f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR)
+        )
+        assert undone.status_code == 204, undone.text
+        assert await seed.get(TaskRunReturn, fork.task_id) is None
+
+    lock = campaign_follow_asks.lock_families
+
+    async def register_before_lock(session, families):
+        """Commit a new return between the original ask's read and its family locks."""
+        assert families == {(parent.org, parent.name)}
+        await _register_fork_return(client, monkeypatch, fork.task_id, defer=True)
+        await lock(session, families)
+
+    with monkeypatch.context() as crossed:
+        crossed.setattr(campaign_follow_asks, "lock_families", register_before_lock)
+        drained = await drain_follow_asks(sessions)
+    async with sessions() as check:
+        assert await check.get(TaskRunReturn, fork.task_id) is not None
+        assert await check.get(CampaignTask, key) is None
+        assert (await _fresh_campaign(check, started)).fired_at is None
+        assert await check.get(CampaignFollowAsk, ask_id) is not None
+    assert drained == (True, True)
+
+    assert await drain_follow_asks(sessions) == (True, False)
+    async with sessions() as check:
+        tile = await check.get_one(CampaignTask, key)
+        assert (tile.state, tile.trial_id) == ("finished", trial.trial_id)
+        assert (await _fresh_campaign(check, started)).finished_count == 1
+        assert await check.get(CampaignFollowAsk, ask_id) is None
 
 
 @pytest.mark.parametrize(
@@ -519,6 +729,7 @@ async def test_fork_return_and_replacement_grade_follow_the_fork_family_lock(
                 if not crossing.done():
                     raise
             else:
+                # Grader queues only the fork family; this advisory PID pins its key.
                 waited_on = await observer.scalar(
                     sa.text(
                         "SELECT wait_event = 'advisory'"
