@@ -354,7 +354,7 @@ def _scored_outcome() -> sa.ColumnElement[bool]:
     )
 
 
-def _group_scored_task() -> tuple[sa.ColumnElement[bool], ...]:
+def _group_scored_task() -> tuple[sa.ColumnExpressionArgument[bool], ...]:
     """Conditions for `RunGroup` holding an authoritative score on `CampaignTask`'s
     task, for the caller's `exists` to correlate."""
     return (

@@ -574,19 +574,23 @@ async def test_a_committed_ask_wakes_the_consumer_and_fills_the_tile(
     await listener.start()
     assert listener.connected
     wakes.resync()
-    stop, finished = asyncio.Event(), asyncio.Event()
+    stop, idle, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
     drain = campaign_follow_asks.drain_follow_asks
 
     async def draining(factory_):
-        """Report the pass that served an ask."""
+        """Report the empty start pass and the pass that served an ask."""
         result = await drain(factory_)
         if result == (True, False):
             finished.set()
+        elif result == (False, False):
+            idle.set()
         return result
 
     monkeypatch.setattr(campaign_follow_asks, "drain_follow_asks", draining)
     running = asyncio.create_task(campaign_follow_asks.campaign_follows(factory, stop))
     try:
+        # Scored after the start pass found nothing, so only the trigger can serve it.
+        await asyncio.wait_for(idle.wait(), WAKE_DEADLINE_SECONDS)
         _fail_once(monkeypatch, campaign_cells, "follow_jobs")
         async with factory() as scorer:
             await world.score(scorer)

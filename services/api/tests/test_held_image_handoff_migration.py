@@ -17,6 +17,8 @@ def test_held_image_handoff_migration_round_trip(database_url: str) -> None:
         config = _alembic_config(url)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
+            # Pinned at its own revision first, so a later migration's tables stay out.
+            command.downgrade(config, REVISION)
             with engine.connect() as connection:
                 assert sa.inspect(connection).has_table(TABLE)
                 before = set(sa.inspect(connection).get_table_names()) - {TABLE}
