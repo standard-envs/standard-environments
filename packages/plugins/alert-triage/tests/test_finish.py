@@ -641,7 +641,6 @@ def test_ready_reads_that_runs_published_pr(repo, run_dir, target, signed_in, gh
     from alert_triage.execute.finish import Outcome, _write
 
     group = "projects/p/groups/abc123"
-    other = "https://github.com/davidbzyk/general-environments/pull/8"
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
     (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
