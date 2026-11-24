@@ -180,16 +180,23 @@ the commit (see "Marks and the rebuild"). The writers:
   for model-group marks. Each read and write of the mark loop covers every holder of a kind
   at once: their benchmarks or datasets, saved groups, the groups' tasks, boards, stored
   trials, model setups, the mark upsert and the /rounds check. The ids go in as one array
-  each, the mark upsert too (`mark_boards` inserts from `unnest`), so no holder count
-  reaches asyncpg's 32,767-parameter limit. Read one owner at a time, a family held by
-  30 benchmarks ran 544 statements a drain (2026-11-23), which held `trial_outcomes` past
+  each, the mark upsert too (`mark_boards` inserts from `unnest`), so their holder count
+  never reaches asyncpg's 32,767-parameter limit. The benchmark saved-group read is the
+  exception: it ORs one `holds()` match per benchmark, one bind each, and a family's
+  benchmark holders, hundreds in the worst drain logged, stay far under that limit. Read
+  one owner at a time, a family held by 30 benchmarks ran 544 statements a drain
+  (2026-11-23), which held `trial_outcomes` past
   a migration's 2 s lock wait. Whether each builder may count the change is batched too:
   each reader hands `CountedBy.read_all` every (builder, families) pair it needs. That is
   one read of the builders' accounts (`identity.read_principals`, the accounts
   `can_sign_in` admits) and one select with one arm per builder, returning the index of
   each pair that counts. A builder's pairs go in as rows of one `unnest` of three arrays
-  (pair index, org, name), so no number of saved groups meets PostgreSQL's 1,664-column
-  limit or asyncpg's 32,767 parameters; a custom dataset group is any user's to save,
+  (pair index, org, name), joined to the families that builder's counted trials ran on (a
+  returned fork's under its parent), read once per builder (`_counted_families`), so the
+  select grows with trials plus pairs, not their product: a 500-trial change against 180
+  groups of 500 families took 3,363 ms checking each pair, 45 ms joined (2026-11-24).
+  No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767
+  parameters; a custom dataset group is any user's to save,
   and one select carries every holder's groups. Each distinct builder adds its own
   `counted_trials` binds (about 11), so roughly 2,000 builders in one change would still
   reach the parameter limit. A drain's statements then grow with neither the holders

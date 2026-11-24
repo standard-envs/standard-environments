@@ -1,6 +1,7 @@
 """One change marks every owner holding its family in a fixed number of statements, and
 each owner's boards exactly as its own builder may count the change (issue 1830)."""
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +24,8 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
+    Identity,
+    IdentityDeletion,
     LeaderboardGroup,
     User,
 )
@@ -30,6 +33,7 @@ from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_parts import DATA, SCORE, CountedBy
 from ge_api.services.analyze_stats import mark_family_boards
 from ge_api.services.group_owners import dataset_owner
+from ge_api.services.identity import DatabasePrincipalRepository, read_principals
 from ge_api.services.leaderboard_model_refresh import (
     mark_model_settings_of,
     mark_setups,
@@ -301,6 +305,21 @@ async def test_one_mark_takes_more_boards_than_one_statement_can_bind(session, u
     assert set(await analyze_parts.marks_of(session, boards)) == set(boards)
 
 
+async def test_a_score_read_takes_more_boards_than_one_statement_can_bind(
+    session, users
+):
+    """Score marks on more boards than asyncpg's 32,767 parameters read back as each
+    board's changes, as a rebuild reads all its holders' marked boards at once."""
+    boards = [uuid4() for _ in range(33_000)]
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(session, boards, SCORE, scored)
+    found = await analyze_parts.scored_changes(session, boards)
+    families = {
+        board: [(o, n) for o, n, _ in changes] for board, changes in found.items()
+    }
+    assert families == {board: [("org", "a")] for board in boards}
+
+
 async def test_one_setup_mark_takes_more_setups_than_one_statement_can_bind(
     session, users
 ):
@@ -372,18 +391,72 @@ async def test_one_ask_of_more_answers_than_a_select_has_columns(session, users)
     assert [await view(session, None) for view in views] == [True] * 1_700 + [False]
 
 
-async def test_one_ask_of_more_family_sets_than_a_statement_binds(session, users):
+@pytest.mark.parametrize("builder", [None, OWNER], ids=["public", "signed-in"])
+async def test_one_ask_of_more_family_sets_than_a_statement_binds(
+    session, users, builder
+):
     """A change asked for more family sets than asyncpg's 32,767 binds hold at two per
-    set, as any user's custom groups on a public dataset can ask, answers each one."""
+    set answers each one, for a public board and for a signed-in builder's own run."""
     benchmark, tasks = await _bench(session, 1)
-    await _public(session, tasks)
+    if builder is None:
+        await _public(session, tasks)
     run = await _run_group(session, benchmark, tasks)
-    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=builder or STRANGER)
     real, change = (tasks[0].org, tasks[0].name), CountedBy([job.job_id])
     views = [change.on({real, (f"org-{i}", "t")}) for i in range(16_400)]
     views.append(change.on({("org-none", "t")}))
-    await CountedBy.read_all(session, [(view, None) for view in views])
-    assert [await view(session, None) for view in views] == [True] * 16_400 + [False]
+    await CountedBy.read_all(session, [(view, builder) for view in views])
+    found = [await view(session, builder) for view in views]
+    assert found == [True] * 16_400 + [False]
+
+
+async def test_idle_holders_each_return_for_their_own_family_run(session, users):
+    """Idle benchmarks each holding a family their own run covers return, and one
+    holding a family only another benchmark ran does not."""
+    first, (one,) = await _bench(session, 1)
+    second, (two,) = await _bench(session, 1)
+    third, _ = await _bench(session, 1)
+    await _run_group(session, first, [one])
+    await _run_group(session, second, [two])
+    await _run_group(session, third, [two])
+    idle = {
+        first.benchmark_id: ({(one.org, one.name)}, None),
+        second.benchmark_id: ({(two.org, two.name)}, None),
+        third.benchmark_id: ({(one.org, one.name)}, None),
+    }
+    found = await analyze_stats._rounds_owners(session, idle, False)
+    assert found == {first.benchmark_id, second.benchmark_id}
+
+
+async def test_one_principal_read_leaves_out_accounts_that_cannot_sign_in(
+    session, users
+):
+    """Of three accounts read at once, the inactive and the tombstoned are left out,
+    as `read_principal` leaves each out alone."""
+    active, inactive, gone = (f"rp-{uuid4().hex}" for _ in range(3))
+    session.add_all(
+        [
+            User(user_id=active, role=Role.CONTRIBUTOR),
+            User(user_id=inactive, role=Role.CONTRIBUTOR, is_active=False),
+            User(user_id=gone, role=Role.CONTRIBUTOR),
+        ]
+    )
+    await session.flush()
+    session.add(Identity(provider="workos:test", subject=gone, user_id=gone))
+    await session.flush()
+    session.add(
+        IdentityDeletion(
+            provider="workos:test",
+            subject=gone,
+            event_id=f"event-{gone}",
+            deleted_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    found = await read_principals(session, [active, inactive, gone])
+    assert list(found) == [active]
+    for uid in (inactive, gone):
+        assert await DatabasePrincipalRepository.read_principal(session, uid) is None
 
 
 @pytest.mark.parametrize("owner_only", [False, True])

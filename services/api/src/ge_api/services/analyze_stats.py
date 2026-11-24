@@ -270,13 +270,9 @@ async def _compared_task_ids(
     is what its leaderboard compares (`without_removed_members`)."""
     if group.legacy:
         return list(group.task_ids)
-    rows = (
-        await session.execute(
-            sa.select(Task).where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
-        )
-    ).all()
+    rows = await _group_tasks(session, [group])
     members = await benchmark_member_families(session, benchmark)
-    chosen = selected_families(stored, group, list(rows))
+    chosen = selected_families(stored, group, rows)
     return without_removed_members(group, chosen, members).task_ids
 
 

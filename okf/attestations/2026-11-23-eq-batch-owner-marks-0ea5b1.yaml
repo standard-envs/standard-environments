@@ -81,3 +81,10 @@
   status: unknown
   method: "Dependency-only: named because leaderboard_groups.py changed. Searched the note for selected_families, task_families, family identity and UUID-only; it says only that a saved group's definition holds its task_families (line 1625), which still holds. The change makes selected_families test task ids against a set, with the same families returned. The rest of the note was not read."
   details: "selected_families membership is a set; no note text changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-24T01:46:22.644593Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-drain marks paragraph (mark-loop bind bounds, the benchmark saved-group holds() read, CountedBy.read_all and the pause-only rounds reads) against analyze_stats._benchmark_boards' saved-group select and _rounds_owners, and analyze_parts.CountedBy._read_change and _counted_families; the rest of the note was not re-read."
+  details: "Names the benchmark saved-group read as the one per-benchmark bind, and says each builder's keyed pairs join the families its counted trials ran on, read once, with the measured wide-change times."

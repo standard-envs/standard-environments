@@ -441,33 +441,27 @@ class CountedBy:
                     )
                     .render_derived(name="keyed")
                 )
-                on = _on_family(keyed.c.org, keyed.c.name)
-                arms.append(
-                    sa.select(keyed.c.i)
-                    .distinct()
-                    .where(sa.exists().where(counted, on))
-                )
+                ran = _counted_families(counted)
+                on = sa.and_(ran.c.org == keyed.c.org, ran.c.name == keyed.c.name)
+                arms.append(sa.select(keyed.c.i).distinct().join_from(keyed, ran, on))
         answered = set((await session.scalars(sa.union_all(*arms))).all())
         cache.counts.update({key: i in answered for i, key in enumerate(keys)})
 
 
-def _on_family(org: Any, name: Any) -> sa.ColumnElement[bool]:
-    """A trial on the family *org*/*name* or on a returned fork of it, which a board
-    files under the fork while its parent's holder counts it."""
+def _counted_families(counted: sa.ColumnElement[bool]) -> sa.Subquery:
+    """The families the *counted* trials ran on, a returned fork's under its parent too,
+    so a board's holder counts it; read once per builder, then joined to its keys."""
     own = aliased(Task)
-    # Correlated past the trial's own select, so each row checks its own family.
-    return sa.or_(
-        sa.exists()
-        .where(own.task_id == Trial.task_id, own.org == org, own.name == name)
-        .correlate_except(own),
-        sa.exists()
-        .where(
-            TaskRunReturn.fork_task_id == Trial.task_id,
-            TaskRunReturn.parent_org == org,
-            TaskRunReturn.parent_name == name,
-        )
-        .correlate_except(TaskRunReturn),
-    )
+    return sa.union(
+        sa.select(own.org.label("org"), own.name.label("name"))
+        .select_from(Trial)
+        .join(own, own.task_id == Trial.task_id)
+        .where(counted),
+        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+        .select_from(Trial)
+        .join(TaskRunReturn, TaskRunReturn.fork_task_id == Trial.task_id)
+        .where(counted),
+    ).subquery("ran")
 
 
 async def mark_boards(
