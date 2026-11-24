@@ -10,7 +10,11 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, _comparison, _versioned_codex_launch
+from run_groups_api_support import (
+    USER,
+    _comparison,
+    _versioned_codex_launch,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_campaign_cells import _finish, _grading, _land, _trial
 from test_campaign_follow_asks import _committed, _fail_once
@@ -35,6 +39,7 @@ from ge_api.db.tables import (
     ImprovementIssue,
     JobSubmission,
     RunGroupAttemptExecution,
+    RunGroupOperatorRetryRequest,
 )
 from ge_api.services import (
     ask_consumer,
@@ -597,6 +602,52 @@ async def _land_ids(session, job_ids, rewards) -> None:
     for job_id, reward in zip(job_ids, rewards, strict=True):
         await _land(
             session, await session.get_one(JobSubmission, job_id), reward=reward
+        )
+
+
+async def test_operator_retry_rejects_an_undecided_automatic_failure(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """An uncancelled operator retry cannot decide the scheduler's failed job."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        _, (_base, edit) = await _committed_launch(client, seed, fake_catalogs)
+        group = await _group_of(seed, edit[0])
+        group_id, job_id = group.group_id, edit[0].job_id
+        assert group.cancel_requested_at is None
+        await _finish(seed, edit[0], RunStatus.FAILED, **RETRYABLE)
+        execution = await seed.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == job_id
+            )
+        )
+        assert execution is not None and execution.automatic_retry_decision is None
+        asks_before = await _asks(seed)
+        requests_before = await seed.scalar(
+            sa.select(sa.func.count()).select_from(RunGroupOperatorRetryRequest)
+        )
+
+    refused = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "undecided-retry-guard", "max_replacements": 1},
+        headers=as_user(USER),
+    )
+    assert refused.status_code == 409, refused.text
+    async with factory() as check:
+        execution = await check.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == job_id
+            )
+        )
+        assert execution is not None
+        assert execution.automatic_retry_decision is None
+        assert execution.automatic_retry_error is None
+        assert await _asks(check) == asks_before
+        assert (
+            await check.scalar(
+                sa.select(sa.func.count()).select_from(RunGroupOperatorRetryRequest)
+            )
+            == requests_before
         )
 
 
