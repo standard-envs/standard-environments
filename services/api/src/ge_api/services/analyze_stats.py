@@ -42,6 +42,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
+    StoredDatasetRounds,
     Task,
     TaskRunReturn,
     Trial,
@@ -156,6 +157,10 @@ from ge_api.services.pass_timing import (
 from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import counted_trials, job_visible_to
 from ge_api.services.score_state import scores_state
+from ge_api.services.stored_dataset_rounds import (
+    build_dataset_rounds,
+    create_dataset_headers,
+)
 from ge_api.services.stored_leaderboard import (
     group_entry,
     page_id_for,
@@ -1736,6 +1741,13 @@ async def mark_dataset_boards(
         )
     )
     await mark_boards(session, judge, DATA)
+    if group_ids is None:
+        # A publish changes the member tasks the rounds are over; a group save does not.
+        await mark_boards(
+            session,
+            (await _dataset_header_boards(session, [dataset_id])).values(),
+            DEFINITION,
+        )
     request_rebuilds(session, [("dataset", dataset_id)])
 
 
@@ -1795,6 +1807,19 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
                     exc,
                 )
     return done
+
+
+async def backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Create an unbuilt, unmarked rounds header for each published dataset lacking one,
+    in one statement, asking no build; a failure is logged as an error and returns 0."""
+    try:
+        async with sessions() as session, session.begin():
+            created = await create_dataset_headers(session)
+    except Exception:
+        logger.exception("dataset header backfill failed")
+        return 0
+    logger.info("created dataset rounds headers headers=%d", created)
+    return created
 
 
 def _untimed(table: str, key: str, page: str) -> str:
@@ -2497,11 +2522,40 @@ async def _refresh_dataset_group_locked(
         )
 
 
+async def _rebuild_rounds_header(
+    sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
+) -> RebuildPass:
+    """Write the dataset's stored rounds when its header is marked, in one commit under
+    the dataset lock; a failure keeps the previous rows and the mark."""
+    header = sa.select(
+        StoredDatasetRounds.dataset_id, StoredDatasetRounds.board_id
+    ).where(StoredDatasetRounds.dataset_id == dataset_id)
+    async with sessions() as session:
+        rows, marks = await _owner_marks(session, header)
+    if not marks:
+        return RebuildPass()
+
+    async def refresh(session: AsyncSession) -> None:
+        """Build the rows from the dataset as it stands under the lock, if published."""
+        await _lock_dataset(session, dataset_id)
+        if await session.get(CanonicalDatasetPublication, dataset_id) is not None:
+            await build_dataset_rounds(session, dataset_id)
+
+    boards = [row.board_id for row in rows]
+    with pass_lap("rounds"):
+        failed = await _rebuild_step(
+            sessions, ("dataset", dataset_id), "rounds", refresh, boards, marks
+        )
+    async with sessions() as session:
+        again = await _remarked(session, header, marks)
+    return RebuildPass(again, failed)
+
+
 async def rebuild_dataset(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> RebuildPass:
-    """As `rebuild_benchmark` for a public dataset: its marked or missing group boards,
-    each in its own commit, then drop unsaved groups' boards and re-pair the judge."""
+    """As `rebuild_benchmark` for a public dataset: its marked rounds header, then its
+    marked or missing group boards, each in its own commit, and the judge pairing."""
 
     async def read_saved(session: AsyncSession) -> list[LeaderboardGroup]:
         """The dataset's saved groups, none once it is unpublished."""
@@ -2523,6 +2577,9 @@ async def rebuild_dataset(
         if publication is not None:
             await _pair_dataset_judge(session, dataset_id, saved)
 
+    # The header runs first, as a benchmark's setups do: its build reads no group
+    # board, so a hung group step cannot delay the rows.
+    rounds = await _rebuild_rounds_header(sessions, dataset_id)
     async with sessions() as session:
         unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
     remarked = await _rebuild_marked(
@@ -2543,7 +2600,7 @@ async def rebuild_dataset(
     )
     with pass_lap("setups"):
         setups = await rebuild_model_group_settings(sessions, "dataset", dataset_id)
-    return remarked | setups
+    return remarked | setups | rounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -2696,7 +2753,7 @@ async def _dataset_boards(
     families: set[Family],
 ) -> dict[UUID, list[UUID]]:
     """Each public dataset's stored boards of its groups comparing one of these
-    families, and its judge pairing when any group is one."""
+    families, its judge pairing when any group is one, and its rounds' header."""
     if not holders:
         return {}
     published = list(
@@ -2719,13 +2776,26 @@ async def _dataset_boards(
             on = None if counted is None else counted.on(_compared_families(g))
             views[g.dataset_id, g.group_id] = (g, on)
     await CountedBy.read_all(
-        session, [(on, _dataset_builder(g)) for g, on in views.values()]
+        session,
+        [(on, _dataset_builder(g)) for g, on in views.values()]
+        + [(holders[dataset_id], None) for dataset_id in published],
     )
     kept: dict[UUID, list[LeaderboardGroup]] = {}
     for g, on in views.values():
         if on is None or await on(session, _dataset_builder(g)):
             assert g.dataset_id is not None
             kept.setdefault(g.dataset_id, []).append(g)
+    # The rounds are the community pool's over every member, so a held family the pool
+    # counts marks them whether or not a group compares it; a private run marks none.
+
+    # Review (gitar, narrow this check to the held families) does not hold: the caller
+    # passes `change.on(held)`, so `counted` is narrowed already; see the test named
+    # `test_a_family_the_dataset_does_not_hold_does_not_mark_its_header`.
+    pooled = [
+        dataset_id
+        for dataset_id in published
+        if (counted := holders[dataset_id]) is None or await counted(session, None)
+    ]
     # The pairing reads public groups' boards only, so a public group must count it.
     paired = [
         dataset_id
@@ -2741,6 +2811,8 @@ async def _dataset_boards(
             AnalyzeDatasetJudgeStats.dataset_id, AnalyzeDatasetJudgeStats.board_id
         ).where(AnalyzeDatasetJudgeStats.dataset_id == sa.any_(uuid_array(paired)))
     ):
+        boards.setdefault(owner, []).append(board)
+    for owner, board in (await _dataset_header_boards(session, pooled)).items():
         boards.setdefault(owner, []).append(board)
     return boards
 
@@ -2760,6 +2832,23 @@ async def _dataset_group_boards(
     return found.get(dataset_id, [])
 
 
+async def _dataset_header_boards(
+    session: AsyncSession, dataset_ids: Collection[UUID]
+) -> dict[UUID, UUID]:
+    """The rounds header board of each of these datasets, made unbuilt when it has none,
+    in at most three statements however many datasets."""
+    if not dataset_ids:
+        return {}
+    ask = sa.select(StoredDatasetRounds.dataset_id, StoredDatasetRounds.board_id).where(
+        StoredDatasetRounds.dataset_id == sa.any_(uuid_array(dataset_ids))
+    )
+    found = dict((await session.execute(ask)).tuples().all())
+    if len(found) < len(set(dataset_ids)):
+        await create_dataset_headers(session, dataset_ids)
+        found = dict((await session.execute(ask)).tuples().all())
+    return found
+
+
 #: Every kind of stored board; a new kind is one row here.
 BOARD_OWNERS = (
     BoardOwner(
@@ -2776,7 +2865,12 @@ BOARD_OWNERS = (
         _dataset_holdings,
         _dataset_boards,
         rebuild_dataset,
-        (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats, AnalyzeDatasetModelStats),
+        (
+            AnalyzeDatasetStats,
+            AnalyzeDatasetJudgeStats,
+            AnalyzeDatasetModelStats,
+            StoredDatasetRounds,
+        ),
         "dataset_id",
         "dataset_id",
     ),

@@ -377,6 +377,43 @@ owner recalculates, and its tables, Standard's page table first. The refresh, th
 pass, `backfill_stored_pages` and the start-up page checks all walk that list, so a new kind
 of board is one row.
 
+**The rounds header (2026-11-23).** A dataset's `stored_dataset_rounds` header is a board of
+its own: the last table of the dataset row in `BOARD_OWNERS`, after the page table that
+`backfill_stored_pages` reads. It is marked by the events that change what the stored
+rounds read, whether or not a saved group compares the family: a family event on a
+published dataset (`_dataset_boards`, when the event can change a community-pool trial),
+and a publish, which marks it `definition`; a group save does not. A marker selects the
+header and inserts it only when none exists, so it takes no lock on an existing header.
+A marking pass reads the headers of every pooled dataset in one select
+(`_dataset_header_boards`) and makes the missing ones in one insert, so the header adds
+two statements to an event's marking, or four with headers missing, however many
+datasets, rounds or benchmark holders there are (measured against `f46c0b6237`,
+2026-11-24). The rows written grow by one mark per dataset. A scored trial marks a
+published dataset's header before any group exists, so a rolled-back campaign publish
+leaves that one mark and none of a group board's.
+`rebuild_dataset` writes the rows first, before the group boards, in one commit under the
+dataset's advisory lock (`_rebuild_rounds_header`, the `rounds` lap of the timing line).
+`build_dataset_rounds` takes the header row, scores, replaces the rows and `clear_mark`
+settles the mark by its digest, so a mark made while the build runs outlives the pass and
+the pass asks another. A failed build keeps the old rows and the mark and reports the
+pass failed. A family event marks without the dataset lock and without locking an existing
+header row, so it never waits for a build, which a two-connection test shows with a lock
+timeout. A publish or group save takes the dataset lock as before, so it waits behind a
+header build as it waits behind a group board's step. A NaN cost never gets this far: the
+family's projection fails first, for every board, and the queue row stays.
+The start-up pass (`backfill_dataset_headers`) inserts an unbuilt, unmarked header
+(`stored_at` null, no rows) for every published dataset without one, in one statement,
+and asks for no build; a failed insert is logged as an error and makes none, and the
+dataset's first event or publish makes it. An owner whose only mark is its header is
+started by the start pass like any marked board, `marked_owners` reading the owner's
+header table. A dataset no event touches keeps that placeholder and stays on the
+live read, which is 0.75 s on the largest local dataset. No read builds it and no timer
+does; a sized, batched backfill can follow as a board row. A built header with neither a
+mark nor a queue row is current: each change class the tests drive (a task made private, a
+review state, a purge, an owner-only trial, a re-score, a fork return and its undo, a
+Skill2Env approval, a publish) queues its family or marks in the writing transaction, and a
+drain that fails keeps its queue row for the next pass. Nothing reads the rows yet.
+
 Since 2026-11-06 a dataset group's row also holds its Standard page, as a custom benchmark's
 does (`analyze_stats._keep_page`, `StoredPage` columns; migration
 `20261106_dataset_stored_pages`, which extends the flag triggers). The page is whole, usage
@@ -1385,7 +1422,8 @@ The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where i
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
 `rebuild_model_group_settings`,
 the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
-which only `rebuild_benchmark` runs, at its end, and `other_ms`, the pass's time less
+which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs first, for the
+dataset's rounds header, and `other_ms`, the pass's time less
 the five phases. The listing refresh is one phase and is not split further. Each field is
 rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time

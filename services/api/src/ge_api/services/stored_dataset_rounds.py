@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CanonicalDatasetPublication,
     CanonicalDatasetTask,
     StoredDatasetRoundRow,
     StoredDatasetRounds,
@@ -213,8 +214,6 @@ async def build_dataset_rounds(
     session: AsyncSession, dataset_id: UUID
 ) -> StoredDatasetBuild:
     """Replace the dataset's stored rows with a fresh build, keeping its board id."""
-    # Review (no production caller) does not hold: this is PR 1 of 3 (ticket 34a). The
-    # next PR calls it from the dataset rebuild and marks it stale, the last reads it.
     # Lock the header first: a later build waits here, then scores what the earlier
     # one committed, so it never overwrites newer rows with older ones.
     await session.execute(
@@ -261,6 +260,30 @@ async def build_dataset_rounds(
     return built
 
 
+async def create_dataset_headers(
+    session: AsyncSession, dataset_ids: Collection[UUID] | None = None
+) -> int:
+    """Insert an unbuilt header (no rows, `stored_at` null) for each published dataset
+    without one, all or *dataset_ids*, in one statement; returns how many."""
+    empty: sa.ColumnClause[Any] = sa.literal_column("'{}'::uuid[]")
+    missing = sa.select(CanonicalDatasetPublication.dataset_id, empty, empty).where(
+        ~sa.exists().where(
+            StoredDatasetRounds.dataset_id == CanonicalDatasetPublication.dataset_id
+        )
+    )
+    if dataset_ids is not None:
+        missing = missing.where(CanonicalDatasetPublication.dataset_id.in_(dataset_ids))
+    # The server fills `board_id` per row; a Python default would run once for all.
+    made = await session.execute(
+        insert(StoredDatasetRounds)
+        .from_select(
+            ["dataset_id", "task_ids", "trial_ids"], missing, include_defaults=False
+        )
+        .on_conflict_do_nothing(index_elements=["dataset_id"])
+    )
+    return made.rowcount  # type: ignore[attr-defined]
+
+
 def stored_round(row: StoredDatasetRoundRow) -> dict[str, Any]:
     """A stored row as the leaderboard assemblers read a round: columns and payload."""
     return {
@@ -284,10 +307,12 @@ async def with_names(
         for share in round_["contributors"]
         if share["user_id"] is not None
     }
-    named = await session.execute(
-        sa.select(User.user_id, User.display_name).where(User.user_id.in_(users))
-    )
-    names = dict(named.tuples().all())
+    names: dict[Any, str | None] = {}
+    if users:
+        named = await session.execute(
+            sa.select(User.user_id, User.display_name).where(User.user_id.in_(users))
+        )
+        names = dict(named.tuples().all())
     return [
         {
             **round_,

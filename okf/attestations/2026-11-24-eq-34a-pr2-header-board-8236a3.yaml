@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-24T03:37:19.021672Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the six lines added to the rounds-header paragraph in analyze-board.md against analyze_stats.py (_dataset_boards pooled and _dataset_header_boards at lines 2794 and 2815, mark_dataset_boards skipping the header when group_ids is given at line 1744), score_projection.py (mark_family_boards at 1223 and 1238), the statement counts in my own measurement against main f46c0b6237 (2 more statements steady, 4 with headers missing, at 1, 2 and 7 datasets, 1 and 3 rounds, 0 and 5 holders), test_dataset_header_board.py (cold-case count test) and test_campaign_publish_race.py (_only_the_header_is_marked, green on the restored code and red with the savepoint rollbacks dropped). Did not re-read the rest of the note."
+  details: "Added the sentences on the header's per-event statement cost and the one header mark a rolled-back campaign publish leaves."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-24T03:38:25.693482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md changed and this note lists it as a resource. Searched this note for stored_dataset, rounds header, dataset_rounds, _dataset_header, mark_dataset_boards, StoredDatasetRounds, savepoint, rollback and rolls back; read line 127, the publish passage, whose claim that a Library publish stages the Community group and its board marks in a savepoint that rolls back with its rebuild ask stays accurate, since the header mark is committed earlier by the scored trials and mark_dataset_boards skips it for a group save. Did not read the rest of the note."

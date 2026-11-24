@@ -1847,8 +1847,8 @@ once). `dataset_rounds(dataset_id, readable)` builds the dataset leaderboard's u
 complete, incomplete and total rounds over the full round key (configuration digest,
 round pool, round number), with the dataset's member count read in the same statement;
 `dataset_leaderboard` pages it, and the completion panel reads the rounds through
-`dataset_leaderboard` too (2026-11-23). A leaderboard read now sends four statements, not five, and a dataset with no members one,
-and still one of them scores.
+`dataset_leaderboard` too (2026-11-23). A leaderboard read now sends four statements, not five, and one of them scores;
+a dataset with no members sends one and scores nothing.
 
 Incomplete progress is separate and actionable: every viewer gets the communal
 rounds, and a round is offered only when every missing task is visible to that viewer.

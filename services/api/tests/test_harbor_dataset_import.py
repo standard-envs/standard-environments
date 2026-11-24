@@ -2609,6 +2609,9 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "leaderboard_groups",
         "leaderboard_model_settings",
         "run_groups",
+        # The rounds build and the dataset's board marking write it, not a publication;
+        # deleting a publication cascades to its header and rows.
+        "stored_dataset_rounds",
     }
     consumed = set().union(*map(_transitively_under, external_consumers))
     assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (

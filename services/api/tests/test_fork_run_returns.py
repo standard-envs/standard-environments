@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from test_dataset_header_board import _header, _marks
 from test_dataset_reads_api import (
     CURATOR,
     READER,
@@ -344,6 +345,23 @@ async def test_a_return_and_its_undo_mark_the_parents_boards(
     await client.delete(url, headers=as_user(CURATOR))
     await drain_score_queue(session)
     assert family in marked
+
+
+async def test_undoing_a_return_marks_the_parents_rounds_header(
+    client, session, library
+) -> None:
+    """The undo removes runs the source's stored rounds show, so its header is owed."""
+    url = f"/forks/{library.fork.task_id}/return-runs"
+    await client.post(url, headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    built = await _header(session, library.dataset)
+    assert built is not None and library.trial.trial_id in built.trial_ids
+    assert await _marks(session, library.dataset) == {}
+
+    await client.delete(url, headers=as_user(CURATOR))
+    await drain_score_queue(session, rebuild=False)
+
+    assert await _marks(session, library.dataset, owed=True)
 
 
 async def test_a_later_score_on_a_returned_fork_marks_the_parents_boards(
