@@ -172,8 +172,15 @@ six give 0.031. Before 2026-11-03 such a pair stored p = 0 and was decided from 
 few days on the card-fixes branch it raised `TypeError` and failed the comparison's whole build.
 
 `follow_comparisons` runs in `drain` after `follow_queued_jobs`, each comparison in its own savepoint; a verdict that moves its issue locks the issue row last (the `issues` stage of the lock order), and a `LockOrderError` there is re-raised, never logged as a failed comparison. A repoint runs it after its campaign locks, as `drain` does.
-`reconcile_comparisons` in the five-minute `campaign-reconcile` sweep measures any comparison with no
-rows, so verdicts add no timer. Rows are upserted, so a regrade or retry recomputes in place. Production
+When a lookup or a measure fails, the score still commits and the same commit writes one `comparison_asks`
+row naming the jobs or the comparison; the worker's `comparison_asks` consumer measures it by id, as
+`okf/architectures/live-events.md` describes. It measures each comparison of an ask in its own savepoint, so a
+failed one holds back none of the others and the ask is narrowed in place to the failed ones; an ask that fails
+on every attempt stays and retries on the consumer's backoff. A retry decision or a cancel that settles a comparison with no status change writes one
+ask naming the comparisons of the jobs it settles. A failed measure keeps the current rule of deleting the
+comparison's stale rows first.
+`reconcile_comparisons` in the five-minute `campaign-reconcile` sweep stays as a safety net until a later change removes it, and
+measures any comparison with no rows, so verdicts add no timer. Rows are upserted, so a regrade or retry recomputes in place. Production
 held 2 comparisons on 2026-11-01: `too_few` on one task and `no_change` on three, the slower read 317 ms.
 
 `comparison_origins` records what a comparison set out to test: the analysis and the issue behind it.

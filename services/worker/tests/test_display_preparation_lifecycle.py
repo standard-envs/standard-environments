@@ -1046,6 +1046,48 @@ async def test_campaign_follow_asks_are_served_by_the_control_worker(
         await asyncio.gather(running, return_exceptions=True)
 
 
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_comparison_asks_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a control worker answers the asks a failed comparison measure leaves."""
+    lifecycle.settings.serves = [scope]
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+
+    async def consume(factory, stop):
+        """Check the consumer dependency and remain alive until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr("ge_api.services.comparison_asks.comparison_asks", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead comparison ask consumer cannot leave a healthy-looking control worker."""
+    monkeypatch.setattr("ge_api.services.comparison_asks.comparison_asks", AsyncMock())
+    with pytest.raises(WorkerFailFast, match="comparison ask consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
+
+
 async def test_campaign_follow_consumer_exit_stops_worker(lifecycle, monkeypatch):
     """A dead campaign follow consumer cannot leave a healthy-looking control worker."""
     monkeypatch.setattr(

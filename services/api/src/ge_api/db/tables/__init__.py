@@ -85,7 +85,11 @@ from ge_api.db.tables.cli_job_imports import (
     CLI_TRIAL_ANALYSIS,
     CliJobImport,
 )
-from ge_api.db.tables.comparisons import ComparisonOrigin, ComparisonVerdict
+from ge_api.db.tables.comparisons import (
+    ComparisonAsk,
+    ComparisonOrigin,
+    ComparisonVerdict,
+)
 from ge_api.db.tables.completed_rounds import CompletedRound
 from ge_api.db.tables.compute_usage import (
     COMPUTE_USAGE_APPEND_ONLY_TABLES,
@@ -361,6 +365,7 @@ __all__ = [
     "DeletedAnalysisRun",
     "AnalysisUsageFinalization",
     "AnalysisTarget",
+    "ComparisonAsk",
     "ComparisonOrigin",
     "ComparisonVerdict",
     "CompletedRound",

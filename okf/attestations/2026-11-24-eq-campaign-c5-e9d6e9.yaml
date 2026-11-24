@@ -1,0 +1,115 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:54.102101Z"
+  kind: reread
+  status: pass
+  method: "Reread the worker ask-queue paragraphs (compute usage, campaign follows, and the new comparison paragraph) against the migration's trigger, COMPARISON_SUBJECT, comparison_asks.finish_ask and ask_consumer.serve_asks; the rest of the note was not reread."
+  details: "Adds the queue:comparison-asks ask, who writes it, and the consumer that measures it under the families' score locks."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:55.071089Z"
+  kind: reread
+  status: pass
+  method: "Reread the control worker consumer paragraphs against ge_worker/main.py's consumers map and ask_consumer.serve_asks; the rest of the runbook was not reread."
+  details: "Adds the comparison ask consumer beside the campaign follow consumer."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:56.048419Z"
+  kind: reread
+  status: pass
+  method: "Reread the Measured verdicts paragraphs on follow_comparisons and reconcile_comparisons against comparison_verdicts.py and run_ends.ask_after_retry_decisions; the rest of the note was not reread."
+  details: "A failed lookup or measure, a retry decision and a cancel now leave a comparison_asks row; the sweep stays as a safety net."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:57.002700Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'A run is scored' bullet against score_projection._drain and follow_comparisons; the rest of the note was not reread."
+  details: "A failed comparison measure leaves an ask the worker measures by id, not a sweep repair."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:57.978153Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile_campaigns paragraph's last sentence against reconcile_comparisons and comparison_asks; the rest of the note was not reread."
+  details: "Names the comparison ask beside the sweep's comparison measure."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:53:21.229714Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph's new sentences against run_group_retries.py (one ask_at_commit call, in the scheduled decision path; the operator-retry credential refusal branch writes replacement_refused and no ask) and comparison_asks.drain_comparison_asks (per-ask try/except, the pass goes on); the rest of the note was not reread."
+  details: "Names the scheduled-decision asks, the operator-retry refusal that writes none, and the duplicate asks of an always-failing measure (reasoned, not measured)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:13:57.993913Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the Measured verdicts ask paragraph in ge-analyze-implementation.md against comparison_verdicts.measure_owed (a savepoint per comparison, failed ids returned) and comparison_asks.finish_ask (an in-place narrowing, no insert, so no wake); the rest of each note was not reread."
+  details: "A comparison that fails inside an ask holds back none of the others; the ask is narrowed in place to the failed ones."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:13:57.993913Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the Measured verdicts ask paragraph in ge-analyze-implementation.md against comparison_verdicts.measure_owed (a savepoint per comparison, failed ids returned) and comparison_asks.finish_ask (an in-place narrowing, no insert, so no wake); the rest of each note was not reread."
+  details: "A comparison that fails inside an ask holds back none of the others; the ask is narrowed in place to the failed ones."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:15:23.609446Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the comparison ask consumer paragraph in worker-loop.md against comparison_verdicts.measure_owed and comparison_asks.finish_ask after the review fix; the rest of each note was not reread."
+  details: "Prose tightened after the savepoint change; no new fact."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:15:23.609446Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the comparison ask consumer paragraph in worker-loop.md against comparison_verdicts.measure_owed and comparison_asks.finish_ask after the review fix; the rest of each note was not reread."
+  details: "Prose tightened after the savepoint change; no new fact."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:18:54.773206Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md against the migration's AFTER INSERT trigger and comparison_asks.finish_ask's in-place update; the rest of the note was not reread."
+  details: "States that the in-place narrowing sends no wake because the trigger fires on insert only."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:35:10.720909Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask consumer paragraph (key share on the run groups, then the family locks, then the savepoint measures) against comparison_verdicts.measure_owed and comparison_asks.finish_ask; the rest of the note was not reread."
+  details: "The consumer key-shares the comparison's run groups before it locks their families, so an operator retry holding a group does not deadlock with it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:35:11.686945Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask consumer paragraph against comparison_verdicts.measure_owed; the rest of the runbook was not reread."
+  details: "The ask is finished under a key share on the run groups and the family score locks."

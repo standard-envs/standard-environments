@@ -315,6 +315,34 @@ commit and deletes it. A failed pass keeps its ask until the backoff retry, and 
 reconnect drains what waits. The consumer has no stale-row pass, because every ask is already
 a stored row. Nothing on the page subscribes to it.
 
+A comparison's measured verdict is kept the same way (revision `d5a31c7e9b24`, 2026-11-24,
+`okf/strategy/ge-analyze-implementation.md`). `follow_comparisons` appends one row to
+`comparison_asks` in the score's commit when its comparison lookup fails (naming the jobs) or
+a measure fails (naming the comparison), and a run end that no score event reports, such as an
+automatic-retry decision that leaves no replacement or a cancel of a group whose last job
+awaits its retry, appends one naming the comparisons of the jobs it settles
+(`ask_after_retry_decisions`). Every scheduled retry decision of a comparison's job writes one,
+including a decision that started a replacement, which the consumer then releases. The
+operator-retry credential refusal (`run_group_retries.py`) writes none, so a comparison
+waiting on it stays unmeasured until the sweep. The row's trigger sends
+`queue:comparison-asks`. The worker's
+control consumer `comparison_asks` finishes each ask in its own commit: it locks the ask,
+key-shares the comparison's run groups, takes the score locks of their families
+(`lock_families`, the lock a score drain of any of its jobs takes first), measures each
+comparison in a savepoint of its own and deletes the ask. The groups come first, in lock-stage
+order (rows, then families), because a verdict insert key-shares them: an operator retry that
+holds one waits at that key share instead of deadlocking with the measure. A score drain still
+takes its families before its verdict inserts. A comparison that fails keeps its older rows
+and holds back none of the others in its ask. The consumer updates the ask in place, which sends no wake because the trigger
+fires on insert only, to name only the failed comparisons, and the pass reports the failure. A comparison that is still running, or whose
+last job awaits its retry decision, is released with no failure, and its own retry decision or
+cancel asks again. An ask that fails as a whole, or whose comparisons fail on every attempt,
+stays and is retried on `serve_asks`' backoff (1 to 30 seconds), as the sweep retried it every
+five minutes; no cap bounds it, and the pass goes on to the asks behind it. Asks are not
+merged per comparison, so a measure that always fails leaves one ask per later event of that
+comparison, each retried on every pass. That is reasoned from the code, not measured, and
+comparisons are rare. Nothing on the page subscribes to it.
+
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
 once per run per commit, and that insert sends `queue:run-list` to the worker's

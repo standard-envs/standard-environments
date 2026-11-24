@@ -19,6 +19,7 @@ from ge_api.analysis_targets import IssueState, MeasuredVerdict
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Analysis,
+    ComparisonAsk,
     ComparisonOrigin,
     ComparisonVerdict,
     ImprovementIssue,
@@ -32,7 +33,7 @@ from ge_api.schemas import ComparisonOriginRequest
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.analyze_statistics import family_p, holm, pair
 from ge_api.services.improvement_issues import readable_issue_on
-from ge_api.services.lock_order import LockOrderError, reach
+from ge_api.services.lock_order import LockOrderError, lock_families, reach
 from ge_api.services.metric_registry import (
     PASS_MEASURE,
     REWARD_MEASURE,
@@ -442,14 +443,70 @@ async def _comparisons_of(
     return sorted(id_ for id_ in found if id_ is not None)
 
 
+async def ask_for_comparisons(
+    session: AsyncSession,
+    job_ids: Collection[UUID] = (),
+    comparison_ids: Collection[UUID] = (),
+) -> None:
+    """Keep these jobs' or comparisons' measure for the worker, in the caller's commit;
+    a failed insert fails that commit, so no event is acknowledged with no ask."""
+    await session.execute(
+        sa.insert(ComparisonAsk).values(
+            job_ids=uuid_array(job_ids), comparison_ids=uuid_array(comparison_ids)
+        )
+    )
+
+
+async def ask_after_settlement(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> None:
+    """Ask for the comparisons of *job_ids* on a retry decision or cancel, which may
+    change no status and reach no score event; a job in no comparison writes no ask."""
+    if comparisons := await _comparisons_of(session, job_ids):
+        await ask_for_comparisons(session, comparison_ids=comparisons)
+
+
+async def measure_owed(
+    session: AsyncSession, job_ids: Collection[UUID], comparison_ids: Collection[UUID]
+) -> list[UUID]:
+    """Measure these comparisons and those of *job_ids*, each in a savepoint of its own;
+    returns the ids that failed, which keep their older rows."""
+    # Local: the run-ends module reaches this one through the boards.
+    from ge_api.services.run_ends import run_families
+
+    found = await _comparisons_of(session, job_ids) if job_ids else []
+    owed = sorted({*comparison_ids, *found})
+    groups = {group for owed_id in owed for group in await _siblings(session, owed_id)}
+    # Rows before families (`lock_order.STAGES`): a verdict insert key-shares its
+    # groups, so an operator retry's FOR UPDATE on one waits here, before the families.
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(RunGroup.group_id == sa.any_(uuid_array(sorted(groups))))
+        .order_by(RunGroup.group_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    # Locked first, so a score committing meanwhile is measured after, not before.
+    await lock_families(session, await run_families(session, groups))
+    failed: list[UUID] = []
+    for comparison_id in owed:
+        try:
+            async with session.begin_nested():
+                await measure_comparison(session, comparison_id)
+        except LockOrderError:
+            raise
+        except Exception:
+            logger.exception("comparison %s verdict failed", comparison_id)
+            failed.append(comparison_id)
+    return failed
+
+
 async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -> None:
     """The step `drain` runs after the campaigns', each comparison in a savepoint of its
-    own; a failed one loses its rows, so the reconcile measures it again."""
+    own; a failed one loses its rows and leaves an ask the worker measures again."""
     if not job_ids:
         return
-    # Review note (PR 1368): a failed lookup leaves a regrade's rows until the next
-    # score change, on purpose. As in `follow_queued_jobs`, a comparison fault never
-    # fails a score commit; a lost connection fails that commit, so its queue row stays.
+    # Review note (PR 1368): a comparison fault never fails a score commit, as in
+    # `follow_queued_jobs`; it leaves an ask, and a lost connection fails the commit.
     try:
         async with session.begin_nested():
             comparisons = await _comparisons_of(session, job_ids)
@@ -457,6 +514,7 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
         logger.warning(
             "comparisons of %d jobs failed type=%s", len(job_ids), type(exc).__name__
         )
+        await ask_for_comparisons(session, job_ids=job_ids)
         return
     for comparison_id in comparisons:
         try:
@@ -476,6 +534,7 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
                         ComparisonVerdict.comparison_id == comparison_id
                     )
                 )
+            await ask_for_comparisons(session, comparison_ids=[comparison_id])
 
 
 async def reconcile_comparisons(session: AsyncSession) -> int:
