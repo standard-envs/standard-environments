@@ -6394,6 +6394,8 @@ class JobService:
                 if row.environment in RUNNER_IMAGE_LANES:
                     row.wait_reason = "runner_image"
                     await self._check_runner_image(session, row)
+                # Nothing else writes an admissible reason, so a row already admissible
+                # asked for its pass when it was set.
                 if row.status is RunStatus.PENDING and row.wait_reason is None:
                     row.wait_reason = "capacity"
                     # Admissible now, and no wake column changed: ask for the pass.

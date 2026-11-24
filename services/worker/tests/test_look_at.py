@@ -228,6 +228,8 @@ async def test_mark_waiting_asks_for_a_dispatcher_pass(sessions) -> None:
     async with _passes() as asked:
         assert await service.bind(job_id, "run-1")
         await drain_beside()
+        # The control: bind's own wake shows the recorder sees real commits, so a bind
+        # that stops waking fails here and not as a mark_waiting miss.
         assert asked == ["pass"]
         asked.clear()
         await service.mark_waiting(job_id, "run-1")

@@ -398,7 +398,8 @@ at the first wake a new worker handles. An `after_commit` listener in
 at once; it waits for the outermost commit, since a released savepoint also fires `after_commit`,
 and only the outermost rollback drops it. Its table registry (`dispatch_wakes`) names `job_submissions`,
 plugin-run `analyses` and `task_qa_sessions` (a new row, or a changed `status`), and the two
-`preparation_builds` inserts ask for the same wake directly (`wake_dispatcher_on_commit`). A lost signal
+`preparation_builds` inserts and the `mark_waiting` commit that makes a row admissible ask for the same wake
+directly (`wake_dispatcher_on_commit`). A lost signal
 costs at most one nudge (30 s): the reconcile loop signals the dispatcher itself, and starts the
 `wake_dispatcher` row (signal-with-start) only when no dispatcher is running to take the signal.
 `TIMERLESS_WAITS` is a deprecated marker: histories from before it no longer replay. Every activity heartbeats, and its heartbeat timeout
