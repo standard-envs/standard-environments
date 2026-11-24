@@ -54,7 +54,7 @@ NOT_COMPARABLE = "not_comparable"
 
 def carried_lineage() -> sa.ColumnElement[bool]:
     """The graded `Trial` ran the tile's own task at its version or earlier, or, on
-    a Library campaign, a fork a standing return files under that task, as adopted."""
+    a Library campaign, a fork run that a standing return files under that task."""
     tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
     own = sa.exists().where(
         tile.task_id == CampaignTask.task_id,
