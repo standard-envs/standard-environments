@@ -58,3 +58,9 @@
   kind: reread
   status: pass
   method: "Re-read the resolver run's Terraform assertions and the trailer shape the note describes."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-24T03:08:45.180149Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the ready gate's PR-body marker check."
