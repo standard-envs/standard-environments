@@ -11,6 +11,7 @@ import os
 import socket
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from uuid import uuid4
 
 import asyncpg
 
@@ -66,6 +67,22 @@ class ControlLease:
     _watch: asyncio.Task[None] | None = field(default=None, repr=False)
     _session_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
+    async def _require_runner_policy_lease(self, deployment: str) -> None:
+        """Require this connection to hold the selected deployment's control lock."""
+        if self.connection.is_closed() or self.key != lease_key(deployment):
+            raise ControlLeaseLost("runner policy requires its live control lease")
+        unsigned = self.key & 0xFFFFFFFFFFFFFFFF
+        held = await self.connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks "
+            "WHERE pid = pg_backend_pid() "
+            "AND locktype = 'advisory' AND granted AND objsubid = 1 "
+            "AND classid::bigint = $1 AND objid::bigint = $2)",
+            unsigned >> 32,
+            unsigned & 0xFFFFFFFF,
+        )
+        if not held:
+            raise ControlLeaseLost("runner policy control lease is not held")
+
     async def publish_runner_policy(
         self,
         deployment: str,
@@ -77,20 +94,8 @@ class ControlLease:
         selected identity was added, replaced or removed."""
         changed = False
         async with self._session_lock:
-            if self.connection.is_closed() or self.key != lease_key(deployment):
-                raise ControlLeaseLost("runner policy requires its live control lease")
+            await self._require_runner_policy_lease(deployment)
             async with self.connection.transaction():
-                unsigned = self.key & 0xFFFFFFFFFFFFFFFF
-                held = await self.connection.fetchval(
-                    "SELECT EXISTS (SELECT 1 FROM pg_locks "
-                    "WHERE pid = pg_backend_pid() "
-                    "AND locktype = 'advisory' AND granted AND objsubid = 1 "
-                    "AND classid::bigint = $1 AND objid::bigint = $2)",
-                    unsigned >> 32,
-                    unsigned & 0xFFFFFFFF,
-                )
-                if not held:
-                    raise ControlLeaseLost("runner policy control lease is not held")
                 current = {
                     row["environment"]: row["preparation_identity"]
                     for row in await self.connection.fetch(
@@ -130,6 +135,35 @@ class ControlLease:
                 )
                 changed = changed or removed != "DELETE 0"
         return changed
+
+    async def refuse_runner_contract(
+        self, deployment: str, environment: str, reference: str, reason: str
+    ) -> None:
+        """Refuse the selected reference when startup cannot establish trust."""
+        async with self._session_lock:
+            await self._require_runner_policy_lease(deployment)
+            await self.connection.execute(
+                "INSERT INTO runner_contract_checks AS c "
+                "(deployment, environment, preparation_identity, policy_updated_at, "
+                "probe_id, checked_at, digest, reason) "
+                "SELECT p.deployment, p.environment, p.preparation_identity, "
+                "p.updated_at, $5, clock_timestamp(), NULL, $4 "
+                "FROM runner_preparation_policies AS p "
+                "WHERE p.deployment = $1 AND p.environment = $2 "
+                "AND p.configured_reference = $3 "
+                "FOR KEY SHARE OF p "
+                "ON CONFLICT (deployment, environment) DO UPDATE SET "
+                "preparation_identity = EXCLUDED.preparation_identity, "
+                "policy_updated_at = EXCLUDED.policy_updated_at, "
+                "probe_id = EXCLUDED.probe_id, checked_at = EXCLUDED.checked_at, "
+                "digest = EXCLUDED.digest, reason = EXCLUDED.reason "
+                "WHERE c.policy_updated_at <= EXCLUDED.policy_updated_at",
+                deployment,
+                environment,
+                reference,
+                reason,
+                uuid4(),
+            )
 
     async def release(self) -> None:
         if self._watch is not None:

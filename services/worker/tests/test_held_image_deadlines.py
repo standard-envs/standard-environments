@@ -368,14 +368,14 @@ async def test_startup_arms_old_and_pending_holds_once(lane, sessions) -> None:
         )
         await session.commit()
     attempts = len(lane.runner.inspections)
-    await lane.service.prepare_runner_images()
+    await lane.service.recover_held_preparations()
     rows = await _rows(sessions, ids)
     assert all(row.runner_image_held_at is not None for row in rows)
     head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
     assert head.runner_image_retry_at is not None and head.due_at is not None
     assert all(row.due_at is None for row in rows if row.job_id != head.job_id)
     original = (head.runner_image_retry_at, head.due_at)
-    await lane.service.prepare_runner_images()
+    await lane.service.recover_held_preparations()
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
     assert (
         rows[head.job_id].runner_image_retry_at,

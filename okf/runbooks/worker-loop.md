@@ -1107,7 +1107,11 @@ a later provider cancellation acknowledgement into a preparation failure.
 Fresh GCP launch probes HEAD the selected tag or digest without registry caches. Each placement pass keeps its freshly checked immutable image through Batch creation; TTL expiry or another task's probe cannot change that selection. The next preparation still checks the configured reference.
 Replacement contract tags and digests receive the same availability check;
 immutable metadata remains cached only after availability is proven.
-Missing images remain repairable; ordinary readiness retains its cached policy. Matching persisted verified digests and exact publication runs survive registry holds. Current-request identity changes clear prior preparation results; a terminal error for the same request cannot be erased by fresh readiness. Registry recovery and workflow assignment preserve the original 45-minute deadline.
+Missing images remain repairable. The current policy's stored verdict supplies
+ordinary readiness. Matching persisted verified digests and exact publication runs
+survive registry holds. Current-request identity changes clear prior preparation
+results. A terminal error for the same request cannot be erased by fresh readiness.
+Registry recovery and workflow assignment preserve the original 45-minute deadline.
 The signer accepts its deployed revision or trusted-main ancestry before bundling authorized GE and private Harbor Git objects for a fresh managed Cloud Build worker. Controller Git credentials stay on the signer. An existing trusted receipt for the same contract remains reusable across code revisions.
 
 Live GCP acceptance on source `fc1b6581f` rebuilt the configured stale `c68304dd`
@@ -1119,9 +1123,14 @@ test-only image was corrected before this trial. This is GCP evidence; no AWS
 VM trial was run. This acceptance predates signed v2 receipts.
 
 
-The API attaches runner publication verification before startup capability probes,
-including task-kind runners. Attaching or changing the GCP runner verifier clears
-cached readiness and prevents older in-flight probes from caching their verdicts.
+The API attaches runner publication verification when it builds its services.
+At startup the control worker retries held-registration recovery until it succeeds.
+It then checks the current policy before opening the shared build transaction.
+Failed recovery, transient probes, and superseded probe claims use the same
+failure-only wait while the worker holds the control lease. A queued job uses
+its own registry inspection when the shared build row is missing. Startup checks
+and exact build verification write the lane verdict. A claim and the selected policy generation
+keep older probes from replacing it.
 
 Launches prepare missing or incompatible GCP toolchain images automatically.
 Readiness requests do not start builds. The evaluation worker waits on
@@ -1138,8 +1147,8 @@ keeps the hold. When a completed build returns a digest that is still missing,
 the worker retries that same run within the original preparation deadline.
 Probe faults retain that hold; proven incompatibility fails preparation.
 VM rows already waiting on capacity or concurrency pass through preparation
-again before admission. Launch guards refresh image probes independently of
-the readiness cache. A successful hold clears its deadline, so a later phase starts a fresh bounded wait; an existing terminal preparation error remains terminal. Phase preparation configuration errors
+again before admission. Launch guards check the image independently of the stored
+readiness verdict. A successful hold clears its deadline, so a later phase starts a fresh bounded wait; an existing terminal preparation error remains terminal. Phase preparation configuration errors
 cancel and terminalize the job after its runtime confirms that it stopped.
 GCP recovers an already-accepted intended Batch job before guarding new creates.
 Runner holds retain the durable handle's agent or grader phase in progress.
@@ -1311,7 +1320,12 @@ an image logs `runner image wake delivered job-<id>`. Use those lines to verify 
 deadline and release paths before the separate removal of `held-preparation-retry`;
 the existing 30-second row remains during rollout and recovers unarmed successors.
 
-A missing or invalid runner publication key is isolated to its image lane during control startup and admission. The controller logs that configuration error and retains the lane’s last selected SQL policy, while other queues continue; unexpected request errors still refuse startup. A policy-aware worker with a local publication-key fault preserves the selected proof and original 45-minute deadline while waiting for a healthy worker.
+A missing or invalid runner publication key is isolated to its image lane during
+control startup and admission. The controller retains the last selected SQL policy.
+Its live lease records a configuration refusal for that policy even before the
+first check and fences pending probes. Other queues continue. A policy-aware worker
+with a local publication-key fault preserves the selected proof and original
+45-minute deadline while waiting for a healthy worker.
 
 Unavailable source or toolchain metadata uses the same bounded configuration hold
 instead of permanently failing an unlaunched trial. Failed local dependency

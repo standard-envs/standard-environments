@@ -275,6 +275,7 @@ from ge_api.db.tables.run_purges import (
 )
 from ge_api.db.tables.runner_preparation import (
     PreparationBuild,
+    RunnerContractCheck,
     RunnerPreparationPolicy,
 )
 from ge_api.db.tables.studio_load_jobs import StudioLoadJob
@@ -477,6 +478,7 @@ __all__ = [
     "JobSandboxGpu",
     "RunnerHandle",
     "PreparationBuild",
+    "RunnerContractCheck",
     "RunnerPreparationPolicy",
     "JobSandboxImage",
     "JobSubmission",

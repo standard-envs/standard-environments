@@ -44,7 +44,9 @@ failing the agent phase at manifest load. Rebuild on beast whenever
     # or, without a populated .env:
     GE_BATCH_REGISTRY=us-east1-docker.pkg.dev/<project>/ge DOCKER_HOST=ssh://beast make build-batch-runner
 
-the `:main` tag is picked up at the next runner preparation, nothing to re-pin.
+The next runner preparation reads the `:main` tag. After a standalone push,
+restart the control worker to record the new lane readiness verdict. Launch and
+preparation still verify the chosen image.
 
 See also `okf/runbooks/benchmark-onboarding.md` for the per-dataset checklist.
 

@@ -1,5 +1,9 @@
-"""Startup retry drain supervision."""
+"""Worker startup retry supervision."""
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -45,6 +49,54 @@ async def test_failure_backoff_precedes_the_next_batch(failure_kind: str) -> Non
         if failure_kind == "batch"
         else ["batch", "batch", "sleep", "batch"]
     )
+
+
+async def test_runner_start_waits_after_each_failure_then_quits(monkeypatch) -> None:
+    """Recover holds once and wait on the schedule until the registry check succeeds."""
+    expected_delays = [2, 4, 6, 8, 10, 12, 14]
+    delays: list[float] = []
+
+    @asynccontextmanager
+    async def expire_at_next_await(delay: float) -> AsyncIterator[None]:
+        """Record the configured wait and advance its clock at the next await."""
+        delays.append(delay)
+        async with asyncio.timeout(0):
+            yield
+
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=expire_at_next_await))
+    prepare = AsyncMock(side_effect=[True] * len(expected_delays) + [False])
+    recover = AsyncMock()
+    service = SimpleNamespace(
+        prepare_runner_images=prepare, recover_held_preparations=recover
+    )
+
+    await main._prepare_runner_images_at_start(service, asyncio.Event())
+
+    assert delays == expected_delays
+    assert prepare.await_count == len(expected_delays) + 1
+    recover.assert_awaited_once()
+
+
+async def test_runner_start_stops_after_losing_control() -> None:
+    """The control-worker stop event ends the failure backoff immediately."""
+    stop = asyncio.Event()
+    failed = asyncio.Event()
+
+    async def prepare() -> bool:
+        """Signal one failed check that would otherwise retry."""
+        failed.set()
+        return True
+
+    check = AsyncMock(side_effect=prepare)
+    service = SimpleNamespace(
+        prepare_runner_images=check, recover_held_preparations=AsyncMock()
+    )
+    startup = asyncio.create_task(main._prepare_runner_images_at_start(service, stop))
+    await failed.wait()
+    stop.set()
+    await asyncio.wait_for(startup, timeout=1)
+
+    check.assert_awaited_once()
 
 
 async def test_a_failed_drain_is_restarted_after_a_failure_wait(monkeypatch) -> None:

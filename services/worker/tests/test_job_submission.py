@@ -28,6 +28,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -268,8 +270,17 @@ def make_service(
     )
 
     class _Sessionmaker:
-        def __call__(self):
+        """Open service sessions within the test's rollback boundary."""
+
+        def __call__(self) -> _NonClosingSession:
+            """Hand out the supplied session."""
             return _NonClosingSession(session)
+
+        @asynccontextmanager
+        async def begin(self) -> AsyncIterator[SuiteSession]:
+            """Give the service write a savepoint in the fixture's transaction."""
+            async with session.begin_nested():
+                yield SuiteSession(session)
 
     return JobService(
         _Sessionmaker(),

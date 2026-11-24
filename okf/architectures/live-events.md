@@ -201,7 +201,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   heartbeat cadence intact so a frame or connection closure cannot reveal private write
   timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.
 - The run launcher reads lane readiness when it opens, on window focus, and on submit, and
-  the API still refuses a launch on a lane that is not ready.
+  the API still refuses a launch on a lane that is not ready. GCP Batch reads the
+  current policy's last stored runner image check on those same reads.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.

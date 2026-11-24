@@ -1,0 +1,192 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:21.873343Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch readiness and worker startup passages against run_group_lanes, prepare_runner_images, _verified_build, and the new claim and verdict queries. Reviewed the affected local PostgreSQL tests. Scoped reread."
+  details: "These notes follow the shared stored verdict, the worker startup and settlement writers, and the failure-only recovery."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:21.873343Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch readiness and worker startup passages against run_group_lanes, prepare_runner_images, _verified_build, and the new claim and verdict queries. Reviewed the affected local PostgreSQL tests. Scoped reread."
+  details: "These notes follow the shared stored verdict, the worker startup and settlement writers, and the failure-only recovery."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:21.873343Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch readiness and worker startup passages against run_group_lanes, prepare_runner_images, _verified_build, and the new claim and verdict queries. Reviewed the affected local PostgreSQL tests. Scoped reread."
+  details: "These notes follow the shared stored verdict, the worker startup and settlement writers, and the failure-only recovery."
+- note: "okf/architectures/live-events.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:21.873343Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch readiness and worker startup passages against run_group_lanes, prepare_runner_images, _verified_build, and the new claim and verdict queries. Reviewed the affected local PostgreSQL tests. Scoped reread."
+  details: "These notes follow the shared stored verdict, the worker startup and settlement writers, and the failure-only recovery."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:21.873343Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch readiness and worker startup passages against run_group_lanes, prepare_runner_images, _verified_build, and the new claim and verdict queries. Reviewed the affected local PostgreSQL tests. Scoped reread."
+  details: "These notes follow the shared stored verdict, the worker startup and settlement writers, and the failure-only recovery."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:27:22.730040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the affected note bodies and source maps for runner_contract_checks, prepare_runner_images, runner image readiness, run_group_lanes and readiness verdict. The changed contract is documented in the Batch, launch, event and worker notes. The rest of these dependent notes was not reread."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:30:06.164365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for the standalone runner build command, control restart and the stored readiness writer. The operator step is in the GCP Batch README. The dependent notes were not reread."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T12:30:06.164365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for the standalone runner build command, control restart and the stored readiness writer. The operator step is in the GCP Batch README. The dependent notes were not reread."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T15:11:45.867696Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Batch readiness and control startup passages against prepare_runner_images, _verified_build, refuse_runner_contract and the fenced check update. Scoped reread."
+  details: "Current-contract build settlement owns the lane verdict. A transient job probe keeps the last completed check, and a live controller records a permanent trust refusal for its selected reference."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T15:11:45.867696Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Batch readiness and control startup passages against prepare_runner_images, _verified_build, refuse_runner_contract and the fenced check update. Scoped reread."
+  details: "Current-contract build settlement owns the lane verdict. A transient job probe keeps the last completed check, and a live controller records a permanent trust refusal for its selected reference."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T15:11:46.808221Z"
+  kind: reread
+  status: pass
+  method: "Read the control-process capacity paragraph against ControlLease.publish_runner_policy and its session advisory lock check. The new readiness writer requires the same lease. Scoped reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T16:58:16.271206Z"
+  kind: reread
+  status: pass
+  method: "Read the startup retry and publication-key refusal passages against the service completion fence and the control lease writer. Scoped reread."
+  details: "Startup retries a fenced-out completion. The live lease records a refusal for the current selected policy even before the first check."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T18:23:22.785085Z"
+  kind: reread
+  status: pass
+  method: "Read the readiness passages against the queued cold job, both startup branches and shared-build settlement in the worker, and against the selected-policy SQL reader and its five callers. The rest of each note was not re-read."
+  details: "Startup inspects before the shared build transaction; a cold queued job inspects inside its own transaction. Startup and verified shared-build settlement store the readiness check."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T18:23:22.785085Z"
+  kind: reread
+  status: pass
+  method: "Read the readiness passages against the queued cold job, both startup branches and shared-build settlement in the worker, and against the selected-policy SQL reader and its five callers. The rest of each note was not re-read."
+  details: "Startup inspects before the shared build transaction; a cold queued job inspects inside its own transaction. Startup and verified shared-build settlement store the readiness check."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T22:49:14.844371Z"
+  kind: reread
+  status: pass
+  method: "Read the runner preparation startup and held-row recovery passages against the worker supervisor and recovery service. The rest of the runbook was not re-read."
+  details: "The startup supervisor recovers held registrations once before entering readiness probe retries."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T23:21:28.225261Z"
+  kind: reread
+  status: pass
+  method: "Read the startup recovery and readiness paragraphs against the supervisor and its retry boundary."
+  details: "Recovery failures now wait on the same failure-only schedule as readiness probes. Startup moves on to readiness after the recovery pass succeeds."

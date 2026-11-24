@@ -4125,6 +4125,8 @@ and draft workspace reads no longer return `continue_until_budget`.
 Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
 
 Single-job and run-group launch preflight share the registered lane readiness helper. It admits repairable runner-image refusals only for bootstrap image lanes, preserving ordinary readiness refusals for host lanes; the readiness response keeps the original reasons for the preparation UI.
+The GCP Batch check reads the current policy's stored verdict. Without a
+completed check for that policy, it reports `not ready: no check recorded`.
 
 ## Skill overlays (2026-10-08)
 

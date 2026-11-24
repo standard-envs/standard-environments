@@ -1,102 +1,233 @@
-"""233c: `runner_image_behind_contract` surfacing in `_gcpbatch_reasons` --
-unit-tested against duck-typed `Services` stand-ins, no HTTP client or database.
-"""
+"""Persisted GCP Batch readiness shared across API service instances."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import RunnerContractCheck, RunnerPreparationPolicy
 from ge_api.services.run_group_lanes import EXECUTION_LANES, _gcpbatch_reasons
+from ge_core.adapters.factory import Services
+from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+from ge_core.config import RunnerEnvironment
 
-_FAKE_SESSION = object()  # readiness never reads the database
+_RUNNER_IMAGE_REFERENCE = "us-east1-docker.pkg.dev/proj/runners/harbor:ticket44"
+_POLICY_IDENTITY = "gcpbatch-runner-policy-v1"
+_POLICY_UPDATED_AT = datetime(2026, 11, 23, tzinfo=UTC)
+_CHECKED_AT = datetime(2026, 11, 23, 0, 1, tzinfo=UTC)
+_READY_DIGEST = _RUNNER_IMAGE_REFERENCE.rsplit(":", 1)[0] + "@sha256:" + "a" * 64
+_NO_CHECK = "not ready: no check recorded"
 
 
-def _gcp_services(runner: object | None) -> SimpleNamespace:
-    settings = SimpleNamespace(
-        storage=SimpleNamespace(backend=None, bucket=None, project=None),
-        gcpbatch=SimpleNamespace(project="proj", region="us-east1"),
-    )
-    return SimpleNamespace(settings=settings, runner_for=lambda env: runner)
+class _FakeGcpRunner(GcpBatchRunner):
+    """Expose the configured reference and fail if readiness probes a registry."""
 
+    def __init__(self, runner_image_reference: str) -> None:
+        """Set the image reference the lane uses to find its selected policy."""
+        self._test_runner_image_reference = runner_image_reference
 
-class _FakeGcpRunner:
-    def __init__(self, reason: str | None) -> None:
-        self.reason = reason
-        self.calls = 0
+    @property
+    def runner_image_reference(self) -> str:
+        """Return the reference shared with the stored preparation policy."""
+        return self._test_runner_image_reference
 
     async def contract_reason(self) -> str | None:
-        self.calls += 1
-        return self.reason
+        """Fail the test if readiness bypasses the persisted verdict."""
+        raise AssertionError("readiness must not probe the runner registry")
+
+
+def _gcp_services(base: Services, runner: _FakeGcpRunner | None) -> Services:
+    """Create a fresh Services container with the same deployment and runner ref."""
+    reference = (
+        runner.runner_image_reference if runner is not None else _RUNNER_IMAGE_REFERENCE
+    )
+    runner_settings = base.settings.runner
+    if runner is None:
+        runner_settings = runner_settings.model_copy(
+            update={"environment": RunnerEnvironment.DOCKER}
+        )
+    gcpbatch_settings = base.settings.gcpbatch.model_copy(
+        update={"runner_image": reference}
+    )
+    settings = base.settings.model_copy(
+        update={"runner": runner_settings, "gcpbatch": gcpbatch_settings}
+    )
+    runners: dict[str, Any] = (
+        {RunnerEnvironment.GCPBATCH.value: runner} if runner is not None else {}
+    )
+    return replace(base, settings=settings, runners=runners)
+
+
+async def _store_policy_and_check(
+    session: AsyncSession,
+    deployment: str,
+    *,
+    policy_identity: str = _POLICY_IDENTITY,
+    policy_updated_at: datetime = _POLICY_UPDATED_AT,
+    configured_reference: str = _RUNNER_IMAGE_REFERENCE,
+    include_check: bool = True,
+    check_identity: str | None = None,
+    check_policy_updated_at: datetime | None = None,
+    checked_at: datetime | None = _CHECKED_AT,
+    digest: str | None = _READY_DIGEST,
+    reason: str | None = None,
+) -> None:
+    """Write the policy and optional check through the real PostgreSQL session."""
+    session.add(
+        RunnerPreparationPolicy(
+            deployment=deployment,
+            environment=RunnerEnvironment.GCPBATCH.value,
+            preparation_identity=policy_identity,
+            request_workflow_id="ticket44-workflow",
+            configured_reference=configured_reference,
+            updated_at=policy_updated_at,
+        )
+    )
+    await session.flush()
+    if include_check:
+        session.add(
+            RunnerContractCheck(
+                deployment=deployment,
+                environment=RunnerEnvironment.GCPBATCH.value,
+                preparation_identity=check_identity or policy_identity,
+                policy_updated_at=check_policy_updated_at or policy_updated_at,
+                probe_id=uuid4(),
+                checked_at=checked_at,
+                digest=digest,
+                reason=reason,
+            )
+        )
+    await session.commit()
 
 
 @pytest.fixture(autouse=True)
-def _fake_runner_types(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`_gcpbatch_reasons` gates the live check on `isinstance(runner,
-    GcpBatchRunner)`; point that name at the fake here."""
-    monkeypatch.setattr(
-        "ge_api.services.run_group_lanes.GcpBatchRunner", _FakeGcpRunner
-    )
-
-
-async def test_gcpbatch_reasons_surfaces_a_live_contract_mismatch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _no_live_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep readiness policy tests independent of Batch account settings."""
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
     )
-    runner = _FakeGcpRunner("runner_image_behind_contract: x")
-    services = _gcp_services(runner)
-
-    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
-
-    assert reasons == ["runner_image_behind_contract: x"]
-    assert runner.calls == 1
 
 
-async def test_gcpbatch_reasons_is_unchanged_when_the_contract_matches(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_gcpbatch_reasons_uses_a_persisted_mismatch_after_services_restart(
+    api_app, session: AsyncSession
 ) -> None:
-    monkeypatch.setattr(
-        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
-    )
-    runner = _FakeGcpRunner(None)
-    services = _gcp_services(runner)
+    """Read the stored mismatch after rebuilding the services container."""
+    deployment = api_app.state.services.settings.deployment
+    reason = "runner_image_behind_contract: stored result"
+    await _store_policy_and_check(session, deployment, digest=None, reason=reason)
+    runner = _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE)
+    services = _gcp_services(api_app.state.services, runner)
 
-    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+    assert services.settings.deployment == deployment
+    assert services.settings.gcpbatch.runner_image == runner.runner_image_reference
+    assert await _gcpbatch_reasons(services, session) == [reason]
 
-    assert reasons == []
-    assert runner.calls == 1
 
-
-async def test_gcpbatch_reasons_skips_the_live_check_when_settings_already_refuse(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_gcpbatch_reasons_uses_a_persisted_ready_check_after_services_restart(
+    api_app, session: AsyncSession
 ) -> None:
-    """233c adjustment 1: a readiness poll must not add a registry call to a
-    lane that settings already refuse."""
+    """Read a completed ready check from a fresh services container."""
+    deployment = api_app.state.services.settings.deployment
+    await _store_policy_and_check(session, deployment)
+    runner = _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE)
+    services = _gcp_services(api_app.state.services, runner)
+
+    assert services.settings.deployment == deployment
+    assert services.settings.gcpbatch.runner_image == runner.runner_image_reference
+    assert await _gcpbatch_reasons(services, session) == []
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "no-policy",
+        "no-check",
+        "wrong-identity",
+        "stale-generation",
+        "pending",
+        "wrong-reference",
+    ],
+)
+async def test_gcpbatch_reasons_refuses_missing_stale_or_pending_evidence(
+    api_app, session: AsyncSession, evidence: str
+) -> None:
+    """Require a completed check for the current policy and image reference."""
+    deployment = api_app.state.services.settings.deployment
+    runner_reference = _RUNNER_IMAGE_REFERENCE
+    if evidence != "no-policy":
+        kwargs: dict[str, Any] = {}
+        if evidence == "no-check":
+            kwargs["include_check"] = False
+        elif evidence == "wrong-identity":
+            kwargs["check_identity"] = "previous-runner-policy"
+        elif evidence == "stale-generation":
+            kwargs["check_policy_updated_at"] = _POLICY_UPDATED_AT - timedelta(
+                seconds=1
+            )
+        elif evidence == "pending":
+            kwargs.update(checked_at=None, digest=None, reason=None)
+        elif evidence == "wrong-reference":
+            kwargs["configured_reference"] = (
+                "us-east1-docker.pkg.dev/proj/runners/harbor:old"
+            )
+        await _store_policy_and_check(session, deployment, **kwargs)
+    if evidence == "wrong-reference":
+        runner_reference = "us-east1-docker.pkg.dev/proj/runners/harbor:ticket44-other"
+    runner = _FakeGcpRunner(runner_reference)
+    services = _gcp_services(api_app.state.services, runner)
+
+    assert services.settings.deployment == deployment
+    assert await _gcpbatch_reasons(services, session) == [_NO_CHECK]
+
+
+async def test_gcpbatch_reasons_skips_stored_read_when_settings_already_refuse(
+    api_app, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Return a configuration refusal before reading the stored check."""
+    deployment = api_app.state.services.settings.deployment
+    await _store_policy_and_check(session, deployment)
+    runner = _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE)
+    services = _gcp_services(api_app.state.services, runner)
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.preflight_reasons",
         lambda *a, **k: ["GE_GCPBATCH__PROJECT is unset"],
     )
-    runner = _FakeGcpRunner("should never be read")
-    services = _gcp_services(runner)
+    connection = await session.connection()
+    statements: list[str] = []
 
-    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+    def record_read(connection, cursor, statement, parameters, context, executemany):
+        """Collect SQL touching the runner policy or stored readiness check."""
+        del connection, cursor, parameters, context, executemany
+        normalized = statement.lower()
+        if (
+            "runner_preparation_policies" in normalized
+            or "runner_contract_checks" in normalized
+        ):
+            statements.append(statement)
+
+    event.listen(connection.sync_connection, "before_cursor_execute", record_read)
+    try:
+        reasons = await _gcpbatch_reasons(services, session)
+    finally:
+        event.remove(connection.sync_connection, "before_cursor_execute", record_read)
 
     assert reasons == ["GE_GCPBATCH__PROJECT is unset"]
-    assert runner.calls == 0
+    assert statements == []
 
 
 async def test_gcpbatch_reasons_tolerates_no_runner_registered(
-    monkeypatch: pytest.MonkeyPatch,
+    api_app, session: AsyncSession
 ) -> None:
-    monkeypatch.setattr(
-        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
-    )
-    services = _gcp_services(None)
+    """Return configuration reasons when the runner has no registered adapter."""
+    services = _gcp_services(api_app.state.services, None)
 
-    assert await _gcpbatch_reasons(services, _FAKE_SESSION) == []
+    assert await _gcpbatch_reasons(services, session) == []
 
 
 def test_the_retired_aws_batch_lane_has_no_registry_row() -> None:
@@ -158,20 +289,27 @@ def test_host_lane_readiness_does_not_offer_runner_image_preparation():
     ],
 )
 async def test_remote_gcp_preflight_allows_only_automatic_image_repairs(
-    monkeypatch: pytest.MonkeyPatch, reasons: list[str], expected: list[str]
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    reasons: list[str],
+    expected: list[str],
 ) -> None:
     """Submission queues repairable images while raw readiness retains refusals."""
     from ge_api.services import run_group_lanes as lanes
 
-    runner = _FakeGcpRunner(reasons[0])
-    services = _gcp_services(runner)
+    deployment = api_app.state.services.settings.deployment
     configured = reasons if len(reasons) > 1 or reasons[0] == "missing bucket" else []
+    if not configured:
+        await _store_policy_and_check(
+            session, deployment, digest=None, reason=reasons[0]
+        )
+    runner = _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE)
+    services = _gcp_services(api_app.state.services, runner)
     monkeypatch.setattr(lanes, "preflight_reasons", lambda *a, **k: configured.copy())
-    assert await lanes._gcpbatch_reasons(services, _FAKE_SESSION) == reasons
-    assert (
-        await lanes.remote_lane_reasons("gcpbatch", services, _FAKE_SESSION) == expected
-    )
-    assert await lanes._gcpbatch_reasons(services, _FAKE_SESSION) == reasons
+    assert await lanes._gcpbatch_reasons(services, session) == reasons
+    assert await lanes.remote_lane_reasons("gcpbatch", services, session) == expected
+    assert await lanes._gcpbatch_reasons(services, session) == reasons
 
 
 async def test_remote_preflight_never_probes_docker_readiness(
@@ -193,5 +331,5 @@ async def test_remote_preflight_never_probes_docker_readiness(
             for lane in lanes.EXECUTION_LANES
         ),
     )
-    assert await lanes.remote_lane_reasons("docker", object(), _FAKE_SESSION) == []
+    assert await lanes.remote_lane_reasons("docker", object(), object()) == []
     readiness.assert_not_awaited()

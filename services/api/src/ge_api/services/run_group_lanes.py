@@ -12,8 +12,10 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import RunnerContractCheck, RunnerPreparationPolicy
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
@@ -113,6 +115,7 @@ async def _docker_reasons(services: Services, session: AsyncSession) -> list[str
 
 
 async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
+    """Return configuration refusals or the completed check for the selected policy."""
     settings = services.settings
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
@@ -129,16 +132,34 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
             "region": settings.gcpbatch.region,
         },
     )
-    # 233c: skip the live contract check when settings already refuse the
-    # lane -- a readiness poll must not add a registry call to a dead lane.
     runner = services.runner_for(RunnerEnvironment.GCPBATCH.value)
-    if (
-        not reasons
-        and isinstance(runner, GcpBatchRunner)
-        and (reason := await runner.contract_reason()) is not None
-    ):
-        reasons.append(reason)
-    return reasons
+    if reasons or not isinstance(runner, GcpBatchRunner):
+        return reasons
+    check, policy = RunnerContractCheck, RunnerPreparationPolicy
+    verdict = (
+        await session.execute(
+            sa.select(check.reason)
+            .join(
+                policy,
+                sa.and_(
+                    policy.deployment == check.deployment,
+                    policy.environment == check.environment,
+                    policy.preparation_identity == check.preparation_identity,
+                    policy.updated_at == check.policy_updated_at,
+                ),
+            )
+            .where(
+                check.deployment == settings.deployment,
+                check.environment == RunnerEnvironment.GCPBATCH.value,
+                check.checked_at.is_not(None),
+                policy.configured_reference == runner.runner_image_reference,
+            )
+        )
+    ).one_or_none()
+    if verdict is None:
+        return ["not ready: no check recorded"]
+    reason = verdict[0]
+    return [reason] if reason is not None else []
 
 
 @dataclass(frozen=True, slots=True)
