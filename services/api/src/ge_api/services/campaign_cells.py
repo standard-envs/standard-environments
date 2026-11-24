@@ -601,6 +601,20 @@ async def follow_jobs(
         await lock_campaigns(session, touched_campaigns | set(extra), ending=True)
     else:
         await hold_campaigns(session, touched_campaigns)
+    tiles = in_arrays(
+        (CampaignTask.campaign_id, CampaignTask.task_id),
+        uuid_array(campaign_id for campaign_id, _ in candidates),
+        uuid_array(task_id for _, task_id in candidates),
+    )
+    in_order = (CampaignTask.campaign_id, CampaignTask.ordinal)
+    # A row locked after a wait keeps the outer joins it was first read with, so the
+    # tiles are locked alone and their joined rows read after (a restore sets group_id).
+    await session.execute(
+        sa.select(CampaignTask.task_id)
+        .where(tiles)
+        .order_by(*in_order)
+        .with_for_update()
+    )
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     rows = (
         await session.execute(
@@ -631,15 +645,8 @@ async def follow_jobs(
                 ),
             )
             .outerjoin(Trial, Trial.trial_id == graded.trial_id)
-            .where(
-                in_arrays(
-                    (CampaignTask.campaign_id, CampaignTask.task_id),
-                    uuid_array(campaign_id for campaign_id, _ in candidates),
-                    uuid_array(task_id for _, task_id in candidates),
-                )
-            )
-            .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
-            .with_for_update(of=CampaignTask)
+            .where(tiles)
+            .order_by(*in_order)
         )
     ).all()
     cells = [row for row in rows if row.group_id is not None]

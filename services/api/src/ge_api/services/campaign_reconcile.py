@@ -358,7 +358,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         | await _free_abandoned(session, now)
         | await _refollow_carried(session, now)
         | await readopt_open_returned(session, now)
-        | await adopt_scored(session)
+        | await adopt_scored(session, skip_locked=True)
     )
     await session.execute(
         sa.delete(Campaign).where(

@@ -1068,10 +1068,33 @@ async def _carry(
     version: str,
     options: Mapping[str, Any],
     judge: Mapping[str, str],
+    *,
+    skip_locked: bool = False,
 ) -> int:
     """Write each scored task as a finished tile on a trial of this campaign's setup
     and `judge`, credited to its submitter; fills open tiles only and counts them."""
     trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
+    if skip_locked and trial_tasks:
+        # The sweep carries only tiles it can lock now, so its restore locks never wait
+        # here; a tile another transaction holds is carried on the next pass.
+        mine = (
+            CampaignTask.campaign_id == campaign_id,
+            CampaignTask.task_id == sa.any_(uuid_array(set(trial_tasks.values()))),
+        )
+        taken = set(
+            await session.scalars(
+                sa.select(CampaignTask.task_id)
+                .where(*mine)
+                .order_by(CampaignTask.ordinal)
+                .with_for_update(skip_locked=True)
+            )
+        )
+        held = set(await session.scalars(sa.select(CampaignTask.task_id).where(*mine)))
+        trial_tasks = {
+            trial_id: task_id
+            for trial_id, task_id in trial_tasks.items()
+            if task_id in taken or task_id not in held
+        }
     if not trial_tasks:
         return 0
     # Review finding shown invalid: a regrade landing between a caller's read and this
@@ -1207,6 +1230,7 @@ async def adopt_scored(
     campaign_ids: Collection[UUID] | None = None,
     *,
     starting: _Locked | None = None,
+    skip_locked: bool = False,
 ) -> set[UUID]:
     """Finish each open task of these campaigns (every live one when None) on a counted
     score of its setup that ran in its benchmark; `starting` is a start's own setup."""
@@ -1369,6 +1393,7 @@ async def adopt_scored(
             campaign.harness_version,
             options,
             judge,
+            skip_locked=skip_locked,
         ):
             filled.add(campaign.campaign_id)
     return filled
@@ -1631,8 +1656,9 @@ async def join_campaign(
     await hold_campaigns(session, {campaign_id})
     if await readopt_open_returned(session, datetime.now(UTC), {campaign_id}):
         await recount_campaigns(session, {campaign_id})
-        await session.commit()
-        await project_before_locks(session)
+    # The restore also locks a partly scored tile it leaves open, so it always commits.
+    await session.commit()
+    await project_before_locks(session)
     if await adopt_scored(session, {campaign_id}):
         await recount_campaigns(session, {campaign_id})
         await session.commit()
