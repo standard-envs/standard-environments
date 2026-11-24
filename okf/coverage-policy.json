@@ -75,6 +75,7 @@
     "web/src/app/(app)/tasks/*/workbench.tsx",
     "web/src/components/agent-selector.tsx",
     "web/src/components/run-setup.tsx",
+    "web/src/components/target-refusal.ts",
     "web/src/data/run-groups-*.ts",
     "web/src/data/run-setup.ts",
     "web/src/data/runs-*.ts",

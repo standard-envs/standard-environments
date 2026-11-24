@@ -441,6 +441,29 @@ export function agentOffersByokModel(
   return route !== undefined && routeListsModel(route, providerModelId);
 }
 
+/** True when Run refuses a keyless platform-gateway pick because no gateway list offers it, by
+ *  the rule runTargetRefusal applies; a pick past a cut-short page is admitted (PR 2707 r1). */
+export function gatewayPickNotOffered(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+  gateway: "litellm" | undefined,
+  credentialId: string | undefined,
+): boolean {
+  if (!agent || !providerModelId || gateway !== "litellm" || credentialId || agent.state !== "available") {
+    return false;
+  }
+  // A cut page proves no absence either, even of a model an own-key route lists (PR 2707 r4).
+  const whole = gatewayListLoaded(agent) && agent.gatewayModels?.truncated !== true;
+  return whole && !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
+}
+
+/** True when the gateway list was read: the server's smoke-only fallback carries no freshness,
+ *  and neither it nor an unreadable list proves a model absent (PR 2707 r2). */
+export function gatewayListLoaded(agent: AgentRosterEntry): boolean {
+  const freshness = agent.gatewayModels?.freshness;
+  return freshness !== undefined && freshness !== "unavailable";
+}
+
 /** True when the own-key route on `credentialId` read its catalog and lacks the model;
  *  an unreadable catalog proves no absence (PR 2688 r5). */
 export function ownKeyRouteLacksModel(
@@ -449,6 +472,9 @@ export function ownKeyRouteLacksModel(
   credentialId: string | undefined,
 ): boolean {
   if (!agent || !providerModelId || !credentialId) return false;
+  // Review finding declined (PR 2700 follow-up): no `state` guard is needed, because an
+  // unavailable row lists no key route or only an unreadable one (PR 2700 r3, r5), which this
+  // already reads as no proof.
   const route = (agent.modelRoutes ?? []).find(
     (candidate) => isByokRoute(candidate) && candidate.credentialId === credentialId,
   );

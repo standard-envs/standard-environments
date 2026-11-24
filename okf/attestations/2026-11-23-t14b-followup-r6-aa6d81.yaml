@@ -1,0 +1,168 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:20:28.258812Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Run setup content-test paragraph against test_docs_seed_content.py and run-setup.json after adding the unrouted saved-key refusal sentence and its test."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:23:14.082626Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-target refusal paragraph against runTargetRefusal's first loop (removed key, then saved key with no own-key route) and missingOwnKeyProvider after the PR 2700 follow-up hoist."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:15.143627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:16.143367Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:17.128777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:18.105712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:19.071225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:33:02.622528Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the model-list display paragraph (stored list at another release, listing waits) against agent-selector.tsx's unlistedPick and provenAbsent (ownKeyRouteLacksModel, nativeListIsWhole) after the PR 2700 follow-up."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:54:16.621472Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-target refusal and model-dropdown paragraph against run-setup.tsx (savedKeyRefusal, gatewayCredentialRefusal) and agent-selector.tsx (provenAbsent) after the follow-up review; re-wrapped the lines this branch added."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:54:17.584553Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-setup guide test sentences against test_docs_seed_content.py after adding the unusable-key clause and naming the another-release test."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T18:09:11.155058Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the model-dropdown and combobox paragraph against agent-selector.tsx's notOffered (ownKeyRouteLacksModel, gatewayPickNotOffered) and harness-routing.ts after PR 2707 r1."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T18:09:12.125545Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-setup guide test sentences against test_docs_seed_content.py after PR 2707 r1's two new assertions."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T18:12:00.342271Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate freshness paragraph against run-setup.tsx runTargetRefusal and the helpers moved to target-refusal.ts (selectedKeyRefusal, gatewayCredentialRefusal, routeLacksModelRefusal); added the new file to the note's sources."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T18:12:41.560872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because okf/coverage-policy.json gained web/src/components/target-refusal.ts, the run-setup refusal helpers moved out of run-setup.tsx. Searched the note for web/src/components, run-setup and agent-selector: it lists no frontend entries, and its required-flow sentence (frontend consumers of submission and routing) already covers the file. The rest of the note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T19:18:25.902726Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate paragraph against runTargetRefusal after selectedKeyRefusal moved ahead of withRosterCredentials (PR 2707 r1)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T19:47:32.607394Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against gatewayPickNotOffered, gatewayListLoaded and routeLacksModelRefusal after PR 2707 r2: a smoke-only or unreadable gateway list proves no model absent."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T19:47:33.589023Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against gatewayPickNotOffered, gatewayListLoaded and routeLacksModelRefusal after PR 2707 r2: a smoke-only or unreadable gateway list proves no model absent."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T20:08:04.192479Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate passage against benchmark-run-launcher.tsx asPicked and chosenTargets after PR 2707 r2: the launcher hands the gate the keys the user picked."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T20:08:05.154625Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread after gatewayListLoaded switched to the list's freshness: the smoke-only fallback carries none, so the not-offered sentence still holds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T20:29:40.529016Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate passage against routeLacksModelRefusal after PR 2707 r3: no gateway list means the gateway is off for that caller (agents.py sends gatewayModels only with the platform route)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:12:56.662094Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2707 r4: reread against harness-routing.ts gatewayPickNotOffered (a cut page marks nothing not offered; an unavailable row is left to its own reason), target-refusal.ts (cut-short sentence; jobs.py checks no gateway list) and benchmark-run-launcher.tsx asPickedCards."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:12:57.585397Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2707 r4: reread against harness-routing.ts gatewayPickNotOffered (a cut page marks nothing not offered; an unavailable row is left to its own reason), target-refusal.ts (cut-short sentence; jobs.py checks no gateway list) and benchmark-run-launcher.tsx asPickedCards."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:17:47.422359Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2707 r4 final: reread against target-refusal.ts (no cut-page branch), run-setup.tsx missingOwnKeyProvider (a keyless pick an own key lists is asked for that key) and agents.py model_routes (no platform list means no platform route, own keys may still use the gateway)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:25:17.767103Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against asPickedCards (keptFill now also compares gateway) and gatewayPickDelisted in run-setup.tsx for the cut-page sentence (PR 2707 r5)."

@@ -188,13 +188,22 @@ and gateway ids differ; otherwise it takes the key's first model, as before. Whe
 the card's own key does not list its model, `runTargetRefusal` answers "<key label> does not
 offer <model>; pick a model it lists or another key." ("The platform gateway" when no own key is
 chosen), also when the platform gateway lists that model (PR 2688 r1, which replaced "All
-ordered targets must use one credential." for a single card); a key since removed (no own-key route, native sign-in or satisfying credential has its id) is refused
-as "The selected credential is no longer available." whether or not any route offers the model (PR 2688 r3, r5), and an own key
-whose catalog could not be read is refused with that reason after its label (`catalogUnavailableText`) instead. A gateway pick moved onto a
+ordered targets must use one credential." for a single card); a key since removed (no
+own-key route, native sign-in or satisfying credential has its id) is refused
+as "The selected credential is no longer available." whether or not any route offers the
+model (PR 2688 r3, r5), and an own key
+whose catalog could not be read is refused with that reason after its label
+(`catalogUnavailableText`) instead. A gateway pick moved onto a
 sign-in takes the sign-in's first model, since a gateway id is no native model. The model
-dropdown shows a kept pick no option lists as a disabled "<model> — not offered" row rather
-than displaying a listed model the card does not hold, and an own key's model combobox heads such a
-pick "Selected model — not offered" (`notOffered` from `ownKeyRouteLacksModel`, which an unreadable catalog never sets; PR 2688 r3, r5). A native pick is kept and refused only where its list is whole and fresh
+dropdown shows a kept pick no option lists as a disabled row rather than displaying a listed
+model the card does not hold, adding "— not offered" only where the key's read list or a whole
+native list proves it absent (PR 2700 follow-up), and an own key's model combobox heads such a
+pick "Selected model — not offered" (`notOffered` from `ownKeyRouteLacksModel`, which an
+unreadable catalog never sets; PR 2688 r3, r5), as it heads a keyless platform-gateway pick
+Run refuses because no gateway list offers it (`gatewayPickNotOffered`, never a pick past a
+cut-short page; PR 2707 r1, and never from the smoke-only fallback or an unreadable list,
+which `gatewayListLoaded` reads as no proof; PR 2707 r2; nor from a cut page for a pick an own key lists, nor on a row that is not available, whose own reason Run gives; PR 2707 r4). A native pick is kept and refused only
+where its list is whole and fresh
 (`nativeListIsWhole`, a stored user list taken at the row's own release: since PR 2688 r1 a
 newest-list fallback whose `listedRelease` is another release proves nothing, though since
 PR 2688 r4 a card with no model still takes its first model through `nativeListIsFresh`). There a switch to another key of the same provider,

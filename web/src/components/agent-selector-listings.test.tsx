@@ -3,15 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { AgentModelCatalog, AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { nextPickerReadSequence } from "@/data/client";
 import { verdictOf } from "@/data/roster.test-support";
-import { rosterWithListings } from "@/lib/harness-routing";
+import { catalogUnavailableText, rosterWithListings } from "@/lib/harness-routing";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { AgentSelector } from "./agent-selector";
 import type { LoadCredentialModels } from "./openrouter-model-combobox";
+import { runTargetRefusal } from "./run-setup";
 import { CREDENTIAL_ID, OTHER_CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
 
 afterEach(() => {
@@ -289,6 +290,75 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     cleanup();
     render(<AgentSelector {...selectorRoster([routedAt()])} targets={[OWN_KEY_TARGET]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent("✓ Selected model");
+  });
+
+  it("marks a platform-gateway pick a whole gateway list lacks as not offered, never one past a cut page (PR 2707 r1)", () => {
+    const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
+    const list: AgentModelCatalog = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
+    const whole: AgentRosterEntry = { ...routedAt(), modelRoutes: [{ gateway: "litellm", catalog: list }], gatewayModels: list };
+    // Run refuses this pick, so the search box says why its selection cannot run.
+    expect(runTargetRefusal([whole], [gone])).toBe(
+      "The platform gateway does not offer vendor/gone; pick a model it lists or another key.",
+    );
+    render(<AgentSelector {...selectorRoster([whole])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent(
+      "Selected model — not offered",
+    );
+    cleanup();
+    const cutList: AgentModelCatalog = { ...list, truncated: true, providerTotal: 739 };
+    const cut = { ...whole, modelRoutes: [{ gateway: "litellm" as const, catalog: cutList }], gatewayModels: cutList };
+    render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+    cleanup();
+    // Nor of a keyless pick an own key lists, which Run asks a key for (PR 2707 r4).
+    const keyless: RunTargetSelection = { harness: "goose", providerModelId: PROVIDER_MODEL_ID, gateway: "litellm" };
+    const keyed = { ...cut, modelRoutes: [...(routedAt().modelRoutes ?? []), ...cut.modelRoutes] };
+    expect(runTargetRefusal([keyed], [keyless])).toBe("Select a credential for this CheaperInference model.");
+    render(<AgentSelector {...selectorRoster([keyed])} targets={[keyless]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+  });
+
+  it("leaves an unavailable row's gateway pick unlabeled, since Run names the row's own reason (PR 2707 r4)", () => {
+    const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
+    const list: AgentModelCatalog = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
+    const down: AgentRosterEntry = {
+      ...routedAt(),
+      state: "unavailable",
+      reason: "The harness image is being rebuilt.",
+      modelRoutes: [{ gateway: "litellm", catalog: list }],
+      gatewayModels: list,
+    };
+    expect(runTargetRefusal([down], [gone])).toBe("The harness image is being rebuilt.");
+    render(<AgentSelector {...selectorRoster([down])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+  });
+
+  it("says a gateway list that cannot prove absence has not loaded, never that it lacks the pick (PR 2707 r2)", () => {
+    const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
+    /** A roster row whose gateway list is paired with its platform route (agents.py `model_routes`). */
+    const withList = (catalog: AgentModelCatalog): AgentRosterEntry => ({
+      ...routedAt(),
+      modelRoutes: [{ gateway: "litellm", catalog }],
+      gatewayModels: catalog,
+    });
+    const smokeOnly = withList({ state: "gateway_proven", choices: ["vendor/smoke"] });
+    const unread = withList({ state: "gateway_proven", choices: [], freshness: "unavailable", reason: "cache_expired" });
+    // A gateway that is off sends no list and no platform route; the harness still runs on a sign-in.
+    const off: AgentRosterEntry = { ...routedAt(), modelRoutes: [], gatewayModels: undefined };
+    expect(runTargetRefusal([smokeOnly], [gone])).toBe(
+      "The platform gateway's model list has not loaded; try again shortly or pick another key.",
+    );
+    expect(runTargetRefusal([unread], [gone])).toBe(
+      `The platform gateway: ${catalogUnavailableText("cache_expired")}`,
+    );
+    expect(runTargetRefusal([off], [gone])).toBe(
+      "The platform gateway is not available on this harness; pick another key.",
+    );
+    for (const row of [smokeOnly, unread, off]) {
+      render(<AgentSelector {...selectorRoster([row])} targets={[gone]} onTargetsChange={() => {}} />);
+      expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+      cleanup();
+    }
   });
 
   it("does not mark a pick not offered when the key's catalog could not be read (PR 2688 r5)", () => {

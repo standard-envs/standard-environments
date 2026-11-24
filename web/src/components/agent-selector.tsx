@@ -15,6 +15,8 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 import {
+  gatewayPickNotOffered,
+  nativeListIsWhole,
   ownKeyRouteLacksModel,
   agentOffersGatewayModel,
   agentOffersModel,
@@ -1471,9 +1473,17 @@ export function AgentSelector({
                 ? []
                 : (agent.selfHostedModels?.models ?? []).map((model) => model.providerModelId)),
             ].includes(target.providerModelId);
+          // Review finding declined (PR 2700 follow-up): no gateway list can mark a gateway pick here,
+          // since a row with gateway models gets the search box (`searchesOpenRouter`), whose own flag
+          // marks it. Only a list that proves absence says "not offered": the key's read list or a
+          // whole native list, never another release's.
+          const provenAbsent =
+            ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
+            (showNativeRows && nativeListIsWhole(agent));
           const unlistedPick = pickIsAnOption ? null : (
             <option value={target.providerModelId} disabled>
-              {target.providerModelId} — not offered
+              {target.providerModelId}
+              {provenAbsent ? " — not offered" : ""}
             </option>
           );
           const sourceCount =
@@ -1804,7 +1814,10 @@ export function AgentSelector({
                       source={pickerSource}
                       devUserId={devUserId}
                       credentialListings={credentialListings}
-                      notOffered={ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId)}
+                      notOffered={
+                        ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
+                        gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId)
+                      }
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).

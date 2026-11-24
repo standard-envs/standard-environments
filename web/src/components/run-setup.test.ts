@@ -1163,6 +1163,51 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  it("says a saved key has no route, not that a key is missing or ordered runs need live models (PR 2700 follow-up)", () => {
+    const saved: Credential = {
+      id: "cred-saved",
+      provider: "openrouter",
+      kind: "api_key",
+      label: "Saved",
+      fingerprint: "fp-3",
+      hint: "sk-…",
+      credentialSource: "byo_api_key",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    const refusal = "The platform gateway has no route for the selected key on this harness.";
+    // Another own key (First) lists vendor/b, so a missing-key refusal would otherwise answer first.
+    expect(runTargetRefusal([goose], [pick("cred-saved")], undefined, [saved])).toBe(refusal);
+    const first = { ...goose, credentialProvider: "anthropic" as const };
+    const second = { ...first, name: "goose-two" };
+    const ordered = { ...pick("cred-saved"), providerModelId: "vendor/c" };
+    expect(
+      runTargetRefusal([first, second], [ordered, { ...ordered, harness: "goose-two" }], undefined, [saved]),
+    ).toBe(refusal);
+  });
+
+  it("gives a saved unusable key's own reason, not that the gateway has no route for it (PR 2700 follow-up review)", () => {
+    const expired: Credential = {
+      id: "cred-saved",
+      provider: "openrouter",
+      kind: "api_key",
+      label: "Saved",
+      fingerprint: "fp-3",
+      hint: "sk-…",
+      credentialSource: "byo_api_key",
+      health: "expired",
+      usable: false,
+      unusableReason: "This key has expired; replace it in Credentials.",
+      isDefault: false,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    expect(runTargetRefusal([goose], [pick("cred-saved")], undefined, [expired])).toBe(
+      "This key has expired; replace it in Credentials.",
+    );
+  });
+
   it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
     expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
       "The selected credential is no longer available.",
@@ -1225,6 +1270,25 @@ describe("runTargetRefusal for a gateway pick past the roster's embedded page", 
   it("drops the pick when the whole list is embedded and the model is not in it", () => {
     expect(resolveRunTargets([claudeCode(false)], [picked])).toEqual([]);
     expect(runTargetRefusal([claudeCode(false)], [picked])).toBe(
+      "The platform gateway does not offer mistralai/mistral-large-4-0; pick a model it lists or another key.",
+    );
+  });
+
+  it("says the gateway lacks a keyless pick, not that the saved sign-in has no route (PR 2707 r1)", () => {
+    const signIn: Credential = {
+      id: "cred-sub",
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label: "Subscription",
+      fingerprint: "fp-sub",
+      hint: "…",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: true,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    expect(runTargetRefusal([claudeCode(false)], [picked], undefined, [signIn])).toBe(
       "The platform gateway does not offer mistralai/mistral-large-4-0; pick a model it lists or another key.",
     );
   });

@@ -418,6 +418,7 @@ covers:
   - "web/src/data/run-groups-hooks.ts"
   - "web/src/data/run-setup.ts"
   - "web/src/components/run-setup.tsx"
+  - "web/src/components/target-refusal.ts"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
   - "web/src/lib/harness-versions.ts"
   - "web/src/app/(app)/runs/benchmark-runs.tsx"
@@ -550,7 +551,15 @@ validity gate.
 
 `web/src/components/run-setup.tsx` gates a chosen target through
 `targetIsCurrent` and `runTargetRefusal`, which `benchmark-run-launcher.tsx`
-calls before submission. Both first fill a native target that names no credential
+calls before submission; its key refusals (`selectedKeyRefusal`, `gatewayCredentialRefusal`,
+`routeLacksModelRefusal`) live in `web/src/components/target-refusal.ts` (PR 2700 follow-up). `selectedKeyRefusal`
+reads the targets as chosen, before the fill below, so it names only a key the user picked: a
+keyless platform-gateway pick no gateway list offers gets the not-offered refusal, never "no
+route for the selected key" for the sign-in the fill attached (PR 2707 r1). The benchmark
+launcher fills its targets for the selector, so it hands the gate each target with only the
+key the user picked (`asPicked`, PR 2707 r2), and it stores the selector's next cards the same way: an untouched card maps back to its pick and an edit that kept a filled key on its route drops it, while a switch to that key's own route keeps it as the user's choice, so adding, editing or removing another card never turns the fill into a pick (`asPickedCards`, PR 2707 r4, r5). Only a loaded gateway
+list proves that: an unreadable one gives its reason, and the smoke-only fallback says the list
+has not loaded (`routeLacksModelRefusal`, PR 2707 r2); with no list at all, the platform-funded gateway route is not offered to that caller (own keys may still route through the gateway), and a keyless pick is told the platform gateway is not available (PR 2707 r3). A launch checks no gateway list (`jobs.py` checks only that a registered provider qualifies the model), and Run claims no absence from a cut page either: a pick past it launches unless a live lookup confirms the gateway delisted it (`gatewayPickDelisted`, PR 2707 r1), and a keyless pick an own key lists is asked for that key (`missingOwnKeyProvider`), never told the gateway lacks it (PR 2707 r4). This holds on every lane, since Run refuses before submission. Both first fill a native target that names no credential
 with the roster's satisfying one (`withSatisfyingCredential`, 488), so a selection built
 before the roster could name one self-heals instead of being refused; the launcher
 derives the targets it hands the selector through the same fill, so listing discovery
@@ -608,10 +617,15 @@ credential is no longer available." whether or not another key or the gateway li
 model, and before an ordered run of several harnesses is told it needs live server models
 (PR 2700 r2). That check reads only an available harness, since an unavailable one may list
 no key route, or only one whose list is unreadable. Such a harness goes on to the later
-checks, which show the ordered-run live-model refusal or else its own reason (PR 2700 r3). Once the vault list has loaded,
+checks, which show the ordered-run live-model refusal or else its own reason (PR 2700 r3).
+Once the vault list has loaded,
 a key it still holds is never called removed: with no own-key route (the gateway is off,
 or the key's fresh list is empty) it is refused as "The platform gateway has no route for
-the selected key on this harness.", as the native path reads the vault (PR 2700 r4). An own key whose model list could not be read is refused with that reason after its
+the selected key on this harness.", as the native path reads the vault (PR 2700 r4). That
+refusal
+comes from the same first check, so neither another own key that lists the model ("Select a
+credential for this … model") nor the ordered-run refusal can hide it (PR 2700 follow-up).
+An own key whose model list could not be read is refused with that reason after its
 label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700).
 `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
