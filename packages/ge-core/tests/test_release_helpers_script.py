@@ -62,11 +62,11 @@ def _payload(commit: str, head: str, billing: str | None = None) -> dict[str, st
         "commit": commit,
         "control_plane": billing or "sha256:control",
         "web": "sha256:web",
+        "plugin_run": "sha256:plugin",
+        "zero": "sha256:zero",
         "alembic_head": head,
     }
     if billing is not None:
-        body["plugin_run"] = "sha256:plugin"
-        body["zero"] = "sha256:zero"
         body["billing_job"] = billing
     return body
 
@@ -272,7 +272,11 @@ def test_a_later_digest_is_used_when_the_commits_own_release_omits_it(
     digest = _last(github, "billing-digest", schema)
 
     assert payload.returncode == 0, payload.stderr
-    assert json.loads(payload.stdout) == own
+    recorded = json.loads(payload.stdout)
+    assert recorded == own
+    assert recorded["plugin_run"] == "sha256:plugin"
+    assert recorded["zero"] == "sha256:zero"
+    assert "billing_job" not in recorded
     assert digest.returncode == 0, digest.stderr
     assert json.loads(digest.stdout)["billing_job"] == "sha256:later"
 
