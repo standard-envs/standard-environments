@@ -1358,6 +1358,9 @@ def _own_key_route(
     )
 
 
+# Shown invalid: request_cost stays off this dict. Plugin-run routes unpack it
+# and have no column. The job route writes the fee after this call, from the
+# catalog price the quote used.
 def route_price(price: OwnKeyPrice) -> dict[str, Any]:
     """The route columns a fresh *price* sets: what the run's key bills at, and the
     stored key that price was admitted for."""

@@ -8880,6 +8880,46 @@ async def test_cheaperinference_budget_adds_one_request_fee_per_trial(
     assert response.json()["estimated_usd"] == pytest.approx(0.094)
 
 
+async def test_cheaperinference_budget_adds_the_request_fee_for_every_trial(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Two attempts each add 100_000 tokens at 0.00000084 plus one 0.01 fee, 0.188."""
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        cache_write_usd_per_token="0.0000005",
+        request_usd="0.01",
+    )
+    api_settings = get_api_settings().model_copy(
+        update={"job_blended_usd_per_million_tokens": 0.01}
+    )
+    api_app.dependency_overrides[get_api_config] = lambda: api_settings
+
+    try:
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "targets": [
+                    {
+                        "harness": "goose",
+                        "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                    }
+                ],
+                "n_attempts": 2,
+                "credential_id": str(credential.credential_id),
+                "gateway": "litellm",
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_api_config)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["estimated_usd"] == pytest.approx(0.188)
+
+
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "cheaperinference/"])
 async def test_cheaperinference_requires_canonical_model_route(
     client, api_app, session, task, tmp_path, model

@@ -465,7 +465,10 @@ The balance check uses spend supplied to the configured meter. The worker stores
 trial cost attribution separately. When the check passes, the worker stores the
 refreshed route prices and revised `JobSubmission.estimated_usd` together.
 Each child of a multi-child pledge is limited to its admitted estimate even
-when siblings refresh concurrently. A legacy job without saved inputs can
+when siblings refresh concurrently. A rebuilt estimate equal to the stored one
+at one hundred-millionth of a dollar keeps that stored number, so a fee-free
+resubmit does not 409 and the pledge is not refused; a larger difference still is.
+The activation reread includes the request fee in the route identity. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write
 price is no higher than its stored counterpart, and a fresh request fee
 refuses the refresh because the stored route has none; the existing estimate remains

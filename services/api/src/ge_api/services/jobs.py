@@ -728,6 +728,26 @@ def own_key_estimated_usd(
     return max(base_estimated_usd, float(total))
 
 
+_STORED_ESTIMATE_USD = Decimal("0.00000001")
+
+
+def same_stored_estimate(left: float | None, right: float | None) -> bool:
+    """Whether two job estimates are one quote at the stored comparison scale."""
+    if left is None or right is None:
+        return left is right
+    return _stored_estimate(left) == _stored_estimate(right)
+
+
+def stored_estimate_rose(fresh: float, previous: float) -> bool:
+    """Whether *fresh* is higher than *previous* at the stored comparison scale."""
+    return _stored_estimate(fresh) > _stored_estimate(previous)
+
+
+def _stored_estimate(value: float) -> Decimal:
+    """One job estimate at one hundred-millionth of a dollar."""
+    return Decimal(str(value)).quantize(_STORED_ESTIMATE_USD)
+
+
 def _with_user_gateway_budget(
     base_estimated_usd: float,
     intent: PlatformGatewayIntent | None,
@@ -4169,7 +4189,7 @@ def _incompatible_active_fields(
         stored_sandbox_kwargs(environment, environment_kwargs),
     ):
         fields.append("sandbox")
-    if active.estimated_usd != estimated_usd and (
+    if not same_stored_estimate(active.estimated_usd, estimated_usd) and (
         active.model_route is None or model_route is None
     ):
         fields.append("estimated_usd")

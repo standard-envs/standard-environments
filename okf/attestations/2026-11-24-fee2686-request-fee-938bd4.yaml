@@ -54,3 +54,45 @@
   status: pass
   method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
   details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:15:57.338311Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and resubmit paragraphs against same_stored_estimate, stored_estimate_rose and _pledge_price_identity. Did not reread the rest of these notes."
+  details: "A rebuilt estimate equal at one hundred-millionth of a dollar keeps the stored number, so a fee-free resubmit does not 409 and a multi-task pledge is not refused. The activation reread includes the request fee."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:15:57.338311Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and resubmit paragraphs against same_stored_estimate, stored_estimate_rose and _pledge_price_identity. Did not reread the rest of these notes."
+  details: "A rebuilt estimate equal at one hundred-millionth of a dollar keeps the stored number, so a fee-free resubmit does not 409 and a multi-task pledge is not refused. The activation reread includes the request fee."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:15:57.338311Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and resubmit paragraphs against same_stored_estimate, stored_estimate_rose and _pledge_price_identity. Did not reread the rest of these notes."
+  details: "A rebuilt estimate equal at one hundred-millionth of a dollar keeps the stored number, so a fee-free resubmit does not 409 and a multi-task pledge is not refused. The activation reread includes the request fee."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:18:44.162359Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns guide sentence against docs_seed/campaigns.json. Did not reread the rest of the note."
+  details: "The Campaigns guide now says the quote includes one request fee per trial and that an older pledge with no stored trial budget is refused when the fresh price has a request fee."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:18:46.182860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for route_price and request_cost. No hits. Did not read the note bodies."
+  details: "plugin_runs.route_price gained a shown-invalid note. Neither note describes that dict."
+- note: "okf/architectures/task-qa.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:18:46.182860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for route_price and request_cost. No hits. Did not read the note bodies."
+  details: "plugin_runs.route_price gained a shown-invalid note. Neither note describes that dict."

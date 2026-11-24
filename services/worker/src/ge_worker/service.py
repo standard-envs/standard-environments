@@ -169,7 +169,9 @@ from ge_api.services.jobs import (
     prepare_grading_retry,
     prepare_task_job,
     publish_org,
+    same_stored_estimate,
     shipped_regrade_root,
+    stored_estimate_rose,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.platform_catalogs import (
@@ -829,6 +831,7 @@ def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
         route.output_cost_per_token,
         route.cache_read_input_token_cost,
         route.cache_creation_input_token_cost,
+        route.request_cost,
         route.catalog_observed_at,
         route.catalog_endpoint,
     )
@@ -1095,8 +1098,13 @@ class JobService:
                 return None
         if not math.isfinite(estimated_usd):
             return None
+        if previous_estimated_usd is not None and same_stored_estimate(
+            estimated_usd, previous_estimated_usd
+        ):
+            estimated_usd = previous_estimated_usd
         if child_count > 1 and (
-            previous_estimated_usd is None or estimated_usd > previous_estimated_usd
+            previous_estimated_usd is None
+            or stored_estimate_rose(estimated_usd, previous_estimated_usd)
         ):
             return None
         return _PledgeQuote(

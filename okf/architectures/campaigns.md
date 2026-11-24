@@ -108,7 +108,8 @@ per trial, and checks the account ceiling before minting. On acceptance it
 stores the fresh route prices, that fee on `job_gateway_routes.request_cost`,
 and the revised estimate together.
 Each child of a multi-task pledge stays at or below its admitted estimate,
-preserving the original total across concurrent refreshes. The ceiling check
+preserving the original total across concurrent refreshes. A rebuilt estimate
+equal at one hundred-millionth of a dollar keeps the admitted number. The ceiling check
 includes estimates for tasks that can still launch with unminted keys. It skips
 finished tasks and tasks marked for cancellation.
 Legacy pledges without those inputs can refresh only when every refreshed price

@@ -55,7 +55,9 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
-The Campaigns guide explains when an expired pledge quote is checked again
+The Campaigns guide explains when an expired pledge quote is checked again,
+that the quote includes one request fee for each trial, that an older pledge
+with no stored trial budget is refused when the fresh price has a request fee,
 and when that task returns to the board. Its Start or join section also gives the
 15-minute recovery window for interrupted starts and claims without a run.
 Its rules table has a Tasks added later row: a task added to a Community benchmark joins its live

@@ -2085,6 +2085,7 @@ async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minut
         "base_estimated_usd": 0.96,
         "estimated_tokens": 120_000,
         "additional_estimated_usd": 0.0,
+        "trial_count": 1,
     }
     assert all(
         job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] == budget for job in held_jobs

@@ -3532,7 +3532,8 @@ comparisons, operator group retries and held-pledge launches all use
 `math.fsum` for account-ceiling estimates. Operator retries total each
 submitter's estimates separately. Reordering estimates preserves the ceiling
 decision. Each job in a multi-task pledge keeps its admitted estimate as the
-upper bound. A legacy pledge can refresh
+upper bound. A rebuilt estimate equal at one hundred-millionth of a dollar
+keeps that admitted number, so a fee-free resubmit does not 409. A legacy pledge can refresh
 when every price component is no higher than stored, and a fresh request fee
 refuses it because the stored route has none, with its existing estimate
 as the upper bound for the same account-ceiling check. Other price, ceiling or
