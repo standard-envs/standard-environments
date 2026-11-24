@@ -38,7 +38,8 @@ class RunnerContractCheck(Base):
             ondelete="CASCADE",
         ),
         sa.CheckConstraint(
-            "(checked_at IS NOT NULL) = (digest IS NOT NULL OR reason IS NOT NULL)",
+            "(checked_at IS NOT NULL) = (digest IS NOT NULL OR reason IS NOT NULL)"
+            " AND (digest IS NULL OR reason IS NULL)",
             name="verdict_matches_completion",
         ),
     )

@@ -1,0 +1,55 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:23.947563Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-readiness paragraph against the claim, startup, settlement and lease writers and the updated schema."
+  details: "Record the pending, ready and refusal row shapes."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/eq-44-leftovers"
+  at: "2026-11-24T00:51:24.858987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for runner contract checks, readiness and startup backoff. The worker main.py change removes only a ticket reference from a comment. The notes were not otherwise reread."
