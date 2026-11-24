@@ -1620,15 +1620,33 @@ async def test_a_named_retry_decision_holds_the_lower_group_while_waiting_on_hig
     assert set(result.sources) == {lower, higher}
 
 
+def _result_unless_lock_timed_out(
+    outcome: AutomaticRetryBatchResult | BaseException,
+) -> AutomaticRetryBatchResult | None:
+    """A gathered decision's result, or None when its lock wait ran past the 2 s
+    `lock_timeout` (SQLSTATE 55P03); any other exception is re-raised."""
+    from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
+
+    if not isinstance(outcome, BaseException):
+        return outcome
+    if (
+        isinstance(outcome, sa.exc.DBAPIError)
+        and getattr(outcome.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
+    ):
+        return None
+    raise outcome
+
+
 async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
     api_app, isolated_engine
 ) -> None:
-    """Two calls naming the same two groups' sources queue behind a held group and
-    both commit, with each slot decided by exactly one of them."""
+    """Two calls naming the same sources decide each slot once, and one whose lock wait
+    times out is retried once, as the worker's `_drain_automatic_retries` does."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     (first_group, first), (_, second) = sorted(
         await _failed_retry_sources(api_app, factory, ["cross-one", "cross-two"])
     )
+    named = [[first, second], [second, first]]
 
     async with factory() as blocker:
         await blocker.begin()
@@ -1640,13 +1658,21 @@ async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
             )
             is not None
         )
-        callers = [
-            asyncio.create_task(_named_decision(factory, [first, second])),
-            asyncio.create_task(_named_decision(factory, [second, first])),
-        ]
+        callers = [asyncio.create_task(_named_decision(factory, ids)) for ids in named]
         await _until_lock_waits(factory, 2, *callers)
         await blocker.commit()
-    results = await asyncio.wait_for(asyncio.gather(*callers), 30)
+    outcomes = await asyncio.wait_for(
+        asyncio.gather(*callers, return_exceptions=True), 30
+    )
+    decided = [_result_unless_lock_timed_out(outcome) for outcome in outcomes]
+    # The blocker commits as soon as both calls wait, so only the call queued behind
+    # the other may time out.
+    assert decided.count(None) <= 1, outcomes
+    # Both calls have ended, so a retry runs after the other call's commit.
+    results = [
+        result if result is not None else await _named_decision(factory, ids)
+        for ids, result in zip(named, decided, strict=True)
+    ]
 
     assert [result.held for result in results] == [(), ()]
     async with factory() as check:
