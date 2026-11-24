@@ -189,6 +189,136 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     }
 
 
+def test_a_recorded_head_absent_from_successful_releases_yields_no_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed release whose head no success recorded yields no digest.
+    The command prints no payload."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(
+        tmp_path,
+        f"{repo}/deployments/3",
+        {"id": 3, "payload": {"commit": FAILED, "alembic_head": "head-absent"}},
+    )
+
+    done = _last(github, "billing-digest", FAILED)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+
+
+def test_an_older_same_head_digest_is_kept_when_the_newest_omits_it(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The newest same-head success can omit billing_job.
+    An older success that names one is the digest."""
+    target, older = "c" * 40, "d" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 8, "sha": NEW, "task": release},
+            {"id": 7, "sha": target, "task": release},
+            {"id": 6, "sha": older, "task": release},
+            {"id": 5, "sha": OLD, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/8/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/7/statuses", [{"state": "failure"}])
+    _api(tmp_path, f"{repo}/deployments/6/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/5/statuses", [{"state": "success"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/8",
+        {"id": 8, "payload": {"commit": NEW, "alembic_head": "head-same"}},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/7",
+        {
+            "id": 7,
+            "payload": {
+                "commit": target,
+                "alembic_head": "head-same",
+                "billing_job": "sha256:unreleased",
+            },
+        },
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/6",
+        {
+            "id": 6,
+            "payload": {
+                "commit": older,
+                "alembic_head": "head-same",
+                "billing_job": "sha256:kept",
+            },
+        },
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/5",
+        {
+            "id": 5,
+            "payload": {
+                "commit": OLD,
+                "alembic_head": "head-other",
+                "billing_job": "sha256:other",
+            },
+        },
+    )
+
+    done = _last(github, "billing-digest", target)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["billing_job"] == "sha256:kept"
+
+
+def test_a_later_digest_is_used_when_the_commits_own_release_omits_it(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """The schema commit's own success can predate billing_job.
+    Payload stays that release, and the digest is the later same-head one."""
+    schema, later = "e" * 40, "f" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 12, "sha": later, "task": release},
+            {"id": 11, "sha": schema, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/12/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/11/statuses", [{"state": "success"}])
+    own = {"commit": schema, "alembic_head": "head-db"}
+    _api(tmp_path, f"{repo}/deployments/11", {"id": 11, "payload": own})
+    _api(
+        tmp_path,
+        f"{repo}/deployments/12",
+        {
+            "id": 12,
+            "payload": {
+                "commit": later,
+                "alembic_head": "head-db",
+                "billing_job": "sha256:later",
+            },
+        },
+    )
+
+    payload = _last(github, "payload", schema)
+    digest = _last(github, "billing-digest", schema)
+
+    assert payload.returncode == 0, payload.stderr
+    assert json.loads(payload.stdout) == own
+    assert digest.returncode == 0, digest.stderr
+    assert json.loads(digest.stdout)["billing_job"] == "sha256:later"
+
+
 def test_a_commit_never_released_successfully_is_refused(
     github: dict[str, str],
 ) -> None:
