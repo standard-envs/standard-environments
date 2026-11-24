@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -164,3 +164,17 @@ class CampaignTask(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
     )
+
+
+class CampaignFollowAsk(Base):
+    """A campaign follow that failed after its score committed, retried by the worker.
+    Append-only with no foreign key, so a failing follow waits on no other row."""
+
+    __tablename__ = "campaign_follow_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    #: Campaigns the follow already moved, recounted even when no tile moves again.
+    campaign_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)

@@ -19,6 +19,7 @@ from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Campaign,
+    CampaignFollowAsk,
     CampaignTask,
     CustomBenchmarkTask,
     JobSubmission,
@@ -353,7 +354,7 @@ def _scored_outcome() -> sa.ColumnElement[bool]:
     )
 
 
-def _group_scored_task() -> tuple[sa.ColumnElement[bool], ...]:
+def _group_scored_task() -> tuple[sa.ColumnExpressionArgument[bool], ...]:
     """Conditions for `RunGroup` holding an authoritative score on `CampaignTask`'s
     task, for the caller's `exists` to correlate."""
     return (
@@ -850,12 +851,12 @@ async def recount_campaigns(
 async def follow_queued_jobs(
     session: AsyncSession, job_ids: Collection[UUID], extra: Collection[UUID] = ()
 ) -> None:
-    """The step `drain` runs after its loop, each half in a savepoint of its own, so a
-    campaign failure leaves the scores written; *extra* campaigns lock FOR UPDATE."""
+    """The step `drain` runs after its loop, each half in its own savepoint. A failure
+    writes an ask into the scores' commit, and *extra* campaigns lock FOR UPDATE."""
     if not job_ids and not extra:
         return
+    campaigns: set[UUID] = set()
     try:
-        campaigns: set[UUID] = set()
         if job_ids:
             async with session.begin_nested():
                 campaigns = await follow_jobs(session, job_ids, extra)
@@ -871,10 +872,19 @@ async def follow_queued_jobs(
     except LockOrderError:
         raise
     except Exception as exc:
-        # A follow lost here leaves its regrade unapplied for good, so a production
-        # count of this warning reopens a sweep refollow.
+        # With no jobs and nothing moved only *extra*'s lock failed, and its caller
+        # takes those campaigns FOR UPDATE again, so no ask is left to retry.
+        asked = bool(job_ids or campaigns)
         logger.warning(
-            "campaign cells failed for %d jobs type=%s",
+            "campaign cells failed for %d jobs type=%s asked=%s",
             len(job_ids),
             type(exc).__name__,
+            asked,
         )
+        # Written outside the savepoints, so a failed insert fails the score's commit.
+        if asked:
+            await session.execute(
+                sa.insert(CampaignFollowAsk).values(
+                    job_ids=uuid_array(job_ids), campaign_ids=uuid_array(campaigns)
+                )
+            )
