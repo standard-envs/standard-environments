@@ -549,10 +549,20 @@ def test_ready_accepts_deploy_spacing_and_refuses_a_missing_blank_line(repo, run
 
 def test_the_marker_shape_matches_deploys():
     """finish's trailer regex is deploy's own shape, not a lookalike."""
-    from alert_triage.execute.finish import TRAILING_MARKER
-    from scripts.resolve_error_groups import TRAILING
+    import importlib.util
+    from pathlib import Path
 
-    assert TRAILING_MARKER.pattern == TRAILING.pattern
+    from alert_triage.execute.finish import TRAILING_MARKER
+
+    spec = importlib.util.spec_from_file_location(
+        "resolve_error_groups",
+        Path(__file__).resolve().parents[4] / "scripts" / "resolve_error_groups.py",
+    )
+    assert spec is not None and spec.loader is not None
+    resolve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolve)
+
+    assert TRAILING_MARKER.pattern == resolve.TRAILING.pattern
     for body, matched in (
         ("## x\n\nError-Group: projects/p/groups/g", True),
         ("## x\nError-Group: projects/p/groups/g", False),
