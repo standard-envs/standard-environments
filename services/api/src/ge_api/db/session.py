@@ -187,7 +187,7 @@ def _forget_settled_runs(session: Session) -> None:
 
 
 @event.listens_for(Session, "after_transaction_end")
-def _forget_failed_locks(session: Session, transaction: SessionTransaction) -> None:
+def _forget_failed_drains(session: Session, transaction: SessionTransaction) -> None:
     """The outermost transaction's end clears the queue rows its drains failed."""
     from ge_api.services.score_projection import FAILED_KEY
 

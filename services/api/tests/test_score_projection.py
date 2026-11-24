@@ -607,13 +607,15 @@ def _fails_once(monkeypatch, module, name: str) -> list[int]:
 async def _commit_after_a_follow(session, write):
     """Run *write* in an app session, project before its locks, reach campaigns as a
     member mark's follow does, then commit; returns the write and the commit's error."""
-    error = None
+    written, error = None, None
     try:
         async with _sessions(session)() as committing, committing.begin():
             written = await write(committing)
             await score_projection.project_before_locks(committing)
             reach(committing, "campaigns", "campaign")
     except LockOrderError as exc:
+        if written is None:
+            raise
         error = exc
     return written, error
 
@@ -637,7 +639,6 @@ async def test_a_family_whose_projection_failed_is_not_projected_again_at_commit
     assert len(calls) == 1
     assert all(row.failed_at for row in await _queued(session, task))
     assert await _outcome(session, trial) is None
-    monkeypatch.undo()
     _second_job, second = await _trial(session, group, task, reward=0.7)
     await _commit(session)
     assert await _queued(session, task) == []
@@ -660,7 +661,6 @@ async def test_a_skipped_family_whose_marks_failed_is_not_marked_again_at_commit
     assert (error, kept is not None) == (None, True)
     assert len(calls) == 1
     assert all(row.failed_at for row in await _queued(session, task))
-    monkeypatch.undo()
     _job, trial = await _trial(session, group, task, reward=0.5)
     await _commit(session)
     assert await _queued(session, task) == []

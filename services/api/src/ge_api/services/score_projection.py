@@ -1161,6 +1161,9 @@ async def _fail(
             last_error=f"{type(error).__name__}: {error}"[:2000],
         )
     )
+    # Review finding (the key outlives a rolled-back stamp) does not hold: this runs
+    # only after the UPDATE, and a row an outer rollback leaves unstamped is one
+    # `drain_queued` takes, since it reads the rows whose `failed_at` is null.
     session.info.setdefault(FAILED_KEY, set()).update(ids)
 
 
