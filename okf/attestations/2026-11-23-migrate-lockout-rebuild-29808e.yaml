@@ -25,3 +25,10 @@
   status: pass
   method: "Re-read the four sentences this round changed (the judge lock taken by _renumber_groups beside the group lock, and the setup build named build_model_setup in place of store_model_setup three times plus the complete-group rule) against _renumber_groups, _lock_judge, build_model_setup, its returned store (lock_and_verify_setup, completed_rounds) and _refresh_dataset_group; grepped the note and okf/ for store_model_setup (0 left). Did not re-read the rest of the note."
   details: "A save's renumbering still takes the benchmark's judge lock, and the setup build is named build_model_setup."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T00:20:49.451067Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three passages round 1 rewrites (group rebuild: read_cells names each counted trial's task and the write reads no trial_outcomes; the judge freshness sentence; the STORED exception in the shared-query paragraph) against read_cells, _TASKS, _store_members, Computed.fresh, _refresh_judge, the dataset refresh_judge and _rebuild_step, and searched the note for read_cells, fresh, trial_outcomes and STORED. Did not re-read the rest of the note, including the text main changed since the rebase."
+  details: "The note says the write reads no trial_outcomes, a judge pairing built over boards that are no longer the saved groups' is dropped and the pass asks again, and STORED is the one shared query that no longer reads as before."

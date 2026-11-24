@@ -75,6 +75,8 @@ class BoardInputs:
     )
     #: Each configuration's cells, calculated by `read_cells` before the write.
     cells: dict[str, list[Any]] = field(default_factory=dict)
+    #: Each counted trial's task (org, name), read with the cells for the write.
+    tasks: dict[UUID, tuple[str, str]] = field(default_factory=dict)
 
 
 def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardInputs:
@@ -125,23 +127,26 @@ def stored_params(members: Sequence[tuple[str, str, Any, Any, bool]]) -> dict:
 
 
 async def read_cells(session: AsyncSession, inputs: BoardInputs) -> None:
-    """Calculate every configuration's cells from the trials the build counts, so the
+    """Calculate every configuration's cells and name each counted trial's task, so the
     write that stores them reads nothing."""
     rows = (await session.execute(sa.text(STORED), stored_params(inputs.members))).all()
     inputs.cells = {config.key: [] for config in inputs.configs}
     for row in rows:
         inputs.cells[row.config].append(row)
+    trials = sorted({UUID(m[1]) for m in inputs.members})
+    named = await session.execute(sa.text(_TASKS), {"trials": trials})
+    inputs.tasks = {row.trial_id: (row.task_org, row.task_name) for row in named}
 
 
 _MEMBERS = """
 INSERT INTO analyze_board_trials
   (board_id, config_key, trial_id, task_org, task_name, run_group_id, job_id, attempt)
-SELECT :board, x.config_key, x.trial_id, o.task_org, o.task_name, x.run_group_id,
+SELECT :board, x.config_key, x.trial_id, x.task_org, x.task_name, x.run_group_id,
        x.job_id, x.attempt
-  FROM unnest(CAST(:keys AS text[]), CAST(:trials AS uuid[]), CAST(:runs AS uuid[]),
-              CAST(:jobs AS uuid[]), CAST(:attempts AS bool[]))
-       AS x(config_key, trial_id, run_group_id, job_id, attempt)
-  JOIN trial_outcomes o ON o.trial_id = x.trial_id
+  FROM unnest(CAST(:keys AS text[]), CAST(:trials AS uuid[]), CAST(:orgs AS text[]),
+              CAST(:names AS text[]), CAST(:runs AS uuid[]), CAST(:jobs AS uuid[]),
+              CAST(:attempts AS bool[]))
+       AS x(config_key, trial_id, task_org, task_name, run_group_id, job_id, attempt)
 ON CONFLICT (board_id, config_key, trial_id) DO UPDATE SET
   task_org = excluded.task_org, task_name = excluded.task_name,
   run_group_id = excluded.run_group_id, job_id = excluded.job_id,
@@ -152,6 +157,12 @@ WHERE (analyze_board_trials.task_org, analyze_board_trials.task_name,
        analyze_board_trials.attempt)
   IS DISTINCT FROM (excluded.task_org, excluded.task_name, excluded.run_group_id,
                     excluded.job_id, excluded.attempt)
+"""
+
+#: The task of each counted trial, read before the write that stores it.
+_TASKS = """
+SELECT trial_id, task_org, task_name FROM trial_outcomes
+ WHERE trial_id = ANY(CAST(:trials AS uuid[]))
 """
 
 #: The (task, key) of a configuration's stored cells.
@@ -175,8 +186,9 @@ async def _store_members(
     board: UUID,
     key: str,
     members: Sequence[tuple[str, str, str | None, str | None, bool]],
+    tasks: Mapping[UUID, tuple[str, str]],
 ) -> None:
-    """Make this configuration's stored trials these."""
+    """Make this configuration's stored trials these, skipping any with no outcome."""
     wanted = [UUID(m[1]) for m in members]
     await session.execute(
         sa.delete(AnalyzeBoardTrial).where(
@@ -185,16 +197,19 @@ async def _store_members(
             AnalyzeBoardTrial.trial_id.not_in(wanted) if wanted else sa.true(),
         )
     )
-    if members:
+    counted = [m for m in members if UUID(m[1]) in tasks]
+    if counted:
         await session.execute(
             sa.text(_MEMBERS),
             {
                 "board": board,
-                "keys": [m[0] for m in members],
-                "trials": wanted,
-                "runs": [UUID(m[2]) if m[2] else None for m in members],
-                "jobs": [UUID(m[3]) if m[3] else None for m in members],
-                "attempts": [m[4] for m in members],
+                "keys": [m[0] for m in counted],
+                "trials": [UUID(m[1]) for m in counted],
+                "orgs": [tasks[UUID(m[1])][0] for m in counted],
+                "names": [tasks[UUID(m[1])][1] for m in counted],
+                "runs": [UUID(m[2]) if m[2] else None for m in counted],
+                "jobs": [UUID(m[3]) if m[3] else None for m in counted],
+                "attempts": [m[4] for m in counted],
             },
         )
 
@@ -300,6 +315,6 @@ async def store_inputs(session: AsyncSession, board: UUID, inputs: BoardInputs) 
     await prune_inputs(session, board, {c.key for c in inputs.configs})
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
-        await _store_members(session, board, config.key, members)
+        await _store_members(session, board, config.key, members, inputs.tasks)
         await _store_config(session, board, config)
         await write_cells(session, board, config.key, inputs.cells[config.key])

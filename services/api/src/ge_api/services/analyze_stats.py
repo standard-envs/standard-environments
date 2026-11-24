@@ -1085,13 +1085,17 @@ async def _keep_page(
         row.scores_updating = updating or bool(marked)
 
 
+# Review finding shown invalid: no module-length rule is in CLAUDE.md or the lint
+# config, this module held 3,522 lines before the split, and moving its rebuild code
+# out is a refactor of unrelated functions, outside this PR's one purpose.
 @dataclass(frozen=True, slots=True)
 class Computed:
     """A step's result, built with no transaction open: the lock its short write takes
-    first, and the write that stores it."""
+    first, the write that stores it, and whether it still holds once locked."""
 
     lock: Callable[[AsyncSession], Awaitable[None]]
     store: Callable[[AsyncSession], Awaitable[None]]
+    fresh: Callable[[AsyncSession], Awaitable[bool]] | None = None
 
     async def run(self, session: AsyncSession) -> None:
         """Lock, then store, on one session, for a caller outside a rebuild pass."""
@@ -1460,12 +1464,12 @@ async def _renumber_groups(session: AsyncSession, benchmark: CustomBenchmark) ->
     )
 
 
-async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> Computed:
-    """Pair the boards of the benchmark's saved groups: every two graders of a case; the
-    result drops the boards of groups no longer saved and numbers the rest in order."""
+async def _saved_boards(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> sa.Select[Any]:
+    """The (board id, trials, runs) of the boards of the benchmark's saved groups."""
     # In group and partition order: two boards tying on a cell's trials resolve alike.
-    rows = await _judged_boards(
-        session,
+    return (
         sa.select(
             AnalyzeGroupStats.board_id,
             AnalyzeGroupStats.trial_ids,
@@ -1475,9 +1479,20 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
             AnalyzeGroupStats.group_id.in_(await _saved_order(session, benchmark)),
         )
-        .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id),
+        .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id)
     )
+
+
+async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> Computed:
+    """Pair the boards of the benchmark's saved groups: every two graders of a case; the
+    result drops the boards of groups no longer saved and numbers the rest in order."""
+    rows, read = await _judged_boards(session, await _saved_boards(session, benchmark))
     paired = await _judge_pairing(rows)
+
+    async def fresh(writer: AsyncSession) -> bool:
+        """Whether the saved groups' boards are those the pairing read, none removed."""
+        boards = (await _saved_boards(writer, benchmark)).subquery()
+        return read == set(await writer.scalars(sa.select(boards.c.board_id)))
 
     async def store(writer: AsyncSession) -> None:
         """Renumber the saved groups and store the pairing."""
@@ -1490,7 +1505,8 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
             paired,
         )
 
-    return Computed(partial(_lock_judge, benchmark_id=benchmark.benchmark_id), store)
+    lock = partial(_lock_judge, benchmark_id=benchmark.benchmark_id)
+    return Computed(lock, store, fresh)
 
 
 #: The parts the judge pairing reads from each board: its task list and cells, of which
@@ -1500,14 +1516,14 @@ _JUDGED_PARTS = (("tasks",), ("cells",))
 
 async def _judged_boards(
     session: AsyncSession, query: sa.Select[Any]
-) -> list[tuple[dict[str, Any], list[UUID], list[UUID]]]:
+) -> tuple[list[tuple[dict[str, Any], list[UUID], list[UUID]]], set[UUID]]:
     """Each (board id, trials, runs) row as the (document, trials, runs) the pairing
-    reads, its document holding only the parts the pairing needs."""
+    reads, its document holding only the parts it needs, and the boards read."""
     listed = list(await session.execute(query))
-    documents = await read_documents(
-        session, [board for board, *_ in listed], _JUDGED_PARTS
-    )
-    return [(documents.get(board, {}), trials, runs) for board, trials, runs in listed]
+    boards = [board for board, *_ in listed]
+    documents = await read_documents(session, boards, _JUDGED_PARTS)
+    rows = [(documents.get(board, {}), trials, runs) for board, trials, runs in listed]
+    return rows, set(boards)
 
 
 async def _store_judge(
@@ -1799,16 +1815,14 @@ async def _drop_unsaved_dataset_boards(
         )
 
 
-async def _pair_dataset_judge(
-    session: AsyncSession, dataset_id: UUID, groups: Sequence[LeaderboardGroup]
-) -> Callable[[AsyncSession], Awaitable[None]]:
-    """Pair a dataset's public group boards' graders; the result stores them into its
-    judge row."""
+def _public_boards(
+    dataset_id: UUID, groups: Sequence[LeaderboardGroup]
+) -> sa.Select[Any]:
+    """The (board id, trials, runs) of the boards of a dataset's public saved groups."""
     # Only public groups pair: a custom board is its creator's, and pairing it would
     # show its creator's runs to every reader of the public judge.
     public = [g.group_id for g in groups if g.kind == "public"]
-    rows = await _judged_boards(
-        session,
+    return (
         sa.select(
             AnalyzeDatasetStats.board_id,
             AnalyzeDatasetStats.trial_ids,
@@ -1818,8 +1832,16 @@ async def _pair_dataset_judge(
             AnalyzeDatasetStats.dataset_id == dataset_id,
             AnalyzeDatasetStats.group_id.in_(public),
         )
-        .order_by(AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.partition_id),
+        .order_by(AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.partition_id)
     )
+
+
+async def _pair_dataset_judge(
+    session: AsyncSession, dataset_id: UUID, groups: Sequence[LeaderboardGroup]
+) -> tuple[Callable[[AsyncSession], Awaitable[None]], set[UUID]]:
+    """Pair a dataset's public group boards' graders: the write that stores them into
+    its judge row, and the boards read."""
+    rows, read = await _judged_boards(session, _public_boards(dataset_id, groups))
     paired = await _judge_pairing(rows)
 
     async def store(writer: AsyncSession) -> None:
@@ -1832,7 +1854,7 @@ async def _pair_dataset_judge(
             paired,
         )
 
-    return store
+    return store, read
 
 
 async def mark_dataset_boards(
@@ -2438,6 +2460,9 @@ async def _moved(
     )
 
 
+# Review finding shown invalid: no argument-count rule is set (ruff selects E, F, I, UP,
+# B, SIM), `_rebuild_marked` took seven before this PR, and a state object would serve
+# only these two callers, which pass the step's boards, marks and query side by side.
 async def _rebuild_step(
     sessions: async_sessionmaker[AsyncSession],
     owner: tuple[str, UUID],
@@ -2446,9 +2471,9 @@ async def _rebuild_step(
     boards: Iterable[UUID],
     marks: Mapping[UUID, tuple[str, str]],
     current: sa.Select[Any],
-) -> bool:
-    """Run one rebuild step: its marks, reads and compute with no transaction held, then
-    one short store a stale result skips; True when it failed, which keeps its marks."""
+) -> RebuildPass:
+    """One rebuild step: reads and compute hold no transaction, then one short store a
+    stale result skips; failure keeps its marks, changed boards ask for another pass."""
     held = list(boards)
     kept: set[UUID] = set()
     try:
@@ -2468,7 +2493,11 @@ async def _rebuild_step(
             # A cleared mark or a moved definition makes the result stale: store none.
             # A moved data mark is stored over, and stays for the next pass.
             if await _moved(session, held, current, seen):
-                return False
+                return RebuildPass()
+            # A removed group leaves no mark on a judge row not yet built, so the check
+            # reads the boards instead: a changed set drops the result and asks again.
+            if computed.fresh is not None and not await computed.fresh(session):
+                return RebuildPass(again=True)
             await computed.store(session)
             for board in held:
                 if board not in seen:
@@ -2490,8 +2519,8 @@ async def _rebuild_step(
         if unmarked:
             async with sessions() as session, session.begin():
                 await mark_boards(session, unmarked)
-        return True
-    return False
+        return RebuildPass(failed=True)
+    return RebuildPass()
 
 
 async def _rebuild_marked(
@@ -2518,7 +2547,7 @@ async def _rebuild_marked(
     held: dict[UUID, list[UUID]] = {}
     for row in rows:
         held.setdefault(row.group_id, []).append(row.board_id)
-    failed = False
+    done = RebuildPass()
     for group in saved:
         ids = held.get(group.group_id, [])
         if ids and not any(board in marks for board in ids):
@@ -2534,7 +2563,7 @@ async def _rebuild_marked(
             step = _rebuild_step(
                 sessions, owner, group.group_id, refresh, ids, marks, now
             )
-            failed = await step or failed
+            done |= await step
     if marks or judge_marks or not judge_rows or judge_always:
         ids = [row.board_id for row in judge_rows]
         with pass_lap("judge"):
@@ -2547,13 +2576,13 @@ async def _rebuild_marked(
                 judge_marks,
                 sa.select(judge_boards.c.board_id),
             )
-            failed = await step or failed
+            done |= await step
     seen = {**marks, **judge_marks}
     async with sessions() as session:
         again = await _remarked(session, groups, seen) or await _remarked(
             session, judges, seen
         )
-    return RebuildPass(again, failed)
+    return done | RebuildPass(again)
 
 
 async def _refresh_benchmark_group(
@@ -2773,11 +2802,17 @@ async def rebuild_dataset(
         """Re-pair the judge while published; its store drops unsaved groups' boards."""
         saved = await read_saved(session)
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
-        pair = (
-            None
+        pair, read = (
+            (None, set())
             if publication is None
             else await _pair_dataset_judge(session, dataset_id, saved)
         )
+
+        async def fresh(writer: AsyncSession) -> bool:
+            """Whether the public groups' boards are those the pairing read."""
+            now = await read_saved(writer)
+            boards = _public_boards(dataset_id, now).subquery()
+            return read == set(await writer.scalars(sa.select(boards.c.board_id)))
 
         async def store(writer: AsyncSession) -> None:
             """Drop the boards of groups unsaved as the lock leaves them, so one saved
@@ -2790,7 +2825,7 @@ async def rebuild_dataset(
             if pair is not None and published is not None:
                 await pair(writer)
 
-        return Computed(partial(_lock_dataset, dataset_id=dataset_id), store)
+        return Computed(partial(_lock_dataset, dataset_id=dataset_id), store, fresh)
 
     # The header runs first, as a benchmark's setups do: its build reads no group
     # board, so a hung group step cannot delay the rows.

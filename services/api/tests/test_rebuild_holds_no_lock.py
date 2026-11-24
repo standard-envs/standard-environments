@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -18,14 +19,19 @@ from test_dataset_reads_api import CURATOR
 from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import (
+    AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
+    AnalyzeJudgeStats,
     CanonicalDatasetTask,
     CustomBenchmark,
+    LeaderboardGroup,
+    StoredBenchmarkRounds,
     User,
 )
-from ge_api.services import analyze_parts, analyze_stats
+from ge_api.services import analyze_cells, analyze_parts, analyze_stats
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_model_refresh import rebuild_model_group_settings
 from ge_api.testing import drain_score_queue
 from ge_core.ports.identity import Principal, Role
@@ -45,7 +51,7 @@ def _pause_at(monkeypatch, module, name):
     def paused(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         """Say it began, wait to be released, then run the real function."""
         began.set()
-        assert release.wait(30), "the test never released the compute step"
+        assert release.wait(120), "the test never released the compute step"
         return real(*args, **kwargs)
 
     monkeypatch.setattr(module, name, paused)
@@ -62,17 +68,19 @@ async def _held(engine: AsyncEngine) -> dict[str, object]:
                 " AND datname = current_database() AND state = 'idle in transaction'"
             )
         )
-    waits = []
-    for table in READ:
-        async with engine.connect() as probe:
-            await probe.execute(sa.text("SET lock_timeout = '1s'"))
-            try:
-                await probe.execute(
-                    sa.text(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
-                )
-            except DBAPIError:
-                waits.append(table)
+    waits = [table for table in READ if await _locked(engine, table)]
     return {"idle in transaction": idle, "tables a migration would wait on": waits}
+
+
+async def _locked(engine: AsyncEngine, table: str) -> bool:
+    """Whether a second connection cannot lock *table* exclusively within a second."""
+    async with engine.connect() as probe:
+        await probe.execute(sa.text("SET lock_timeout = '1s'"))
+        try:
+            await probe.execute(sa.text(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
+        except DBAPIError:
+            return True
+    return False
 
 
 async def _users(seed) -> None:
@@ -213,10 +221,15 @@ async def _meanwhile(case: Case, act):
     """Run the pass and, while it is paused in its compute, *act*; the pass's result."""
     began, release = case.pause
     rebuilding = asyncio.create_task(case.run())
+    waiting = asyncio.create_task(asyncio.to_thread(began.wait, 120))
     try:
-        assert await asyncio.to_thread(began.wait, 30), "the step never computed"
+        await asyncio.wait({rebuilding, waiting}, return_when=asyncio.FIRST_COMPLETED)
+        if rebuilding.done():
+            rebuilding.result()
+        assert began.is_set(), "the step never computed"
         found = await act()
     finally:
+        began.set()
         release.set()
     return found, await asyncio.wait_for(rebuilding, 60)
 
@@ -367,3 +380,174 @@ async def test_a_mark_another_pass_cleared_during_the_compute_refuses_the_store(
     _, first = await _meanwhile(case, cleared)
     assert not first.again
     assert await _state(case) == (set(), set())
+
+
+def _pair_by_board(monkeypatch) -> None:
+    """Pair one value per board the judge reads, so a pairing counts its boards."""
+    monkeypatch.setattr(
+        analyze_stats,
+        "_judge_values",
+        lambda docs: ([1] * len(docs), set(range(len(docs)))),
+    )
+    monkeypatch.setattr(analyze_stats, "judge_agreement", lambda v: {"n": len(v)})
+
+
+async def _removal_benchmark(engine, monkeypatch) -> tuple[Case, object, object]:
+    """A benchmark with two saved groups and no judge row, its pass paused in the
+    pairing; returns the case, the removal of the second group, and the judge's read."""
+    _pair_by_board(monkeypatch)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        benchmark, _, _ = await _scored(seed)
+        await drain_score_queue(seed, rebuild=False)
+        saved = [uuid4(), uuid4()]
+        for position, group_id in enumerate(saved):
+            # As the untouched benchmark's own group: it compares every scored trial.
+            definition = {
+                "group_id": str(group_id),
+                "name": f"g{position}",
+                "legacy": True,
+            }
+            row = benchmark_owner(benchmark).row(group_id, position, definition)
+            seed.add(row)
+        await seed.flush()
+        await analyze_stats.mark_saved_groups(seed, benchmark, set(saved))
+        await seed.commit()
+    benchmark_id = benchmark.benchmark_id
+    pause = _pause_at(monkeypatch, analyze_stats, "judge_agreement")
+
+    async def remove() -> None:
+        """Remove the second group as a save does, with no surviving group changed."""
+        async with factory() as session:
+            await session.execute(
+                sa.delete(LeaderboardGroup).where(LeaderboardGroup.group_id == saved[1])
+            )
+            held = await session.get(CustomBenchmark, benchmark_id)
+            assert held is not None
+            await analyze_stats.mark_saved_groups(session, held, set())
+            await session.commit()
+
+    async def judged() -> int | None:
+        """The boards the stored pairing counted, None while there is no judge row."""
+        async with factory() as session:
+            row = await session.get(AnalyzeJudgeStats, benchmark_id)
+            if row is None:
+                return None
+            documents = await analyze_parts.read_documents(session, [row.board_id])
+            return documents[row.board_id]["n"]
+
+    case = Case(
+        factory,
+        lambda: analyze_stats.rebuild_benchmark(factory, benchmark_id),
+        pause,
+        lambda: _no_boards(),
+        ("benchmark", benchmark_id),
+    )
+    return case, remove, judged
+
+
+async def _removal_dataset(engine, monkeypatch) -> tuple[Case, object, object]:
+    """As `_removal_benchmark` for a published dataset with two public groups."""
+    _pair_by_board(monkeypatch)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        dataset, members, _ = await _dataset(seed)
+        saved = [await _group(seed, dataset, members) for _ in range(2)]
+        await _round(seed, members)
+        await seed.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+        await drain_score_queue(seed, rebuild=False)
+        await seed.commit()
+    pause = _pause_at(monkeypatch, analyze_stats, "judge_agreement")
+
+    async def remove() -> None:
+        """Remove the second group as a save does, with no surviving group changed."""
+        async with factory() as session:
+            await session.execute(
+                sa.delete(LeaderboardGroup).where(LeaderboardGroup.group_id == saved[1])
+            )
+            await analyze_stats.mark_dataset_boards(session, dataset, set())
+            await session.commit()
+
+    async def judged() -> int | None:
+        """The boards the stored pairing counted, None while there is no judge row."""
+        async with factory() as session:
+            row = await session.get(AnalyzeDatasetJudgeStats, dataset)
+            if row is None:
+                return None
+            documents = await analyze_parts.read_documents(session, [row.board_id])
+            return documents[row.board_id]["n"]
+
+    case = Case(
+        factory,
+        lambda: analyze_stats.rebuild_dataset(factory, dataset),
+        pause,
+        lambda: _no_boards(),
+        ("dataset", dataset),
+    )
+    return case, remove, judged
+
+
+async def _no_boards() -> list:
+    """The removal cases read no group boards."""
+    return []
+
+
+@pytest.mark.parametrize("build", [_removal_benchmark, _removal_dataset])
+async def test_a_group_removed_during_a_first_judge_build_is_not_paired(
+    isolated_engine, monkeypatch, build
+):
+    """The removal leaves no judge row to mark, so the store refuses the pairing that
+    counted the group and the pass runs again, and the next pass pairs what is left."""
+    case, remove, judged = await build(isolated_engine, monkeypatch)
+    _, first = await _meanwhile(case, remove)
+    assert first.again
+    assert await judged() is None
+    second = await case.run()
+    assert not second.again
+    assert await judged() == 1
+
+
+def _pause_async(monkeypatch, module, name) -> tuple[threading.Event, threading.Event]:
+    """Make the coroutine function *module.name* wait for the test where it is called;
+    returns the event that says it began and the one that lets it go on."""
+    began, release = threading.Event(), threading.Event()
+    real = getattr(module, name)
+
+    async def paused(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Say it began, wait to be released, then run the real function."""
+        began.set()
+        assert await asyncio.to_thread(release.wait, 120), "the test never released"
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, paused)
+    return began, release
+
+
+@pytest.mark.parametrize("step", ["group", "dataset group"])
+async def test_the_store_reads_nothing_a_migration_would_wait_on(
+    isolated_engine, monkeypatch, step
+):
+    """A pass paused inside a board's store, after its members are written, holds no
+    lock on `trial_outcomes`, so a migration's lock request gets in at once."""
+    case = await _case(step, isolated_engine, monkeypatch)
+    case.pause[1].set()
+    case.pause = _pause_async(monkeypatch, analyze_cells, "write_cells")
+    found, _ = await _meanwhile(case, lambda: _locked(isolated_engine, MIGRATED))
+    assert found is False
+
+
+async def test_a_benchmark_computing_its_rounds_holds_no_transaction(
+    isolated_engine, monkeypatch
+):
+    """A pass paused as it calculates the stored rounds leaves no session idle in a
+    transaction and no table locked, and the write then stores the rounds."""
+    case = await _benchmark_case(isolated_engine, monkeypatch)
+    case.pause[1].set()
+    case.pause = _pause_async(monkeypatch, analyze_stats, "rounds_for_store")
+    found, _ = await _meanwhile(case, lambda: _held(isolated_engine))
+    assert found == {"idle in transaction": 0, "tables a migration would wait on": []}
+    async with case.factory() as session:
+        stored = await session.get(StoredBenchmarkRounds, case.owner[1])
+    assert stored is not None

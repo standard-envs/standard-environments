@@ -305,9 +305,10 @@ the commit (see "Marks and the rebuild"). The writers:
 leaderboard as the benchmark owner and selects the trials it counts (`_selection`). It reads
 the benchmark's saved groups (its `leaderboard_groups` rows, through `group_owners`) and
 leaderboard settings again and rebuilds the group as saved, and calculates the configurations'
-cells (`read_cells`) before any write. Every read is its own statement outside a transaction
-(`reading`, an autocommit session over READ COMMITTED, which gave each statement its own
-snapshot already), and the statistics and sectors threads hold no session. Only the write is a
+cells and names each counted trial's task (`read_cells`, one read of `trial_outcomes`) before
+any write, so the write reads no `trial_outcomes` and holds no lock on it. Every read is its own
+statement outside a transaction (`reading`, an autocommit session over READ COMMITTED, which gave
+each statement its own snapshot already), and the statistics and sectors threads hold no session. Only the write is a
 transaction (`_rebuild_step`): it takes the group's advisory lock (taken only in the rebuild),
 rereads the marks (`_moved`) and stores nothing only if a mark the pass read is gone (another
 pass stored a newer board) or a definition mark is new or has another digest. A group or
@@ -319,7 +320,11 @@ stores what it computed, as it did before the split, and the mark stays, because
 the digest the pass read, so the next pass builds what the compute missed. A data mark over a
 definition mark keeps its `why` and moves the digest, so it refuses too. A score that lands on a
 held mark is not owed and does not refuse. A board that takes data marks faster than
-its build runs is stored each pass, and one that takes definition marks that fast is not. Until 2026-11-23 the lock came first and the reads, the
+its build runs is stored each pass, and one that takes definition marks that fast is not. The judge
+pairing, of a benchmark and of a dataset alike, also stores nothing, and the pass is `again`,
+when the boards it read are not the boards of the saved groups once the lock is held
+(`Computed.fresh`): a group removed meanwhile leaves no mark on a judge row not yet built. Until
+2026-11-23 the lock came first and the reads, the
 compute and the write shared one transaction, 90 to 175 s a step on production, so its
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
 migration `5e7a1c9d2b4f`) from ever getting its lock. The judge pairing, the stored rounds
@@ -780,9 +785,11 @@ The board build adds three sections to the document, and the status read adds on
   aggregate (`_AGG`) as two JSON arrays, so the trials are read once. `KEYED_BASE` binds `:keys`
   and limits each `RAW` branch and `SPANS`' `mixed` to them; a
   judge branch runs only when a `judge:` key is bound. The board's own reads fill those slots
-  with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query, `analyze_cells.STORED`
-  included, read byte for byte as before (`test_the_boards_own_queries_read_byte_for_byte_as_before`
-  pins their digests). On RandomBench (production, read-only, 2026-11-15) the keyed read returned
+  with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query read byte for byte as
+  before (`test_the_boards_own_queries_read_byte_for_byte_as_before` pins their digests).
+  `analyze_cells.STORED` is the exception since 2026-11-23: it reads the counted trials from bound
+  arrays, not the stored table, and the same test pins its own digest. On RandomBench (production,
+  read-only, 2026-11-15) the keyed read returned
   35,018 cells against 118,043 unkeyed, in 4.5 to 6.4 s against 10.9 to 16.7 s, with the part
   equal both ways on three passes. A row is shown under `analyze_cells.public_keys`, the
   `config_keys` prefix rule over a sha256 of the same input, never under its config key.
