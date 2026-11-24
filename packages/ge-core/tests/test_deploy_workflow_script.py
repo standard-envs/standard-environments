@@ -1401,7 +1401,7 @@ esac""",
     )
     copies = tmp_path / "copies"
     copies.mkdir()
-    stub("date", "echo 1700000000")
+    stub("date", 'case "$1" in +%s) echo 1700000000 ;; *) echo "human time" ;; esac')
     stub(
         "gcloud",
         f"""case "$1 $2" in
