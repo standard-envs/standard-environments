@@ -132,6 +132,14 @@ def test_every_workflow_timeout_has_a_dated_incident():
                 and not re.search(r"no\s+incident|not\s+recorded", row, re.I)
                 for row in above
             ), (path.name, line.strip())
+    runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
+    bound_minutes = int(re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)[1])
+    for review in ("code-review.yml", "open-code-review.yml"):
+        for job in yaml.safe_load((ROOT / ".github/workflows" / review).read_text())[
+            "jobs"
+        ].values():
+            if job.get("timeout-minutes"):
+                assert job["timeout-minutes"] < bound_minutes, review
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
     assert "--timeout=60" in step["run"]
