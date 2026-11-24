@@ -502,7 +502,7 @@ seconds, doubling, keeping that ask. A shared worker does not start it.
 
 It runs the comparison ask consumer (`comparison_asks`, `okf/architectures/live-events.md`,
 added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which each insert into
-`comparison_asks` sends. Each ask is finished in its own commit under a key share on the
+`comparison_asks` sends. A comparison's asks are finished together in one commit under a key share on the
 comparison's run groups and the score locks of its task families, so a score drain of one of
 its jobs waits for the measure instead of overlapping it. A shared worker does not start it, and a consumer that exits stops the worker.
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -25,7 +25,7 @@ from test_comparison_verdicts import (
     _verdicts,
 )
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
-from test_transaction_lock_order import _cross, _deadlocks
+from test_transaction_lock_order import _cross, _deadlocks, _pause_follow
 
 from ge_api.analysis_targets import IssueState, MeasuredVerdict
 from ge_api.db.session import ask_at_commit
@@ -124,6 +124,41 @@ async def test_a_failed_comparison_measure_survives_drain_commit_and_restarts_by
 
     row = await _reward(session, comparison_id, edit[0])
     assert (row.verdict, row.tasks) == (MeasuredVerdict.IMPROVED, 3)
+    assert await _asks(session) == []
+    await session.refresh(issue)
+    assert issue.state == IssueState.RESOLVED
+
+
+async def test_a_measure_that_fails_after_writing_leaves_no_rows_and_stays_asked(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A measure that writes its verdicts and the issue's move, then raises, leaves
+    neither; its ask stays on that comparison and the next pass finishes it."""
+    comparison_id, _arms, issue = await _failed_measure(
+        session, client, fake_catalogs, monkeypatch
+    )
+    measure = comparison_verdicts.measure_comparison
+    wrote: list[bool] = []
+
+    async def writes_then_fails(worker, owed_id) -> bool:
+        """Run the real measure, note that it wrote verdict rows, then raise."""
+        await measure(worker, owed_id)
+        wrote.append(await _verdicts(worker, owed_id) != {})
+        raise RuntimeError("fails after writing")
+
+    _no_sweep(monkeypatch)
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", writes_then_fails)
+    assert await drain_comparison_asks(_worker(session)) == (True, True)
+
+    assert wrote == [True]
+    assert await _verdicts(session, comparison_id) == {}
+    assert await _asks(session) == [([], [comparison_id])]
+    await session.refresh(issue)
+    assert issue.state == IssueState.OPEN
+
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", measure)
+    assert await drain_comparison_asks(_worker(session)) == (True, False)
+    assert await _verdicts(session, comparison_id) != {}
     assert await _asks(session) == []
     await session.refresh(issue)
     assert issue.state == IssueState.RESOLVED
@@ -269,13 +304,16 @@ async def test_an_ask_present_before_the_worker_starts_is_finished_with_no_new_e
 async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backoff(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """A pass whose first ask fails whole keeps it and finishes the one behind it; the
-    consumer then rests exactly 1.0 s, with no second pass."""
+    """A pass whose first ask fails whole keeps it and measures the one behind it, which
+    names another comparison; the consumer rests exactly 1.0 s, with no second pass."""
     comparison_id, _pair, _issue_row = await _failed_measure(
         session, client, fake_catalogs, monkeypatch
     )
-    await ask_for_comparisons(session, comparison_ids=[comparison_id])
+    # The ask behind names another comparison, so it is not merged with the first.
+    behind_comparison = uuid4()
+    await ask_for_comparisons(session, comparison_ids=[behind_comparison])
     await session.commit()
+    measure = _Measure(monkeypatch, set())
     failing, _behind = list(
         await session.scalars(
             sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
@@ -308,7 +346,128 @@ async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backo
     assert passes == [(True, True)]
     assert rests == [1.0]
     assert list(await session.scalars(sa.select(ComparisonAsk.ask_id))) == [failing]
+    assert measure.asked == [behind_comparison]
+    assert await _verdicts(session, comparison_id) == {}
+
+
+class _Measure:
+    """`measure_comparison` noting each id asked, failing for the ids in `fails`."""
+
+    def __init__(self, monkeypatch, fails: set[UUID]) -> None:
+        """Stand in for the real measure, which runs for every id not in *fails*."""
+        self.asked: list[UUID] = []
+        self.fails = fails
+        self._real = comparison_verdicts.measure_comparison
+        monkeypatch.setattr(comparison_verdicts, "measure_comparison", self)
+
+    async def __call__(self, session, comparison_id: UUID) -> bool:
+        """Note the comparison, then fail or measure it for real."""
+        self.asked.append(comparison_id)
+        if comparison_id in self.fails:
+            raise RuntimeError("measure_comparison failed")
+        return await self._real(session, comparison_id)
+
+
+async def test_a_measure_that_keeps_failing_leaves_one_ask_and_is_measured_once_a_pass(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Three score events of a comparison whose measure never succeeds leave one ask
+    for it, and one worker pass measures it once, not once per event."""
+    comparison_id, (base, _edit) = await _launched(client, session, fake_catalogs)
+    measure = _Measure(monkeypatch, {comparison_id})
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    assert measure.asked == [comparison_id] * 3
+    measure.asked.clear()
+
+    assert await drain_comparison_asks(_worker(session)) == (True, True)
+
+    asks = await _asks(session)
+    assert (len(asks), len(measure.asked)) == (1, 1)
+    assert asks == [([], [comparison_id])]
+
+
+async def test_a_pass_that_measures_a_comparison_deletes_every_ask_it_merged(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Six asks left by a failing measure are all gone after the one pass that
+    measures the comparison, and its verdicts are written."""
+    comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
+    await _issue(session, comparison_id, base[0])
+    measure = _Measure(monkeypatch, {comparison_id})
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await _land_arm(session, edit, [0.7, 0.8, 0.75])
+    assert len(await _asks(session)) == 6
+    measure.fails.clear()
+    measure.asked.clear()
+
+    assert await drain_comparison_asks(_worker(session)) == (True, False)
+
+    assert await _asks(session) == []
+    assert measure.asked == [comparison_id]
     assert await _verdicts(session, comparison_id) != {}
+
+
+async def test_a_failed_merge_keeps_the_first_ask_naming_only_what_failed(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Of the asks merged for a failing comparison and one that has since been deleted,
+    one ask stays: the first, naming the failing comparison and no other."""
+    comparison_id, (base, _edit) = await _launched(client, session, fake_catalogs)
+    gone = uuid4()
+    measure = _Measure(monkeypatch, {comparison_id})
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await ask_for_comparisons(session, comparison_ids=[comparison_id, gone])
+    await session.commit()
+    first = await session.scalar(sa.select(sa.func.min(ComparisonAsk.ask_id)))
+    measure.asked.clear()
+
+    assert await drain_comparison_asks(_worker(session)) == (True, True)
+
+    assert sorted(measure.asked) == sorted([comparison_id, gone])
+    left = await session.execute(
+        sa.select(
+            ComparisonAsk.ask_id, ComparisonAsk.job_ids, ComparisonAsk.comparison_ids
+        )
+    )
+    assert [(ask_id, list(jobs), list(named)) for ask_id, jobs, named in left] == [
+        (first, [], [comparison_id])
+    ]
+
+
+async def test_an_ask_committed_while_the_worker_measures_is_kept_for_the_next_pass(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """An ask a second session commits after the worker locked its asks survives the
+    worker's commit, and the next pass measures it."""
+    factory, comparison_id, _issue_id, _jobs = await _committed_comparison(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    async with factory() as seed:
+        for _ in range(2):
+            await ask_for_comparisons(seed, comparison_ids=[comparison_id])
+        await seed.commit()
+        seed_ids = list(
+            await seed.scalars(
+                sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
+            )
+        )
+    async with factory() as worker, worker.begin():
+        reached, release, _measured = await _holding(monkeypatch, worker)
+        finishing = asyncio.create_task(finish_ask(worker, seed_ids[0]))
+        await asyncio.wait_for(reached.wait(), 30)
+        async with factory() as event:
+            await ask_for_comparisons(event, comparison_ids=[comparison_id])
+            await event.commit()
+        release.set()
+        assert await finishing is True
+    async with factory() as check:
+        left = list(await check.scalars(sa.select(ComparisonAsk.ask_id)))
+    assert len(left) == 1
+    assert left[0] not in seed_ids
+
+    assert await drain_comparison_asks(factory) == (True, False)
+    async with factory() as check:
+        assert await _asks(check) == []
 
 
 async def test_the_consumer_locks_every_family_a_drain_of_its_jobs_locks(
@@ -459,30 +618,41 @@ async def _holding(monkeypatch, holder):
     return reached, release, measured
 
 
+@pytest.mark.parametrize("extra_asks", [0, 2])
 async def test_two_workers_of_one_comparison_ask_measure_it_once(
-    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, extra_asks
 ) -> None:
-    """A second worker waits on the ask the first holds, then finds it deleted and
-    measures nothing, so the issue moves once."""
+    """A second worker, starting from the comparison's last ask, waits on the asks the
+    first holds, finds them deleted and measures nothing, so the issue moves once."""
     factory, comparison_id, issue_id, _jobs = await _committed_failed_measure(
         client, api_app, isolated_engine, monkeypatch, fake_catalogs
     )
     async with factory() as probe:
-        (ask_id,) = await probe.scalars(sa.select(ComparisonAsk.ask_id))
+        for _ in range(extra_asks):
+            await ask_for_comparisons(probe, comparison_ids=[comparison_id])
+        await probe.commit()
+        # Review finding shown invalid (PR 2761): this test inserts the extra asks, so
+        # extra_asks=2 always has distinct ids; locking only the selected ask fails it,
+        # which it could not if both workers shared one ask.
+        ask_ids = list(
+            await probe.scalars(
+                sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
+            )
+        )
     with _deadlocks(isolated_engine) as deadlocks:
         async with factory() as first, factory() as second, factory() as observer:
             reached, release, measured = await _holding(monkeypatch, first)
             pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
 
-            async def finish(session) -> None:
+            async def finish(session, ask_id) -> None:
                 """Finish the ask as the worker does and commit."""
                 async with session.begin_nested():
                     await finish_ask(session, ask_id)
                 await session.commit()
 
             await _cross(
-                lambda: finish(first),
-                lambda: finish(second),
+                lambda: finish(first, ask_ids[0]),
+                lambda: finish(second, ask_ids[-1]),
                 reached,
                 release,
                 observer,
@@ -593,6 +763,73 @@ async def test_the_operator_retry_and_the_worker_finish_one_comparison_without_d
             )
         )
         assert list(rows)
+
+
+async def test_a_regrade_drain_and_the_operator_retry_finish_without_deadlock(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """A regrade's drain holds one task's family, then its first verdict insert
+    key-shares the groups; the operator retry holds a group and wants that family."""
+    factory, _comparison_id, group_id = await _committed_refused_retry(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    async with factory() as seed:
+        failed_task = await seed.scalar(
+            sa.select(JobSubmission.task_id)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.group_id == group_id,
+                JobSubmission.status == RunStatus.FAILED,
+            )
+        )
+        job = (
+            await seed.scalars(
+                sa.select(JobSubmission).where(
+                    JobSubmission.task_id == failed_task,
+                    JobSubmission.status == RunStatus.SUCCEEDED,
+                )
+            )
+        ).one()
+        regrade = await _grading(seed, job, await _trial(seed, job, reward=0.7))
+        await seed.commit()
+    retried: list[OperatorRetryResult] = []
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as drain, factory() as retry, factory() as observer:
+            reached, release = _pause_follow(monkeypatch, drain)
+            pid = await retry.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def regrade_lands() -> None:
+                """Land the regrade; its commit drains the family, then follows the
+                comparison."""
+                await _land(
+                    drain,
+                    await drain.get_one(JobSubmission, regrade.job_id),
+                    reward=0.25,
+                )
+
+            async def retries() -> None:
+                """Press Retry on the failed group as the operator does, and commit."""
+                retried.append(
+                    await retry_run_group_failures(
+                        retry,
+                        group_id,
+                        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                        meter=api_app.state.services.meter,
+                        idempotency_key="operator-retry",
+                        reason_codes=None,
+                        max_replacements=1,
+                        now=datetime.now(UTC),
+                        may_spend_owner_keys=True,
+                    )
+                )
+                await retry.commit()
+
+            await _cross(regrade_lands, retries, reached, release, observer, pid)
+        assert not deadlocks, deadlocks
+    assert [(r.created_count, r.skipped_count) for r in retried] == [(1, 0)]
 
 
 async def test_the_worker_locks_its_families_before_it_measures_and_reports_the_hold(

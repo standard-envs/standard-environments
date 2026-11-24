@@ -471,11 +471,15 @@ async def measure_owed(
 ) -> list[UUID]:
     """Measure these comparisons and those of *job_ids*, each in a savepoint of its own;
     returns the ids that failed, which keep their older rows."""
-    # Local: the run-ends module reaches this one through the boards.
+    # Local: the run-ends module reaches this one through the boards. Review finding
+    # shown invalid (move `run_families`): `score_projection` defers its `run_ends`
+    # imports the same way.
     from ge_api.services.run_ends import run_families
 
     found = await _comparisons_of(session, job_ids) if job_ids else []
     owed = sorted({*comparison_ids, *found})
+    # Review finding shown invalid (batch `_siblings`): `measure_comparison` reads it
+    # again per comparison, and no baseline shows a delay on this path.
     groups = {group for owed_id in owed for group in await _siblings(session, owed_id)}
     # Rows before families (`lock_order.STAGES`): a verdict insert key-shares its
     # groups, so an operator retry's FOR UPDATE on one waits here, before the families.
@@ -516,6 +520,8 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
         )
         await ask_for_comparisons(session, job_ids=job_ids)
         return
+    # The verdict insert key-shares the groups and did not wait on the operator retry:
+    # test_a_regrade_drain_and_the_operator_retry_finish_without_deadlock.
     for comparison_id in comparisons:
         try:
             async with session.begin_nested():

@@ -326,10 +326,11 @@ including a decision that started a replacement, which the consumer then release
 operator-retry credential refusal (`run_group_retries.py`) writes none, so a comparison
 waiting on it stays unmeasured until the sweep. The row's trigger sends
 `queue:comparison-asks`. The worker's
-control consumer `comparison_asks` finishes each ask in its own commit: it locks the ask,
+control consumer `comparison_asks` finishes a comparison's asks together in one commit: it
+locks the ask and every ask naming one of its comparisons in one statement, in id order,
 key-shares the comparison's run groups, takes the score locks of their families
 (`lock_families`, the lock a score drain of any of its jobs takes first), measures each
-comparison in a savepoint of its own and deletes the ask. The groups come first, in lock-stage
+comparison once in a savepoint of its own and deletes the asks. The groups come first, in lock-stage
 order (rows, then families), because a verdict insert key-shares them: an operator retry that
 holds one waits at that key share instead of deadlocking with the measure. A score drain still
 takes its families before its verdict inserts. A comparison that fails keeps its older rows
@@ -338,10 +339,19 @@ fires on insert only, to name only the failed comparisons, and the pass reports 
 last job awaits its retry decision, is released with no failure, and its own retry decision or
 cancel asks again. An ask that fails as a whole, or whose comparisons fail on every attempt,
 stays and is retried on `serve_asks`' backoff (1 to 30 seconds), as the sweep retried it every
-five minutes; no cap bounds it, and the pass goes on to the asks behind it. Asks are not
-merged per comparison, so a measure that always fails leaves one ask per later event of that
-comparison, each retried on every pass. That is reasoned from the code, not measured, and
-comparisons are rare. Nothing on the page subscribes to it.
+five minutes; no cap bounds it, and the pass goes on to the asks behind it. Asks are
+merged when finished, not when inserted: the pass locks the ask and every ask naming one of
+its comparisons, measures those comparisons once and keeps the first ask, narrowed to the
+comparisons that failed, so a measure that always fails costs one measure per comparison per
+pass, not one per event. An ask that shares a comparison only with a merged ask, not with the
+triggering one, is finished on its own, so that comparison is measured again in the same
+pass. An ask that names only jobs (written when the comparison lookup failed) merges with
+no ask, so a direct ask for its comparison measures it again. An ask that fails as a whole,
+before any comparison is measured, keeps every ask it was merged with; each later ask among
+them retries it in the same pass, and the pass rests the backoff either way. An ask a
+score event commits after the consumer locked its asks is not in that set, and the next pass
+measures it. The cost in production is reasoned from the code, not timed. Nothing on the
+page subscribes to it.
 
 A new campaign reservation or a changed unbound claim deadline sends
 `queue:campaign-expiry` in the owning commit. The row retains its deadline across a

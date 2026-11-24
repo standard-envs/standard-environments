@@ -1,0 +1,68 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:19.251350Z"
+  kind: reread
+  status: pass
+  method: "Read each note's comparison-ask paragraphs against finish_ask and drain_comparison_asks in comparison_asks.py and the merge sentence this change adds; did not reread the rest of each note."
+  details: "A comparison's asks are finished together: locked in id order in one statement, measured once, deleted or narrowed to the failures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:19.251350Z"
+  kind: reread
+  status: pass
+  method: "Read each note's comparison-ask paragraphs against finish_ask and drain_comparison_asks in comparison_asks.py and the merge sentence this change adds; did not reread the rest of each note."
+  details: "A comparison's asks are finished together: locked in id order in one statement, measured once, deleted or narrowed to the failures."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:19.251350Z"
+  kind: reread
+  status: pass
+  method: "Read each note's comparison-ask paragraphs against finish_ask and drain_comparison_asks in comparison_asks.py and the merge sentence this change adds; did not reread the rest of each note."
+  details: "A comparison's asks are finished together: locked in id order in one statement, measured once, deleted or narrowed to the failures."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:20.178895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md and ge-analyze-implementation.md changed; searched docs_seed for comparison_asks (no match) and read analyze-board.md's comparison-ask line; did not read the rest."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:20.178895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md and ge-analyze-implementation.md changed; searched docs_seed for comparison_asks (no match) and read analyze-board.md's comparison-ask line; did not read the rest."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:20:21.005539Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph in each note against finish_ask and drain_comparison_asks after the headless review; did not reread the rest of either note."
+  details: "Scoped the one-measure claim: a whole-ask failure is still tried once per ask, and an ask sharing a comparison only with a merged ask is finished on its own."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:20:21.005539Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph in each note against finish_ask and drain_comparison_asks after the headless review; did not reread the rest of either note."
+  details: "Scoped the one-measure claim: a whole-ask failure is still tried once per ask, and an ask sharing a comparison only with a merged ask is finished on its own."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:28:25.761791Z"
+  kind: reread
+  status: unknown
+  method: "Reread the comparison-ask paragraph against finish_ask and measure_owed after the Devin review; did not reread the rest of the note."
+  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it.\nRetraction: Retracted: the sentence it vouched for said merged asks wait for the backoff, and a later ask of the same pass retries them at once."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:28:51.568149Z"
+  kind: reread
+  status: unknown
+  method: "Reread the comparison-ask paragraph against finish_ask and measure_owed after the Devin review; did not reread the rest of the note."
+  details: "States that a failure before any comparison is measured keeps every merged ask until the backoff retries it.\nRetraction: Retracted: the sentence it vouched for said merged asks wait for the backoff, and a later ask of the same pass retries them at once."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T15:36:31.080625Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison-ask paragraph against finish_ask, drain_comparison_asks and follow_comparisons after the second review round; did not reread the rest of the note."
+  details: "A whole-ask failure keeps every merged ask and a later ask of the pass retries it at once; an ask naming only jobs merges with no ask."
