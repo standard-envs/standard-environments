@@ -937,6 +937,12 @@ async def test_whole_benchmark_deletion_preserves_internal_followup_chain(
     assert await session.get(Analysis, followup_id) is not None
 
 
+# Hang guard, not a speed bound. #1158's projection runs in the writer
+# commit, before purge entry and again before delete returns. The drain ran
+# past 5s on 2026-11-24; that date stays beside this cap.
+PROJECTION_HANG_S = 30
+
+
 @pytest.mark.parametrize("finish", ["deleted", "failed", "cancelled", "disconnected"])
 async def test_purge_fence_survives_commits_and_releases(
     isolated_engine, monkeypatch, tmp_path, finish
@@ -1018,7 +1024,7 @@ async def test_purge_fence_survives_commits_and_releases(
             )
         )
         try:
-            await asyncio.wait_for(entered.wait(), 3)
+            await asyncio.wait_for(entered.wait(), PROJECTION_HANG_S)
             from ge_api.services.run_groups import RunGroupRefused, _select_custom_tasks
 
             with pytest.raises(RunGroupRefused, match="deletion has started"):
@@ -1046,11 +1052,7 @@ async def test_purge_fence_survives_commits_and_releases(
                     await deleting.close()
             else:
                 release.set()
-                # Hang guard, not a speed bound. #1158's score projection runs
-                # in this commit, and that drain ran past 5s on 2026-11-24.
-                # The date stays beside this cap. "This commit" is the writer
-                # transaction's projection, which is what the wait has to cover.
-                result = await asyncio.wait_for(deletion, 30)
+                result = await asyncio.wait_for(deletion, PROJECTION_HANG_S)
                 assert result.outcome == (
                     "deleted" if finish == "deleted" else "archived"
                 )
