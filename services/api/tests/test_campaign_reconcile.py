@@ -793,7 +793,7 @@ async def test_a_sweep_restore_completes_nothing_before_a_dead_carry_reopens(
     await session.execute(
         sa.update(Campaign)
         .where(Campaign.campaign_id == UUID(started["campaign_id"]))
-        .values(status=status)
+        .values(status=status, **({"fired_at": None} if status == "filling" else {}))
     )
     await session.commit()
 
