@@ -569,6 +569,8 @@ async def follow_jobs(
         lost.append(
             _lost_keys(CampaignTask.task_id.in_(sa.select(Task.task_id).where(named)))
         )
+    # The unchanged-carried-tile witness drives a setup change to publication;
+    # dropping the setup-only campaign result leaves its ask absent.
     setup_changed = [Trial.job_id == sa.any_(jobs)]
     if families:
         setup_changed.append(named)
@@ -996,6 +998,8 @@ async def recount_campaigns(
     # The held jobs wait on admission, so the commit that fires asks for a pass.
     if any(fired for fired, _, _, _ in results):
         wake_dispatcher_on_commit(session.sync_session)
+    # Each real touch can ask again; the publish drain recounts without asking and
+    # acknowledges the blocked asks in one pass, as the blocked-recounts test shows.
     if ask_for_publish:
         for _, campaign_id, status, published_at in results:
             if status == "complete" and published_at is None:

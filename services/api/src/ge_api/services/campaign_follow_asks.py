@@ -78,6 +78,8 @@ async def finish_publish_ask(
             outcome = await publish_campaign_outcome(
                 publisher, ask.campaign_ids[0], await database_now(publisher)
             )
+        # A campaign ready only under the lock, or with a changed staged setup,
+        # keeps its ask for the next pass; an ineligible one is finished.
         if outcome == "retry":
             return False
         await owner.delete(ask)
@@ -104,6 +106,8 @@ async def drain_follow_asks(
                 publish_asks = await finish_ask(session, ask_id)
             for publish_ask in publish_asks:
                 failed |= not await finish_publish_ask(factory, publish_ask)
+        # If publication raises, split siblings are committed asks; the failed-pass
+        # retry visits them separately, even if this campaign keeps raising.
         except Exception:  # noqa: BLE001 -- one ask must not hold up the others
             logger.exception("campaign follow ask failed ask=%s", ask_id)
             failed = True

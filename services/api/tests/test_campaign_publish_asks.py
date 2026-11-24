@@ -549,6 +549,46 @@ async def test_one_failed_publication_does_not_hold_other_campaigns(
         )
 
 
+async def test_raising_publication_does_not_starve_split_sibling(
+    race_sessions, api_app, fake_catalogs, monkeypatch
+) -> None:
+    """A repeatedly raising campaign leaves its sibling free on the next pass."""
+    first, _, second = await _race_library(
+        race_sessions, api_app, fake_catalogs, second=True
+    )
+    failing, sibling = sorted((UUID(first["campaign_id"]), UUID(second["campaign_id"])))
+    async with race_sessions() as seed:
+        await seed.execute(sa.delete(CampaignFollowAsk))
+        seed.add(CampaignFollowAsk(job_ids=[], campaign_ids=[failing, sibling]))
+        await seed.commit()
+    publish = campaign_follow_asks.finish_publish_ask
+    failures = 0
+
+    async def raise_for_first(factory, ask_id):
+        """Raise before publishing one campaign and run the sibling's real path."""
+        nonlocal failures
+        async with factory() as check:
+            ask = await check.get_one(CampaignFollowAsk, ask_id)
+            if ask.campaign_ids == [failing]:
+                failures += 1
+                raise RuntimeError("publication interrupted")
+        return await publish(factory, ask_id)
+
+    monkeypatch.setattr(campaign_follow_asks, "finish_publish_ask", raise_for_first)
+    assert await drain_follow_asks(race_sessions) == (True, True)
+    async with race_sessions() as check:
+        asks = list(await check.scalars(sa.select(CampaignFollowAsk)))
+        assert sorted(ask.campaign_ids[0] for ask in asks) == [failing, sibling]
+        assert (await check.get_one(Campaign, sibling)).published_at is None
+    assert await drain_follow_asks(race_sessions) == (True, True)
+    async with race_sessions() as check:
+        assert (await check.get_one(Campaign, sibling)).published_at is not None
+        assert (await check.get_one(Campaign, failing)).published_at is None
+        asks = list(await check.scalars(sa.select(CampaignFollowAsk)))
+        assert [ask.campaign_ids for ask in asks] == [[failing]]
+    assert failures == 2
+
+
 async def test_committed_recount_wakes_the_idle_publication_consumer(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ) -> None:
