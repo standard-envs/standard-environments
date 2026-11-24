@@ -3,7 +3,7 @@
 import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -18,6 +18,7 @@ from ge_api.db.tables import HeldImageHandoffAsk, JobSubmission
 from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
+from ge_worker.runner_policy import preparation_identity
 from ge_worker.service import _held_image_group_of
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
@@ -178,6 +179,99 @@ async def test_drain_preserves_armed_head_deadlines(lane, sessions) -> None:
     assert (after.runner_image_retry_at, after.due_at) == (retry_at, due_at)
 
 
+async def test_locked_head_defers_its_group_without_blocking_other_groups(
+    lane, sessions
+) -> None:
+    """A locked group keeps its ask while another group advances."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    locked, other = await _jobs(sessions, 2)
+    for job_id in (locked, other):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    identities = sorted(
+        (
+            lane.identity,
+            preparation_identity(
+                lane.request.workflow_id, "registry.example/other:tag"
+            ),
+        )
+    )
+    async with sessions() as session:
+        for job_id, identity in zip((locked, other), identities, strict=True):
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(
+                    runner_image_workflow_id=identity,
+                    runner_image_retry_at=None,
+                    due_at=None,
+                )
+            )
+        await session.commit()
+    rows = {row.job_id: row for row in await _rows(sessions, [locked, other])}
+    groups = {job_id: _held_image_group_of(row) for job_id, row in rows.items()}
+    async with sessions() as session:
+        session.add_all(
+            HeldImageHandoffAsk(deployment=lane.service.deployment, group_key=group)
+            for group in groups.values()
+        )
+        await session.commit()
+
+    async with sessions() as holder:
+        await holder.execute(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == locked)
+            .with_for_update()
+        )
+        assert (
+            await asyncio.wait_for(lane.service.drain_held_image_handoffs(), timeout=2)
+            == 1
+        )
+        rows = {row.job_id: row for row in await _rows(sessions, [locked, other])}
+        assert rows[locked].runner_image_retry_at is None
+        assert rows[other].runner_image_retry_at is not None
+        async with sessions() as session:
+            remaining = list(
+                await session.scalars(sa.select(HeldImageHandoffAsk.group_key))
+            )
+        assert remaining == [groups[locked]]
+        await holder.rollback()
+
+    assert await lane.service.drain_held_image_handoffs() == 1
+    [after] = await _rows(sessions, [locked])
+    assert after.runner_image_retry_at is not None
+    assert after.due_at == after.runner_image_retry_at
+    async with sessions() as session:
+        assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
+
+
+async def test_successful_head_release_wakes_dispatcher_on_commit(
+    lane, sessions, monkeypatch
+) -> None:
+    """A successful same-group release wakes the dispatcher after its commit."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, follower = await _jobs(sessions, 2)
+    for job_id in (head, follower):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(
+                runner_image_retry_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+                due_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    wake = Mock()
+    monkeypatch.setattr("ge_api.db.session.wake_dispatcher", wake)
+    lane.runner.reasons = []
+    assert await lane.service.prepare_wait(head, "run-1") is False
+    assert wake.called
+    [after] = await _rows(sessions, [follower])
+    assert after.runner_image_held_at is None
+    assert after.look_at is not None
+
+
 async def test_drain_does_not_delete_an_ask_committed_after_its_snapshot(
     lane, sessions, monkeypatch
 ) -> None:
@@ -215,10 +309,10 @@ async def test_drain_does_not_delete_an_ask_committed_after_its_snapshot(
         assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
 
 
-async def test_changed_head_rolls_back_the_ask_before_retry(
+async def test_drain_reselects_a_head_cancelled_during_handoff(
     lane, sessions, monkeypatch
 ) -> None:
-    """A head cancelled after election is not acknowledged without a handoff."""
+    """Cancel after election, then arm the next head before consuming the ask."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 2)
     for job_id in ids:
@@ -252,17 +346,12 @@ async def test_changed_head_rolls_back_the_ask_before_retry(
         return result
 
     monkeypatch.setattr(lane.service, "_held_group_head", cancel_after_read)
-    with pytest.raises(RuntimeError, match="head changed"):
-        await lane.service.drain_held_image_handoffs()
-    async with sessions() as session:
-        assert (
-            len(list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id)))) == 1
-        )
-    [before] = await _rows(sessions, [follower.job_id])
-    assert before.runner_image_retry_at is None
     assert await lane.service.drain_held_image_handoffs() == 1
     [after] = await _rows(sessions, [follower.job_id])
     assert after.runner_image_retry_at is not None
+    assert after.due_at == after.runner_image_retry_at
+    async with sessions() as session:
+        assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
 
 
 async def test_departure_ask_is_removed_when_group_is_empty(lane, sessions) -> None:

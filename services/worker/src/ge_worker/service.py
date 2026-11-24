@@ -7017,16 +7017,19 @@ class JobService:
     async def drain_held_image_handoffs(self) -> int:
         """Arm unowned retry heads and remove the handoffs this pass answered."""
         answered = 0
+        deferred: set[str] = set()
         while True:
             async with self._sessionmaker() as session:
-                groups = list(
-                    await session.scalars(
+                groups = [
+                    group
+                    for group in await session.scalars(
                         sa.select(HeldImageHandoffAsk.group_key)
                         .where(HeldImageHandoffAsk.deployment == self.deployment)
                         .distinct()
                         .order_by(HeldImageHandoffAsk.group_key)
                     )
-                )
+                    if group not in deferred
+                ]
             if not groups:
                 return answered
             for group in groups:
@@ -7042,23 +7045,25 @@ class JobService:
                     )
                     if not asks:
                         continue
-                    head_id = await self._held_group_head(session, group)
-                    if head_id is not None:
+                    # API cancellation can change eligibility without the group lock.
+                    while True:
+                        head_id = await self._held_group_head(session, group)
+                        if head_id is None:
+                            break
                         head = await session.scalar(
-                            sa.select(JobSubmission)
-                            .where(
-                                JobSubmission.job_id == head_id,
-                                _eligible_held_preparation(self.deployment),
-                                _held_image_group() == group,
-                                JobSubmission.runner_image_held_at.is_not(None),
-                            )
-                            .with_for_update(key_share=True)
+                            self._held_group_query(group)
+                            .where(JobSubmission.job_id == head_id)
+                            .with_for_update(key_share=True, skip_locked=True)
                             .execution_options(populate_existing=True)
                         )
                         if head is None:
-                            raise RuntimeError("held-image head changed during handoff")
+                            if await self._held_group_head(session, group) != head_id:
+                                continue
+                            # A rollback or crash relies on the 30 s reconcile wake.
+                            deferred.add(group)
+                            break
                         if await self._held_group_head(session, group) != head_id:
-                            raise RuntimeError("held-image head changed during handoff")
+                            continue
                         if head.runner_image_retry_at is None:
                             now = await session.scalar(
                                 sa.select(sa.func.clock_timestamp())
@@ -7066,6 +7071,9 @@ class JobService:
                             assert now is not None
                             head.runner_image_retry_at = now
                             head.due_at = now
+                        break
+                    if group in deferred:
+                        continue
                     await session.execute(
                         sa.delete(HeldImageHandoffAsk).where(
                             HeldImageHandoffAsk.ask_id
@@ -7181,6 +7189,7 @@ class JobService:
             )
             .execution_options(synchronize_session=False)
         )
+        wake_dispatcher_on_commit(session.sync_session)
         return cast(sa.CursorResult[Any], result).rowcount
 
     async def launch(self, job_id: UUID, run_id: str) -> None:

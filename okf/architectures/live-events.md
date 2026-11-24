@@ -878,8 +878,10 @@ authorization and durable evidence rules.
    A preparation failure or identity change records an owed handoff in the departure
    transaction and asks for a dispatcher wake. A full pass at startup or on that wake
    drains the asks under each group's lock before due delivery; it arms an unarmed
-   head now and leaves an armed head untouched. The existing reconcile wake recovers
-   a lost signal; the retained sweep covers rollout. Normal cancellation transfers the
+   head now and leaves an armed head untouched. A row-locked head keeps its asks for
+   a later pass while other groups proceed; a successful release wakes the dispatcher
+   after commit. The existing reconcile wake recovers a lost signal; the retained
+   sweep covers rollout. Normal cancellation transfers the
    timer atomically and adds no probe here. A crash or mixed-version departure that
    leaves an unarmed successor can cause at most one early probe per departure; main
    arms it on the next sweep.

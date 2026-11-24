@@ -68,3 +68,24 @@
   status: pass
   method: "Re-read the merged held-image retry and due passages and durable ask/drain against the post-rebase transfer and dispatcher code."
   details: "Combined main handoff semantics with the durable departure queue after the rebase."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:33:37.921149Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
+  details: "Record deferred locked groups, continued processing and the post-commit release wake."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:33:37.921149Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
+  details: "Record deferred locked groups, continued processing and the post-commit release wake."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:33:37.921149Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
+  details: "Record deferred locked groups, continued processing and the post-commit release wake."
