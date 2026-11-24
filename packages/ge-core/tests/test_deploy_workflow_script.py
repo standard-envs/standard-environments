@@ -1286,3 +1286,149 @@ def test_a_release_whose_zero_image_cannot_be_built_leaves_the_hold_to_the_zero_
     assert done.returncode == 0, done.stderr
     assert "::warning title=Zero image not built::" in done.stdout
     assert json.loads((tmp_path / "zero.json").read_text()) == {"ref": ""}
+
+
+def test_resolver_read_object_treats_every_listing_error_as_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing object is absent; a failed listing is a read failure, not empty."""
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name") == "Resolve the Error Reporting group a merged fix names"
+    ]
+    script = resolve["run"]
+    start = script.index("read_object() {")
+    end = script.index("\n}\n", start) + len("\n}\n")
+    helper = script[start:end]
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gcloud = bin_dir / "gcloud"
+    gcloud.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "storage" ] && [ "$2" = "ls" ]; then\n'
+        '  echo "$GCLOUD_LISTING" >&2; exit 1; fi\n'
+        "exit 0\n"
+    )
+    gcloud.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+    denied = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={**os.environ, "GCLOUD_LISTING": "Permission denied"},
+        capture_output=True,
+        text=True,
+    )
+    assert denied.returncode == 1
+
+    absent = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={**os.environ, "GCLOUD_LISTING": "One or more URLs matched no objects."},
+        capture_output=True,
+        text=True,
+    )
+    assert absent.returncode == 0
+
+    # A resource name containing 404 is a failed listing, not an absent object.
+    named = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={
+            **os.environ,
+            "GCLOUD_LISTING": "Permission denied for gs://bucket/404-report",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert named.returncode == 1
+
+    # Text that merely says "not found" (a missing command, credentials) is not absence.
+    missing_command = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={**os.environ, "GCLOUD_LISTING": "gcloud: command not found"},
+        capture_output=True,
+        text=True,
+    )
+    assert missing_command.returncode == 1
+
+
+def test_the_retry_branch_copies_the_marked_checkpoint_to_the_fresh_object(
+    tmp_path: Path,
+) -> None:
+    """A failed resolver token copies the marked checkpoint to the fresh object."""
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name") == "Resolve the Error Reporting group a merged fix names"
+    ]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    group = "projects/p/groups/g1"
+
+    def stub(name: str, body: str) -> None:
+        """A PATH entry for *name* running *body* under sh."""
+        path = bin_dir / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    stub(
+        "gh",
+        'case "$*" in\n'
+        '  *graphql*) echo \'{"editors": [], "more": false, "cursor": null}\' ;;\n'
+        '  *commits*) echo \'[{"number": 1, "author": "o", "body": '
+        f'"Error-Group: {group}"}}]\' ;;\n'
+        "esac",
+    )
+    stub(
+        "uv",
+        f"""out=""
+retry=false
+for arg in "$@"; do
+  if [ "$retry" = true ]; then out="$arg"; retry=false; fi
+  case "$arg" in
+    --write-checkpoint|--mark-retry) retry=true ;;
+  esac
+done
+case "$*" in
+  *--trusted-pulls*) echo {group} ;;
+  *--write-checkpoint*) printf '%s\\n' {group} > "$out" ;;
+  *--mark-retry*) echo retry >> "$out"; echo mark >> {log} ;;
+esac""",
+    )
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    stub(
+        "gcloud",
+        f"""case "$1 $2" in
+  'storage ls') case "$3" in *alert-triage-commit-*) exit 0 ;; esac; echo "$3" ;;
+  'storage cat') echo "" ;;
+  'storage cp') cp "$3" "{copies}/$(echo "$4" | tr '/:' '__')" 2>/dev/null
+                 echo "cp $4" >> {log} ;;
+  'auth print-access-token') exit 1 ;;
+  'config get-value') echo proj ;;
+esac""",
+    )
+    done = subprocess.run(
+        ["bash", "-c", resolve["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "COMMIT": "abc",
+            "PREVIOUS_RELEASE_LOOKUP": "failed",
+            "MAIN_VM_RELEASE_BUCKET": "bucket",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_REPOSITORY_OWNER": "o",
+        },
+        capture_output=True,
+        text=True,
+    )
+    calls = log.read_text().splitlines()
+    assert done.returncode == 0, done.stderr
+    assert "mark" in calls
+    after = calls[calls.index("mark") + 1 :]
+    assert "cp gs://bucket/alert-triage-fresh.txt" in after
+    fresh = copies / "gs___bucket_alert-triage-fresh.txt"
+    assert "retry" in fresh.read_text()
+    assert "::warning title=Error group not resolved::" in done.stdout

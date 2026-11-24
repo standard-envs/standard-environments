@@ -32,6 +32,8 @@ class Outcome(BaseModel):
     pr_url: str | None = None
     rounds: int = 0
     note: str = ""
+    #: The branch and PR went up; only the marker update failed, so `report` refuses ready.
+    marker_failed: bool = False
 
 
 def _child_env() -> dict[str, str]:
@@ -78,12 +80,49 @@ def error_group_marker(out: Path) -> str | None:
     return f"Error-Group: {names[0]}" if len(names) == 1 else None
 
 
+class OpenPullRequestRefused(RuntimeError):
+    """An open pull request could not be updated; it keeps its URL for the outcome."""
+
+    def __init__(self, message: str, url: str) -> None:
+        """Carry the found URL beside the failure."""
+        super().__init__(message)
+        self.url = url
+
+
 def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
-    """The branch's open pull request, opened now when it has none; its URL."""
+    """The branch's pull request URL, opened when it has none; an open one gets its marker
+    rewritten, and a failed read or edit raises `OpenPullRequestRefused` with that URL."""
     found = _gh(
         repo, "pr", "view", branch, "--repo", target.repo, "--json", "url,state", "-q", 'select(.state=="OPEN").url'
     )
     if found.returncode == 0 and found.stdout.strip():
+        marker = re.search(r"(?m)^Error-Group:.*$", body)
+        current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body", "-q", ".body")
+        if current.returncode != 0:
+            raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
+        existing = current.stdout
+        # Only the trailing marker is the deploy's; a body may quote one in prose.
+        lines = existing.rstrip().split("\n") if existing.strip() else []
+        if (
+            lines
+            and (len(lines) == 1 or not lines[-2].strip())
+            and re.fullmatch(
+                r"[ \t]*Error-Group:[ \t]*projects/[^/\s]+/(?:locations/[^/\s]+/)?groups/[^/\s]+[ \t]*",
+                lines[-1],
+            )
+        ):
+            lines.pop()
+            while lines and not lines[-1].strip():
+                lines.pop()
+        cleaned = "\n".join(lines).rstrip()
+        wanted = f"{cleaned}\n\n{marker.group(0)}\n" if marker else f"{cleaned}\n"
+        if wanted.rstrip("\n") != existing.rstrip("\n"):
+            edited = _gh(
+                repo, "pr", "edit", branch, "--repo", target.repo, "--body-file", "-",
+                stdin=wanted,
+            )  # fmt: skip
+            if edited.returncode != 0:
+                raise OpenPullRequestRefused(f"gh pr edit failed: {edited.stderr.strip()}", found.stdout.strip())
         return found.stdout.strip()
     made = _gh(
         repo, "pr", "create", "--repo", target.repo, "--base", target.default_branch, "--head", branch,
@@ -136,6 +175,18 @@ def publish(
         return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the push failed")))
     try:
         url = _open_pull_request(repo, target, branch, title, body)
+    except OpenPullRequestRefused as error:
+        # The branch is pushed and the PR exists; only the marker update failed.
+        return _write(
+            out,
+            Outcome(
+                state="needs_you",
+                branch=branch,
+                pr_url=error.url,
+                note=redact(str(error)),
+                marker_failed=True,
+            ),
+        )
     except RuntimeError as error:
         # The branch is pushed, so Run again continues it and opens the pull request then.
         return _write(out, Outcome(state="needs_you", branch=branch, note=redact(str(error))))
@@ -149,8 +200,19 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     if state == "ready" and last.pr_url is None:
         raise ValueError("ready needs a published pull request: run `finish publish` first")
     if state == "ready" and last.state == "needs_you":
+        if last.marker_failed:
+            raise ValueError("the last publish's Error-Group marker was not updated: republish to record it")
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
-    return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
+    if state == "ready" and (marker := error_group_marker(out)) is not None:
+        # Do not trust `outcome.json` alone: the PR must carry this run's marker.
+        current = _gh(Path.cwd(), "pr", "view", last.pr_url, "--json", "body", "-q", ".body")
+        carried = current.stdout.rstrip().split("\n")[-1].strip() if current.returncode == 0 else ""
+        if carried != marker:
+            raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
+    return _write(
+        out,
+        last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note), "marker_failed": False}),
+    )
 
 
 #: The receipt format a target's pre-push hook reads for an actor's subagent review.

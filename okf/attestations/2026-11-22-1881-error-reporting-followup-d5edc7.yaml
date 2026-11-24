@@ -1,0 +1,40 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-followup"
+  at: "2026-11-22T13:16:56.555552Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and reader paragraphs against the follow-up changes to finish.py, tools.py, deploy.yml and alert_triage.tftest.hcl; the rest was not re-read."
+  details: "T55 #1881 follow-up: retry checkpoint, marker on an open PR, hostname-safe IP masking and grant assertions."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-followup"
+  at: "2026-11-22T13:17:57.511673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the resolver grant assertion against alert_triage.tftest.hcl and alert_triage.tf; the cloud SQL runbook was named by the changed test target but not re-read."
+  details: "T55 #1881 follow-up: the deployer mint assertion now pins the resolver account and grant count."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "deepseek/lane6-1881-followup"
+  at: "2026-11-22T13:17:57.511673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the resolver grant assertion against alert_triage.tftest.hcl and alert_triage.tf; the cloud SQL runbook was named by the changed test target but not re-read."
+  details: "T55 #1881 follow-up: the deployer mint assertion now pins the resolver account and grant count."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/lane6-1881-followup"
+  at: "2026-11-22T13:18:55.161100Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy Error Reporting row against deploy.yml's read_object, checkpoint and marker update; the rest was not re-read."
+  details: "T55 #1881 follow-up: retry state and open-PR marker."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "deepseek/lane6-1881-followup"
+  at: "2026-11-22T13:18:56.739748Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the deploy workflow changed only the Error Reporting resolver step; these notes describe hosting and live events, not that step."
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/lane6-1881-followup"
+  at: "2026-11-22T13:18:56.739748Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the deploy workflow changed only the Error Reporting resolver step; these notes describe hosting and live events, not that step."

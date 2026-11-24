@@ -118,12 +118,19 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
     error_message = "The resolver reads and updates an error group in this project and nothing else, and the API is a registry row."
   }
 
+  variables {
+    main_vm_enabled = true
+  }
+
   assert {
     condition = (
-      alltrue([
+      length(google_service_account_iam_member.deployer_mints_alert_triage_resolver) > 0
+      && length(google_service_account_iam_member.deployer_mints_alert_triage_resolver) == length(google_service_account.deployer)
+      && alltrue([
         for grant in google_service_account_iam_member.deployer_mints_alert_triage_resolver :
         grant.role == "roles/iam.serviceAccountTokenCreator"
         && grant.member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
+        && grant.service_account_id == "projects/test/serviceAccounts/alert-triage-resolver@test.iam.gserviceaccount.com"
       ])
     )
     error_message = "The Deploy workflow's deployer mints the resolver token for the post-release step."

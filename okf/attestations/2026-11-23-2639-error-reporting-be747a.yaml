@@ -1,0 +1,66 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:10:32.018663Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section against the marker and URL behaviour: only code-owned group lines are replaced, and a body with no new marker is left alone."
+- note: "okf/architectures/live-events.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:13:59.209312Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for the notes alert-triage requires on publish and deploy; not re-read, only main-vm's deploy row was edited for the retry checkpoint."
+- note: "okf/runbooks/main-vm.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:13:59.209312Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for the notes alert-triage requires on publish and deploy; not re-read, only main-vm's deploy row was edited for the retry checkpoint."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:28:26.418702Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the marker-only failure path and the body-read skip; the IPv4 comment states the hostname exemption."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:54:25.864909Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the trailing-only trailer removal and the numeric-label hostname exemption."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:01:37.802937Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the group-only trailer rule and its clearing on a run with no group."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:03:46.395122Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the ready refusal after a marker failure."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:10:56.525191Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the trailing blank-line case of the group trailer."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:14:24.112766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for notes the alert-triage guide requires; did not re-read cloud-sql-database-cutover (dependency-only)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:15:33.157913Z"
+  kind: reread
+  status: pass
+  method: "Re-read the resolver run's Terraform assertions and the trailer shape the note describes."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-24T03:08:45.180149Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the ready gate's PR-body marker check."

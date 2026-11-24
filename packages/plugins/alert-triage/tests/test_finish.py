@@ -29,6 +29,9 @@ class FakeGh:
         self.calls: list[tuple[tuple[str, ...], str | None]] = []
         self.signed_in = True
         self.open_url = ""
+        self.open_body = ""
+        self.body_fail = ""
+        self.edit_fail = ""
 
     def __call__(self, repo, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         """Record the call and answer it the way `gh` prints."""
@@ -36,7 +39,13 @@ class FakeGh:
         if args[:2] == ("auth", "status"):
             return subprocess.CompletedProcess(args, 0 if self.signed_in else 1, "", "")
         if args[:2] == ("pr", "view"):
+            if "--json" in args and "body" in args:
+                return subprocess.CompletedProcess(
+                    args, 0 if not self.body_fail else 1, self.open_body + "\n", self.body_fail
+                )
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
+        if args[:2] == ("pr", "edit") and self.edit_fail:
+            return subprocess.CompletedProcess(args, 1, "", self.edit_fail)
         return subprocess.CompletedProcess(args, 0, f"Creating pull request\n{URL}\n", "")
 
     def created(self) -> list[str | None]:
@@ -188,6 +197,99 @@ def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in,
     (repo / "a.txt").write_text("fixed three\n")
     publish_in(repo, run_dir, target, body="```\na\n\n\nb\n```\n")
     assert gh.created()[-1] == "```\na\n\n\nb\n```\n"
+
+
+def test_publish_puts_the_marker_on_an_already_open_pull_request(repo, run_dir, target, signed_in, gh):
+    """A run that reuses an open PR updates its body with the current code-owned marker."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\nkeep this text\n"
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert edited and "Error-Group: projects/p/groups/abc123" in edited[-1]
+    assert "keep this text" in edited[-1]
+    gh.open_body = "## Existing\n\nkeep this text\n\nError-Group: projects/p/groups/old\n"
+    (repo / "a.txt").write_text("fixed again\n")
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert "old" not in edited[-1] and "keep this text" in edited[-1]
+
+
+def test_an_open_pr_keeps_a_marker_like_line_in_prose(repo, run_dir, target, signed_in, gh):
+    """Only the trailing marker is the deploy's; a reproduction snippet keeps its text."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\n```\nError-Group: none in preview\n```\n\nError-Group: projects/p/groups/old\n"
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert "Error-Group: none in preview" in edited[-1]
+    assert "projects/p/groups/old" not in edited[-1]
+    assert edited[-1].rstrip().endswith("Error-Group: projects/p/groups/abc123")
+
+
+def test_an_open_pr_keeps_trailing_prose_that_is_not_a_group(repo, run_dir, target, signed_in, gh):
+    """Only a real group trailer is removed; trailing prose keeps its text."""
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\nDiagnostic output:\nError-Group: none in preview\n"
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "opened" and outcome.pr_url == URL
+    assert not [args for args, _ in gh.calls if args[:2] == ("pr", "edit")]
+
+
+def test_an_open_pr_with_no_new_marker_drops_only_the_trailing_trailer(repo, run_dir, target, signed_in, gh):
+    """A run that names no group clears the old trailer, so deploy resolves nothing stale."""
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = (
+        "## Existing\n\n```\nError-Group: projects/p/groups/quoted\n```\n\nError-Group: projects/p/groups/old\n"
+    )
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "opened" and outcome.pr_url == URL
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert edited
+    assert "projects/p/groups/quoted" in edited[-1]
+    assert "projects/p/groups/old" not in edited[-1]
+    # A trailer with trailing spaces is still code-owned.
+    before = len([args for args, _ in gh.calls if args[:2] == ("pr", "edit")])
+    gh.open_body = "## Existing\n\nError-Group: projects/p/groups/old   \n \n"
+    (repo / "a.txt").write_text("fixed twice\n")
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert len(edited) == before + 1
+    assert "projects/p/groups/old" not in edited[-1]
+
+
+def test_an_open_pr_read_failure_keeps_the_url(repo, run_dir, target, signed_in, gh):
+    """A body that cannot be read leaves the run needing the user, but the PR URL is known."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.body_fail = "HTTP 502"
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "needs_you" and outcome.pr_url == URL
+    assert "gh pr view body failed" in outcome.note and "HTTP 502" in outcome.note
+
+
+def test_an_open_pr_edit_failure_keeps_the_url(repo, run_dir, target, signed_in, gh):
+    """A failed edit also keeps the opened PR's URL in the needs_you outcome."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.edit_fail = "HTTP 422"
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "needs_you" and outcome.pr_url == URL
+    assert "gh pr edit failed" in outcome.note and "HTTP 422" in outcome.note
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
@@ -384,6 +486,34 @@ def test_a_failed_pr_create_after_the_push_ends_needs_you(repo, run_dir, target,
     assert (done.state, done.branch, done.pr_url) == ("needs_you", BRANCH, None)
     assert "502" in (done.note or "")
     assert Outcome.model_validate_json((run_dir / "out" / OUTCOME).read_text()).state == "needs_you"
+
+
+def test_a_marker_only_failure_refuses_ready(repo, run_dir, target, signed_in, gh):
+    """The fix is up but its group is not recorded, so ready waits for a republish."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "fix.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.edit_fail = "HTTP 422"
+    assert publish_in(repo, run_dir, target).state == "needs_you"
+    with pytest.raises(ValueError, match="marker was not updated"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_ready_is_refused_when_the_pr_lacks_this_runs_marker(repo, run_dir, target, signed_in, gh):
+    """A tampered outcome cannot claim ready: the PR body must carry the run's marker."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "fix.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\nno marker here\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
 
 
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
