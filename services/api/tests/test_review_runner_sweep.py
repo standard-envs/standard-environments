@@ -114,8 +114,8 @@ async def test_a_failed_runner_read_leaves_that_installations_vms(app_key) -> No
 
 
 class LaunchedMidPass(Estate):
-    """A delivery registers job 4243's runner and creates its VM just after the pass
-    first reads the runner list."""
+    """A delivery creates job 4243's VM just after the pass first reads the runner list,
+    and GitHub lags in listing its runner, so no read in the pass lists it."""
 
     def __init__(self, batch: FakeBatch) -> None:
         """*batch* is where the delivery's VM appears."""
@@ -123,11 +123,10 @@ class LaunchedMidPass(Estate):
         self.batch = batch
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Answer as GitHub does, then launch once the runner list was first read."""
+        """Answer as GitHub does; after the first runner list read, create the VM."""
         response = super().__call__(request)
         path = request.url.path
-        if path.endswith("/actions/runners") and not self.runners:
-            self.runners.append({"id": 33, "name": "review-runner-4243", "busy": False})
+        if path.endswith("/actions/runners") and not self.batch.pool:
             self.batch.pool.append(_vm(4243, state=QUEUED))
         return response
 

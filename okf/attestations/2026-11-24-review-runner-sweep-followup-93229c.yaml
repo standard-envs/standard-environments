@@ -1,0 +1,7 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-24T23:29:30.979234Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile pass in services/api/src/ge_api/services/review_runners.py from the Batch list through retire against the note's leftover-VM bullets; not reread: the route, launch and relaunch sections, which this change does not touch."
+  details: "The refused-Batch-list sentence now says only the leftover-VM step deletes no VM; retire still deletes an ended job's VM."
