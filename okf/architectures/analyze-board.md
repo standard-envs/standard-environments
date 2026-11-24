@@ -1439,8 +1439,10 @@ version's removal would queue a family after the first one's marks began. A drai
 family while it skips the unscored ones and blocks on the families it projects after that.
 It takes those locks under `_isolated`, so its transient retry (`TRANSIENT_ATTEMPTS`)
 applies. A lock that still fails leaves the rows queued and stamped, and the caller's
-write commits; its own commit leaves those rows (`LOCK_FAILED_KEY`), since it cannot lock
-a family after the marks began, and the next change to the family projects them.
+write commits. Every row a drain fails (the family lock, one family's projection, or the
+skipped families' marks) is left by its own commit (`FAILED_KEY`, set in `_fail`), since it
+cannot lock or mark a family after the marks or a campaign follow began, and the next
+change to the family projects them.
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,
