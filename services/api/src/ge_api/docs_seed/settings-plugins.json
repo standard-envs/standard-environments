@@ -485,7 +485,7 @@
       "content": [
         {
           "type": "text",
-          "text": "Alert triage follows the Error Reporting group named by a Cloud Run error mail: it reads the group's status, counts and recent events, masks credentials, signed URLs and email/IP identifiers, and keeps the result in the run's evidence. It reads only the group the mail links and never changes it. It queries Error Reporting over a one-, seven- or thirty-day window; counts cover that query period, events are clipped to the alert window, and a window starting before that range is marked uncovered. After a marked fix merges and deploys, Deploy resolves that group only when the pull request's author and every body editor are the repository owner; a failed update warns and is retried on a later deploy.",
+          "text": "Alert triage follows the Error Reporting group named by a Cloud Run error mail: it reads the group's status, counts and recent events, masks credentials, signed URLs and email/IP identifiers, and keeps the result in the run's evidence. It reads only the group the mail links and never changes it. It queries Error Reporting over a one-, seven- or thirty-day window; counts cover that query period, events are clipped to the alert window, and a window starting before that range is marked uncovered. After a marked fix merges and deploys, Deploy resolves that group only when the pull request's author and every body editor are the repository owner; a failed update warns and is retried on a later deploy. Before a run that identifies a group reports its fix ready, it re-reads the pull request's body and requires that group's trailing Error-Group marker; a run that cannot write it ends needing you and is republished.",
           "styles": {}
         }
       ],

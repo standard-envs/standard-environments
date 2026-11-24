@@ -40,8 +40,13 @@ class FakeGh:
             return subprocess.CompletedProcess(args, 0 if self.signed_in else 1, "", "")
         if args[:2] == ("pr", "view"):
             if "--json" in args and "body" in args:
+                asked = args[args.index("--json") + 1]
+                plain = asked == "body" and "-q" in args
                 return subprocess.CompletedProcess(
-                    args, 0 if not self.body_fail else 1, self.open_body + "\n", self.body_fail
+                    args,
+                    0 if not self.body_fail else 1,
+                    self.open_body + "\n" if plain else json.dumps({"body": self.open_body}),
+                    self.body_fail,
                 )
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
         if args[:2] == ("pr", "edit") and self.edit_fail:
@@ -511,6 +516,117 @@ def test_ready_is_refused_when_the_pr_lacks_this_runs_marker(repo, run_dir, targ
     (repo / "fix.txt").write_text("fixed\n")
     gh.open_url = URL
     gh.open_body = "## Existing\n\nno marker here\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_ready_accepts_the_marker_the_pr_carries(repo, run_dir, target, signed_in, gh):
+    """A body ending in deploy's trailing marker lets a marked run be ready."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    gh.open_body = f"## Existing\n\nError-Group: {group}\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    outcome = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert outcome.state == "ready" and outcome.pr_url == URL
+
+
+def test_ready_accepts_deploy_spacing_and_refuses_a_missing_blank_line(repo, run_dir, target, signed_in, gh):
+    """Deploy's trailing shape allows spaces after the colon but needs the blank line."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    gh.open_body = f"## Existing\n\nError-Group:  {group}\n"
+    assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    gh.open_body = f"## Existing\nError-Group: {group}\n"
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_the_marker_shape_matches_deploys():
+    """finish's trailer regex is deploy's own shape, not a lookalike."""
+    import importlib.util
+    from pathlib import Path
+
+    from alert_triage.execute.finish import TRAILING_MARKER
+
+    spec = importlib.util.spec_from_file_location(
+        "resolve_error_groups",
+        Path(__file__).resolve().parents[4] / "scripts" / "resolve_error_groups.py",
+    )
+    assert spec is not None and spec.loader is not None
+    resolve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolve)
+
+    assert TRAILING_MARKER.pattern == resolve.TRAILING.pattern
+    for body, matched in (
+        ("## x\n\nError-Group: projects/p/groups/g", True),
+        ("## x\nError-Group: projects/p/groups/g", False),
+        ("## x\n\nError-Group:  projects/p/groups/g", True),
+        ("## x\r\n\r\nError-Group: projects/p/groups/g", False),
+    ):
+        assert bool(TRAILING_MARKER.search(body)) is matched, body
+
+
+def test_a_lone_marker_body_is_replaced_on_republish(repo, run_dir, target, signed_in, gh):
+    """A body that is only an old marker is still the deploy's and gets replaced."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/new": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "Error-Group: projects/p/groups/old"
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert edited and "projects/p/groups/old" not in edited[-1]
+    assert edited[-1].rstrip().endswith("projects/p/groups/new")
+
+
+def test_ready_reports_a_body_read_failure_not_a_missing_marker(repo, run_dir, target, signed_in, gh):
+    """A transient gh failure is named as such, not as a missing marker."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    gh.body_fail = "HTTP 502"
+    with pytest.raises(ValueError, match="gh pr view body failed: HTTP 502"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_ready_refuses_a_trailing_marker_for_another_group(repo, run_dir, target, signed_in, gh):
+    """A body naming a stale group cannot satisfy the run's own marker."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/mine": {}}))
+    gh.open_body = "## Existing\n\nError-Group: projects/p/groups/stale\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_ready_refuses_a_crlf_body_deploy_cannot_read(repo, run_dir, target, signed_in, gh):
+    """Deploy's raw pattern needs LF; a CRLF body must not be accepted as ready."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    gh.open_body = f"## x\r\n\r\nError-Group: {group}\r\n"
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
         report(run_dir / "out", state="ready", rounds=1, note="")
