@@ -20,7 +20,7 @@ import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
-import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
+import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, asPickedCards } from "./benchmark-run-launcher";
 
 const DATASET_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const OTHER_DATASET_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
@@ -526,6 +526,114 @@ describe("BenchmarkRunLauncher", () => {
       // The roster's fill named this key too, but the user chose it, so the draft keeps it.
       await waitFor(() => expect(readLaunchDraft(slot)?.targets[0]).toMatchObject({ credentialId: CREDENTIAL_ID }));
       expect(readLaunchDraft(slot)?.targets[0]?.gateway).toBeUndefined();
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("saves the key a sign-in switch gives a card the roster had filled with it (PR 2707 IkB-)", async () => {
+    const keyA = "5f1c2e7a-9b3d-4c8e-a1f0-6d2b7e9c4a13";
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [
+        { harness: "aider", providerModelId: "vendor/model", credentialId: keyA },
+        { harness: "aider", providerModelId: "vendor/model" },
+      ],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.mocked(api.fetchCredentials).mockResolvedValue([
+      runCredential(),
+      { ...runCredential(), id: keyA, label: "key A", fingerprint: `sha256:${keyA}`, isDefault: false },
+    ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    try {
+      await renderLauncher();
+      const user = userEvent.setup();
+      const [route] = await screen.findAllByRole("combobox", { name: "aider route" });
+      await user.selectOptions(route!, CREDENTIAL_ID);
+
+      // The second card showed this default key as a fill, but the switch chose it for every card.
+      await waitFor(() =>
+        expect(readLaunchDraft(slot)?.targets.map((target) => target.credentialId)).toEqual([CREDENTIAL_ID, CREDENTIAL_ID]));
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("keeps only the keys a switch moved, so a card edited while it read keeps its fill out of the draft (PR 2707 review)", () => {
+    const filled = { harness: "aider", providerModelId: "vendor/a", gateway: "litellm" as const, credentialId: CREDENTIAL_ID };
+    const shown = [filled, { ...filled, harness: "goose" }];
+    const picked = shown.map((card) => ({ harness: card.harness, providerModelId: card.providerModelId, gateway: card.gateway }));
+    const next = [{ ...shown[0]! }, { ...shown[1]!, harnessVersion: "1.2.0" }];
+    expect(asPickedCards(next, shown, picked, [0]).map((card) => card.credentialId)).toEqual([CREDENTIAL_ID, undefined]);
+  });
+
+  // Review finding shown invalid: Hsts asked for this test of the existing r5 branch, not a fix, so it
+  // fails only when the `keptFill` branch of `asPickedCards` returns an edited card unchanged.
+  it("keeps a keyless card keyless when its model changes, though the roster filled its key (PR 2707 Hsts)", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{ harness: "aider", providerModelId: "vendor/model" }],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [{
+        providerModelId: "vendor/live-only",
+        harborModelName: "openrouter/vendor/live-only",
+        displayName: "Vendor live-only model",
+        contextLength: 16_000,
+        efforts: [],
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportedParameters: [],
+        price: null,
+        isFree: false,
+        available: true,
+      }],
+      total: 1, limit: 20, offset: 0, providerTotal: 1, freshness: "fresh",
+    });
+    try {
+      await renderLauncher();
+      const user = userEvent.setup();
+      await user.type(await screen.findByRole("combobox", { name: "aider model" }), "live-only");
+      await user.click(await screen.findByRole("option", { name: /Vendor live-only model/ }));
+
+      await waitFor(() =>
+        expect(readLaunchDraft(slot)?.targets[0]).toMatchObject({ providerModelId: "vendor/live-only" }));
+      expect(readLaunchDraft(slot)?.targets[0]?.credentialId).toBeUndefined();
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("marks a keyless gateway pick a whole list lacks as not offered, though the roster filled its key (PR 2707 Hstw)", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{ harness: "aider", providerModelId: "vendor/gone", gateway: "litellm" }],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const list = { ...rosterEntry().modelCatalog, state: "gateway_proven" as const };
+    const row = {
+      ...rosterEntry(),
+      modelRoutes: [...(rosterEntry().modelRoutes ?? []), { gateway: "litellm" as const, catalog: list }],
+      gatewayModels: list,
+    } satisfies AgentRosterEntry;
+    stubAgentRoster({ items: [row], total: 1, limit: 100, offset: 0 });
+    try {
+      await renderLauncher();
+
+      expect(await screen.findByRole("status", { name: "aider model selection" })).toHaveTextContent(
+        "Selected model — not offered");
     } finally {
       window.sessionStorage.clear();
     }

@@ -125,7 +125,7 @@ describe("AgentSelector own-key route picks", () => {
         credentialId: OTHER_CREDENTIAL_ID,
         credentialSource: "byo_api_key",
       }),
-    ]);
+    ], [0]);
   });
 
   it.each([

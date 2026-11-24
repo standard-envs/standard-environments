@@ -153,7 +153,7 @@ describe("AgentSelector", () => {
       credentialId: OTHER_CREDENTIAL_ID,
       credentialSource: "byo_api_key" as const,
     };
-    expect(onTargetsChange).toHaveBeenLastCalledWith([byokTarget]);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([byokTarget], [0]);
 
     view.rerender(
       <AgentSelector
@@ -1061,7 +1061,7 @@ describe("AgentSelector", () => {
         credentialId: OTHER_CREDENTIAL_ID,
         credentialSource: "byo_api_key",
       }),
-    ]);
+    ], [0]);
   });
 
   it("disables a BYOK route whose fresh listing has no available model (Codex r4)", async () => {
@@ -3411,7 +3411,7 @@ describe("credential picker repair (Codex, PR 346)", () => {
         credentialId: OTHER_CREDENTIAL_ID,
         credentialSource: "byo_oauth",
       },
-    ]);
+    ], [0]);
   });
 
   it("keeps the picker hidden for a single, still-valid credential with no gateway route", () => {
@@ -3660,7 +3660,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       gateway: "litellm",
       credentialId: CHEAPER_ID,
       credentialSource: "byo_api_key",
-    }]);
+    }], [0]);
     expect(screen.getByText(/main key:.*rate/i)).toHaveAttribute("role", "status");
   });
 
