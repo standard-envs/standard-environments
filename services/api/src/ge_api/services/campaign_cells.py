@@ -51,10 +51,35 @@ PINNED_STATUSES = ("starting", *LIVE_STATUSES)
 #: is not on the leaderboard yet, which holds the campaign's publish.
 NOT_COMPARABLE = "not_comparable"
 
+
+def carried_lineage() -> sa.ColumnElement[bool]:
+    """The graded `Trial` ran the tile's own task at its version or earlier, or, on
+    a Library campaign, a fork a standing return files under that task, as adopted."""
+    tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
+    own = sa.exists().where(
+        tile.task_id == CampaignTask.task_id,
+        ran.task_id == Trial.task_id,
+        ran.org == tile.org,
+        ran.name == tile.name,
+        ran.version <= tile.version,
+    )
+    returned = sa.exists().where(
+        tile.task_id == CampaignTask.task_id,
+        Campaign.custom_benchmark_id.is_(None),
+        TaskRunReturn.fork_task_id == Trial.task_id,
+        TaskRunReturn.fork_digest == Trial.task_digest,
+        TaskRunReturn.parent_org == tile.org,
+        TaskRunReturn.parent_name == tile.name,
+        TaskRunReturn.parent_version <= tile.version,
+    )
+    return sa.or_(own, returned)
+
+
 #: Whether a carried tile may rest on the graded `Trial`, and the judges to compare,
 #: for `follow_carried`; the query joins `Campaign` and that trial.
 CARRIED_GRADE_COLUMNS = (
     carried_trial_clause(Campaign.custom_benchmark_id).label("graded_readable"),
+    carried_lineage().label("graded_lineage"),
     Trial.evaluation_config["judge"].label("graded_judge"),
     Campaign.setup["judge"].label("locked_judge"),
 )
@@ -873,6 +898,7 @@ async def follow_carried(
             and row.graded_reward is not None
             and row.graded_digest == row.held_digest
             and row.graded_readable
+            and row.graded_lineage
             and same_judge(row.locked_judge or {}, row.graded_judge)
         )
         await session.execute(
@@ -899,28 +925,6 @@ async def follow_carried(
             reopened.append((row.campaign_id, row.task_id))
     await follow_new_versions(session, reopened)
     return {row.campaign_id for row in rows}
-
-
-def carried_lineage(held: Any) -> sa.ColumnElement[bool]:
-    """The *held* outcome is the tile's own family at its version or earlier, or, on a
-    Library campaign, a fork run a standing return files under that family."""
-    tile = aliased(Task, name="lineage_tile")
-    own = sa.exists().where(
-        tile.task_id == CampaignTask.task_id,
-        held.task_org == tile.org,
-        held.task_name == tile.name,
-        held.task_version <= tile.version,
-    )
-    returned = sa.exists().where(
-        tile.task_id == CampaignTask.task_id,
-        Campaign.custom_benchmark_id.is_(None),
-        TaskRunReturn.fork_task_id == held.task_id,
-        TaskRunReturn.fork_digest == held.task_digest,
-        TaskRunReturn.parent_org == tile.org,
-        TaskRunReturn.parent_name == tile.name,
-        TaskRunReturn.parent_version <= tile.version,
-    )
-    return sa.or_(own, returned)
 
 
 def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
@@ -961,7 +965,7 @@ def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
             ~sa.and_(
                 counted,
                 carried_trial_clause(Campaign.custom_benchmark_id),
-                carried_lineage(held),
+                carried_lineage(),
             ),
             *where,
         )

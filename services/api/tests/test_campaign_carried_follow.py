@@ -385,16 +385,9 @@ async def test_a_tile_carried_on_its_tasks_older_version_survives_the_sweep(
     campaign_id, older, newer, _ = await _convert_older_version(
         client, session, fake_catalogs
     )
-    versions = dict(
-        (
-            await session.execute(
-                sa.select(Task.task_id, Task.version).where(
-                    Task.task_id.in_([older, newer])
-                )
-            )
-        ).tuples()
-    )
-    assert versions[older] < versions[newer]
+    ran = await session.scalar(sa.select(Task.version).where(Task.task_id == older))
+    pinned = await session.scalar(sa.select(Task.version).where(Task.task_id == newer))
+    assert ran < pinned
     tile = await _carried(session, campaign_id, newer)
     held = (tile.state, tile.trial_id)
     assert held[0] == "finished"
