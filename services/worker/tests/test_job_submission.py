@@ -8060,31 +8060,22 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
         publication_authority(Ed25519PrivateKey.generate().public_key()),
     )
     digest = request.repository + "@sha256:" + "c" * 64
-    adopted: list[str] = []
+    inspections: list[tuple[GcpBatchRunner, str | None]] = []
     runner = Harness(
         tmp_path / "gcp",
         settings=batch_settings().model_copy(
             update={"runner_image": request.repository + ":main"}
         ),
     ).runner
-    original_adopt = GcpBatchRunner.adopt_runner_image
 
-    async def reason(self, *, refresh=False):
-        """A copied candidate reports its own checked immutable image."""
-        assert refresh
-        if self._prepared_runner_image:
-            self._launch_runner_image.set(self._prepared_runner_image)
-            return None
-        return "runner_image_behind_contract: old"
+    async def inspect(self, reference=None):
+        """Return the configured mismatch or the exact publication verdict."""
+        inspections.append((self, reference))
+        if reference is None:
+            return ["runner_image_behind_contract: old"], None
+        return [], reference
 
-    def adopt(self, reference):
-        """Record shared adoption while retaining the real candidate mutation."""
-        original_adopt(self, reference)
-        if self is runner:
-            adopted.append(reference)
-
-    monkeypatch.setattr(GcpBatchRunner, "contract_reason", reason)
-    monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt)
+    monkeypatch.setattr(GcpBatchRunner, "inspect_runner_image", inspect)
     monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
     monkeypatch.setattr(GcpBatchRunner, "runner_image_request", lambda *_: request)
 
@@ -8141,8 +8132,8 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     assert job.wait_reason is None
     assert job.runner_image_digest == digest
     assert job.attempts == attempts
-    assert adopted == []
-    assert runner._prepared_runner_image is None
+    assert (runner, digest) in inspections
+    assert runner.runner_image_reference == request.repository + ":main"
     assert runner._launch_runner_image.get() == digest
     assert client.starts == 1
     # A waiting row reads the shared verdict; it never asks Temporal for the build.

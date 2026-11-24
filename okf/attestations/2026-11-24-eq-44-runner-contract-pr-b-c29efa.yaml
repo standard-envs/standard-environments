@@ -1,0 +1,26 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/eq-44-runner-contract-pr-b"
+  at: "2026-11-24T00:47:13.454794Z"
+  kind: reread
+  status: pass
+  method: "Trace the fresh adapter inspection, job pin and phase selection through Batch creation."
+  details: "Describe where the immutable digest lives after removing adapter readiness state."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-runner-contract-pr-b"
+  at: "2026-11-24T00:47:13.454794Z"
+  kind: reread
+  status: pass
+  method: "Trace the fresh adapter inspection, job pin and phase selection through Batch creation."
+  details: "Describe where the immutable digest lives after removing adapter readiness state."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/eq-44-runner-contract-pr-b"
+  at: "2026-11-24T00:51:23.950632Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the runner contract, adapter generation, readiness TTL and publication trust. The deleted constant has no note reference and contract and signature verification are retained. The body was not otherwise reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-44-runner-contract-pr-b"
+  at: "2026-11-24T00:52:50.449999Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the cited worker preparation tests, adapter probe methods and runner policy. The worker fake now implements the public inspection method. The note was not otherwise reread."

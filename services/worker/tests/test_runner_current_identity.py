@@ -265,13 +265,14 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
         assert row.runner_image_digest == first
         assert row.attempts == charged_attempt - 1
         assert row.wait_reason is None
-        assert h.runner._prepared_runner_image is None
+        assert h.runner.runner_image_reference == reference
         return
     assert row.external_ref and row.status is RunStatus.RUNNING
     await service.poll(session, row)
     assert [item.image for item in h.batch.requests] == [first]
-    assert h.runner._prepared_runner_image is None
-    assert await h.runner._runner_image() == second
+    assert h.runner.runner_image_reference == reference
+    reasons, inspected = await h.runner.inspect_runner_image()
+    assert reasons == [] and inspected == second
 
 
 async def test_held_launch_does_not_reset_outage_clock_from_older_verdict(

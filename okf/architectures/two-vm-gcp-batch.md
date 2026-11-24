@@ -1030,8 +1030,8 @@ matching selected reference. After an out-of-band `make build-batch-runner` push
 restart the control worker to record the new check. Launch and preparation keep their fresh
 registry and signature checks, so the stored verdict affects lane readiness only.
 
-The adapter still uses a generation to fence image selection and provenance during
-preparation. Earlier probes retain their own verdict and task-local launch digest.
+Each adapter inspection returns its own verdict and immutable digest. The launch
+keeps that digest in the job or phase that selected it.
 Deleting an image during resolution or metadata reads enters authenticated
 compatible-publication recovery. Fresh phase checks refuse an unknown worker contract.
 

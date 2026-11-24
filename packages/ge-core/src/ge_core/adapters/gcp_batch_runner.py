@@ -13,7 +13,6 @@ import errno
 import json
 import logging
 import random
-import time
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -69,7 +68,6 @@ from ge_core.gcp_batch.manifest import (
     GRADED_IN_PLACE,
     GRADER_PEAK,
     SECRET_VERSION_ENV_NAME,
-    SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
@@ -149,7 +147,6 @@ from ge_core.ports.runner_state import HandleStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.runner_code import CodeBundleUnavailable, RunnerCode
 from ge_core.runner_contract import (
-    READINESS_CACHE_TTL_SECONDS,
     contract_mismatch_reason,
     image_contract_digest,
     worker_runner_contract_digest,
@@ -175,9 +172,6 @@ logger = logging.getLogger(__name__)
 _MODEL_ROUTE = TypeAdapter(ModelRoute)
 #: The `runner_handles.provider` this runner writes.
 PROVIDER = RunnerEnvironment.GCPBATCH.value
-#: 233c: a module attribute, not `time.monotonic` inline, so tests can
-#: monkeypatch the readiness-cache clock without touching real time.
-_monotonic = time.monotonic
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
@@ -415,18 +409,10 @@ class GcpBatchRunner:
         #: 233c: digests whose "contract side unknown" INFO line has
         #: already been logged.
         self._contract_unknown_logged: set[str] = set()
-        #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
-        #: must not add a registry round trip per call.
-        self._contract_reason_cache: tuple[float, str | None] | None = None
-        self._contract_reason_generation = 0
-        #: 233a: {digest, source_commit, source_branch, built_at,
-        #: contract_mismatch} of the last runner image resolved -- read-only
-        #: introspection, not a gate.
-        self.runner_image_info: dict[str, str | None] | None = None
         self._launch_runner_image: ContextVar[str | None] = ContextVar(
             "gcp_launch_runner_image", default=None
         )
-        self._prepared_runner_image: str | None = None
+        self._job_runner_image: str | None = None
         # API startup and worker construction bind publication trust.
         self._publication_verifier: PublicationVerifier | None = None
         #: The worker binds one meter at startup; None reports nothing.
@@ -439,11 +425,8 @@ class GcpBatchRunner:
 
     @publication_verifier.setter
     def publication_verifier(self, verifier: PublicationVerifier | None) -> None:
-        """Changing trust invalidates cached and in-flight readiness verdicts."""
-        if verifier is not self._publication_verifier:
-            self._publication_verifier = verifier
-            self._contract_reason_generation += 1
-            self._contract_reason_cache = None
+        """Set the publication verifier used by later inspections."""
+        self._publication_verifier = verifier
 
     @property
     def runner_image_reference(self) -> str:
@@ -464,8 +447,7 @@ class GcpBatchRunner:
         candidate._launch_runner_image = ContextVar(
             "gcp_job_runner_image", default=None
         )
-        candidate.adopt_runner_image(reference)
-        candidate._contract_reason_cache = None
+        candidate._job_runner_image = reference
         return candidate
 
     def select_runner_image(self, reference: str) -> None:
@@ -475,12 +457,10 @@ class GcpBatchRunner:
     async def inspect_runner_image(
         self, reference: str | None = None
     ) -> tuple[list[str], str | None]:
-        """Probe privately so fresh inspection cannot replace a sibling image."""
-        candidate = self.for_runner_image(reference) if reference else copy.copy(self)
-        candidate._launch_runner_image = ContextVar(
-            "gcp_inspected_runner_image", default=None
-        )
-        if reference and (verifier := self.publication_verifier) is not None:
+        """Return this fresh inspection's verdict and immutable digest directly."""
+        verifier = self.publication_verifier
+        publication_verifier = verifier
+        if reference and verifier is not None:
 
             async def verify_exact(
                 provider: str, repository: str, contract: str, digest: str
@@ -490,16 +470,24 @@ class GcpBatchRunner:
                     provider, repository, contract, digest
                 )
 
-            candidate.publication_verifier = verify_exact
-        reason = await candidate.contract_reason(refresh=True)
-        return ([reason] if reason else [], candidate._launch_runner_image.get())
-
-    def adopt_runner_image(self, reference: str) -> None:
-        """Select a verified publication for this worker without editing settings."""
-        self._prepared_runner_image = reference
-        self.runner_image_info = None
-        self._contract_reason_generation += 1
-        self._contract_reason_cache = None
+            publication_verifier = verify_exact
+        try:
+            digest = await self._runner_image(
+                reference=reference,
+                publication_verifier=publication_verifier,
+                refresh=True,
+            )
+            return [], digest if "@sha256:" in digest else None
+        except GcpBatchRefused as exc:
+            reason = str(exc)
+        except RunnerPublicationConfigurationError as exc:
+            reason = f"runner_publication_configuration: {exc}"
+        except Exception as exc:  # Codex review round 1 #2: never 500 readiness
+            logger.warning(
+                "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
+            )
+            reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
+        return [reason], None
 
     # -- plumbing --------------------------------------------------------
 
@@ -547,12 +535,18 @@ class GcpBatchRunner:
             logger.warning("image tag not resolved: %s", exc)
             return reference
 
-    async def _runner_image(self, *, refresh: bool = False) -> str:
+    async def _runner_image(
+        self,
+        *,
+        reference: str | None = None,
+        publication_verifier: PublicationVerifier | None = None,
+        refresh: bool = False,
+    ) -> str:
         """The digest every phase launches, refused when the image's toolchain
         is not the one this worker's code expects."""
-        reference = self._prepared_runner_image or self._settings.runner_image
+        reference = reference or self._job_runner_image or self._settings.runner_image
         assert reference
-        generation = self._contract_reason_generation
+        publication_verifier = publication_verifier or self.publication_verifier
         try:
             images = (await self._c()).images
             fresh = getattr(images, "fresh_digest_for", None)
@@ -563,33 +557,20 @@ class GcpBatchRunner:
             else:
                 digest = await self._resolve_image(reference, raise_missing=True)
             if digest == reference and "@sha256:" not in reference:
-                if generation == self._contract_reason_generation:
-                    self.runner_image_info = None
                 logger.warning(
                     "runner image contract not checked: %s unresolved", reference
                 )
                 return digest
-            if generation == self._contract_reason_generation and (
-                self.runner_image_info is None
-                or self.runner_image_info["digest"] != digest
-            ):
-                self.runner_image_info = {
-                    "digest": digest,
-                    "source_commit": None,
-                    "source_branch": None,
-                    "built_at": None,
-                    "contract_mismatch": None,
-                }
             mismatch = await self._check_source_commit(
-                reference, digest, refresh=refresh, generation=generation
+                reference, digest, refresh=refresh
             )
             if (
                 mismatch is None
-                and self.publication_verifier is not None
+                and publication_verifier is not None
                 and digest != self._settings.runner_image
             ):
                 contract = await asyncio.to_thread(worker_runner_contract_digest)
-                if not contract or not await self.publication_verifier(
+                if not contract or not await publication_verifier(
                     "gcpbatch", repository_of(reference), contract, digest
                 ):
                     mismatch = (
@@ -601,27 +582,20 @@ class GcpBatchRunner:
                 (await self._c()).images,
                 reference,
                 "gcpbatch",
-                publication_verifier=self.publication_verifier,
+                publication_verifier=publication_verifier,
                 refresh=refresh,
             )
             if publication is None:
-                if generation == self._contract_reason_generation:
-                    self._prepared_runner_image = None
-                    self.runner_image_info = None
                 raise GcpBatchRefused(
                     f"runner_image_missing: {reference}; "
                     "repoint GE_GCPBATCH__RUNNER_IMAGE to a tag or a live digest"
                 ) from exc
             candidate, published = publication
-            if generation == self._contract_reason_generation:
-                self.adopt_runner_image(candidate)
-                generation = self._contract_reason_generation
             digest = candidate
             mismatch = await self._check_source_commit(
                 candidate,
                 candidate,
                 refresh=refresh,
-                generation=generation,
                 published=published,
             )
         if mismatch is not None:
@@ -630,20 +604,16 @@ class GcpBatchRunner:
                 reference,
                 "gcpbatch",
                 contract=await asyncio.to_thread(worker_runner_contract_digest),
-                publication_verifier=self.publication_verifier,
+                publication_verifier=publication_verifier,
                 refresh=refresh,
             )
             if publication is None:
                 raise GcpBatchRefused(mismatch)
             candidate, published = publication
-            if generation == self._contract_reason_generation:
-                self.adopt_runner_image(candidate)
-                generation = self._contract_reason_generation
             await self._check_source_commit(
                 candidate,
                 candidate,
                 refresh=refresh,
-                generation=generation,
                 published=published,
             )
             return candidate
@@ -676,13 +646,10 @@ class GcpBatchRunner:
         digest: str,
         *,
         refresh: bool = False,
-        generation: int | None = None,
         published: ImageMetadata | None = None,
     ) -> str | None:
-        """Return the image mismatch and publish only owned provenance; *published* is
-        the config `compatible_publication` already read for an adopted digest."""
-        if generation is None:
-            generation = self._contract_reason_generation
+        """Return the image mismatch and log its provenance.
+        Reuse metadata that `compatible_publication` already read."""
         metadata: ImageMetadata | None = published
         if metadata is None:
             clients = await self._c()
@@ -731,16 +698,6 @@ class GcpBatchRunner:
         mismatch = await self._contract_mismatch(
             digest, metadata, image_commit, refresh=refresh
         )
-        if generation == self._contract_reason_generation and (
-            self._prepared_runner_image is None or self._prepared_runner_image == digest
-        ):
-            self.runner_image_info = {
-                "digest": digest,
-                "source_commit": image_commit,
-                "source_branch": labels.get(SOURCE_BRANCH_LABEL),
-                "built_at": labels.get(BUILT_AT_LABEL),
-                "contract_mismatch": mismatch,
-            }
         if digest not in self._provenance_logged:
             self._provenance_logged.add(digest)
             logger.info(
@@ -794,32 +751,6 @@ class GcpBatchRunner:
             configured_reference=self._settings.runner_image,
             reference_setting="GE_GCPBATCH__RUNNER_IMAGE",
         )
-
-    async def contract_reason(self, *, refresh: bool = False) -> str | None:
-        """Cache readiness unless preparation requests fresh manifest availability."""
-        now = _monotonic()
-        cached = self._contract_reason_cache
-        if not refresh and cached is not None and cached[0] > now:
-            return cached[1]
-        self._contract_reason_generation += 1
-        generation = self._contract_reason_generation
-        try:
-            digest = await self._runner_image(refresh=refresh)
-            if refresh and "@sha256:" in digest:
-                self._launch_runner_image.set(digest)
-            reason = None
-        except GcpBatchRefused as exc:
-            reason = str(exc)
-        except RunnerPublicationConfigurationError as exc:
-            reason = f"runner_publication_configuration: {exc}"
-        except Exception as exc:  # Codex review round 1 #2: never 500 readiness
-            logger.warning(
-                "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
-            )
-            reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
-        if generation == self._contract_reason_generation:
-            self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
-        return reason
 
     @staticmethod
     def inspect_preparation_slot(external_ref: str) -> RunnerPreparationSlot:

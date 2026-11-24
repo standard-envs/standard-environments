@@ -10,6 +10,7 @@ import asyncio
 import errno
 import importlib
 import json
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -105,6 +106,60 @@ from ge_core.runner_contract import (
     REQUIREMENTS_LABEL,
 )
 from ge_core.runner_images import expected_entrypoint
+
+
+class FreshFakeImages(FakeImages):
+    """Model the registry resolver's fresh tag and exact-pin checks."""
+
+    async def fresh_digest_for(self, reference: str) -> str:
+        """Read a tag anew or confirm that an exact digest still exists."""
+        if "@sha256:" in reference:
+            await self.confirm(reference)
+            return reference
+        return await self.digest_for(reference)
+
+
+class RecordingFreshImages(FreshFakeImages):
+    """Record each registry operation under the launch task that made it."""
+
+    def __init__(self, digest: str) -> None:
+        """Initialize operation records and the standard compatible image."""
+        super().__init__(digest)
+        self.calls: dict[str, list[tuple[str, str]]] = defaultdict(list)
+
+    def _record(self, operation: str, reference: str) -> None:
+        """Associate a registry operation with its current launch task."""
+        task = asyncio.current_task()
+        name = task.get_name() if task is not None else "main"
+        self.calls[name].append((operation, reference))
+
+    async def fresh_digest_for(self, reference: str) -> str:
+        """Record explicit fresh inspection before using the normal fake."""
+        self._record("fresh_digest_for", reference)
+        return await super().fresh_digest_for(reference)
+
+    async def digest_for(self, reference: str) -> str:
+        """Record mutable tag resolution on the adapter launch path."""
+        self._record("digest_for", reference)
+        return await super().digest_for(reference)
+
+    async def confirm(self, reference: str) -> None:
+        """Record an exact digest manifest check."""
+        self._record("confirm", reference)
+        await super().confirm(reference)
+
+    async def metadata_for(self, reference: str) -> ImageMetadata:
+        """Record the config read that returns OCI labels and entrypoint."""
+        self._record("metadata_for", reference)
+        return await super().metadata_for(reference)
+
+
+async def _inspect_reason(
+    runner: GcpBatchRunner, reference: str | None = None
+) -> tuple[str | None, str | None]:
+    """Expose one reason and the verified digest from the public probe result."""
+    reasons, digest = await runner.inspect_runner_image(reference)
+    return (reasons[0] if reasons else None), digest
 
 
 class SimultaneousFailureBatch(FakeBatch):
@@ -5458,7 +5513,9 @@ async def test_a_stale_toolchain_fails_the_grader_phase(tmp_path: Path) -> None:
 
 
 async def test_runner_image_provenance_labels_are_surfaced(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """233a: labels are read and exposed, never a launch gate."""
     monkeypatch.setattr(
@@ -5476,17 +5533,20 @@ async def test_runner_image_provenance_labels_are_surfaced(
         },
     )
 
-    handle = await h.launch(h.spec())
+    digest = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    with caplog.at_level("INFO"):
+        handle = await h.launch(h.spec())
 
     assert handle.status is RunStatus.RUNNING
-    assert h.runner.runner_image_info == {
-        "digest": "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64,
-        "source_commit": "abc1234",
-        "source_branch": "main",
-        "built_at": "2026-09-09T00:00:00Z",
-        # 233c: no `ge.runner_contract` label on this fixture -- tolerated.
-        "contract_mismatch": None,
-    }
+    provenance = [
+        record.message
+        for record in caplog.records
+        if record.levelname == "INFO" and "runner image" in record.message
+    ]
+    assert any(
+        digest in message and "built from abc1234 at 2026-09-09T00:00:00Z" in message
+        for message in provenance
+    )
 
 
 async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
@@ -5525,8 +5585,6 @@ async def test_missing_source_commit_label_is_tolerated_silently(
         handle = await h.launch(h.spec())
 
     assert handle.status is RunStatus.RUNNING
-    assert h.runner.runner_image_info is not None
-    assert h.runner.runner_image_info["source_commit"] is None
     assert not any(
         "not an ancestor" in r.message
         for r in caplog.records
@@ -5540,7 +5598,9 @@ async def test_missing_source_commit_label_is_tolerated_silently(
     ids=["int", "list", "nul-byte"],
 )
 async def test_a_malformed_source_commit_label_never_raises(
-    tmp_path: Path, malformed_commit: object
+    tmp_path: Path,
+    malformed_commit: object,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """233a review round 3 #2: a syntactically valid config whose
     ge.source_commit is the wrong type or contains a NUL must not escape
@@ -5552,11 +5612,15 @@ async def test_a_malformed_source_commit_label_never_raises(
         "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: malformed_commit}
     )
 
-    handle = await h.launch(h.spec())  # must not raise
+    with caplog.at_level("WARNING"):
+        handle = await h.launch(h.spec())  # must not raise
 
     assert handle.status is RunStatus.RUNNING
-    assert h.runner.runner_image_info is not None
-    assert h.runner.runner_image_info["source_commit"] is None
+    assert any(
+        "malformed ge.source_commit" in record.message
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    )
 
 
 async def test_the_provenance_info_line_is_logged_once_per_digest(
@@ -5582,12 +5646,11 @@ async def test_the_provenance_info_line_is_logged_once_per_digest(
     assert len(info_lines) == 1
 
 
-async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
+async def test_a_new_digest_launch_does_not_reuse_stale_provenance(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """233a review round 3 #1: when the mutable tag resolves to a new digest
-    and its label read fails, `runner_image_info` must describe the new
-    digest (provenance unknown), never the previous one's stale data."""
+    """A failed B config read cannot emit A's provenance as evidence for B."""
     from ge_core.gcp_batch.registry import ImageResolveError
 
     class MutableImages(FakeImages):
@@ -5609,19 +5672,33 @@ async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
     h.images = MutableImages("sha256:" + "a" * 64)
     h.images.labels = {**h.images.labels, SOURCE_COMMIT_LABEL: "abc1234"}
 
-    digest_a = await h.runner._runner_image()
-    assert h.runner.runner_image_info is not None
-    assert h.runner.runner_image_info["digest"] == digest_a
-    assert h.runner.runner_image_info["source_commit"] == "abc1234"
-
-    h.images.digest = "sha256:" + "b" * 64
-    h.images.fail_labels = True
-
-    digest_b = await h.runner._runner_image()
-
+    digest_a = tag.rsplit(":", 1)[0] + "@sha256:" + "a" * 64
+    digest_b = tag.rsplit(":", 1)[0] + "@sha256:" + "b" * 64
+    with caplog.at_level("INFO"):
+        first = await h.launch(h.spec())
+        assert first.status is RunStatus.RUNNING
+        assert h.batch.requests[-1].image == digest_a
+        assert any(
+            digest_a in record.message and "built from abc1234" in record.message
+            for record in caplog.records
+            if record.levelname == "INFO"
+        )
+        h.images.digest = "sha256:" + "b" * 64
+        h.images.fail_labels = True
+        second = await h.launch(h.spec())
+    assert second.status is RunStatus.RUNNING
     assert digest_a != digest_b
-    assert h.runner.runner_image_info["digest"] == digest_b
-    assert h.runner.runner_image_info["source_commit"] is None
+    assert h.batch.requests[-1].image == digest_b
+    assert any(
+        "runner image provenance not read: registry unreachable" in record.message
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    )
+    assert not any(
+        digest_b in record.message and "built from" in record.message
+        for record in caplog.records
+        if record.levelname == "INFO"
+    )
 
 
 async def test_a_label_read_failure_launches_the_resolved_digest(
@@ -5639,11 +5716,11 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = OutageImages("sha256:" + "e" * 64)
 
-    digest = await h.runner._runner_image()
+    handle = await h.launch(h.spec())
+    digest = tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
 
-    assert digest == f"{tag.rsplit(':', 1)[0]}@sha256:" + "e" * 64
-    assert h.runner.runner_image_info is not None
-    assert h.runner.runner_image_info["contract_mismatch"] is None
+    assert handle.status is RunStatus.RUNNING
+    assert h.batch.requests[-1].image == digest
 
 
 async def test_a_deleted_digest_pin_is_refused(
@@ -5662,7 +5739,7 @@ async def test_a_deleted_digest_pin_is_refused(
     h.images = GoneImages("sha256:" + "e" * 64)
 
     with pytest.raises(GcpBatchRefused, match="GE_GCPBATCH__RUNNER_IMAGE"):
-        await h.runner._runner_image()
+        await h.runner.submit(h.spec())
 
 
 async def test_a_registry_fault_never_refuses_a_digest_pin(tmp_path: Path) -> None:
@@ -5681,7 +5758,9 @@ async def test_a_registry_fault_never_refuses_a_digest_pin(tmp_path: Path) -> No
     h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
     h.images = FlakyImages("sha256:" + "e" * 64)
 
-    assert await h.runner._runner_image() == pinned
+    handle = await h.launch(h.spec())
+    assert handle.status is RunStatus.RUNNING
+    assert h.batch.requests[-1].image == pinned
 
 
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(
@@ -5968,30 +6047,31 @@ async def test_a_digest_pinned_runner_image_hint_describes_automatic_preparation
     assert "a compatible runner image is required" in str(excinfo.value)
 
 
-async def test_contract_reason_surfaces_a_behind_contract_mismatch(
+async def test_runner_inspection_surfaces_a_behind_contract_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """233c: a differing toolchain surfaces through `contract_reason()`."""
+    """233c: a differing toolchain is returned by the fresh public inspection."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages(
+    h.images = FreshFakeImages(
         "sha256:" + "e" * 64,
         labels=image_labels(IMAGE_PIN),
     )
 
-    reason = await h.runner.contract_reason()
+    reason, digest = await _inspect_reason(h.runner)
 
     assert reason is not None
+    assert digest is None
     assert "runner_image_behind_contract" in reason
     assert contract_for(IMAGE_PIN) in reason
     assert contract_for(WORKER_PIN) in reason
 
 
-async def test_contract_reason_is_none_on_a_matching_contract(
+async def test_runner_inspection_returns_the_verified_matching_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
@@ -6000,12 +6080,14 @@ async def test_contract_reason_is_none_on_a_matching_contract(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages(
+    h.images = FreshFakeImages(
         "sha256:" + "e" * 64,
         labels=image_labels(SAME_PIN),
     )
 
-    assert await h.runner.contract_reason() is None
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None
+    assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
 
 
 async def test_a_contract_mismatch_is_both_the_readiness_reason_and_a_refusal(
@@ -6019,24 +6101,21 @@ async def test_a_contract_mismatch_is_both_the_readiness_reason_and_a_refusal(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels=image_labels(IMAGE_PIN))
+    h.images = FreshFakeImages("sha256:" + "e" * 64, labels=image_labels(IMAGE_PIN))
 
-    reason = await h.runner.contract_reason()
+    reason, digest = await _inspect_reason(h.runner)
 
     assert reason is not None
+    assert digest is None
     assert reason.startswith("runner_image_behind_contract:")
     with pytest.raises(GcpBatchRefused, match="runner_image_behind_contract"):
         await h.runner.submit(h.spec())
 
 
-async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
+async def test_each_runner_inspection_reads_fresh_registry_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """233c: a readiness poll must not add a registry round trip per call."""
-    clock = {"now": 1000.0}
-    monkeypatch.setattr(
-        "ge_core.adapters.gcp_batch_runner._monotonic", lambda: clock["now"]
-    )
+    """Separate inspections receive the registry's current digest and labels."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: contract_for(WORKER_PIN),
@@ -6044,112 +6123,109 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
 
-    class CountingImages(FakeImages):
+    class CountingImages(FreshFakeImages):
         def __init__(self, *args: object, **kwargs: object) -> None:
             super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-            self.label_reads = 0
+            self.fresh_reads = 0
+            self.metadata_reads = 0
 
-        async def labels_for(self, reference: str) -> dict[str, str]:
-            self.label_reads += 1
-            return self.labels
+        async def fresh_digest_for(self, reference: str) -> str:
+            self.fresh_reads += 1
+            return await super().fresh_digest_for(reference)
+
+        async def metadata_for(self, reference: str) -> ImageMetadata:
+            self.metadata_reads += 1
+            return await super().metadata_for(reference)
 
     h.images = CountingImages(
         "sha256:" + "e" * 64,
-        labels=image_labels(IMAGE_PIN),
+        labels=image_labels(WORKER_PIN),
     )
 
-    for _ in range(3):
-        await h.runner.contract_reason()
-    publication = (
-        tag.rsplit(":", 1)[0] + ":toolchain-" + contract_for(WORKER_PIN) + "-gcpbatch"
-    )
-    assert h.images.asked == [tag, publication]
-    assert h.images.label_reads == 2
+    first_reason, first_digest = await _inspect_reason(h.runner)
+    second_reason, second_digest = await _inspect_reason(h.runner)
+    assert first_reason is None and second_reason is None
+    expected_first = tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
+    assert first_digest == second_digest == expected_first
+    assert h.images.asked == [tag, tag]
+    assert h.images.fresh_reads == 2
+    assert h.images.metadata_reads == 2
 
-    clock["now"] += 61.0
-    await h.runner.contract_reason()
-    assert h.images.asked == [tag, publication, tag, publication]
-    assert h.images.label_reads == 4
+    h.images.digest = "sha256:" + "f" * 64
+    third_reason, third_digest = await _inspect_reason(h.runner)
+    assert third_reason is None
+    assert third_digest == tag.rsplit(":", 1)[0] + "@sha256:" + "f" * 64
+    assert h.images.asked == [tag, tag, tag]
+    assert h.images.fresh_reads == 3
+    assert h.images.metadata_reads == 3
 
 
-async def test_contract_reason_refresh_bypasses_cached_mismatch(
+async def test_runner_inspection_observes_a_rotated_tag_on_the_next_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Preparation sees a changed image before the readiness TTL expires."""
-    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner._monotonic", lambda: 1000.0)
+    """Every inspection returns the current tag resolution without cached state."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "a" * 64, labels=image_labels(IMAGE_PIN))
-    h.images.fresh_digest_for = h.images.digest_for
-    stale_reason = await h.runner.contract_reason()
+    h.images = FreshFakeImages("sha256:" + "a" * 64, labels=image_labels(IMAGE_PIN))
+    stale_reason, stale_digest = await _inspect_reason(h.runner)
     assert stale_reason is not None and "runner_image_behind_contract" in stale_reason
+    assert stale_digest is None
     h.images.digest = "sha256:" + "b" * 64
     h.images.labels = image_labels(WORKER_PIN)
-    reads = len(h.images.asked)
-
-    assert await h.runner.contract_reason() == stale_reason
-    assert len(h.images.asked) == reads
-    assert await h.runner.contract_reason(refresh=True) is None
-    assert len(h.images.asked) == reads + 1
-    assert await h.runner.contract_reason() is None
-    assert len(h.images.asked) == reads + 1
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None
+    assert stale_digest is None
+    assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "b" * 64
 
 
-async def test_contract_reason_refresh_rejects_a_repointed_ready_tag(
+async def test_runner_inspection_rejects_a_repointed_ready_tag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A new launch sees a stale image replacing a tag cached as ready."""
-    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner._monotonic", lambda: 1000.0)
+    """A later inspection sees a stale image replacing the previously ready tag."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: contract_for(WORKER_PIN),
     )
-    h = Harness(
-        tmp_path,
-        settings=batch_settings(
-            runner_image="us-east1-docker.pkg.dev/proj/ge/runner:main"
-        ),
-    )
-    h.images = FakeImages("sha256:" + "a" * 64, labels=image_labels(WORKER_PIN))
-    h.images.fresh_digest_for = h.images.digest_for
-    assert await h.runner.contract_reason() is None
+    tag = "us-east1-docker.pkg.dev/proj/ge/runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FreshFakeImages("sha256:" + "a" * 64, labels=image_labels(WORKER_PIN))
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest is not None
+    assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "a" * 64
     h.images.digest = "sha256:" + "b" * 64
     h.images.labels = image_labels(IMAGE_PIN)
-    assert await h.runner.contract_reason() is None
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     assert reason is not None and "runner_image_behind_contract" in reason
+    assert digest is None
 
 
-async def test_contract_reason_resets_on_a_new_digest(
+async def test_runner_inspection_recalculates_contract_for_a_new_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """233a review round 3 #1's rule applies to `contract_mismatch` too --
-    a resolved digest change must not carry a stale reason forward."""
+    """A new digest gets its own contract result, not the prior digest's reason."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages(
+    h.images = FreshFakeImages(
         "sha256:" + "a" * 64,
         labels=image_labels(IMAGE_PIN),
     )
-    reason = await h.runner.contract_reason()
+    reason, digest_a = await _inspect_reason(h.runner)
     assert reason is not None
 
-    h.runner._contract_reason_cache = None  # force a fresh resolve
     h.images.digest = "sha256:" + "b" * 64
     h.images.labels = image_labels(WORKER_PIN)
 
-    reason = await h.runner.contract_reason()
+    reason, digest_b = await _inspect_reason(h.runner)
     assert reason is None
-    assert h.runner.runner_image_info is not None
-    assert h.runner.runner_image_info["contract_mismatch"] is None
+    assert digest_b == tag.rsplit(":", 1)[0] + "@sha256:" + "b" * 64
 
 
 async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
@@ -6163,15 +6239,15 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages(
+    h.images = FreshFakeImages(
         "sha256:" + "e" * 64,
         labels=image_labels(IMAGE_PIN),
     )
 
     with caplog.at_level("INFO"):
-        reason = await h.runner.contract_reason()
+        handle = await h.launch(h.spec())
 
-    assert reason is None
+    assert handle.status is RunStatus.RUNNING
     info_lines = [
         r
         for r in caplog.records
@@ -6182,11 +6258,10 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
-async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_reason(
+async def test_a_registry_failure_after_a_mismatch_returns_a_fresh_probe_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Codex review round 1 finding 4: an unresolvable tag must not re-read
-    and re-cache a mismatch recorded before the registry became unreachable."""
+    """An unreadable current tag is reported without carrying a prior mismatch."""
     from ge_core.gcp_batch.registry import ImageResolveError
 
     monkeypatch.setattr(
@@ -6194,30 +6269,34 @@ async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_rea
         lambda: contract_for(WORKER_PIN),
     )
 
-    class FlakyImages(FakeImages):
+    class FlakyImages(FreshFakeImages):
         def __init__(self, digest: str) -> None:
             super().__init__(digest)
             self.fail_resolve = False
 
-        async def digest_for(self, reference: str) -> str:
-            self.asked.append(reference)
+        async def fresh_digest_for(self, reference: str) -> str:
             if self.fail_resolve:
                 raise ImageResolveError("registry unreachable")
-            return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
+            return await super().fresh_digest_for(reference)
+
+        async def digest_for(self, reference: str) -> str:
+            if self.fail_resolve:
+                raise ImageResolveError("registry unreachable")
+            return await super().digest_for(reference)
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FlakyImages("sha256:" + "e" * 64)
     h.images.labels = image_labels(IMAGE_PIN)
 
-    first = await h.runner.contract_reason()
+    first, _ = await _inspect_reason(h.runner)
     assert first is not None  # a real mismatch was recorded
 
-    h.runner._contract_reason_cache = None  # force a fresh resolve
     h.images.fail_resolve = True
 
-    second = await h.runner.contract_reason()
-    assert second is None
+    second, digest = await _inspect_reason(h.runner)
+    assert second is not None and second.startswith("gcpbatch_probe_failed:")
+    assert digest is None
 
 
 async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
@@ -6233,9 +6312,10 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
 
     h.runner._clients_factory = broken_clients_factory
 
-    reason = await h.runner.contract_reason()
+    reason, digest = await _inspect_reason(h.runner)
 
     assert reason is not None
+    assert digest is None
     assert reason.startswith("gcpbatch_probe_failed: ValueError")
     assert "malformed JSON" in reason
 
@@ -6809,7 +6889,7 @@ async def test_a_failed_batch_phase_is_recorded_under_its_own_stage(
     assert (agent.failure_stage, agent.failure_reason) == ("agent", "batch_job_failed")
 
 
-async def test_an_image_that_starts_another_providers_runner_is_refused(
+async def test_inspection_refuses_an_image_that_starts_another_providers_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """2026-09-30: batch-runner:main was retagged to an awsbatch build; its graders
@@ -6820,16 +6900,17 @@ async def test_an_image_that_starts_another_providers_runner_is_refused(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images = FreshFakeImages("sha256:" + "e" * 64)
     h.images.entrypoint = [
         "python",
         "/opt/ge/runner_bootstrap.py",
         "ge_core.aws_batch.runner",
     ]
 
-    reason = await h.runner.contract_reason()
+    reason, digest = await _inspect_reason(h.runner)
 
     assert reason is not None and reason.startswith("runner_image_wrong_provider:")
+    assert digest is None
     assert "ge_core.aws_batch.runner" in reason
     with pytest.raises(GcpBatchRefused, match="runner_image_wrong_provider"):
         await h.runner.submit(h.spec())
@@ -6845,9 +6926,10 @@ async def test_the_gcp_runner_image_passes_the_provider_check(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images = FreshFakeImages("sha256:" + "e" * 64)
 
-    assert await h.runner.contract_reason() is None
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest is not None
 
 
 @pytest.mark.parametrize(
@@ -6877,19 +6959,20 @@ async def test_the_gcp_provider_guard_tracks_the_registered_runner_module(
         importlib.reload(runner_images)
         try:
             h = Harness(tmp_path)
-            h.images = FakeImages("sha256:" + "e" * 64)
+            h.images = FreshFakeImages("sha256:" + "e" * 64)
             h.images.entrypoint = [
                 "python",
                 "/opt/ge/runner_bootstrap.py",
                 image_module,
             ]
-            reason = await h.runner.contract_reason()
+            reason, digest = await _inspect_reason(h.runner)
             if image_module == "ge_core.fixture.runner":
-                assert reason is None
+                assert reason is None and digest is not None
             else:
                 assert reason is not None and reason.startswith(
                     "runner_image_wrong_provider:"
                 )
+                assert digest is None
                 assert "ge_core.fixture.runner" in reason
                 with pytest.raises(
                     GcpBatchRefused, match="runner_image_wrong_provider"
@@ -7003,7 +7086,7 @@ async def test_a_missing_configured_image_adopts_a_verified_publication(
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.runner.publication_verifier = AsyncMock(return_value=trusted)
 
-    class Publications(FakeImages):
+    class Publications(FreshFakeImages):
         """The old reference is gone; the contract tag may exist."""
 
         async def digest_for(self, reference):
@@ -7014,12 +7097,13 @@ async def test_a_missing_configured_image_adopts_a_verified_publication(
 
     h.images = Publications("sha256:" + "e" * 64)
     if not published or not trusted:
-        with pytest.raises(GcpBatchRefused, match="runner_image_missing"):
-            await h.runner._runner_image()
+        reason, digest = await _inspect_reason(h.runner)
+        assert reason is not None and "runner_image_missing" in reason
+        assert digest is None
         return
-    digest = await h.runner._runner_image()
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None
     assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
-    assert h.runner._prepared_runner_image == digest
     assert h.runner.runner_image_reference == tag
 
 
@@ -7222,7 +7306,7 @@ async def test_preparation_and_quota_pauses_do_not_double_credit_placement(tmp_p
     assert h.runner._budget_expired(typed) is True
 
 
-async def test_fresh_contract_probe_rechecks_configured_tag_availability(
+async def test_fresh_runner_inspection_rechecks_configured_tag_availability(
     tmp_path, monkeypatch
 ):
     """Deleted compatible tags must not release preparation through a cached digest."""
@@ -7238,10 +7322,12 @@ async def test_fresh_contract_probe_rechecks_configured_tag_availability(
     resolver._head = AsyncMock(return_value="sha256:" + "e" * 64)
     resolver.metadata_for = AsyncMock(return_value=gcp_metadata(image_labels(SAME_PIN)))
     h.images = resolver
-    assert await h.runner.contract_reason() is None
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest is not None
     resolver._head.side_effect = ImageMissingError("manifest missing")
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     assert reason is not None and "runner_image_missing" in reason
+    assert digest is None
 
 
 def gcp_metadata(labels: dict[str, str]) -> ImageMetadata:
@@ -7315,7 +7401,7 @@ async def test_one_inspection_reads_the_runner_config_once(tmp_path, monkeypatch
     assert [r.url.path.rsplit("/", 1)[-1] for r in config_reads] == [old]
 
 
-async def test_fresh_probe_rejects_deleted_adopted_digest_after_a_config_read(
+async def test_fresh_inspection_rejects_a_deleted_exact_digest_after_a_config_read(
     tmp_path, monkeypatch
 ):
     """An adopted digest deleted after its config was read must reenter preparation."""
@@ -7324,15 +7410,13 @@ async def test_fresh_probe_rejects_deleted_adopted_digest_after_a_config_read(
     )
     pinned = repository + "@" + old
     await resolver.metadata_for(pinned)
-    h.runner.adopt_runner_image(pinned)
-    assert await h.runner.contract_reason() is None
+    reason, digest = await _inspect_reason(h.runner, pinned)
+    assert reason is None and digest == pinned
     statuses[old] = 404
     before = len(calls)
-    assert await h.runner.contract_reason() is None
-    assert len(calls) == before
-    assert "runner_image_missing" in await h.runner.contract_reason(refresh=True)
-    assert h.runner._prepared_runner_image is None
-    assert h.runner.runner_image_info is None
+    reason, digest = await _inspect_reason(h.runner, pinned)
+    assert reason is not None and "runner_image_missing" in reason
+    assert digest is None
     assert calls[before].method == "HEAD"
     assert calls[before].url.path.endswith(old)
 
@@ -7351,19 +7435,20 @@ async def test_fresh_probe_checks_the_publication_replacement_digest(
     statuses[f"toolchain-{contract}-gcpbatch"] = 200
     await resolver.digest_for(publication_tag)
     await resolver.metadata_for(repository + "@" + new)
-    h.runner.adopt_runner_image(repository + "@" + old)
-    assert await h.runner.contract_reason() is None
+    h.settings.runner_image = repository + "@" + old
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + old
     statuses[old] = 404
     statuses[new] = 200 if replacement_status == "available" else 404
     if replacement_status == "missing_tag":
         statuses[f"toolchain-{contract}-gcpbatch"] = 404
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     if replacement_status == "available":
         assert reason is None
-        assert h.runner._prepared_runner_image == repository + "@" + new
+        assert digest == repository + "@" + new
     else:
         assert "runner_image_missing" in reason
-        assert h.runner._prepared_runner_image is None
+        assert digest is None
 
 
 async def test_adopting_a_replacement_reads_its_config_once(tmp_path, monkeypatch):
@@ -7372,12 +7457,12 @@ async def test_adopting_a_replacement_reads_its_config_once(tmp_path, monkeypatc
         tmp_path, monkeypatch
     )
     statuses[f"toolchain-{contract}-gcpbatch"] = 200
-    h.runner.adopt_runner_image(repository + "@" + old)
+    h.settings.runner_image = repository + "@" + old
     statuses[old] = 404
     statuses[new] = 200
     before = len(calls)
-    assert await h.runner.contract_reason(refresh=True) is None
-    assert h.runner._prepared_runner_image == repository + "@" + new
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + new
     config_reads = [
         r.url.path.rsplit("/", 1)[-1]
         for r in calls[before:]
@@ -7395,14 +7480,14 @@ async def test_fresh_probe_registry_faults_are_not_image_absence(
     h, _, _, statuses, repository, old, _, contract = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
-    h.runner.adopt_runner_image(repository + "@" + old)
-    assert await h.runner.contract_reason() is None
+    h.settings.runner_image = repository + "@" + old
     statuses[old] = 404 if replacement else status
     if replacement:
         statuses[f"toolchain-{contract}-gcpbatch"] = status
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     assert "gcpbatch_probe_failed" in reason
     assert "runner_image_missing" not in reason
+    assert digest is None
 
 
 async def test_fresh_probe_does_not_hide_unreadable_metadata(tmp_path, monkeypatch):
@@ -7412,8 +7497,6 @@ async def test_fresh_probe_does_not_hide_unreadable_metadata(tmp_path, monkeypat
     h, resolver, _, _, repository, old, _, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
-    h.runner.adopt_runner_image(repository + "@" + old)
-    assert await h.runner.contract_reason() is None
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: None,
@@ -7421,8 +7504,9 @@ async def test_fresh_probe_does_not_hide_unreadable_metadata(tmp_path, monkeypat
     monkeypatch.setattr(
         resolver, "metadata_for", AsyncMock(side_effect=ImageResolveError("401"))
     )
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner, repository + "@" + old)
     assert "gcpbatch_probe_failed" in reason
+    assert digest is None
 
 
 async def test_fresh_probe_reports_publication_trust_configuration_refusal(
@@ -7434,16 +7518,16 @@ async def test_fresh_probe_reports_publication_trust_configuration_refusal(
     h, _, _, statuses, repository, old, new, contract = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
-    h.runner.adopt_runner_image(repository + "@" + old)
-    assert await h.runner.contract_reason() is None
+    h.settings.runner_image = repository + "@" + old
     statuses[old] = 404
     statuses[new] = 200
     statuses[f"toolchain-{contract}-gcpbatch"] = 200
     h.runner.publication_verifier.side_effect = RunnerPublicationConfigurationError(
         "public key is not configured"
     )
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     assert reason == "runner_publication_configuration: public key is not configured"
+    assert digest is None
 
 
 async def test_fresh_probe_checks_replacement_after_contract_mismatch(
@@ -7464,30 +7548,35 @@ async def test_fresh_probe_checks_replacement_after_contract_mismatch(
         )
 
     monkeypatch.setattr(resolver, "metadata_for", metadata_for)
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     assert "runner_image_behind_contract" in reason
-    assert h.runner._prepared_runner_image is None
+    assert digest is None
     assert any(
         request.method == "HEAD" and request.url.path.endswith(new) for request in calls
     )
     statuses[new] = 200
-    assert await h.runner.contract_reason(refresh=True) is None
-    assert h.runner._prepared_runner_image == repository + "@" + new
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + new
 
 
-async def test_fresh_configured_tag_probe_hands_its_digest_to_the_phase_launch(
+async def test_fresh_tag_inspection_returns_the_digest_for_a_job_local_pin(
     tmp_path, monkeypatch
 ):
-    """A fresh gate and a later ordinary lookup each read the tag from the registry."""
+    """A moved configured tag gives a later job its own verified digest."""
     h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
     resolver._head = AsyncMock(return_value=old)
-    assert await h.runner.contract_reason() is None
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + old
     resolver._head.return_value = new
-    assert await h.runner.contract_reason(refresh=True) is None
-    assert await h.runner._runner_image() == repository + "@" + new
-    assert resolver._head.await_count == 3
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + new
+    candidate = h.runner.for_runner_image(digest)
+    handle = await candidate.submit(h.spec())
+    await candidate.status(handle)
+    assert h.batch.requests[0].image == repository + "@" + new
+    assert resolver._head.await_count == 4
 
 
 @pytest.mark.parametrize("handoff", ["moved", "concurrent"])
@@ -7502,21 +7591,22 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
     )
     resolver._head = AsyncMock(return_value=old)
     handle = await h.runner.submit(h.spec())
+    spec = h.spec()
     positions = h.runner._positions
 
     async def prepare():
-        """Check the selected configured reference before the phase launches."""
-        assert await h.runner.contract_reason(refresh=True) is None
+        """Select the fresh digest for this phase before placement starts."""
+        reason, digest = await _inspect_reason(h.runner)
+        assert reason is None and digest == repository + "@" + old
+        h.runner.select_runner_image(digest)
 
     async def delayed_positions(*args, **kwargs):
         """Repoint the tag while placement is awaiting capacity information."""
         result = await positions(*args, **kwargs)
         resolver._head.return_value = new
         if handoff == "concurrent":
-            assert (
-                await asyncio.create_task(h.runner.contract_reason(refresh=True))
-                is None
-            )
+            reason, digest = await asyncio.create_task(_inspect_reason(h.runner))
+            assert reason is None and digest == repository + "@" + new
         return result
 
     monkeypatch.setattr(h.runner, "_positions", delayed_positions)
@@ -7524,56 +7614,218 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
         launched = await h.runner.status(handle)
     assert launched.status is RunStatus.RUNNING
     assert h.batch.requests[0].image == repository + "@" + old
-    assert h.runner._prepared_runner_image is None
+    assert h.runner.runner_image_reference.endswith(":main")
     monkeypatch.setattr(h.runner, "_positions", positions)
-    next_handle = await h.runner.submit(h.spec())
-    with runner_launch_preparation(prepare):
+    next_handle = await h.runner.submit(spec)
+
+    async def prepare_next():
+        """Select the tag's new digest for the following phase."""
+        reason, digest = await _inspect_reason(h.runner)
+        assert reason is None and digest == repository + "@" + new
+        h.runner.select_runner_image(digest)
+
+    with runner_launch_preparation(prepare_next):
         await h.runner.status(next_handle)
     assert h.batch.requests[1].image == repository + "@" + new
 
 
-async def test_concurrent_probe_cannot_use_another_digests_contract_result(
+async def test_fifty_simultaneous_launches_keep_exact_pins_and_call_counts(
     tmp_path, monkeypatch
 ):
-    """An incompatible probe retains its refusal when a compatible probe finishes."""
-    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
+    """Keep 50 concurrent launch pins out of shared adapter fields."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    repository = "us-east1-docker.pkg.dev/proj/ge/batch-runner"
+    tag = repository + ":main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    images = RecordingFreshImages("sha256:" + "e" * 64)
+    h.images = images
+    await h.runner.client_channels()
+    configured_runner = h.runner
+    shared_writes: list[str] = []
+    original_setattr = GcpBatchRunner.__setattr__
+
+    def guard_shared_writes(runner, name, value):
+        """Record configured-adapter field assignments during the launches."""
+        if runner is configured_runner:
+            shared_writes.append(name)
+        original_setattr(runner, name, value)
+
+    monkeypatch.setattr(GcpBatchRunner, "__setattr__", guard_shared_writes)
+    barrier = asyncio.Barrier(50)
+
+    async def launch(index: int) -> tuple[str, str]:
+        """Follow worker inspect, submit, phase inspect and the first create."""
+        job_id = uuid4()
+        pin = f"{repository}@sha256:{index + 1:064x}"
+        await barrier.wait()
+        reasons, verified = await configured_runner.inspect_runner_image(pin)
+        assert reasons == [] and verified == pin
+        candidate = configured_runner.for_runner_image(verified)
+        submitted = await candidate.submit(h.spec(job_id=job_id))
+
+        async def inspect_phase_pin() -> None:
+            """Recheck the job's exact pin and select it only for this poll."""
+            phase_reasons, phase_digest = await configured_runner.inspect_runner_image(
+                pin
+            )
+            assert phase_reasons == [] and phase_digest == pin
+            configured_runner.select_runner_image(phase_digest)
+
+        with runner_launch_preparation(inspect_phase_pin):
+            launched = await configured_runner.status(submitted)
+        assert launched.status is RunStatus.RUNNING
+        return str(job_id), pin
+
+    launches = [
+        asyncio.create_task(launch(index), name=f"runner-launch-{index}")
+        for index in range(50)
+    ]
+    expected = dict(await asyncio.gather(*launches))
+
+    assert len(h.batch.requests) == 50
+    requests = {request.labels[JOB_LABEL]: request for request in h.batch.requests}
+    assert {job_id: request.image for job_id, request in requests.items()} == expected
+    assert {
+        job_id: request.plain_env["GE_RUNNER_IMAGE"]
+        for job_id, request in requests.items()
+    } == expected
+    assert configured_runner.runner_image_reference == tag
+    assert shared_writes == []
+    assert set(images.calls) == {f"runner-launch-{index}" for index in range(50)}
+    for index in range(50):
+        pin = f"{repository}@sha256:{index + 1:064x}"
+        operations = images.calls[f"runner-launch-{index}"]
+        assert operations == [
+            ("fresh_digest_for", pin),
+            ("confirm", pin),
+            ("metadata_for", pin),
+            ("confirm", pin),
+            ("metadata_for", pin),
+            ("fresh_digest_for", pin),
+            ("confirm", pin),
+            ("metadata_for", pin),
+        ]
+
+
+async def test_concurrent_exact_inspections_keep_their_own_contract_results(
+    tmp_path, monkeypatch
+):
+    """A slow incompatible digest keeps its result beside a faster sibling pin."""
+    h, resolver, _, statuses, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
     h.runner.publication_verifier = None
-    resolver._head = AsyncMock(side_effect=[old, new, new, new])
-    resolver.metadata_for = AsyncMock(
-        side_effect=lambda digest: gcp_metadata(
-            image_labels(WORKER_PIN if digest == repository + "@" + old else SAME_PIN)
-        )
+    old_pin = repository + "@" + old
+    new_pin = repository + "@" + new
+    statuses[new] = 200
+    old_metadata_started = asyncio.Event()
+    release_old = asyncio.Event()
+
+    async def metadata_for(reference):
+        """Delay the stale image after obtaining its own registry metadata."""
+        labels = image_labels(WORKER_PIN if reference == old_pin else SAME_PIN)
+        if reference == old_pin:
+            old_metadata_started.set()
+            await release_old.wait()
+        return gcp_metadata(labels)
+
+    resolver.metadata_for = AsyncMock(side_effect=metadata_for)
+    first = asyncio.create_task(_inspect_reason(h.runner, old_pin))
+    try:
+        await asyncio.wait_for(old_metadata_started.wait(), timeout=5)
+        second_reason, second_digest = await _inspect_reason(h.runner, new_pin)
+    finally:
+        release_old.set()
+        await asyncio.wait_for(first, timeout=5)
+    first_reason, first_digest = first.result()
+    assert first_reason is not None and "runner_image_behind_contract" in first_reason
+    assert first_digest is None
+    assert second_reason is None and second_digest == new_pin
+
+
+@pytest.mark.parametrize(
+    "older_path", ["missing_clear", "missing_fallback", "mismatch_fallback"]
+)
+async def test_reverse_order_signed_fallback_inspections_return_their_own_digest(
+    tmp_path, monkeypatch, older_path
+):
+    """An older publication check returns its own result after newer fallback B."""
+    from ge_core.gcp_batch.registry import ImageMissingError
+
+    h, resolver, _, _, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
     )
-    first_checked = asyncio.Event()
-    second_checked = asyncio.Event()
-    check = h.runner._check_source_commit
+    primary = repository + "@" + old
+    candidate_a = repository + "@" + new
+    candidate_b = repository + "@sha256:" + "d" * 64
+    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
+    current_publication = [candidate_a]
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+    verified: list[str] = []
 
-    async def interleaved_check(reference, digest, *, refresh=False, generation=None):
-        """Allow the compatible probe to overwrite shared introspection first."""
-        result = await check(reference, digest, refresh=refresh, generation=generation)
-        if digest == repository + "@" + old:
-            first_checked.set()
-            await second_checked.wait()
-        else:
-            second_checked.set()
-        return result
+    async def fresh(reference):
+        """Resolve this call's configured source or current publication digest."""
+        if reference == publication_tag:
+            return current_publication[0]
+        if reference == h.settings.runner_image:
+            if older_path.startswith("missing"):
+                raise ImageMissingError("configured image absent")
+            return primary
+        return reference
 
-    monkeypatch.setattr(h.runner, "_check_source_commit", interleaved_check)
-    first = asyncio.create_task(h.runner.contract_reason(refresh=True))
-    await first_checked.wait()
-    assert await h.runner.contract_reason(refresh=True) is None
-    reason = await first
-    assert reason is not None and "runner_image_behind_contract" in reason
+    async def metadata(reference):
+        """The primary is stale; each signed candidate has current metadata."""
+        return gcp_metadata(
+            image_labels(WORKER_PIN if reference == primary else SAME_PIN)
+        )
+
+    async def verify(provider, repo, verified_contract, digest):
+        """Hold candidate A until the independent B inspection completes."""
+        assert (provider, repo, verified_contract) == (
+            "gcpbatch",
+            repository,
+            contract,
+        )
+        verified.append(digest)
+        if digest == candidate_a:
+            arrived.set()
+            await release.wait()
+            return older_path != "missing_clear"
+        assert digest == candidate_b
+        return True
+
+    monkeypatch.setattr(resolver, "fresh_digest_for", fresh)
+    monkeypatch.setattr(resolver, "metadata_for", metadata)
+    h.runner.publication_verifier = verify
+    older = asyncio.create_task(_inspect_reason(h.runner))
+    try:
+        await asyncio.wait_for(arrived.wait(), timeout=5)
+        current_publication[0] = candidate_b
+        newer_reason, newer_digest = await _inspect_reason(h.runner)
+        assert newer_reason is None and newer_digest == candidate_b
+    finally:
+        release.set()
+        await asyncio.wait_for(older, timeout=5)
+    older_reason, older_digest = older.result()
+    if older_path == "missing_clear":
+        assert older_reason is not None and older_reason.startswith(
+            "runner_image_missing:"
+        )
+        assert older_digest is None
+    else:
+        assert older_reason is None and older_digest == candidate_a
+    assert verified == [candidate_a, candidate_b]
+    assert h.runner.runner_image_reference.endswith(":main")
 
 
-@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("path", ["ordinary", "fresh"])
 @pytest.mark.parametrize(
     "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
 )
 async def test_gcp_contract_gate_requires_the_exact_bootstrap(
-    tmp_path, monkeypatch, refresh, command
+    tmp_path, monkeypatch, path, command
 ):
     """Configured GCP images use the same exact bootstrap policy as publications."""
     h, resolver, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
@@ -7590,18 +7842,27 @@ async def test_gcp_contract_gate_requires_the_exact_bootstrap(
     resolver.metadata_for = AsyncMock(
         return_value=ImageMetadata(image_labels(SAME_PIN), entrypoint)
     )
-    reason = await h.runner.contract_reason(refresh=refresh)
+    if path == "fresh":
+        reason, digest = await _inspect_reason(h.runner)
+    else:
+        try:
+            digest = await h.runner._runner_image()
+            reason = None
+        except GcpBatchRefused as exc:
+            reason, digest = str(exc), None
     if command == "exact":
         assert reason is None
+        assert digest is not None
     else:
         assert reason is not None and reason.startswith("runner_image_wrong_provider:")
+        assert digest is None
 
 
 @pytest.mark.parametrize("reference_kind", ["pin", "tag"])
 @pytest.mark.parametrize("capability", ["images", "fresh_digest_for", "metadata_for"])
-@pytest.mark.parametrize("refresh", [False, True])
-async def test_gcp_contract_gate_requires_metadata_capabilities_for_fresh_probes(
-    tmp_path, monkeypatch, capability, refresh, reference_kind
+@pytest.mark.parametrize("path", ["ordinary", "fresh"])
+async def test_gcp_contract_gate_requires_metadata_capabilities(
+    tmp_path, monkeypatch, capability, path, reference_kind
 ):
     """Fresh phase gates hold when the configured resolver cannot prove metadata."""
     from types import SimpleNamespace
@@ -7623,17 +7884,22 @@ async def test_gcp_contract_gate_requires_metadata_capabilities_for_fresh_probes
     else:
         delattr(images, capability)
         h.images = images
-    reason = await h.runner.contract_reason(refresh=refresh)
-    if refresh:
+    if path == "fresh":
+        reason, digest = await _inspect_reason(h.runner)
         assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+        assert digest is None
     else:
-        assert reason is None
+        digest = await h.runner._runner_image()
+        expected = (
+            reference if capability == "images" and reference_kind == "tag" else pinned
+        )
+        assert digest == expected
 
 
-@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("path", ["ordinary", "fresh"])
 @pytest.mark.parametrize("fault", ["resolve", "value"])
 async def test_gcp_fresh_probe_cannot_tolerate_ordinary_resolution_failure(
-    tmp_path, monkeypatch, refresh, fault
+    tmp_path, monkeypatch, path, fault
 ):
     """An ordinary tag lookup failure cannot serve as fresh availability proof."""
     from ge_core.gcp_batch.registry import ImageResolveError
@@ -7645,14 +7911,20 @@ async def test_gcp_fresh_probe_cannot_tolerate_ordinary_resolution_failure(
         if fault == "resolve"
         else ValueError("invalid reference")
     )
-    h.images = SimpleNamespace(digest_for=AsyncMock(side_effect=error))
-    reason = await h.runner.contract_reason(refresh=refresh)
-    if refresh:
+    h.images = SimpleNamespace(
+        digest_for=AsyncMock(side_effect=error),
+        fresh_digest_for=AsyncMock(side_effect=error),
+    )
+    if path == "fresh":
+        reason, digest = await _inspect_reason(h.runner)
         assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+        assert digest is None
+        h.images.fresh_digest_for.assert_awaited_once_with(tag)
         h.images.digest_for.assert_not_awaited()
     else:
-        assert reason is None
+        assert await h.runner._runner_image() == tag
         h.images.digest_for.assert_awaited_once_with(tag)
+        h.images.fresh_digest_for.assert_not_awaited()
 
 
 async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
@@ -7735,130 +8007,24 @@ async def test_preparation_checkpoint_precedes_wait_and_survives_host_loss(
     assert not second.runner._budget_expired(seen[0])
 
 
-@pytest.mark.parametrize("first_refuses", [False, True])
-async def test_newest_started_probe_owns_readiness_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_refuses: bool
-) -> None:
-    """An older completion retains its result without replacing a newer verdict."""
-    h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
-        tmp_path, monkeypatch
-    )
-    h.runner.publication_verifier = None
-    resolver._head = AsyncMock(side_effect=[old, new, new, new])
-    resolver.metadata_for = AsyncMock(
-        side_effect=lambda digest: gcp_metadata(
-            image_labels(
-                WORKER_PIN
-                if (digest == repository + "@" + old) == first_refuses
-                else SAME_PIN
-            )
-        )
-    )
-    arrived = asyncio.Event()
-    release = asyncio.Event()
-    check = h.runner._check_source_commit
-
-    async def delayed_check(reference, digest, *, refresh=False, generation=None):
-        """Let the newer probe finish while the older result is suspended."""
-        result = await check(reference, digest, refresh=refresh, generation=generation)
-        if digest == repository + "@" + old:
-            arrived.set()
-            await release.wait()
-        return result
-
-    async def probe():
-        """Observe the reason and captured digest in the same probe task."""
-        reason = await h.runner.contract_reason(refresh=True)
-        return reason, h.runner._launch_runner_image.get()
-
-    monkeypatch.setattr(h.runner, "_check_source_commit", delayed_check)
-    first = asyncio.create_task(probe())
-    await asyncio.wait_for(arrived.wait(), timeout=5)
-    second_reason, second_digest = await probe()
-    release.set()
-    first_reason, first_digest = await first
-    if first_refuses:
-        assert (
-            first_reason is not None and "runner_image_behind_contract" in first_reason
-        )
-        assert first_digest is None
-        assert second_reason is None and second_digest == repository + "@" + new
-    else:
-        assert first_reason is None and first_digest == repository + "@" + old
-        assert (
-            second_reason is not None
-            and "runner_image_behind_contract" in second_reason
-        )
-        assert second_digest is None
-    calls = resolver._head.await_count
-    assert await h.runner.contract_reason() == second_reason
-    assert resolver._head.await_count == calls
-
-
-async def test_adoption_invalidates_inflight_readiness_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A pre-adoption refusal cannot cache over a verified replacement."""
-    h, resolver, _, statuses, repository, old, new, _ = _fresh_probe_harness(
-        tmp_path, monkeypatch
-    )
-    h.runner.publication_verifier = None
-    statuses[new] = 200
-    resolver.metadata_for = AsyncMock(
-        side_effect=lambda digest: gcp_metadata(
-            image_labels(WORKER_PIN if digest == repository + "@" + old else SAME_PIN)
-        )
-    )
-    arrived = asyncio.Event()
-    release = asyncio.Event()
-    check = h.runner._check_source_commit
-
-    async def delayed_check(reference, digest, *, refresh=False, generation=None):
-        """Hold the old metadata verdict until external adoption completes."""
-        result = await check(reference, digest, refresh=refresh, generation=generation)
-        if digest == repository + "@" + old:
-            arrived.set()
-            await release.wait()
-        return result
-
-    monkeypatch.setattr(h.runner, "_check_source_commit", delayed_check)
-    first = asyncio.create_task(h.runner.contract_reason(refresh=True))
-    try:
-        await asyncio.wait_for(arrived.wait(), timeout=5)
-        h.runner.adopt_runner_image(repository + "@" + new)
-    finally:
-        release.set()
-    old_reason = await first
-    assert old_reason is not None and "runner_image_behind_contract" in old_reason
-    assert await h.runner.contract_reason() is None
-    assert resolver.metadata_for.await_args.args == (repository + "@" + new,)
-    assert h.runner.runner_image_info is not None
-    assert h.runner.runner_image_info["digest"] == repository + "@" + new
-
-
-@pytest.mark.parametrize("adopted", [False, True])
 @pytest.mark.parametrize("published", [False, True])
 @pytest.mark.parametrize("trusted", [False, True])
 @pytest.mark.parametrize("legacy_missing", [False, True])
-async def test_missing_runner_pin_recovers_only_verified_publication(
+async def test_configured_missing_runner_pin_recovers_only_verified_publication(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    adopted: bool,
     published: bool,
     trusted: bool,
     legacy_missing: bool,
 ) -> None:
-    """Ordinary configured or adopted pins recover only an authenticated toolchain."""
+    """A configured pin recovers only an authenticated compatible toolchain."""
     from ge_core.gcp_batch.registry import ImageMissingError, ImageNotFound
 
     h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
     pinned = repository + "@" + old
-    if adopted:
-        h.runner.adopt_runner_image(pinned)
-    else:
-        h.settings.runner_image = pinned
+    h.settings.runner_image = pinned
     statuses[f"toolchain-{contract}-gcpbatch"] = 200 if published else 404
     statuses[new] = 200
     missing = ImageNotFound if legacy_missing else ImageMissingError
@@ -7873,14 +8039,18 @@ async def test_missing_runner_pin_recovers_only_verified_publication(
     monkeypatch.setattr(resolver, "confirm", confirm_pin)
     h.runner.publication_verifier = AsyncMock(return_value=trusted)
     if published and trusted:
-        assert await h.runner._runner_image() == repository + "@" + new
-        assert h.runner._prepared_runner_image == repository + "@" + new
+        digest = await h.runner._runner_image()
+        assert digest == repository + "@" + new
         h.runner.publication_verifier.assert_awaited_once()
     else:
         with pytest.raises(GcpBatchRefused, match="runner_image_missing"):
             await h.runner._runner_image()
-        assert h.runner._prepared_runner_image is None
-        assert h.batch.requests == []
+        if published:
+            h.runner.publication_verifier.assert_awaited_once()
+        else:
+            h.runner.publication_verifier.assert_not_awaited()
+    assert h.runner.runner_image_reference == pinned
+    assert h.batch.requests == []
 
 
 @pytest.mark.parametrize("intended_exists", [False, True])
@@ -8498,7 +8668,7 @@ async def test_cancel_without_a_reservation_client_retains_its_cleanup_record(
     ready.assert_not_awaited()
 
 
-@pytest.mark.parametrize("selection", ["tag", "configured_pin", "adopted_pin"])
+@pytest.mark.parametrize("selection", ["tag", "configured_pin"])
 @pytest.mark.parametrize("publication", ["absent", "untrusted", "trusted"])
 async def test_metadata_deletion_uses_authenticated_missing_image_recovery(
     tmp_path, monkeypatch, selection, publication
@@ -8512,8 +8682,6 @@ async def test_metadata_deletion_uses_authenticated_missing_image_recovery(
     pinned = repository + "@" + old
     if selection == "configured_pin":
         h.settings.runner_image = pinned
-    elif selection == "adopted_pin":
-        h.runner.adopt_runner_image(pinned)
     statuses[f"toolchain-{contract}-gcpbatch"] = 404 if publication == "absent" else 200
     statuses[new] = 200
     metadata = resolver.metadata_for
@@ -8526,38 +8694,34 @@ async def test_metadata_deletion_uses_authenticated_missing_image_recovery(
 
     monkeypatch.setattr(resolver, "metadata_for", deleted_metadata)
     h.runner.publication_verifier = AsyncMock(return_value=publication == "trusted")
-    reason = await h.runner.contract_reason(refresh=True)
+    reason, digest = await _inspect_reason(h.runner)
     if publication == "trusted":
         assert reason is None
-        assert h.runner._prepared_runner_image == repository + "@" + new
-        assert h.runner._launch_runner_image.get() == repository + "@" + new
-        assert h.runner.runner_image_info["digest"] == repository + "@" + new
+        assert digest == repository + "@" + new
         h.runner.publication_verifier.assert_awaited_once()
     else:
         assert reason is not None and reason.startswith("runner_image_missing:")
         assert "gcpbatch_probe_failed" not in reason
-        assert h.runner._prepared_runner_image is None
-        assert h.runner._launch_runner_image.get() is None
+        assert digest is None
     assert h.batch.requests == []
 
 
-@pytest.mark.parametrize("refresh", [False, True])
-async def test_unknown_worker_contract_refuses_only_fresh_phase_gate(
-    tmp_path, monkeypatch, refresh
+async def test_unknown_worker_contract_refuses_inspection_but_keeps_launch_path(
+    tmp_path, monkeypatch
 ):
-    """Without publication verification, only fresh launches need a known contract."""
+    """A fresh inspection needs a known contract while the adapter can launch."""
     h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
     h.runner.publication_verifier = None
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
     )
-    reason = await h.runner.contract_reason(refresh=refresh)
-    if refresh:
-        assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
-        assert "worker runner contract unavailable" in reason
-        assert h.runner._launch_runner_image.get() is None
-    else:
-        assert reason is None
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+    assert "worker runner contract unavailable" in reason
+    assert digest is None
+    handle = await h.launch(h.spec())
+    assert handle.status is RunStatus.RUNNING
+    assert h.batch.requests[0].image.endswith("@" + "e" * 64)
 
 
 @pytest.mark.parametrize("failure", ["save", "checkpoint"])
@@ -8647,167 +8811,6 @@ async def test_authoritative_resumed_save_precedes_checkpoint_and_single_credit(
         for preparing, saved in checkpoints
         if not preparing
     )
-
-
-@pytest.mark.parametrize(
-    "older_path", ["missing_clear", "missing_adopt", "mismatch_adopt"]
-)
-async def test_older_publication_probe_preserves_newer_selection_and_metadata(
-    tmp_path, monkeypatch, older_path
-):
-    """An old verifier completion preserves B while its own task keeps A's result."""
-    from ge_core.gcp_batch.registry import ImageMissingError
-
-    h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
-        tmp_path, monkeypatch
-    )
-    primary = repository + "@" + old
-    candidate_a = repository + "@" + new
-    candidate_b = repository + "@sha256:" + "d" * 64
-    statuses["sha256:" + "d" * 64] = 200
-    current_publication = [candidate_a]
-    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
-    arrived = asyncio.Event()
-    release = asyncio.Event()
-
-    async def fresh(reference):
-        """A moving publication tag selects A before B; both digest pins stay live."""
-        if reference == publication_tag:
-            return current_publication[0]
-        if reference == h.settings.runner_image:
-            if older_path.startswith("missing"):
-                raise ImageMissingError("configured image absent")
-            return primary
-        return reference
-
-    async def metadata(reference):
-        """The primary mismatches; both authenticated candidates match production."""
-        return gcp_metadata(
-            image_labels(WORKER_PIN if reference == primary else SAME_PIN)
-        )
-
-    async def verify(provider, repo, verified_contract, digest):
-        """Pause A's verifier until a newer probe has installed B."""
-        assert (provider, repo, verified_contract) == ("gcpbatch", repository, contract)
-        if digest == candidate_a:
-            arrived.set()
-            await release.wait()
-            return older_path != "missing_clear"
-        assert digest == candidate_b
-        return True
-
-    async def probe():
-        """Retain the immutable digest belonging to this task's verdict."""
-        reason = await h.runner.contract_reason(refresh=True)
-        return reason, h.runner._launch_runner_image.get()
-
-    monkeypatch.setattr(resolver, "fresh_digest_for", fresh)
-    monkeypatch.setattr(resolver, "metadata_for", metadata)
-    h.runner.publication_verifier = verify
-    older = asyncio.create_task(probe())
-    await asyncio.wait_for(arrived.wait(), timeout=5)
-    current_publication[0] = candidate_b
-    newer_reason, newer_digest = await probe()
-    assert newer_reason is None and newer_digest == candidate_b
-    assert h.runner._prepared_runner_image == candidate_b
-    newer_metadata = dict(h.runner.runner_image_info)
-    release.set()
-    older_reason, older_digest = await older
-    if older_path == "missing_clear":
-        assert older_reason is not None and older_reason.startswith(
-            "runner_image_missing:"
-        )
-        assert older_digest is None
-    else:
-        assert older_reason is None and older_digest == candidate_a
-    assert h.runner._prepared_runner_image == candidate_b
-    assert h.runner.runner_image_info == newer_metadata
-    assert newer_metadata["digest"] == candidate_b
-    assert newer_metadata["contract_mismatch"] is None
-    assert await h.runner.contract_reason() is None
-    assert h.runner._prepared_runner_image == candidate_b
-    assert h.runner.runner_image_info["digest"] == candidate_b
-
-
-@pytest.mark.parametrize("older_wait", ["resolution", "publication_verifier"])
-async def test_original_probe_generation_preserves_newer_configured_metadata(
-    tmp_path, monkeypatch, older_wait
-):
-    """A configured-ready B keeps metadata and cache when an older A resumes."""
-    h, resolver, _, _, repository, old, new, contract = _fresh_probe_harness(
-        tmp_path, monkeypatch
-    )
-    primary = repository + "@" + old
-    candidate_a = repository + "@" + new
-    candidate_b = repository + "@sha256:" + "d" * 64
-    publication_tag = f"{repository}:toolchain-{contract}-gcpbatch"
-    arrived = asyncio.Event()
-    release = asyncio.Event()
-    configured_calls = 0
-
-    async def fresh(reference):
-        """Pause the first configured lookup or return its mismatching primary."""
-        nonlocal configured_calls
-        if reference == h.settings.runner_image:
-            configured_calls += 1
-            if configured_calls == 1:
-                if older_wait == "resolution":
-                    arrived.set()
-                    await release.wait()
-                    return candidate_a
-                return primary
-            return candidate_b
-        if reference == publication_tag:
-            return candidate_a
-        return reference
-
-    async def metadata(reference):
-        """Only the old primary is incompatible; configured B requires no adoption."""
-        return gcp_metadata(
-            image_labels(WORKER_PIN if reference == primary else SAME_PIN)
-        )
-
-    verified_digests = []
-
-    async def verify(provider, repo, verified_contract, digest):
-        """Verify B immediately while A's signed publication remains suspended."""
-        assert (provider, repo, verified_contract) == ("gcpbatch", repository, contract)
-        assert digest in {candidate_a, candidate_b}
-        verified_digests.append(digest)
-        if digest == candidate_b:
-            return True
-        arrived.set()
-        await release.wait()
-        return True
-
-    async def probe():
-        """Return the verdict with the immutable phase digest from the same task."""
-        reason = await h.runner.contract_reason(refresh=True)
-        return reason, h.runner._launch_runner_image.get()
-
-    monkeypatch.setattr(resolver, "fresh_digest_for", fresh)
-    monkeypatch.setattr(resolver, "metadata_for", metadata)
-    h.runner.publication_verifier = verify
-    older = asyncio.create_task(probe())
-    await asyncio.wait_for(arrived.wait(), timeout=5)
-    newer_reason, newer_digest = await probe()
-    assert newer_reason is None and newer_digest == candidate_b
-    assert h.runner._prepared_runner_image is None
-    metadata_b = dict(h.runner.runner_image_info)
-    cache_b = h.runner._contract_reason_cache
-    assert metadata_b["digest"] == candidate_b
-    assert metadata_b["contract_mismatch"] is None
-    assert cache_b is not None and cache_b[1] is None
-    release.set()
-    older_reason, older_digest = await older
-    assert older_reason is None and older_digest == candidate_a
-    assert h.runner._prepared_runner_image is None
-    assert h.runner.runner_image_info == metadata_b
-    assert set(verified_digests) == {candidate_a, candidate_b}
-    assert h.runner._contract_reason_cache == cache_b
-    assert await h.runner.contract_reason() is None
-    assert configured_calls == 2
-    assert h.runner.runner_image_info == metadata_b
 
 
 async def _ordinary_advance_cleanup_harness(tmp_path, mode):
@@ -9117,7 +9120,7 @@ async def test_current_capacity_claim_roundtrips_only_active_slot(tmp_path, phas
     assert h.batch.requests == []
 
 
-@pytest.mark.parametrize("path", ["tag", "adopted", "exact"])
+@pytest.mark.parametrize("path", ["tag", "exact"])
 @pytest.mark.parametrize("trusted", [False, True])
 async def test_primary_and_exact_runner_digests_require_signed_provenance(
     tmp_path, monkeypatch, path, trusted
@@ -9127,11 +9130,6 @@ async def test_primary_and_exact_runner_digests_require_signed_provenance(
         tmp_path, monkeypatch
     )
     digest = repository + "@" + old
-    if path == "adopted":
-        h.runner._settings = h.runner._settings.model_copy(
-            update={"runner_image": repository + "@sha256:" + "d" * 64}
-        )
-        h.runner.adopt_runner_image(digest)
     verifier = AsyncMock(return_value=trusted)
     h.runner.publication_verifier = verifier
     reasons, inspected = await h.runner.inspect_runner_image(
@@ -9188,23 +9186,25 @@ async def test_explicit_immutable_configured_pin_keeps_operator_authority(
     h.runner.publication_verifier.assert_not_awaited()
 
 
-async def test_unknown_contract_cannot_authorize_a_mutable_runner_tag(
+async def test_unknown_contract_cannot_authorize_a_fresh_mutable_runner_tag(
     tmp_path, monkeypatch
 ):
-    """Publication verification refuses a tag when no worker contract is known."""
+    """A fresh tag inspection cannot verify a publication without its contract."""
     h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
     )
-    reason = await h.runner.contract_reason()
-    assert reason is not None and reason.startswith("runner_image_unverified:")
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is not None and reason.startswith("gcpbatch_probe_failed:")
+    assert "worker runner contract unavailable" in reason
+    assert digest is None
     h.runner.publication_verifier.assert_not_awaited()
 
 
-async def test_attaching_publication_verifier_expires_stale_readiness(
+async def test_each_fresh_inspection_uses_the_current_publication_verifier(
     tmp_path, monkeypatch
 ) -> None:
-    """Late trust configuration adopts a signed replacement without waiting for TTL."""
+    """A later fresh call can verify the signed replacement and return its pin."""
     h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
@@ -9216,45 +9216,62 @@ async def test_attaching_publication_verifier_expires_stale_readiness(
             image_labels(IMAGE_PIN if digest == repository + "@" + old else SAME_PIN)
         )
     )
-    reason = await h.runner.contract_reason()
+    reason, digest = await _inspect_reason(h.runner)
     assert reason is not None and "runner_image_behind_contract" in reason
+    assert digest is None
     verifier = AsyncMock(return_value=True)
     h.runner.publication_verifier = verifier
-    assert await h.runner.contract_reason() is None
-    assert h.runner.runner_image_info["digest"] == repository + "@" + new
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + new
     verifier.assert_awaited_once_with(
         "gcpbatch", repository, contract, repository + "@" + new
     )
-    # Adoption clears readiness; warm the verdict for the newly selected digest.
-    assert await h.runner.contract_reason() is None
-    assert verifier.await_count == 2
-    h.runner.publication_verifier = verifier
-    assert await h.runner.contract_reason() is None
+    reason, digest = await _inspect_reason(h.runner)
+    assert reason is None and digest == repository + "@" + new
     assert verifier.await_count == 2
     assert h.batch.requests == []
 
 
-async def test_verifier_change_fences_inflight_readiness(tmp_path, monkeypatch) -> None:
-    """A probe begun without trust cannot restore its refusal after trust attaches."""
-    h = Harness(tmp_path)
-    arrived, release = asyncio.Event(), asyncio.Event()
+async def test_inflight_inspection_uses_its_captured_publication_verifier(
+    tmp_path, monkeypatch
+) -> None:
+    """Trust attached during a probe applies to its next call, not the first."""
+    h, resolver, _, statuses, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    statuses[f"toolchain-{contract_for(SAME_PIN)}-gcpbatch"] = 200
+    statuses[new] = 200
+    resolver.metadata_for = AsyncMock(
+        side_effect=lambda digest: gcp_metadata(
+            image_labels(IMAGE_PIN if digest == repository + "@" + old else SAME_PIN)
+        )
+    )
+    original_fresh = resolver.fresh_digest_for
+    entered, release = asyncio.Event(), asyncio.Event()
 
-    async def old_probe(*, refresh=False):
-        """Hold an untrusted result across verifier configuration."""
-        arrived.set()
-        await release.wait()
-        raise GcpBatchRefused("runner_image_behind_contract: old")
+    async def delayed_fresh(reference):
+        """Pause the configured-tag lookup until the verifier is attached."""
+        if reference == h.runner.runner_image_reference:
+            entered.set()
+            await release.wait()
+            return repository + "@" + old
+        return await original_fresh(reference)
 
-    monkeypatch.setattr(h.runner, "_runner_image", old_probe)
-    task = asyncio.create_task(h.runner.contract_reason())
-    await arrived.wait()
-    h.runner.publication_verifier = AsyncMock(return_value=True)
-    release.set()
-    assert await task == "runner_image_behind_contract: old"
-    probe = AsyncMock(return_value="registry.test/ge/runner@sha256:" + "f" * 64)
-    monkeypatch.setattr(h.runner, "_runner_image", probe)
-    assert await h.runner.contract_reason() is None
-    probe.assert_awaited_once()
+    monkeypatch.setattr(resolver, "fresh_digest_for", delayed_fresh)
+    older = asyncio.create_task(_inspect_reason(h.runner))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        verifier = AsyncMock(return_value=True)
+        h.runner.publication_verifier = verifier
+    finally:
+        release.set()
+    old_reason, old_digest = await older
+    assert old_reason is not None and "runner_image_behind_contract" in old_reason
+    assert old_digest is None
+    verifier.assert_not_awaited()
+    new_reason, new_digest = await _inspect_reason(h.runner)
+    assert new_reason is None and new_digest == repository + "@" + new
+    verifier.assert_awaited_once()
 
 
 async def test_task_secrets_cross_the_secret_payload_and_stay_out_of_repr(
