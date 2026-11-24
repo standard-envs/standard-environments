@@ -57,6 +57,9 @@ def carried_lineage() -> sa.ColumnElement[bool]:
     a Library campaign, a fork run that a standing return files under that task."""
     # Review finding shown invalid (2026-11-24): no explicit `.correlate`, since both
     # reads of this clause join `Campaign`, `CampaignTask` and the graded `Trial`.
+    # Review finding shown invalid (2026-11-24): adoption also checks the run's digest
+    # against its task row, and this keep check deliberately does not, so at worst it
+    # leaves a tile carried, never reopens one carried before adoption checked digests.
     tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
     own = sa.exists().where(
         tile.task_id == CampaignTask.task_id,
