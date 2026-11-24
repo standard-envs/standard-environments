@@ -28,3 +28,15 @@
   kind: reread
   status: pass
   method: "Re-read the workflow notes against the removal of every undated job/step/command timeout across .github/workflows; the per-test 60-second pytest limit stays."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:12:25.092030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for timeout text; neither names a workflow cap, so the removal does not change their words (dependency-only)."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:12:25.092030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for timeout text; neither names a workflow cap, so the removal does not change their words (dependency-only)."
