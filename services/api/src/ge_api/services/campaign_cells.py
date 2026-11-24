@@ -342,22 +342,27 @@ async def hold_campaigns(
     return scope
 
 
+def _group_scored_task() -> tuple[sa.ColumnElement[bool], ...]:
+    """Conditions for `RunGroup` holding an authoritative score on `CampaignTask`'s
+    task, for the caller's `exists` to correlate."""
+    return (
+        RunGroupAttemptExecution.group_id == RunGroup.group_id,
+        RunGroupAttemptExecution.task_id == CampaignTask.task_id,
+        Trial.job_id == RunGroupAttemptExecution.job_id,
+        TrialOutcome.root_trial_id == Trial.trial_id,
+        TrialOutcome.authoritative,
+        # An eligible trial is always class `scored` (`counted_trial`), so this
+        # is the rule `_attempts` finishes a cell on, and adopts nothing more.
+        TrialOutcome.score_reward.is_not(None),
+        sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
+    )
+
+
 def _returned_scored_exists() -> sa.Exists:
     """Whether any run group of `CampaignTask`'s campaign scored its task."""
     return (
         sa.exists()
-        .where(
-            RunGroup.campaign_id == CampaignTask.campaign_id,
-            RunGroupAttemptExecution.group_id == RunGroup.group_id,
-            RunGroupAttemptExecution.task_id == CampaignTask.task_id,
-            Trial.job_id == RunGroupAttemptExecution.job_id,
-            TrialOutcome.root_trial_id == Trial.trial_id,
-            TrialOutcome.authoritative,
-            # An eligible trial is always class `scored` (`counted_trial`), so this
-            # is the rule `_attempts` finishes a cell on, and adopts nothing more.
-            TrialOutcome.score_reward.is_not(None),
-            sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
-        )
+        .where(RunGroup.campaign_id == CampaignTask.campaign_id, *_group_scored_task())
         .correlate(CampaignTask)
     )
 
@@ -369,19 +374,7 @@ async def returned_finished_tiles(
     already scored: its finished columns and its original group and contributor."""
     if not tiles:
         return {}
-    scored = (
-        sa.exists()
-        .where(
-            RunGroupAttemptExecution.group_id == RunGroup.group_id,
-            RunGroupAttemptExecution.task_id == CampaignTask.task_id,
-            Trial.job_id == RunGroupAttemptExecution.job_id,
-            TrialOutcome.root_trial_id == Trial.trial_id,
-            TrialOutcome.authoritative,
-            TrialOutcome.score_reward.is_not(None),
-            sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
-        )
-        .correlate(RunGroup, CampaignTask)
-    )
+    scored = sa.exists().where(*_group_scored_task()).correlate(RunGroup, CampaignTask)
     returned = (
         await session.execute(
             sa.select(
@@ -456,6 +449,8 @@ async def adopt_returned_locked(
     session: AsyncSession, tiles: Sequence[tuple[UUID, UUID]], now: datetime
 ) -> set[UUID]:
     """Campaign IDs touched by `adopt_returned_tiles_locked`."""
+    # Review finding shown invalid: not a second name for one fact. Four callers recount
+    # by campaign ID, and `_claim`'s checked-returned path needs the tiles themselves.
     return {
         campaign_id
         for campaign_id, _ in await adopt_returned_tiles_locked(session, tiles, now)
@@ -529,9 +524,11 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
     return {cell.campaign_id for cell in cells}
 
 
-async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[UUID]:
+async def follow_jobs(
+    session: AsyncSession, job_ids: Collection[UUID], extra: Collection[UUID] = ()
+) -> set[UUID]:
     """Recompute bound cells, carried regrades and open returned tiles these jobs
-    touch, locking campaigns before tiles in `(campaign_id, ordinal)` order."""
+    touch, locking campaigns (with any *extra* FOR UPDATE) before tiles in order."""
     jobs = uuid_array(job_ids)
     executed = sa.union(
         sa.select(
@@ -581,7 +578,13 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
     ).all()
     if not candidates:
         return set()
-    await hold_campaigns(session, {campaign_id for campaign_id, _ in candidates})
+    touched_campaigns = {campaign_id for campaign_id, _ in candidates}
+    if extra:
+        # The caller ends FOR UPDATE on these; a key share upgraded after the tile locks
+        # would deadlock with a join holding its key share and waiting on a tile.
+        await lock_campaigns(session, touched_campaigns | set(extra), ending=True)
+    else:
+        await hold_campaigns(session, touched_campaigns)
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     rows = (
         await session.execute(
@@ -822,7 +825,7 @@ async def follow_queued_jobs(
         campaigns: set[UUID] = set()
         if job_ids:
             async with session.begin_nested():
-                campaigns = await follow_jobs(session, job_ids)
+                campaigns = await follow_jobs(session, job_ids, extra)
         if campaigns or extra:
             async with session.begin_nested():
                 # An *extra* campaign upgraded from a weaker lock later would deadlock

@@ -22,7 +22,7 @@ from test_campaign_cells import (
 from test_campaign_reconcile import _hand_back
 from test_campaigns_api import ADMIN, _bench, _other_run, _range, _start
 from test_round_completion_api import OTHER
-from test_transaction_lock_order import _waits_on_a_lock
+from test_transaction_lock_order import _cross, _deadlocks, _waits_on_a_lock
 
 from ge_api.db import session as db_session
 from ge_api.db.tables import (
@@ -41,7 +41,8 @@ from ge_api.db.tables import (
 from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.deps import get_session
 from ge_api.routers import campaigns as campaigns_router
-from ge_api.services import campaign_cells
+from ge_api.services import campaign_cells, campaigns
+from ge_api.services.lock_order import LockOrderError, reach
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.scaffold import DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE
@@ -334,6 +335,144 @@ async def test_late_score_at_bind_fence_rolls_back_paid_launch_and_replays_join_
             assert charged == [third.task_id]
     finally:
         db_session.set_dispatcher_waker(None)
+
+
+async def _open_with_returned(client, sessions, fake_catalogs):
+    """An open campaign over three tasks whose first claimed task was handed back:
+    the start's response, its cells before the hand-back, and a second run."""
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, last=1)
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        cells = await _cells(setup, started["campaign_id"])
+        await _hand_back(setup, started, ordinal=0, last_failure="failed")
+        join_run = await _other_run(client, setup, run)
+        await setup.commit()
+    return started, cells, join_run
+
+
+async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadlock(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A task fix's drain locks the returned tile its job scored and ends its pinned
+    campaign FOR UPDATE; a join's key share then tile lock waits, never cycles."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    started, cells, _ = await _open_with_returned(client, sessions, fake_catalogs)
+    campaign_id, first = UUID(started["campaign_id"]), cells[0]
+    async with sessions() as setup:
+        job_row = await setup.get(JobSubmission, first.job_id)
+        assert job_row is not None
+        # The score commits without its drain following the tile, so it stays open.
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                campaign_cells,
+                "follow_jobs",
+                lambda *_a, **_k: asyncio.sleep(0, result=set()),
+            )
+            await _trial(setup, job_row, reward=0.8, configured=False)
+            await drain_score_queue(setup, rebuild=False)
+        await setup.commit()
+
+    reached, release = asyncio.Event(), asyncio.Event()
+    original = campaign_cells.follow_jobs
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with sessions() as fixer, sessions() as joiner, sessions() as observer:
+
+            async def paused(session, *args):
+                """Hold the fix after its tile locks, before its campaign's end lock."""
+                moved = await original(session, *args)
+                if session is fixer:
+                    reached.set()
+                    await release.wait()
+                return moved
+
+            monkeypatch.setattr(campaign_cells, "follow_jobs", paused)
+            pid = await joiner.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def fix() -> None:
+                """The task fix's drain step, as `repoint_members` runs it."""
+                await campaign_cells.follow_queued_jobs(
+                    fixer, [first.job_id], [campaign_id]
+                )
+                await fixer.commit()
+
+            async def join() -> None:
+                """A join's claim order: the campaign's key share, then the tile."""
+                await campaign_cells.hold_campaigns(joiner, {campaign_id})
+                await joiner.execute(
+                    sa.select(CampaignTask.task_id)
+                    .where(
+                        CampaignTask.campaign_id == campaign_id,
+                        CampaignTask.task_id == first.task_id,
+                    )
+                    .with_for_update()
+                )
+                await joiner.commit()
+
+            await _cross(fix, join, reached, release, observer, pid)
+    assert not deadlocks, deadlocks
+    async with sessions() as check:
+        restored = (await _cells(check, started["campaign_id"]))[0]
+        assert (restored.state, restored.reward) == ("finished", 0.8)
+
+
+async def test_a_late_score_release_holds_its_campaign_as_the_bind_fence_does(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """Both claim re-locks of a late-scored join run under a recorded campaign key
+    share, so a family lock asked after either one raises."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    started, cells, join_run = await _open_with_returned(
+        client, sessions, fake_catalogs
+    )
+    real_submit = campaigns_router.submit_group
+    landed = False
+
+    async def submit_then_score(*args, **kwargs):
+        """Land the returned task's score on an independent connection mid-launch."""
+        nonlocal landed
+        group = await real_submit(*args, **kwargs)
+        if not landed:
+            async with sessions() as score_session:
+                job_row = await score_session.get(JobSubmission, cells[0].job_id)
+                assert job_row is not None
+                await _land(score_session, job_row, reward=0.75, configured=False)
+                await drain_score_queue(score_session, rebuild=False)
+                await score_session.commit()
+            landed = True
+        return group
+
+    probes: list[bool] = []
+    real_lock = campaigns._lock_generation_claims
+
+    async def probed(session, *args, **kwargs):
+        """Lock the claims, then ask for a family as a later step of that path could."""
+        locked = await real_lock(session, *args, **kwargs)
+        try:
+            reach(session, "families", "probe")
+        except LockOrderError:
+            probes.append(True)
+        else:
+            probes.append(False)
+        return locked
+
+    monkeypatch.setattr(campaigns_router, "submit_group", submit_then_score)
+    monkeypatch.setattr(campaigns, "_lock_generation_claims", probed)
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 2, "probe-key"),
+        headers=as_user(OTHER),
+    )
+    assert refused.status_code == 409, refused.text
+    # The bind fence's re-lock, then `_release_after_late_score`'s.
+    assert probes == [True, True]
 
 
 async def test_late_score_preserves_bound_pledges_newer_claims_and_other_refusals(

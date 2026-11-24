@@ -847,9 +847,9 @@ async def repoint_members(
     await follow_queued_jobs(session, projected, list(await session.scalars(pinned)))
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
-    # Review finding shown invalid: no cycle with a job's tile-then-recount order. This
-    # updates only tiles committed open, and job and reconcile paths lock only tiles
-    # with a group or carried trial, never open ones, so it never waits on their tiles.
+    # Review finding shown invalid: no cycle with a job's tile-then-recount order. Job,
+    # join and reconcile paths hold the campaign before any tile, open returned ones
+    # included, and `follow_queued_jobs` took it FOR UPDATE before its own tiles.
     campaigns = await session.scalars(
         pinned.order_by(Campaign.campaign_id).with_for_update()
     )

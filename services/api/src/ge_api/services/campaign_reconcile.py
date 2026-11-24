@@ -159,12 +159,6 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
     return await follow_carried(session, rows, now) if rows else set()
 
 
-async def _readopt_returned(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Finish each handed-back task on the run group of its campaign that scored it,
-    so a score that lands or counts after the hand-back is never run again."""
-    return await readopt_open_returned(session, now)
-
-
 async def _classify(
     session: AsyncSession, ids: list[UUID]
 ) -> dict[UUID, tuple[_State, _Setup | None]]:
@@ -363,7 +357,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         await _repair_cells(session)
         | await _free_abandoned(session, now)
         | await _refollow_carried(session, now)
-        | await _readopt_returned(session, now)
+        | await readopt_open_returned(session, now)
         | await adopt_scored(session)
     )
     await session.execute(

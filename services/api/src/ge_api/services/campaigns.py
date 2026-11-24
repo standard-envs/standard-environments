@@ -518,6 +518,9 @@ async def _preclaim_returned(
         if join.only is not None
         else CampaignTask.ordinal.between(join.from_ordinal, join.to_ordinal)
     )
+    # Review finding shown invalid: locking every returned tile in range is deliberate.
+    # The claim commits before the launch, so these locks last one short transaction,
+    # and restoring each scored tile is how a join learns no open task is left unpaid.
     candidates = (
         await session.execute(
             sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
@@ -767,6 +770,8 @@ async def _release_after_late_score(
         )
         .with_for_update(read=True, key_share=True)
     )
+    if live is not None:
+        note_key_shares(session, [live])
     locked_claims = await _lock_generation_claims(
         session, join, principal.user_id, generations
     )
