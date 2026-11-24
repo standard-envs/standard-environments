@@ -1809,7 +1809,7 @@ def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
             "packages/ge-core/tests/test_plugin_exec.py",
         ),
         (
-            "packages/plugins/run-analysis/src/scripts/ra_check.py",
+            "packages/plugins/run-analysis/src/scripts/ra_report.py",
             "packages/ge-core/tests/test_plugin_exec_integrity.py",
         ),
         (
