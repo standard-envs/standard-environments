@@ -526,17 +526,17 @@ class LocalHarborRunner:
             )
             if state is RuntimeState.UNKNOWN and supervisor_exited:
                 staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
-                # A caller that saw a stage passes its nonce or skips this proof, so a
-                # None *nonce* means no stage was seen; `staged_runtime` still guards.
-                if not staged_runtime and abandon_owned_launch_intent(
-                    runtime_path, run_id=nonce
+                # *nonce* is the launch of the handle the proof was taken from, never a
+                # later re-read, which could name a relaunch's intent (PR 2702 r1).
+                if (
+                    nonce is not None
+                    and not staged_runtime
+                    and abandon_owned_launch_intent(runtime_path, run_id=nonce)
                 ):
                     return RuntimeState.INACTIVE
             elif state is RuntimeState.UNKNOWN:
-                # A test-double or supervisor that died before claiming the
-                # nonce can leave launcher-owned intent beside a durable dead
-                # supervisor handle. Only the exact owner process may retire
-                # that state immediately; every restart uses bounded expiry.
+                # Only the owner process retires an unclaimed intent beside a dead
+                # supervisor's handle, for the launch it names; others wait for expiry.
                 try:
                     handle = self.read_handle(job_id)
                 except Exception:  # noqa: BLE001 -- corrupt state fails closed
@@ -556,7 +556,10 @@ class LocalHarborRunner:
                     if (
                         not supervisor_alive
                         and not staged_runtime
-                        and abandon_owned_launch_intent(runtime_path)
+                        and handle.launch_nonce is not None
+                        and abandon_owned_launch_intent(
+                            runtime_path, run_id=handle.launch_nonce
+                        )
                     ):
                         return RuntimeState.INACTIVE
             return state
@@ -1626,6 +1629,7 @@ class LocalHarborRunner:
                     external_ref=str(process.pid),
                     output_dir=self._harbor_output_dir(spec.job_id),
                     started_at=datetime.now(UTC),
+                    launch_nonce=run_id,
                 )
                 self._write_handle(handle)
                 self._waiters.watch_launched_supervisor(self, process, spec.job_id)
@@ -1678,14 +1682,19 @@ class LocalHarborRunner:
         return not _pid_alive(int(handle.external_ref))
 
     def _watch_surviving_runtime(
-        self, job_id: UUID, *, supervisor_exited: bool = False
+        self,
+        job_id: UUID,
+        *,
+        supervisor_exited: bool = False,
+        nonce: str | None = None,
     ) -> tuple[RuntimeState, datetime | None]:
         """Arm a runtime exit waiter or launch-intent deadline once the supervisor is
-        gone; idempotent and safe to call twice for the same job."""
+        gone; *nonce* is the launch the exit proof's handle names."""
         return self._waiters.watch_surviving_runtime(
             self,
             job_id,
             supervisor_exited=supervisor_exited,
+            nonce=nonce,
             pid_alive=_pid_alive,
         )
 
@@ -1926,12 +1935,16 @@ class LocalHarborRunner:
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
             return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
+        # A caller's exit proof is for its own *handle*; one found here, for persisted.
+        exit_nonce = (
+            handle.launch_nonce if supervisor_exited else persisted.launch_nonce
+        )
         supervisor_exited = supervisor_exited or self._waiters.supervisor_exited(
             handle.job_id, persisted.external_ref
         )
 
         runtime_state, next_look_at = self._watch_surviving_runtime(
-            handle.job_id, supervisor_exited=supervisor_exited
+            handle.job_id, supervisor_exited=supervisor_exited, nonce=exit_nonce
         )
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(

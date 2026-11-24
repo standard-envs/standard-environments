@@ -831,8 +831,12 @@ authorization and durable evidence rules.
    remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
    does not reread receipts on each tick. An exact owned-supervisor reap replaces its
    reusable PID check. It may retire a launcher-owned unclaimed intent only when no
-   staged handoff exists; other runtime and intent fences still apply. The separate
-   AGY sandbox transport still lacks native notifications.
+   staged handoff exists and the intent's nonce is the `launch_nonce` of the handle the
+   exit proof was read from, never a later re-read, so a relaunch's newer intent is left
+   to its own supervisor's claim. Its deadline wakes recovery but retires it only once
+   the owner process is gone (`runtime_state` checks the owner first); a handle written
+   before that field existed retires nothing at once. Other runtime and intent fences
+   still apply. The separate AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
    Stop requests through the authenticated runtime command stream; `/next` is a short
    claim/replay after an actionable event. Generation, credential, lifetime and usage
@@ -921,7 +925,9 @@ authorization and durable evidence rules.
    that proof and without retiring a launch intent this worker wrote, so a stage that
    committed in between is watched as a live runtime. That path then runs the checks a
    look that saw no stage runs (a remaining stage waits for the next look and a launch
-   intent gets its deadline).
+   intent gets its deadline). A look that saw no stage retires only an intent whose nonce
+   matches the handle's `launch_nonce` (the launcher and the supervisor both write it),
+   never one a relaunch published after that handle.
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and

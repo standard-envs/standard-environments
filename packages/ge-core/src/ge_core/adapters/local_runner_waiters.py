@@ -467,10 +467,13 @@ class LocalSupervisorWaiters:
         *,
         supervisor_exited: bool,
         pid_alive: Callable[[int], bool],
+        nonce: str | None = None,
     ) -> tuple[RuntimeState, datetime | None]:
         """Arm a runtime exit waiter or launch-intent deadline once the supervisor is
-        gone; idempotent and safe to call twice for the same job."""
-        state = runner._runtime_state_sync(job_id, supervisor_exited=supervisor_exited)
+        gone; *nonce* is the launch the exit proof's handle names."""
+        state = runner._runtime_state_sync(
+            job_id, supervisor_exited=supervisor_exited, nonce=nonce
+        )
         if state is RuntimeState.INACTIVE:
             return state, None
         supervisor_alive = False
@@ -486,18 +489,20 @@ class LocalSupervisorWaiters:
         if state is RuntimeState.UNKNOWN and any(
             job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")
         ):
-            nonce = observed_stage_nonce(runtime_path)
-            if not try_recover_staged_publication(runtime_path, nonce):
+            stage_nonce = observed_stage_nonce(runtime_path)
+            if not try_recover_staged_publication(runtime_path, stage_nonce):
                 if runner.on_supervisor_exit is not None:
                     self._arm_publication_lock_waiter(
-                        runner, job_id, runtime_path, nonce
+                        runner, job_id, runtime_path, stage_nonce
                     )
                 return state, None
             # No nonce: the stage was gone or unreadable. Re-read liveness without exit
             # proof or owned-intent abandon, so a committed stage is watched as live.
             state = (
-                runner._runtime_state_sync(job_id, supervisor_exited=True, nonce=nonce)
-                if nonce is not None
+                runner._runtime_state_sync(
+                    job_id, supervisor_exited=True, nonce=stage_nonce
+                )
+                if stage_nonce is not None
                 else probe_runtime_state(
                     runtime_path,
                     launch_intent_timeout_seconds=runner._launch_intent_timeout_seconds,
@@ -520,7 +525,7 @@ class LocalSupervisorWaiters:
                 if remaining <= 0:
                     return (
                         runner._runtime_state_sync(
-                            job_id, supervisor_exited=supervisor_exited
+                            job_id, supervisor_exited=supervisor_exited, nonce=nonce
                         ),
                         None,
                     )
@@ -536,7 +541,9 @@ class LocalSupervisorWaiters:
         armed, arm_error = self._arm_runtime_member_waiter(runner, job_id)
         if armed:
             return state, None
-        state = runner._runtime_state_sync(job_id, supervisor_exited=supervisor_exited)
+        state = runner._runtime_state_sync(
+            job_id, supervisor_exited=supervisor_exited, nonce=nonce
+        )
         if state is not RuntimeState.INACTIVE:
             if arm_error is not None:
                 raise arm_error
@@ -561,13 +568,18 @@ class LocalSupervisorWaiters:
         waiter (`pidfd_open` or `kqueue`) before the dead-pid check."""
         if (runner.job_dir(job_id) / _EXIT_CODE_FILE).exists():
             return True
+        # The nonce comes from a handle read before the exit proof, so a relaunch that
+        # lands after it names a newer intent, which this proof leaves (PR 2702 r1).
+        handle = runner.read_handle(job_id)
+        nonce = None if handle is None else handle.launch_nonce
         if runner.on_supervisor_exit is None:
             return (
                 runner.exited(job_id)
-                and runner._runtime_state_sync(job_id, supervisor_exited=True)
+                and runner._runtime_state_sync(
+                    job_id, supervisor_exited=True, nonce=nonce
+                )
                 is not RuntimeState.ACTIVE
             )
-        handle = runner.read_handle(job_id)
         if handle is None or not handle.external_ref:
             runtime_path = runner.job_dir(job_id) / _RUNTIME_STATE_FILE
             if not runtime_path.exists() and not runtime_path.is_symlink():
@@ -624,6 +636,6 @@ class LocalSupervisorWaiters:
                         close_wait()
                         self._exited_supervisors[job_id] = pid
         state, _ = self.watch_surviving_runtime(
-            runner, job_id, supervisor_exited=True, pid_alive=pid_alive
+            runner, job_id, supervisor_exited=True, pid_alive=pid_alive, nonce=nonce
         )
         return state is not RuntimeState.ACTIVE

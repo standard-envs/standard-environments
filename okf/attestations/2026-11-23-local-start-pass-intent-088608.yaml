@@ -1,0 +1,57 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:00.002062Z"
+  kind: reread
+  status: pass
+  method: "Reread the native-wake item 2 (owned-supervisor reap, launcher-owned intent retirement) and the LocalSupervisorWaiters paragraph against local_runner._runtime_state_sync, _handle_launch_nonce, _submit_sync's handle and harbor_process's recovery handle."
+  details: "Both passages now say an immediate retire needs the intent nonce to match the handle's launch_nonce, which the launcher and supervisor both record, and that a handle without it retires nothing at once."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:00.999323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py, harbor_process.py, ports/runner.py or test_local_runner.py changed (RunHandle gained launch_nonce; local intent retirement now matches it). Searched each note for RunHandle, handle.json, launch intent, launch_nonce, runtime.json, recovery handle and abandon_owned; the hits are worker-loop's retained_output_ref and dataset-loading-pipeline's statement that handle.json sits outside the served folder, neither changed. Bodies not reread."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:00.999323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py, harbor_process.py, ports/runner.py or test_local_runner.py changed (RunHandle gained launch_nonce; local intent retirement now matches it). Searched each note for RunHandle, handle.json, launch intent, launch_nonce, runtime.json, recovery handle and abandon_owned; the hits are worker-loop's retained_output_ref and dataset-loading-pipeline's statement that handle.json sits outside the served folder, neither changed. Bodies not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:00.999323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py, harbor_process.py, ports/runner.py or test_local_runner.py changed (RunHandle gained launch_nonce; local intent retirement now matches it). Searched each note for RunHandle, handle.json, launch intent, launch_nonce, runtime.json, recovery handle and abandon_owned; the hits are worker-loop's retained_output_ref and dataset-loading-pipeline's statement that handle.json sits outside the served folder, neither changed. Bodies not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:00.999323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py, harbor_process.py, ports/runner.py or test_local_runner.py changed (RunHandle gained launch_nonce; local intent retirement now matches it). Searched each note for RunHandle, handle.json, launch intent, launch_nonce, runtime.json, recovery handle and abandon_owned; the hits are worker-loop's retained_output_ref and dataset-loading-pipeline's statement that handle.json sits outside the served folder, neither changed. Bodies not reread."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:00.999323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py, harbor_process.py, ports/runner.py or test_local_runner.py changed (RunHandle gained launch_nonce; local intent retirement now matches it). Searched each note for RunHandle, handle.json, launch intent, launch_nonce, runtime.json, recovery handle and abandon_owned; the hits are worker-loop's retained_output_ref and dataset-loading-pipeline's statement that handle.json sits outside the served folder, neither changed. Bodies not reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:21:27.884676Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed two passages on local launch-intent retirement. Searched this note for launch intent, launch_nonce, RunHandle and supervisor with no hits; it makes no claim about local runtime recovery. Body not reread."
+- note: "okf/architectures/live-events.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:26:42.613697Z"
+  kind: reread
+  status: pass
+  method: "Reread the LocalSupervisorWaiters paragraph after the review: checked watch_surviving_runtime's stage-gone branch (probe_runtime_state, no retire) and _runtime_state_sync's no-stage branch (handle launch_nonce fallback)."
+  details: "The stage-gone sentence is restored to 'without retiring a launch intent this worker wrote', and the handle-nonce rule now sits on looks that saw no stage, which is where the code applies it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T17:03:37.546401Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the gcp_batch runner paragraph against local_runner._runtime_state_sync, _status_sync, waiters.adopt_or_exited and harbor_runtime.runtime_state after PR 2702 r1: nonce from the exit proof's handle, deadline retires only once the owner is gone."

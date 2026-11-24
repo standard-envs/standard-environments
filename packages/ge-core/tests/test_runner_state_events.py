@@ -316,11 +316,15 @@ async def test_reaped_supervisor_retires_only_owned_unclaimed_intent(
     job = runner.job_dir(job_id)
     job.mkdir(parents=True)
     process = subprocess.Popen([sys.executable, "-c", "pass"])
+    run_id = str(uuid4())
     handle = RunHandle(
-        job_id=job_id, status=RunStatus.RUNNING, external_ref=str(process.pid)
+        job_id=job_id,
+        status=RunStatus.RUNNING,
+        external_ref=str(process.pid),
+        launch_nonce=run_id,
     )
     runner._write_handle(handle)
-    write_launch_intent(job / "runtime.json", str(uuid4()))
+    write_launch_intent(job / "runtime.json", run_id)
     if staged:
         (job / ".runtime.json.staged.tmp").write_text("partial")
     reaped = threading.Event()

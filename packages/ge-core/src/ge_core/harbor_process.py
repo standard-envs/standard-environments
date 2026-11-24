@@ -341,6 +341,7 @@ def main() -> int:
                 external_ref=str(os.getpid()),
                 output_dir=args.output_dir,
                 started_at=datetime.now(UTC),
+                launch_nonce=args.runtime_id,
             ),
         )
 

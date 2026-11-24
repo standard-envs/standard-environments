@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -935,3 +936,207 @@ async def test_a_look_whose_stage_commits_before_its_nonce_read_watches_the_runt
             writer.wait(timeout=5)
         if writer.stdout is not None:
             writer.stdout.close()
+
+
+# Review finding shown invalid (PR 2702 r3): no repo rule caps a test file's
+# length, and these cases share this module's waiter helpers;
+# test_local_runner.py beside it runs 5,064 lines.
+
+
+def _dead_pid() -> int:
+    """A pid no process holds, above Linux's largest pid_max (2**22) and macOS's 99,998;
+    a reaped child's number can be reused before the test probes it (PR 2702 r3)."""
+    return 2**22 + 1
+
+
+def _relaunch(
+    runner: LocalHarborRunner, *, old_pid: int | None, old_nonce: str | None
+) -> tuple[UUID, Path, str]:
+    """Leave launch A's RUNNING handle (if *old_pid*) and publish launch B's intent
+    from this process, as `_submit_sync` does before Popen."""
+    job_id = uuid4()
+    runner.job_dir(job_id).mkdir(parents=True)
+    if old_pid is not None:
+        runner._write_handle(
+            RunHandle(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                external_ref=str(old_pid),
+                launch_nonce=old_nonce,
+            )
+        )
+    runtime_path = runner.job_dir(job_id) / "runtime.json"
+    run_b = str(uuid4())
+    write_launch_intent(runtime_path, run_b)
+    return job_id, runtime_path, run_b
+
+
+@pytest.mark.parametrize("old_pid", [None, "reaped"], ids=["first", "relaunch"])
+async def test_start_pass_leaves_an_intent_this_worker_just_published(
+    tmp_path: Path, old_pid: str | None
+) -> None:
+    """The start pass's exit proof belongs to the handle's launch, so it leaves
+    launch B's intent whether no handle or A's dead handle is on disk."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, runtime_path, run_b = _relaunch(
+        runner,
+        old_pid=_dead_pid() if old_pid else None,
+        old_nonce=str(uuid4()),
+    )
+
+    await asyncio.to_thread(runner.adopt_or_exited, job_id)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_status_after_a_recorded_exit_leaves_a_relaunchs_intent(
+    tmp_path: Path,
+) -> None:
+    """A status look holding launch A's reaped exit leaves launch B's intent."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    process = subprocess.Popen(["true"])
+    job_id, runtime_path, run_b = _relaunch(
+        runner, old_pid=process.pid, old_nonce=str(uuid4())
+    )
+    await asyncio.to_thread(runner._await_supervisor, process, job_id)
+    handle = runner.read_handle(job_id)
+    assert handle is not None
+
+    await asyncio.to_thread(runner._status_sync, handle)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+def _land_relaunch(runner: LocalHarborRunner, job_id: UUID, runtime_path: Path) -> str:
+    """Write launch B's handle and intent, as a relaunch does after an exit proof."""
+    run_b = str(uuid4())
+    write_launch_intent(runtime_path, run_b)
+    runner._write_handle(
+        RunHandle(
+            job_id=job_id,
+            status=RunStatus.RUNNING,
+            external_ref=str(os.getpid()),
+            launch_nonce=run_b,
+        )
+    )
+    return run_b
+
+
+def test_reaper_proof_for_a_leaves_a_relaunch_written_after_it(tmp_path: Path) -> None:
+    """A status look holding A's reaped exit leaves B's intent when B's handle landed
+    after the proof (PR 2702 r1)."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, runtime_path, _ = _relaunch(
+        runner, old_pid=_dead_pid(), old_nonce=str(uuid4())
+    )
+    handle_a = runner.read_handle(job_id)
+    assert handle_a is not None
+    run_b = _land_relaunch(runner, job_id, runtime_path)
+
+    seen = runner._status_sync(handle_a, supervisor_exited=True)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    assert seen.status is RunStatus.RUNNING
+
+
+async def test_start_pass_proof_for_a_leaves_a_relaunch_written_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start pass's exit proof for A leaves B's intent when B's handle landed just
+    after A's exit was recorded (PR 2702 r1)."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, runtime_path, _ = _relaunch(
+        runner, old_pid=_dead_pid(), old_nonce=str(uuid4())
+    )
+    landed: list[str] = []
+
+    def arm_then_relaunch() -> Callable[[int], None]:
+        """An exit waiter that finds A gone, as B's relaunch lands."""
+        return lambda _pid: landed.append(_land_relaunch(runner, job_id, runtime_path))
+
+    monkeypatch.setattr(runner._waiters, "_arm_wait", arm_then_relaunch)
+
+    await asyncio.to_thread(runner.adopt_or_exited, job_id)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == landed[0]
+
+
+def test_dead_handle_check_leaves_a_relaunchs_intent(tmp_path: Path) -> None:
+    """The dead-supervisor check on A's stale handle leaves launch B's intent."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, runtime_path, run_b = _relaunch(
+        runner, old_pid=_dead_pid(), old_nonce=str(uuid4())
+    )
+
+    assert runner._runtime_state_sync(job_id) is RuntimeState.UNKNOWN
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+@pytest.mark.parametrize("exit_proof", [False, True], ids=["dead-pid", "reaped"])
+def test_own_launchs_unclaimed_intent_is_still_retired_at_once(
+    tmp_path: Path, exit_proof: bool
+) -> None:
+    """A supervisor that died before claiming the nonce its handle names has its
+    intent retired at once, with or without the reaper's exit proof."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, runtime_path, run_b = _relaunch(runner, old_pid=None, old_nonce=None)
+    own = RunHandle(
+        job_id=job_id,
+        status=RunStatus.RUNNING,
+        external_ref=str(_dead_pid()),
+        launch_nonce=run_b,
+    )
+    runner._write_handle(own)
+
+    if exit_proof:
+        seen = runner._status_sync(own, supervisor_exited=True)
+        assert seen.status is RunStatus.FAILED
+        assert seen.error == "harbor process disappeared without an exit code"
+    else:
+        assert runner._runtime_state_sync(job_id) is RuntimeState.INACTIVE
+
+    assert not runtime_path.exists()
+
+
+def test_handle_without_a_launch_nonce_retires_nothing_at_once(
+    tmp_path: Path,
+) -> None:
+    """A handle written before launch nonces were recorded retires nothing at once,
+    so the run stays unresolved while the intent's owner lives."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, runtime_path, run_b = _relaunch(runner, old_pid=_dead_pid(), old_nonce=None)
+    old = runner.read_handle(job_id)
+    assert old is not None
+
+    seen = runner._status_sync(old, supervisor_exited=True)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    assert seen.status is RunStatus.RUNNING
+
+
+def test_handle_files_load_across_the_launch_nonce_change(tmp_path: Path) -> None:
+    """A handle without `launch_nonce` loads with None, and one carrying a field
+    this code does not know still loads, as the released reader needs."""
+    # Review finding declined (local-start-pass-intent): this pins the handle file
+    # contract across the deploy, not the retire; it fails if the field turns required
+    # or extras are forbidden, and the own-launch and relaunch tests hold the retire.
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id = uuid4()
+    runner.job_dir(job_id).mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(job_id=job_id, status=RunStatus.RUNNING, external_ref="4242")
+    )
+    path = runner._handle_path(job_id)
+    payload = json.loads(path.read_text())
+    payload.pop("launch_nonce", None)
+    path.write_text(json.dumps(payload))
+    older = runner.read_handle(job_id)
+    assert older is not None and older.launch_nonce is None
+
+    payload["field_from_a_later_release"] = "x"
+    path.write_text(json.dumps(payload))
+    newer = runner.read_handle(job_id)
+    assert newer is not None and newer.external_ref == "4242"
