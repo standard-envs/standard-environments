@@ -263,3 +263,30 @@ async def test_changed_head_rolls_back_the_ask_before_retry(
     assert await lane.service.drain_held_image_handoffs() == 1
     [after] = await _rows(sessions, [follower.job_id])
     assert after.runner_image_retry_at is not None
+
+
+async def test_departure_ask_is_removed_when_group_is_empty(lane, sessions) -> None:
+    """The final departure's ask is consumed when no eligible hold remains."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(
+                runner_image_error="publication failed",
+                runner_image_retry_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+                due_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    assert await lane.service.prepare_wait(job_id, "run-1") is False
+    async with sessions() as session:
+        asks = list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id)))
+    assert len(asks) == 1
+    assert await lane.service.drain_held_image_handoffs() == 1
+    async with sessions() as session:
+        assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
+    [after] = await _rows(sessions, [job_id])
+    assert after.status is RunStatus.FAILED
