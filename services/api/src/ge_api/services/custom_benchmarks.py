@@ -688,8 +688,10 @@ async def _follow_dropped(
     from ge_api.services.score_projection import project_before_locks
 
     if families := set((await _member_families(session, dropped)).values()):
-        # A member mark above projected this transaction's rows (`_mark_member_boards`),
-        # so after one this asks no family; a close with no mark projects them here.
+        # Review finding shown invalid (a second projection after a reorder's mark): a
+        # close (`follow_closed`) reaches here with no mark, so it projects here; after
+        # a mark (`_mark_member_boards`) the queue is empty and this reads it in two
+        # statements, asking no family.
         await project_before_locks(session)
         await follow_queued_jobs(session, (), extra, families=families)
 

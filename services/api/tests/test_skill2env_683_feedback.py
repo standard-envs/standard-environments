@@ -18,6 +18,7 @@ from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
+    ScoreRefreshQueue,
     Skill2EnvGeneration,
     Skill2EnvShareRequest,
     Skill2EnvSource,
@@ -292,8 +293,13 @@ async def test_a_commit_after_a_member_mark_keeps_the_lock_order(session, users)
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     benchmark = await custom_benchmarks.create_custom_benchmark(session, owner, FIELDS)
     [fork] = await _forks(session, OWNER, 1)
+    queued = sa.select(sa.func.count()).where(
+        ScoreRefreshQueue.task_org == fork.org, ScoreRefreshQueue.task_name == fork.name
+    )
+    assert await session.scalar(queued) == 1
     locked = await custom_benchmarks.load_owned(
         session, owner, benchmark.benchmark_id, for_update=True
     )
     await custom_benchmarks.append_forks(session, locked, [fork])
     await session.commit()
+    assert await session.scalar(queued) == 0

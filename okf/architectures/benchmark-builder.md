@@ -137,9 +137,9 @@ kept member's name and the card shows it, so the user confirms everything the bu
 is refused again.
 
 A builder write locks the benchmark before the session row, because a deletion holds the benchmark
-while that foreign key writes the session row. A fork into a benchmark (`fork_for_user`) and a build each project the scores
-their forks queued (`project_before_locks`, the benchmark named as an owner) before `append_forks` and `set_member_order` mark the
-benchmark's boards, so a score-family or board-owner lock is never asked after a mark (stage order in analyze-board.md). The
+while that foreign key writes the session row. A fork into a benchmark (`fork_for_user`) and a build each have the scores
+their forks queued projected (`project_before_locks`, the benchmark named as an owner) by `append_forks` and `set_member_order`
+at their first member mark (`_mark_member_boards`, 2026-11-24; before that each caller projected), so a score-family or board-owner lock is never asked after a mark (stage order in analyze-board.md). The
 benchmark it creates is not marked at creation (`create_custom_benchmark(mark=False)`); those marks come after the forks.
 
 `task_qa_sessions.built_benchmark_id` is `ON DELETE SET NULL` and the list keeps the id it built, so a
