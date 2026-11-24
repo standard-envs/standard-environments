@@ -6950,8 +6950,9 @@ class JobService:
             )
             .order_by(
                 JobSubmission.runner_image_held_at.asc().nulls_last(),
-                # Review: a different pending row can register first, losing the
-                # inherited retry; main also falls back to its 30 s retry interval.
+                # Review: a first-registering pending head keeps its own retry;
+                # registration sets a future due and departure arms its successor.
+                # Main also loses the inherited retry when both rows are pending.
                 JobSubmission.job_id,
             )
             .limit(1)
