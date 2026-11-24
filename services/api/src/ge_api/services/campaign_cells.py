@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     Task,
+    TaskRunReturn,
     Trial,
     TrialOutcome,
     User,
@@ -900,9 +901,32 @@ async def follow_carried(
     return {row.campaign_id for row in rows}
 
 
+def carried_lineage(held: Any) -> sa.ColumnElement[bool]:
+    """The *held* outcome is the tile's own family at its version or earlier, or, on a
+    Library campaign, a fork run a standing return files under that family."""
+    tile = aliased(Task, name="lineage_tile")
+    own = sa.exists().where(
+        tile.task_id == CampaignTask.task_id,
+        held.task_org == tile.org,
+        held.task_name == tile.name,
+        held.task_version <= tile.version,
+    )
+    returned = sa.exists().where(
+        tile.task_id == CampaignTask.task_id,
+        Campaign.custom_benchmark_id.is_(None),
+        TaskRunReturn.fork_task_id == held.task_id,
+        TaskRunReturn.fork_digest == held.task_digest,
+        TaskRunReturn.parent_org == tile.org,
+        TaskRunReturn.parent_name == tile.name,
+        TaskRunReturn.parent_version <= tile.version,
+    )
+    return sa.or_(own, returned)
+
+
 def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
-    """Carried tiles (narrowed by *where*) whose trial stops counting or passing
-    `carried_trial_clause`, each with the lineage grade `follow_carried` weighs."""
+    """Carried tiles (narrowed by *where*) whose trial stops counting, passing
+    `carried_trial_clause` or following `carried_lineage`, each with the lineage
+    grade `follow_carried` weighs."""
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     counted = sa.exists().where(
         TrialOutcome.trial_id == CampaignTask.trial_id,
@@ -934,7 +958,11 @@ def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
         .where(
             carried_tile(),
             CampaignTask.trial_id.is_not(None),
-            ~sa.and_(counted, carried_trial_clause(Campaign.custom_benchmark_id)),
+            ~sa.and_(
+                counted,
+                carried_trial_clause(Campaign.custom_benchmark_id),
+                carried_lineage(held),
+            ),
             *where,
         )
     )
