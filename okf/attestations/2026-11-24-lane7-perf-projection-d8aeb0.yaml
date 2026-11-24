@@ -1,0 +1,7 @@
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:23:11.649103Z"
+  kind: reread
+  status: pass
+  method: "Read the plan-pin section against score_projection.compute_family and the family statement. The jobs SELECT pin is gone. The other three pins were not re-read as code."
+  details: "compute_family no longer pins a jobs SELECT. One family read carries the trials, both round branches, jobless jobs, and the job-wide trial count and counted-trial check."
