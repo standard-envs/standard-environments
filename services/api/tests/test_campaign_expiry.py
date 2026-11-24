@@ -182,6 +182,37 @@ async def test_expiry_with_outside_adoption_commits_while_a_join_waits(
 
 
 @pytest.mark.asyncio
+async def test_join_persists_the_database_claim_clock(
+    client, library_campaign, monkeypatch
+) -> None:
+    """Persist the database timestamp on the claim bound by a real join."""
+    factory, started, run = library_campaign
+    campaign_id = started["campaign_id"]
+    async with factory() as seed:
+        other = await _other_run(client, seed, run)
+        stamp = await database_now(seed) + timedelta(hours=1)
+        await seed.commit()
+
+    async def offset_database_clock(session):
+        """Give the claim a database time distinct from the application clock."""
+        return stamp
+
+    monkeypatch.setattr(campaigns, "database_now", offset_database_clock)
+    response = await client.post(
+        f"/campaigns/{campaign_id}/joins",
+        json=_range(other, 1, 1, "db-clock-claim"),
+        headers=as_user(OTHER),
+    )
+    assert response.status_code == 202, response.text
+    async with factory() as check:
+        claim = next(
+            cell for cell in await _cells(check, campaign_id) if cell.ordinal == 1
+        )
+        assert claim.group_id is not None
+        assert claim.claimed_at == stamp, "claim should use the database timestamp"
+
+
+@pytest.mark.asyncio
 async def test_expired_join_refusal_preserves_a_new_claim_with_the_same_key(
     client, library_campaign, monkeypatch
 ) -> None:
