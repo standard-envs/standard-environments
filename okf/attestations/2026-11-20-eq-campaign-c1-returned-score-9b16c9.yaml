@@ -26,3 +26,17 @@
   status: pass
   method: "reread"
   details: "Re-read the event-chain paragraph against follow_jobs and follow_queued_jobs after the task-fix lock change (extra campaigns locked FOR UPDATE once via lock_campaigns(ending=True))."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:32:34.308533Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "custom_benchmarks.py changed only in the review-invalid comment at repoint_members (lines 848-851). Searched the note for repoint_members, follow_queued_jobs and open tiles and re-read the repoint paragraph (~line 830) against the code; it still holds. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:32:35.265881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "custom_benchmarks.py changed only in a code comment at repoint_members (lines 848-851). Searched the note for repoint_members and custom_benchmarks: it names the file only in its dependency list and makes no claim about campaign locks. The note was not read beyond that search."
