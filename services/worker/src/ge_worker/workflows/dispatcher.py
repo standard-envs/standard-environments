@@ -28,6 +28,7 @@ PASS_ACTIVITIES = (
     "dispatch_start_plugin_runs",
     "dispatch_task_qa",
     "dispatch_start_awaiters",
+    "dispatch_held_image_handoffs",
     "dispatch_wake_due",
 )
 #: Wakes rows whose look is due; a cancel now sets a look, so this replaces delivery.
@@ -56,8 +57,13 @@ class JobDispatcherWorkflow:
             wake_only = workflow.patched("reconcile-wake-v1")
             if not wake_only and not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
+            handoffs = workflow.patched("held-image-handoffs-v1")
+            if not handoffs and not workflow.unsafe.is_replaying():
+                workflow.continue_as_new(request)
             next_look: float | None = None
             for name in PASS_ACTIVITIES:
+                if name == "dispatch_held_image_handoffs" and not handoffs:
+                    continue
                 result = await self._run(name, request)
                 if name == WAKE_DUE_PASS:
                     next_look = result

@@ -274,6 +274,7 @@ from ge_api.db.tables.run_purges import (
     RunPurgePreviewToken,
 )
 from ge_api.db.tables.runner_preparation import (
+    HeldImageHandoffAsk,
     PreparationBuild,
     RunnerContractCheck,
     RunnerPreparationPolicy,
@@ -477,6 +478,7 @@ __all__ = [
     "JobLaunchNeed",
     "JobSandboxGpu",
     "RunnerHandle",
+    "HeldImageHandoffAsk",
     "PreparationBuild",
     "RunnerContractCheck",
     "RunnerPreparationPolicy",

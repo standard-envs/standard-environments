@@ -1323,8 +1323,13 @@ deadline and release paths before the separate removal of `held-preparation-retr
 the existing 30-second row remains during rollout and recovers unarmed successors.
 Cancellation or a missing workflow transfers the earlier retry to the next head.
 An unarmed successor inherits any later delivery deadline; an armed one keeps its
-own delivery deadline. Preparation failures and identity changes arm the old group's
-next head after commit; a crash in that gap still needs startup, an event or the sweep.
+own delivery deadline. A preparation failure or identity change commits an owed
+handoff; the dispatcher's start or wake pass drains it and arms an unarmed head
+before due delivery. A busy group or locked head keeps its asks while other groups
+proceed; a successful release wakes the dispatcher after commit. Its existing reconcile wake
+recovers a lost signal and the sweep stays for rollout. An ordinary cancellation
+transfers the timer without an extra probe; a crash or mixed-version departure can
+cause at most one early probe per unarmed handoff, which main would arm at the next sweep.
 An unconfirmed NOT_FOUND leaves the owner for orphan reconciliation; the sweep can
 recover an unarmed successor only after the vanished owner is released.
 

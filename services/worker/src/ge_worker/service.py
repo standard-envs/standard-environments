@@ -64,6 +64,7 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
+    HeldImageHandoffAsk,
     Job,
     JobCredential,
     JobGatewayRoute,
@@ -6567,6 +6568,14 @@ class JobService:
                     row.runner_image_held_at = None
                     row.runner_image_retry_at = None
                 if departed:
+                    assert held_in is not None
+                    session.add(
+                        HeldImageHandoffAsk(
+                            deployment=self.deployment,
+                            group_key=held_in,
+                        )
+                    )
+                    wake_dispatcher_on_commit(session.sync_session)
                     row.runner_image_held_at = None
                     if not held:
                         row.runner_image_retry_at = None
@@ -6903,15 +6912,23 @@ class JobService:
             await self._held_preparation_token(job_id, run_id, group, unarmed_now=True)
 
     async def _lock_held_preparation_group(
-        self, session: AsyncSession, group: str
-    ) -> None:
-        """Serialize one deployment's held-image transition before row locks."""
-        await session.execute(
-            sa.text(
-                "SELECT pg_advisory_xact_lock(hashtext(:deployment), hashtext(:group))"
-            ),
-            {"deployment": f"held-image:{self.deployment}", "group": group},
+        self, session: AsyncSession, group: str, *, try_only: bool = False
+    ) -> bool | None:
+        """Lock one deployment's held-image group, or try without waiting."""
+        lock = (
+            sa.func.pg_try_advisory_xact_lock
+            if try_only
+            else sa.func.pg_advisory_xact_lock
         )
+        result = await session.scalar(
+            sa.select(
+                lock(
+                    sa.func.hashtext(f"held-image:{self.deployment}"),
+                    sa.func.hashtext(group),
+                )
+            )
+        )
+        return bool(result) if try_only else None
 
     # Review: extract this coordinator after the cutover removes its compatibility
     # recovery path, as tracked in 35d-held-followup.
@@ -7004,6 +7021,79 @@ class JobService:
                 if value is not None
             )
         wake_dispatcher_on_commit(session.sync_session)
+
+    async def drain_held_image_handoffs(self) -> int:
+        """Arm unowned retry heads and remove the handoffs this pass answered."""
+        answered = 0
+        deferred: set[str] = set()
+        while True:
+            async with self._sessionmaker() as session:
+                groups = [
+                    group
+                    for group in await session.scalars(
+                        sa.select(HeldImageHandoffAsk.group_key)
+                        .where(HeldImageHandoffAsk.deployment == self.deployment)
+                        .distinct()
+                        .order_by(HeldImageHandoffAsk.group_key)
+                    )
+                    if group not in deferred
+                ]
+            if not groups:
+                return answered
+            for group in groups:
+                async with self._sessionmaker.begin() as session:
+                    if not await self._lock_held_preparation_group(
+                        session, group, try_only=True
+                    ):
+                        # Rollback or crash relies on the 30 s reconcile wake.
+                        deferred.add(group)
+                        continue
+                    asks = list(
+                        await session.scalars(
+                            sa.select(HeldImageHandoffAsk.ask_id).where(
+                                HeldImageHandoffAsk.deployment == self.deployment,
+                                HeldImageHandoffAsk.group_key == group,
+                            )
+                        )
+                    )
+                    if not asks:
+                        continue
+                    # API cancellation can change eligibility without the group lock.
+                    while True:
+                        head_id = await self._held_group_head(session, group)
+                        if head_id is None:
+                            break
+                        head = await session.scalar(
+                            self._held_group_query(group)
+                            .where(JobSubmission.job_id == head_id)
+                            .with_for_update(key_share=True, skip_locked=True)
+                            .execution_options(populate_existing=True)
+                        )
+                        if head is None:
+                            if await self._held_group_head(session, group) != head_id:
+                                continue
+                            # A rollback or crash relies on the 30 s reconcile wake.
+                            deferred.add(group)
+                            break
+                        if await self._held_group_head(session, group) != head_id:
+                            continue
+                        if head.runner_image_retry_at is None:
+                            now = await session.scalar(
+                                sa.select(sa.func.clock_timestamp())
+                            )
+                            assert now is not None
+                            head.runner_image_retry_at = now
+                            head.due_at = now
+                        break
+                    if group in deferred:
+                        continue
+                    await session.execute(
+                        sa.delete(HeldImageHandoffAsk).where(
+                            HeldImageHandoffAsk.ask_id
+                            == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
+                        )
+                    )
+                    answered += len(asks)
 
     async def release_orphaned_job(
         self,
@@ -7112,6 +7202,7 @@ class JobService:
             )
             .execution_options(synchronize_session=False)
         )
+        wake_dispatcher_on_commit(session.sync_session)
         return cast(sa.CursorResult[Any], result).rowcount
 
     async def launch(self, job_id: UUID, run_id: str) -> None:

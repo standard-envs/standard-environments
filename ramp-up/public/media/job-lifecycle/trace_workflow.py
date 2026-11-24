@@ -359,6 +359,12 @@ async def start_awaiters() -> int:
     return 0
 
 
+@activity.defn(name="dispatch_held_image_handoffs")
+async def drain_held_image_handoffs() -> int:
+    """Drain no handoffs; the fake jobs have no runner-image holds."""
+    return 0
+
+
 @activity.defn(name="dispatch_admit")
 async def admit() -> int:
     """activities.py:231 -> service.py:5270 admit, minus every cap: claim, then wake."""
@@ -413,6 +419,7 @@ ACTIVITIES = [
     start_plugin_runs,
     task_qa,
     start_awaiters,
+    drain_held_image_handoffs,
     wake_due,
 ]
 

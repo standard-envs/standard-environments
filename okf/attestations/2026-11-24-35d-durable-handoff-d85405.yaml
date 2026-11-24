@@ -1,0 +1,112 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:19.331775Z"
+  kind: reread
+  status: pass
+  method: "Read held-image, dispatcher wake and recovery passages against _prepare, drain_held_image_handoffs and the replay-patched dispatcher pass."
+  details: "Record committed handoff asks, armed-head preservation, empty-group deletion and the retained rollout sweep."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:19.331775Z"
+  kind: reread
+  status: pass
+  method: "Read held-image, dispatcher wake and recovery passages against _prepare, drain_held_image_handoffs and the replay-patched dispatcher pass."
+  details: "Record committed handoff asks, armed-head preservation, empty-group deletion and the retained rollout sweep."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:19.331775Z"
+  kind: reread
+  status: pass
+  method: "Read held-image, dispatcher wake and recovery passages against _prepare, drain_held_image_handoffs and the replay-patched dispatcher pass."
+  details: "Record committed handoff asks, armed-head preservation, empty-group deletion and the retained rollout sweep."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:31.908081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched held-image, runner-image, handoff and dispatcher matches; the full notes were not read. These notes are named through table exports or the live-events dependency."
+  details: "The handoff queue adds no guide, submission, Skill2Env or Task QA behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:31.908081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched held-image, runner-image, handoff and dispatcher matches; the full notes were not read. These notes are named through table exports or the live-events dependency."
+  details: "The handoff queue adds no guide, submission, Skill2Env or Task QA behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:31.908081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched held-image, runner-image, handoff and dispatcher matches; the full notes were not read. These notes are named through table exports or the live-events dependency."
+  details: "The handoff queue adds no guide, submission, Skill2Env or Task QA behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:48:31.908081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched held-image, runner-image, handoff and dispatcher matches; the full notes were not read. These notes are named through table exports or the live-events dependency."
+  details: "The handoff queue adds no guide, submission, Skill2Env or Task QA behavior."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:49:51.037988Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched held-image, runner-image, runner preparation, handoff and dispatcher; only a dispatcher capacity reference matched. The full note was not read."
+  details: "The durable handoff changes no capacity accounting."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:52:41.006639Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged held-image retry and due passages and durable ask/drain against the post-rebase transfer and dispatcher code."
+  details: "Combined main handoff semantics with the durable departure queue after the rebase."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:52:41.006639Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged held-image retry and due passages and durable ask/drain against the post-rebase transfer and dispatcher code."
+  details: "Combined main handoff semantics with the durable departure queue after the rebase."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:33:37.921149Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
+  details: "Record deferred locked groups, continued processing and the post-commit release wake."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:33:37.921149Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
+  details: "Record deferred locked groups, continued processing and the post-commit release wake."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:33:37.921149Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
+  details: "Record deferred locked groups, continued processing and the post-commit release wake."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:57:50.056480Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and wake passages against the shared advisory-lock helper and nonblocking drain."
+  details: "Record that busy group locks retain asks without delaying other groups."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:57:50.056480Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and wake passages against the shared advisory-lock helper and nonblocking drain."
+  details: "Record that busy group locks retain asks without delaying other groups."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:57:50.056480Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and wake passages against the shared advisory-lock helper and nonblocking drain."
+  details: "Record that busy group locks retain asks without delaying other groups."
