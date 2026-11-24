@@ -977,8 +977,9 @@ async def test_a_new_run_leaves_the_earlier_runs_rows_alone(session, users):
 
 
 @pytest.mark.parametrize("scoped", [False, True])
-async def test_projection_jobs_read_uses_custom_plans(session, users, scoped):
-    """Both jobs reads use custom plans and restore the caller's planner mode."""
+async def test_projection_does_not_reread_jobs(session, users, scoped):
+    """Job eligibility comes from the family read, so the old jobs statement is absent.
+    The caller's planner mode stays where this test set it."""
     _benchmark_row, task, group = await _family(session)
     job, trial = await _trial(session, group, task, reward=0.25)
     scope = [job.job_id] if scoped else None
@@ -987,30 +988,33 @@ async def test_projection_jobs_read_uses_custom_plans(session, users, scoped):
     with plan_modes_seen(session, JOBS_READ_MARKER) as modes:
         projection = await compute_family(session, task.org, task.name, scope)
 
-    assert modes == ["force_custom_plan"]
+    assert modes == []
     assert projection.outcomes[trial.trial_id]["score_reward"] == 0.25
     assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
 
 
-async def test_failed_projection_jobs_read_restores_the_callers_mode(session, users):
-    """A database error rolls back the read and leaves the parent transaction usable."""
+async def test_a_folded_jobs_read_is_not_a_separate_statement(session, users):
+    """Nothing sends the old jobs statement, so the family read is not aborted by it.
+    The caller's planner mode stays where this test set it."""
     _benchmark_row, task, _group_row = await _family(session)
     await session.execute(sa.text("SET LOCAL plan_cache_mode = force_generic_plan"))
     engine = session.bind.engine.sync_engine
+    seen: list[str] = []
 
     def fail_jobs_read(_conn, _cursor, statement, params, _context, _many):
-        """Make Postgres abort the transaction executing the targeted SELECT."""
+        """Abort the transaction if the old jobs statement comes back."""
         if statement.startswith(JOBS_READ_MARKER):
+            seen.append(statement)
             return "SELECT 1 / 0", ()
         return statement, params
 
     sa.event.listen(engine, "before_cursor_execute", fail_jobs_read, retval=True)
     try:
-        with pytest.raises(DBAPIError, match="division by zero"):
-            await compute_family(session, task.org, task.name)
+        await compute_family(session, task.org, task.name)
     finally:
         sa.event.remove(engine, "before_cursor_execute", fail_jobs_read)
 
+    assert seen == []
     assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
 
 

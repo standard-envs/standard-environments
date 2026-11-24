@@ -292,17 +292,25 @@ def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
     return replace(community, restrict_rounds=rounds)
 
 
-def compute_round_trials(
-    scope: RoundScope,
-    *,
-    ungraded: bool = False,
-    rank_samples: bool = False,
-    include_run_metrics: bool = True,
-    include_sample_order: bool = False,
-) -> sa.CTE:
-    """The projector's source: eligibility, regrade lineage and sample order rebuilt
-    from source rows. Readers use `eligible_round_trials` over the stored result."""
-    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
+def _branched(base: str, suffix: str) -> str:
+    """`base`, or `base_suffix` when both round sets share one statement."""
+    return base if suffix == "" else f"{base}_{suffix}"
+
+
+@dataclass(frozen=True)
+class _SharedRound:
+    """The lineage CTEs the eligible and ungraded round reads both use."""
+
+    roots: Any
+    agent_roots: Any
+    agent_root_order: Any
+    lineage_metrics: Any
+    attempt_counts: Any
+    ancestors: Any
+
+
+def _shared_round(scope: RoundScope) -> _SharedRound:
+    """Build one regrade and agent lineage for both outcome filters."""
     dataset_trials = scope.restrict_lineage(
         sa.select(
             Trial.trial_id,
@@ -438,9 +446,6 @@ def compute_round_trials(
         .cte("regrade_attempt_counts")
         .prefix_with("MATERIALIZED")
     )
-    root_trial = sa.orm.aliased(Trial, name="root_trial")
-    root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
-    round_pool = scope.round_pool
     successor_lineage = agent_lineage.alias("successful_retry_lineage")
     successor_roots = root_jobs.alias("successful_retry_roots")
     successor_job = sa.orm.aliased(JobSubmission, name="successful_retry_job")
@@ -460,9 +465,41 @@ def compute_round_trials(
         .cte("successful_retry_ancestors")
         .prefix_with("MATERIALIZED")
     )
+    return _SharedRound(
+        roots=roots,
+        agent_roots=agent_roots,
+        agent_root_order=agent_root_order,
+        lineage_metrics=lineage_metrics,
+        attempt_counts=attempt_counts,
+        ancestors=successful_retry_ancestors,
+    )
+
+
+def _round_statement(
+    shared: _SharedRound,
+    scope: RoundScope,
+    *,
+    ungraded: bool,
+    rank_samples: bool = False,
+    include_run_metrics: bool = True,
+    include_sample_order: bool = False,
+    suffix: str = "",
+) -> sa.Select:
+    """One outcome filter over a shared lineage, not yet named as a CTE."""
+    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
+    roots = shared.roots
+    agent_roots = shared.agent_roots
+    agent_root_order = shared.agent_root_order
+    lineage_metrics = shared.lineage_metrics
+    attempt_counts = shared.attempt_counts
+    root_trial = sa.orm.aliased(Trial, name=_branched("root_trial", suffix))
+    root_agent_job = sa.orm.aliased(
+        JobSubmission, name=_branched("root_agent_job", suffix)
+    )
+    round_pool = scope.round_pool
     superseded_by_successful_retry = (
         sa.select(1)
-        .where(successful_retry_ancestors.c.lineage_job_id == root_trial.job_id)
+        .where(shared.ancestors.c.lineage_job_id == root_trial.job_id)
         .correlate(root_trial)
         .exists()
     )
@@ -560,7 +597,7 @@ def compute_round_trials(
             ),
             root_agent_job,
         )
-        .cte("numbered_community_trials")
+        .cte(_branched("numbered_community_trials", suffix))
         .prefix_with("MATERIALIZED")
     )
     # A task run on several versions is one trial per round: the newest version's.
@@ -577,11 +614,11 @@ def compute_round_trials(
             order_by=numbered.c.task_version.desc(),
         )
         .label("version_rank"),
-    ).cte("represented_trials")
+    ).cte(_branched("represented_trials", suffix))
     numbered = (
         sa.select(represented)
         .where(represented.c.version_rank == 1)
-        .cte("numbered_round_representatives")
+        .cte(_branched("numbered_round_representatives", suffix))
         .prefix_with("MATERIALIZED")
     )
     imported = sa.exists().where(
@@ -628,7 +665,11 @@ def compute_round_trials(
                 if include_run_metrics
                 else []
             ),
-            (sa.null() if ungraded else TrialReward.value).label("reward"),
+            (
+                sa.cast(sa.null(), TrialReward.value.type)
+                if ungraded
+                else TrialReward.value
+            ).label("reward"),
             numbered.c.round_number,
         )
         .select_from(numbered)
@@ -644,7 +685,9 @@ def compute_round_trials(
             ),
         )
     if include_run_metrics:
-        measured = statement.cte("measured_round_trials").prefix_with("MATERIALIZED")
+        measured = statement.cte(
+            _branched("measured_round_trials", suffix)
+        ).prefix_with("MATERIALIZED")
         statement = (
             sa.select(
                 measured,
@@ -660,10 +703,51 @@ def compute_round_trials(
                 attempt_counts.c.root_trial_id == measured.c.root_trial_id,
             )
         )
-    eligible = statement.cte(
-        "ungraded_trials" if ungraded else "eligible_community_trials"
+    return statement
+
+
+def compute_round_trials(
+    scope: RoundScope,
+    *,
+    ungraded: bool = False,
+    rank_samples: bool = False,
+    include_run_metrics: bool = True,
+    include_sample_order: bool = False,
+) -> sa.CTE:
+    """The projector's source: eligibility, regrade lineage and sample order rebuilt
+    from source rows. Readers use `eligible_round_trials` over the stored result."""
+    statement = _round_statement(
+        _shared_round(scope),
+        scope,
+        ungraded=ungraded,
+        rank_samples=rank_samples,
+        include_run_metrics=include_run_metrics,
+        include_sample_order=include_sample_order,
     )
-    return eligible
+    return statement.cte("ungraded_trials" if ungraded else "eligible_community_trials")
+
+
+def family_round_rows(scope: RoundScope) -> sa.Subquery:
+    """Eligible and ungraded rows of one lineage, `from_ungraded` marking errors.
+    A drain joins this once instead of rebuilding the lineage for each set."""
+    shared = _shared_round(scope)
+    eligible = _round_statement(
+        shared, scope, ungraded=False, include_sample_order=True, suffix="eligible"
+    ).cte("eligible_family_trials")
+    ungraded = _round_statement(
+        shared, scope, ungraded=True, include_sample_order=True, suffix="ungraded"
+    ).cte("ungraded_family_trials")
+    combined = sa.union_all(
+        sa.select(*eligible.c, sa.false().label("from_ungraded")),
+        sa.select(*ungraded.c, sa.true().label("from_ungraded")),
+    ).subquery("family_round_rows")
+    # Eligible wins when a trial matches both filters. `false` sorts first.
+    return (
+        sa.select(combined)
+        .distinct(combined.c.trial_id)
+        .order_by(combined.c.trial_id, combined.c.from_ungraded)
+        .subquery("family_round_once")
+    )
 
 
 def numbered_stored_trials(
