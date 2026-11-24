@@ -25,14 +25,15 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptExecution,
     ScoreRefreshQueue,
+    Task,
     Trial,
     TrialGrade,
     TrialOutcome,
     TrialReward,
     User,
 )
-from ge_api.services import score_projection
-from ge_api.services.lock_order import reach
+from ge_api.services import analyze_stats, score_projection
+from ge_api.services.lock_order import LockOrderError, reach
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -576,7 +577,8 @@ async def test_a_family_whose_lock_failed_is_not_locked_again_at_commit(
         reach(committing, "marks", "board")
 
     assert len(calls) == score_projection.TRANSIENT_ATTEMPTS
-    assert all(row.failed_at for row in await _queued(session, task))
+    rows = await _queued(session, task)
+    assert rows and all(row.failed_at for row in rows)
     assert await _outcome(session, trial) is None
     monkeypatch.undo()
     _second_job, second = await _trial(session, group, task, reward=0.7)
@@ -584,6 +586,88 @@ async def test_a_family_whose_lock_failed_is_not_locked_again_at_commit(
     assert await _queued(session, task) == []
     assert (await _outcome(session, trial)).eligible
     assert (await _outcome(session, second)).eligible
+
+
+def _fails_once(monkeypatch, module, name: str) -> list[int]:
+    """Make *module*'s *name* raise once, as a bad source row does, then run as usual;
+    returns a list that gains one item per call."""
+    real = getattr(module, name)
+    calls: list[int] = []
+
+    async def once(*args, **kwargs):
+        """Raise on the first call, then call the real function."""
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("bad source row")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, once)
+    return calls
+
+
+async def _commit_after_a_follow(session, write):
+    """Run *write* in an app session, project before its locks, reach campaigns as a
+    member mark's follow does, then commit; returns the write and the commit's error."""
+    written, error = None, None
+    try:
+        async with _sessions(session)() as committing, committing.begin():
+            written = await write(committing)
+            await score_projection.project_before_locks(committing)
+            reach(committing, "campaigns", "campaign")
+    except LockOrderError as exc:
+        if written is None:
+            raise
+        error = exc
+    return written, error
+
+
+async def test_a_family_whose_projection_failed_is_not_projected_again_at_commit(
+    session, users, monkeypatch
+):
+    """Rows whose projection failed before the locks wait for the next change; the
+    commit does not mark the family's boards after a follow reached campaigns."""
+    _benchmark_row, task, group = await _family(session)
+    calls = _fails_once(monkeypatch, score_projection, "project_family")
+
+    async def write(committing):
+        """The request's own write: one graded trial of the family."""
+        return (await _trial(committing, group, task, reward=0.5))[1]
+
+    trial, error = await _commit_after_a_follow(session, write)
+
+    kept = await session.get(Trial, trial.trial_id)
+    assert (error, kept is not None) == (None, True)
+    assert len(calls) == 1
+    rows = await _queued(session, task)
+    assert rows and all(row.failed_at for row in rows)
+    assert await _outcome(session, trial) is None
+    _second_job, second = await _trial(session, group, task, reward=0.7)
+    await _commit(session)
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
+    assert (await _outcome(session, second)).eligible
+
+
+async def test_a_skipped_family_whose_marks_failed_is_not_marked_again_at_commit(
+    session, users, monkeypatch
+):
+    """A family with nothing to score whose board marks failed waits for the next
+    change; the commit does not mark it again after a follow reached campaigns."""
+    calls = _fails_once(monkeypatch, analyze_stats, "mark_family_boards")
+
+    (_benchmark_row, task, group), error = await _commit_after_a_follow(
+        session, lambda committing: _family(committing)
+    )
+
+    kept = await session.get(Task, task.task_id)
+    assert (error, kept is not None) == (None, True)
+    assert len(calls) == 1
+    rows = await _queued(session, task)
+    assert rows and all(row.failed_at for row in rows)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
 
 
 async def test_the_start_up_pass_projects_rows_another_transaction_left(session, users):

@@ -102,8 +102,8 @@ TRANSIENT_ATTEMPTS = 3
 DRAINING_KEY = "score_draining"
 SETTLING_KEY = "score_settling"
 DEFER_KEY = "score_deferred"
-#: The queue rows whose family lock failed in this transaction; its commit leaves them.
-LOCK_FAILED_KEY = "score_lock_failed"
+#: The queue rows a drain failed in this transaction; its commit leaves them.
+FAILED_KEY = "score_failed"
 #: SQLSTATEs worth an immediate retry: serialization, deadlock, lock not available.
 TRANSIENT_STATES = frozenset({"40001", "40P01", "55P03"})
 _DRAIN_TIMING_KEY = "score_drain_timings"
@@ -947,7 +947,7 @@ async def project_pending(session: AsyncSession) -> None:
             )
         )
     ).all()
-    left = session.info.get(LOCK_FAILED_KEY, ())
+    left = session.info.get(FAILED_KEY, ())
     queued = [row for row in queued if row.queue_id not in left]
     if not queued:
         return
@@ -1142,7 +1142,8 @@ async def _isolated(
 async def _fail(
     session: AsyncSession, ids: Sequence[int], label: str, error: Exception
 ) -> None:
-    """Log *label*'s failure and keep its queue rows, stamped, for the next change."""
+    """Log *label*'s failure and keep its queue rows, stamped, for the next change,
+    which this transaction's commit leaves to it."""
     logger.warning(
         "score projection failed family=%s type=%s error=%s",
         label,
@@ -1160,6 +1161,11 @@ async def _fail(
             last_error=f"{type(error).__name__}: {error}"[:2000],
         )
     )
+    # Review finding (the key outlives a rolled-back savepoint) cannot happen: no caller
+    # rolls back a savepoint that projected and then commits. The builder retries only
+    # on ForkRefused, raised before forks.py projects; a follow's savepoint locks
+    # campaigns first, so a projection there raises LockOrderError before any _fail.
+    session.info.setdefault(FAILED_KEY, set()).update(ids)
 
 
 async def _decide(
@@ -1317,7 +1323,6 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     if error:
         ids = [row.queue_id for row in queued]
         await _fail(session, ids, "families", error)
-        session.info.setdefault(LOCK_FAILED_KEY, set()).update(ids)
         failed, queued = len(families), []
     tally.looping = time.monotonic()
     DRAIN_BOARD_TIMING.set(tally.board)
