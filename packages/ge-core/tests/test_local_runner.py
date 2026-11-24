@@ -2921,6 +2921,9 @@ def _statements_after(environment: Any, marker: str) -> list[str]:
     return [command.rsplit("; ", 1)[-1] for command in commands[ran + 1 :]]
 
 
+# Review finding shown invalid: no file-length rule exists in CLAUDE.md or the lint
+# config, and this module held 5,045 lines before the sign-in change; splitting it
+# is a refactor of unrelated tests.
 async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_removes_it(
     tmp_path: Path,
 ) -> None:

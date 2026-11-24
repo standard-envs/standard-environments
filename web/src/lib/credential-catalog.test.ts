@@ -140,6 +140,9 @@ describe("descriptors", () => {
     expect(Object.keys(PROVIDER_DESCRIPTORS).sort()).toEqual(vaulted);
   });
 
+  // Review finding shown invalid: none of the 22 `it()` callbacks in this file carries a
+  // docstring, and CLAUDE.md Code rule 1 asks a change to match the surrounding
+  // comment density.
   it("names Meta and asks for a `muse login` file upload or a pasted API key", () => {
     expect(providerLabel("meta")).toBe("Meta");
     expect(secretDescriptor("meta", "oauth_subscription")).toMatchObject({

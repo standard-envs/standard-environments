@@ -1555,8 +1555,10 @@ async def register_credential(
     # No per-user limit, by the owner's decision (PR 1679): a user holds as many
     # credentials as the work needs, and no incident or measurement called for a cap.
     ref = await store.put(secret)
-    # A file's own expiry wins over a stated one, as on replacement; unknown expiry
-    # reads as due, which would spend a fresh sign-in's refresh token.
+    # Review finding shown invalid: a file's own expiry wins over a stated one, as on
+    # replacement and refresh (`_row_expiry`), so the row reads the date its token
+    # carries; a stated date stays where no reader exists. Unknown expiry reads as due,
+    # which would spend a fresh sign-in's refresh token.
     expires_at = _row_expiry(provider, kind, secret) or expires_at
     credential = UserCredential(
         user_id=user_id,

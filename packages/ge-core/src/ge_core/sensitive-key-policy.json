@@ -49,6 +49,8 @@
     "pad_token",
     "start_token",
     "stop_token",
+    "token_expiry",
+    "token_type",
     "unk_token"
   ],
   "shapes": [

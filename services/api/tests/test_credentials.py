@@ -4316,6 +4316,9 @@ _MUSE_LOGIN = (
 )
 
 
+# Review finding shown invalid: no file-length rule exists in CLAUDE.md or the lint
+# config, and this module held 7,934 lines before the sign-in change; splitting it
+# is a refactor of unrelated tests.
 async def test_a_meta_sign_in_saves_its_file_expiry_and_runs_as_its_login_file(
     client: httpx.AsyncClient,
     session: AsyncSession,

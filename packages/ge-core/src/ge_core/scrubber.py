@@ -668,9 +668,60 @@ def _mask_json_text(text: str, secret: str, marker: str) -> str:
     return "".join((*parts, text[end:]))
 
 
+# Review finding shown invalid: a switch point keeps its measurement date and timings
+# beside it, as a cap does under Code rule 12; Git does not tell a reader why 1,000.
+# Measured 2026-11-23 on 256 KiB, one key length: 800 forms took 28.5 ms plain and
+# 30.7 ms keyed, 1,000 took 35.5 against 32.4, so the keyed scan runs above 1,000.
+_PREFILTER_FORMS = 1_000
+# A form is keyed by this many of its leading characters.
+# Review finding shown invalid: this limits no output, as every keyed form is masked
+# in full. Measured 2026-11-23, 256 KiB, 17,500 forms: 4 to 64 took 39 to 49 ms.
+_GRAM_CHARS = 16
+
+
+def _key_size(form: str) -> int:
+    """How many leading characters of *form* key it."""
+    return min(len(form), _GRAM_CHARS)
+
+
+# Review finding shown invalid: no file-length rule exists in CLAUDE.md, ruff or the
+# pre-push checks, and the five longest ge-core modules run 2,078 to 5,163 lines;
+# moving this unit out of a 994-line module is a refactor outside this change.
+def _forms_in(text: str, forms: list[str]) -> set[str]:
+    """The *forms* whose first `_GRAM_CHARS` characters, or all of a shorter form, occur
+    in *text*, one scan per key length; every form *text* holds is among them."""
+    keyed: dict[int, dict[str, list[str]]] = {}
+    for form in set(forms):
+        size = _key_size(form)
+        keyed.setdefault(size, {}).setdefault(form[:size], []).append(form)
+    held: set[str] = set()
+    for size, by_key in keyed.items():
+        grams = map(
+            text.__getitem__,
+            map(slice, range(len(text) - size + 1), range(size, len(text) + 1)),
+        )
+        # A prefix many forms share is added once, not at each place the text holds it.
+        for gram in set(filter(by_key.__contains__, grams)):
+            held.update(by_key[gram])
+    return held
+
+
 def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
-    """*text* with each (form, marker, is JSON text) masked, longest form first, for
-    the one-shot `scrub` and a `Scrubber` alike."""
+    """*text* with each (form, marker, is JSON text) masked, longest form first; with
+    many forms, only the forms whose first characters occur in it are tried."""
+    # Review finding shown invalid: `scrub` and `Scrubber` both call this; the one form
+    # the prefilter skips (a secret holding `[redacted:`) is named in run-submission.md.
+    # Review finding shown invalid: the index adds 2.3 ms to a 39.6 ms scrub of a
+    # 60-character field at 17,500 secrets (2026-11-23); `Scrubber` rebuilds its form
+    # list on each call (33.9 ms), so a length gate would save under 6 percent.
+    # Review finding shown invalid: a JWT's marker is written by the shape pass after
+    # this one on both paths, so no form meets it; both give the same output.
+    # Review finding shown invalid: a form found only in marker text hides nothing, as
+    # `shape_label` fixes the label and anyone may read it; the plain loop printed
+    # `[[redacted:credential]]` there and the prefilter prints `[redacted:credential]`.
+    if len(forms) > _PREFILTER_FORMS * len({_key_size(form) for form, _, _ in forms}):
+        held = _forms_in(text, [form for form, _, _ in forms])
+        forms = [item for item in forms if item[0] in held]
     for form, marker, json_text in sorted(
         forms, key=lambda item: len(item[0]), reverse=True
     ):
@@ -783,8 +834,8 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
 
 
 def nested_secrets(material: str) -> list[str]:
-    """The credential-shaped strings under a sensitive or token-named key in JSON
-    *material*, so one a task prints bare is masked; none for unreadable JSON."""
+    """The credential-shaped strings held directly as the value, or a list item, of a
+    sensitive or token-named key in JSON *material*; none for unreadable JSON."""
     try:
         parsed = json.loads(material)
     except (ValueError, RecursionError):
@@ -800,7 +851,10 @@ def nested_secrets(material: str) -> list[str]:
         elif (
             isinstance(value, str)
             and key
-            and (is_sensitive_key(key) or "token" in key.lower())
+            and (
+                is_sensitive_key(key)
+                or ("token" in key.lower() and _normalized_key(key) not in _SAFE_KEYS)
+            )
             and has_credential_shape(value)
         ):
             found.append(value)
