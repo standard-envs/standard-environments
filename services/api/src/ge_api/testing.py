@@ -1138,13 +1138,6 @@ async def drain_group_asks(session: AsyncSession) -> None:
         await refresh_group(session, group_id)
 
 
-async def settle_workers(session: AsyncSession) -> None:
-    """Run what the workers do after a commit: drain the score queue and answer every
-    run group ask; for tests whose session never commits."""
-    await drain_score_queue(session)
-    await drain_group_asks(session)
-
-
 async def drain_usage_asks(session: AsyncSession) -> None:
     """Answer every compute usage ask as the worker consumer would, for tests whose
     session never commits."""
@@ -1197,7 +1190,8 @@ def api_app(
         # state sets `session.info["score_projector"] = False`.
         if session.info.get("score_projector", True):
             fresh = not session.in_transaction()
-            await settle_workers(session)
+            await drain_score_queue(session)
+            await drain_group_asks(session)
             # Close the transaction the drain opened, so the route starts without one.
             if fresh:
                 await session.commit()

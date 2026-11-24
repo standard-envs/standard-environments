@@ -1,7 +1,7 @@
 - note: "okf/adrs/adr-0009-explicit-credential-retry.md"
   by: "claude/mainred-submit"
-  at: "2026-11-24T03:44:15.382414Z"
+  at: "2026-11-24T08:27:42.551839Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched the body for test_run_groups_api_intent, liveness, promptly, settle, drain, gcpbatch, timed, fixture and api_app; the one match (a stack's startup drain of stranded retry rows) is unrelated to the test fixture. The rest of the ADR was not read."
-  details: "Dependency-only (mainred-submit), named by ge-okf impact for test_run_groups_api_intent.py: test_run_groups_api_intent.py's gcpbatch liveness timing test now calls the new testing.settle_workers helper after its warm-up submit, so the api_app fixture no longer runs the warm-up's worker drains inside the timed request. No sentence of this ADR changes."
+  method: "Dependency-only: searched the body for test_run_groups_api_intent, liveness, promptly, drain, gcpbatch, timed, fixture and api_app; the one match (a stack's startup drain of stranded retry rows) is unrelated to the test fixture. The rest of the ADR was not read."
+  details: "Dependency-only (mainred-submit), named by ge-okf impact for test_run_groups_api_intent.py: its gcpbatch liveness timing test now calls drain_score_queue and drain_group_asks after its warm-up submit, so the api_app fixture no longer runs the warm-up's worker drains inside the timed request. No sentence of this ADR changes."
