@@ -76,8 +76,8 @@ class ComparisonVerdict(Base):
 
 
 class ComparisonAsk(Base):
-    """A comparison measure that failed or found no event after its score committed,
-    retried by the worker. Append-only with no foreign key, so no row blocks it."""
+    """A comparison measure that failed or found no event after its score committed.
+    Producers insert; the worker deletes a done ask or narrows it to its failures."""
 
     __tablename__ = "comparison_asks"
 

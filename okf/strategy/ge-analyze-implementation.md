@@ -174,8 +174,9 @@ few days on the card-fixes branch it raised `TypeError` and failed the compariso
 `follow_comparisons` runs in `drain` after `follow_queued_jobs`, each comparison in its own savepoint; a verdict that moves its issue locks the issue row last (the `issues` stage of the lock order), and a `LockOrderError` there is re-raised, never logged as a failed comparison. A repoint runs it after its campaign locks, as `drain` does.
 When a lookup or a measure fails, the score still commits and the same commit writes one `comparison_asks`
 row naming the jobs or the comparison; the worker's `comparison_asks` consumer measures it by id, as
-`okf/architectures/live-events.md` describes, and an ask that fails on every attempt stays and retries on the
-consumer's backoff. A retry decision or a cancel that settles a comparison with no status change writes one
+`okf/architectures/live-events.md` describes. It measures each comparison of an ask in its own savepoint, so a
+failed one holds back none of the others and the ask is narrowed in place to the failed ones; an ask that fails
+on every attempt stays and retries on the consumer's backoff. A retry decision or a cancel that settles a comparison with no status change writes one
 ask naming the comparisons of the jobs it settles. A failed measure keeps the current rule of deleting the
 comparison's stale rows first.
 `reconcile_comparisons` in the five-minute `campaign-reconcile` sweep stays as a safety net until a later change removes it, and

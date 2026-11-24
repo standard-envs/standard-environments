@@ -449,7 +449,7 @@ async def ask_for_comparisons(
     comparison_ids: Collection[UUID] = (),
 ) -> None:
     """Keep these jobs' or comparisons' measure for the worker, in the caller's commit;
-    an insert that fails fails that commit, so no event is acknowledged with no ask."""
+    a failed insert fails that commit, so no event is acknowledged with no ask."""
     await session.execute(
         sa.insert(ComparisonAsk).values(
             job_ids=uuid_array(job_ids), comparison_ids=uuid_array(comparison_ids)
@@ -468,18 +468,28 @@ async def ask_after_settlement(
 
 async def measure_owed(
     session: AsyncSession, job_ids: Collection[UUID], comparison_ids: Collection[UUID]
-) -> None:
-    """Measure these comparisons and those of *job_ids* under the families a drain of
-    their jobs locks, so a score committing meanwhile is measured after, not before."""
+) -> list[UUID]:
+    """Measure these comparisons and those of *job_ids*, each in a savepoint of its own;
+    returns the ids that failed, which keep their older rows."""
     # Local: the run-ends module reaches this one through the boards.
     from ge_api.services.run_ends import run_families
 
     found = await _comparisons_of(session, job_ids) if job_ids else []
     owed = sorted({*comparison_ids, *found})
     groups = {group for owed_id in owed for group in await _siblings(session, owed_id)}
+    # Locked first, so a score committing meanwhile is measured after, not before.
     await lock_families(session, await run_families(session, groups))
+    failed: list[UUID] = []
     for comparison_id in owed:
-        await measure_comparison(session, comparison_id)
+        try:
+            async with session.begin_nested():
+                await measure_comparison(session, comparison_id)
+        except LockOrderError:
+            raise
+        except Exception:
+            logger.exception("comparison %s verdict failed", comparison_id)
+            failed.append(comparison_id)
+    return failed
 
 
 async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -> None:

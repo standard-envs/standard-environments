@@ -328,9 +328,12 @@ waiting on it stays unmeasured until the sweep. The row's trigger sends
 `queue:comparison-asks`. The worker's
 control consumer `comparison_asks` finishes each ask in its own commit: it locks the ask, takes
 the score locks of the families of the comparison's run groups (`lock_families`, the lock a
-score drain of any of its jobs takes first), measures each comparison and deletes the ask. A
-comparison that is still running, or whose last job awaits its retry decision, is released with
-no failure, and its own retry decision or cancel asks again. An ask that fails on every attempt
+score drain of any of its jobs takes first), measures each comparison in a savepoint of its own
+and deletes the ask. A comparison that fails keeps its older rows and holds back none of the
+others in its ask. The consumer updates the ask in place, which sends no wake because the trigger
+fires on insert only, to name only the failed comparisons, and the pass reports the failure. A comparison that is still running, or whose
+last job awaits its retry decision, is released with no failure, and its own retry decision or
+cancel asks again. An ask that fails as a whole, or whose comparisons fail on every attempt,
 stays and is retried on `serve_asks`' backoff (1 to 30 seconds), as the sweep retried it every
 five minutes; no cap bounds it, and the pass goes on to the asks behind it. Asks are not
 merged per comparison, so a measure that always fails leaves one ask per later event of that

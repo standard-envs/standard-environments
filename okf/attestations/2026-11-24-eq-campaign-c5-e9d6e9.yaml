@@ -64,3 +64,38 @@
   status: pass
   method: "Reread the comparison ask paragraph's new sentences against run_group_retries.py (one ask_at_commit call, in the scheduled decision path; the operator-retry credential refusal branch writes replacement_refused and no ask) and comparison_asks.drain_comparison_asks (per-ask try/except, the pass goes on); the rest of the note was not reread."
   details: "Names the scheduled-decision asks, the operator-retry refusal that writes none, and the duplicate asks of an always-failing measure (reasoned, not measured)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:13:57.993913Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the Measured verdicts ask paragraph in ge-analyze-implementation.md against comparison_verdicts.measure_owed (a savepoint per comparison, failed ids returned) and comparison_asks.finish_ask (an in-place narrowing, no insert, so no wake); the rest of each note was not reread."
+  details: "A comparison that fails inside an ask holds back none of the others; the ask is narrowed in place to the failed ones."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:13:57.993913Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the Measured verdicts ask paragraph in ge-analyze-implementation.md against comparison_verdicts.measure_owed (a savepoint per comparison, failed ids returned) and comparison_asks.finish_ask (an in-place narrowing, no insert, so no wake); the rest of each note was not reread."
+  details: "A comparison that fails inside an ask holds back none of the others; the ask is narrowed in place to the failed ones."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:15:23.609446Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the comparison ask consumer paragraph in worker-loop.md against comparison_verdicts.measure_owed and comparison_asks.finish_ask after the review fix; the rest of each note was not reread."
+  details: "Prose tightened after the savepoint change; no new fact."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:15:23.609446Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md and the comparison ask consumer paragraph in worker-loop.md against comparison_verdicts.measure_owed and comparison_asks.finish_ask after the review fix; the rest of each note was not reread."
+  details: "Prose tightened after the savepoint change; no new fact."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T13:18:54.773206Z"
+  kind: reread
+  status: pass
+  method: "Reread the comparison ask paragraph in live-events.md against the migration's AFTER INSERT trigger and comparison_asks.finish_ask's in-place update; the rest of the note was not reread."
+  details: "States that the in-place narrowing sends no wake because the trigger fires on insert only."

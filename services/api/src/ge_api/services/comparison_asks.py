@@ -19,23 +19,27 @@ logger = logging.getLogger(__name__)
 COMPARISON_SUBJECT = "queue:comparison-asks"
 
 
-async def finish_ask(session: AsyncSession, ask_id: int) -> None:
-    """Lock one ask, measure its comparisons as the drain does, then delete it in the
-    caller's transaction; a second finisher waits, then skips it."""
+async def finish_ask(session: AsyncSession, ask_id: int) -> bool:
+    """Lock one ask and measure its comparisons as the drain does, then delete it, or
+    narrow it to those that failed; a second finisher waits, then skips it."""
     ask = await session.get(ComparisonAsk, ask_id, with_for_update=True)
     if ask is None:
-        return
-    await measure_owed(session, ask.job_ids, ask.comparison_ids)
+        return True
+    if failed := await measure_owed(session, ask.job_ids, ask.comparison_ids):
+        # Narrow in place: the ask keeps its id and order, and an update sends no wake.
+        ask.job_ids, ask.comparison_ids = [], failed
+        return False
     await session.execute(
         sa.delete(ComparisonAsk).where(ComparisonAsk.ask_id == ask_id)
     )
+    return True
 
 
 async def drain_comparison_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
-    """Finish every ask present, each in its own commit; returns whether any was found
-    and whether one failed, which stays for the retry."""
+    """Finish every ask present, each in its own commit. Returns whether any was found
+    and whether any failed; a failed ask stays, narrowed, for the retry."""
     async with factory() as session:
         ask_ids = list(
             await session.scalars(
@@ -48,10 +52,12 @@ async def drain_comparison_asks(
     for ask_id in ask_ids:
         try:
             async with factory() as session, session.begin():
-                await finish_ask(session, ask_id)
+                finished = await finish_ask(session, ask_id)
         except Exception:  # noqa: BLE001 -- one ask must not hold up the others
             logger.exception("comparison ask failed ask=%s", ask_id)
             failed = True
+        else:
+            failed |= not finished
     return bool(ask_ids), failed
 
 

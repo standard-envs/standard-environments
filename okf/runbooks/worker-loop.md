@@ -504,7 +504,7 @@ It runs the comparison ask consumer (`comparison_asks`, `okf/architectures/live-
 added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which each insert into
 `comparison_asks` sends. Each ask is finished in its own commit under the score locks of the
 comparison's task families, so a score drain of one of its jobs waits for the measure instead
-of crossing it. A shared worker does not start it, and a consumer that exits stops the worker.
+of overlapping it. A shared worker does not start it, and a consumer that exits stops the worker.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the

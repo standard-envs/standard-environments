@@ -264,8 +264,8 @@ async def test_an_ask_present_before_the_worker_starts_is_finished_with_no_new_e
 async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backoff(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """A pass whose first ask fails reports the failure, keeps that ask and finishes the
-    one behind it; the consumer then rests exactly 1.0 s, with no second pass."""
+    """A pass whose first ask fails whole keeps it and finishes the one behind it; the
+    consumer then rests exactly 1.0 s, with no second pass."""
     comparison_id, _pair, _issue_row = await _failed_measure(
         session, client, fake_catalogs, monkeypatch
     )
@@ -276,7 +276,7 @@ async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backo
             sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
         )
     )
-    _fail_once(monkeypatch, comparison_verdicts, "measure_comparison")
+    _fail_once(monkeypatch, comparison_verdicts, "_siblings")
     rests: list[float] = []
     passes: list[tuple[bool, bool]] = []
     drain = comparison_asks.drain_comparison_asks
@@ -525,14 +525,9 @@ async def test_the_worker_locks_its_families_before_it_measures_and_reports_the_
     record_property("worker_family_hold_seconds", f"{ended - events[0][1]:.4f}")
 
 
-async def test_a_committed_ask_wakes_the_consumer_and_measures_the_comparison(
-    client, api_app, isolated_engine, monkeypatch, fake_catalogs
-) -> None:
-    """The ask's trigger reaches the running consumer through a real listener, and its
-    pass measures the comparison whose last measure failed."""
-    factory, comparison_id, issue_id, edit_ids = await _committed_comparison(
-        client, api_app, isolated_engine, monkeypatch, fake_catalogs
-    )
+async def _listening(isolated_engine, monkeypatch):
+    """The consumer's wake, fed by a real listener on the test database and in sync:
+    the wake and the listener."""
     wakes = WorkerWakes()
     monkeypatch.setattr(ask_consumer, "worker_wakes", wakes)
     listener = TaskShareAuthorizationListener(
@@ -544,6 +539,18 @@ async def test_a_committed_ask_wakes_the_consumer_and_measures_the_comparison(
     await listener.start()
     assert listener.connected
     wakes.resync()
+    return wakes, listener
+
+
+async def test_a_committed_ask_wakes_the_consumer_and_measures_the_comparison(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """The ask's trigger reaches the running consumer through a real listener, and its
+    pass measures the comparison whose last measure failed."""
+    factory, comparison_id, issue_id, edit_ids = await _committed_comparison(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    _wakes, listener = await _listening(isolated_engine, monkeypatch)
     stop, idle, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
     drain = comparison_asks.drain_comparison_asks
 
@@ -574,3 +581,74 @@ async def test_a_committed_ask_wakes_the_consumer_and_measures_the_comparison(
         stop.set()
         await asyncio.wait_for(running, 3)
         await listener.close()
+
+
+async def test_a_failing_comparison_is_narrowed_in_place_with_no_wake_and_one_rest(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """The ask trigger fires on insert only, so narrowing an ask to its failed one wakes
+    nothing; the good verdict commits and the consumer rests exactly 1.0 s."""
+    factory, comparison_id, issue_id, _jobs = await _committed_failed_measure(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    failing, sentinel_subject = UUID(int=7), "queue:wake-test-sentinel"
+    async with factory() as setup, setup.begin():
+        await setup.execute(sa.delete(ComparisonAsk))
+        await ask_for_comparisons(setup, comparison_ids=[failing, comparison_id])
+        ask_id = await setup.scalar(sa.select(ComparisonAsk.ask_id))
+    measure = comparison_verdicts.measure_comparison
+    drain = comparison_asks.drain_comparison_asks
+    rests: list[float] = []
+    passes: list[tuple[bool, bool]] = []
+
+    async def poisoned(session, owed_id) -> bool:
+        """Fail for the one comparison, measure the others as written."""
+        if owed_id == failing:
+            raise RuntimeError("measure failed")
+        return await measure(session, owed_id)
+
+    async def resting(stop: asyncio.Event, seconds: float) -> None:
+        """Note the rest a failed pass asks for and end the loop."""
+        rests.append(seconds)
+        stop.set()
+
+    async def counting(factory_) -> tuple[bool, bool]:
+        """Run the real pass and note what it reported."""
+        passes.append(await drain(factory_))
+        return passes[-1]
+
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", poisoned)
+    monkeypatch.setattr(ask_consumer, "rest", resting)
+    monkeypatch.setattr(comparison_asks, "drain_comparison_asks", counting)
+    wakes, listener = await _listening(isolated_engine, monkeypatch)
+    try:
+        with (
+            wakes.subscription([comparison_asks.COMPARISON_SUBJECT]) as woke,
+            wakes.subscription([sentinel_subject]) as sentinel,
+        ):
+            await asyncio.wait_for(
+                comparison_asks.comparison_asks(factory, asyncio.Event()), 60
+            )
+            # Notices reach the listener in commit order, so the sentinel's arrival
+            # means the narrowing's notice, had it sent one, has already been seen.
+            async with factory() as notifier, notifier.begin():
+                await notifier.execute(
+                    sa.select(sa.func.pg_notify(LIVE_CHANNEL, sentinel_subject))
+                )
+            await asyncio.wait_for(sentinel.wait(), WAKE_DEADLINE_SECONDS)
+            assert not woke.is_set()
+    finally:
+        await listener.close()
+
+    async with factory() as check:
+        assert await _verdicts(check, comparison_id) != {}
+        assert await _asks(check) == [([], [failing])]
+        assert await check.scalar(sa.select(ComparisonAsk.ask_id)) == ask_id
+        issue = await check.get_one(ImprovementIssue, issue_id)
+        assert issue.state == IssueState.RESOLVED
+    assert (passes, rests) == ([(True, True)], [1.0])
+
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", measure)
+    assert await drain_comparison_asks(factory) == (True, False)
+    async with factory() as check:
+        assert await _asks(check) == []

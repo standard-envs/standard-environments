@@ -178,6 +178,8 @@ async def ask_after_retry_decisions(
         )
         request_rebuilds(session, marked, run_finished=True, cause="run_settlement")
     # A comparison waiting on this decision has no score event, so it asks as well.
+    # Review finding shown invalid (guard the lookup): the reads above are unguarded in
+    # this commit and fail it the same way, and the ask insert must fail it.
     await ask_after_settlement(session, jobs)
 
 
