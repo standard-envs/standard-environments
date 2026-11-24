@@ -408,15 +408,15 @@ async def test_removing_a_claimed_task_cancels_every_attempt_it_queued(
     assert await _stamped(session, removed | kept) == removed
 
 
-def _batch_handle(state: str) -> str:
-    """A GCP Batch handle whose one agent VM is in *state*."""
+def _batch_handle(state: str, running_at: datetime | None = None) -> str:
+    """A GCP Batch handle whose one agent VM is in *state*, since *running_at*."""
     return GcpBatchHandle(
         job_id=uuid4(),
         project="p",
         region="us-east1",
         bucket="b",
         phase=BatchPhase.AGENT,
-        agent=PhaseRecord(job_name="ge-x-agent", state=state),
+        agent=PhaseRecord(job_name="ge-x-agent", state=state, running_at=running_at),
     ).model_dump_json()
 
 
@@ -618,6 +618,58 @@ async def test_removing_a_task_spares_a_grader_batch_is_replacing(
     await _order(client, benchmark_id, tasks[1:], tasks)
 
     assert await _stamped(session, {job_id}) == set()
+
+
+async def test_removing_a_task_stops_an_agent_batch_is_replacing_after_it_ran(
+    client, session, users, fake_catalogs
+) -> None:
+    """A started agent Batch cancels for a quota wait and places again, so the edit
+    stops the job rather than letting a replacement run on the removed task."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status, job.environment = RunStatus.RUNNING, "gcpbatch"
+    job.external_ref = _batch_handle("SCHEDULED")
+    session.add(
+        RunnerHandle(
+            job_id=job_id,
+            provider="gcpbatch",
+            handle=_batch_handle(
+                "CANCELLATION_IN_PROGRESS", datetime(2026, 1, 1, tzinfo=UTC)
+            ),
+        )
+    )
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {job_id}) == {job_id}
+
+
+async def test_removing_a_task_stops_a_placement_batch_cancelled(
+    client, session, users, fake_catalogs
+) -> None:
+    """A stalled placement Batch finished cancelling is stopped too, before its next
+    placement can launch on the removed task."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status, job.environment = RunStatus.RUNNING, "gcpbatch"
+    job.external_ref = _batch_handle("SCHEDULED")
+    session.add(
+        RunnerHandle(
+            job_id=job_id, provider="gcpbatch", handle=_batch_handle("CANCELLED")
+        )
+    )
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {job_id}) == {job_id}
 
 
 async def test_removing_a_task_cancels_a_retry_an_earlier_group_queued(

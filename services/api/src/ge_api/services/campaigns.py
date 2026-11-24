@@ -52,7 +52,6 @@ from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaign_cells import (
     LIVE_STATUSES,
     PINNED_STATUSES,
-    cancel_unpaired_jobs,
     carried_tile,
     emptied_campaigns,
     follow_new_versions,
@@ -1563,6 +1562,8 @@ async def cancel_departing_runs(
     emptied = await session.scalars(emptied_campaigns(benchmark_ids))
     if ids := [c.campaign_id for c in emptied]:
         await cancel_campaign_groups(session, ids)
+    from ge_api.services.campaign_departures import cancel_unpaired_jobs
+
     await cancel_unpaired_jobs(session, benchmark_ids)
 
 

@@ -148,22 +148,22 @@ def run_group_phase_stage(
 
 #: Batch states that stopped or are stopping a phase: no container of it runs, and a
 #: stalled placement's cancellation is followed by another placement.
-_HALTING_STATES = frozenset({"CANCELLATION_IN_PROGRESS", "DELETION_IN_PROGRESS"})
+_HALTING_STATES = frozenset(
+    {"CANCELLATION_IN_PROGRESS", "DELETION_IN_PROGRESS", "CANCELLED"}
+)
 
 
-def _halting_before_running(handle: GcpBatchHandle) -> bool:
-    """Whether the agent phase is stopping without having run; a grader phase means it
-    finished, and a run Batch cancels after it started still counts as started."""
+def _agent_stopped(handle: GcpBatchHandle) -> bool:
+    """Whether the handle's agent phase is stopped or stopping; a grader phase means it
+    finished, and Batch's placement retry takes an agent only from a stopped one."""
     if handle.phase is not BatchPhase.AGENT or handle.agent is None:
         return False
-    return (
-        handle.agent.state or ""
-    ) in _HALTING_STATES and handle.agent.running_at is None
+    return (handle.agent.state or "") in _HALTING_STATES
 
 
 def job_started(environment: str, status: RunStatus, external_ref: str | None) -> bool:
     """Its agent container runs, or it has moved on to grading; a Batch trial still
-    placing, waiting on quota or booting its agent VM has not, nor one stopped early."""
+    placing, waiting on quota or booting its agent VM has not, nor a stopped agent."""
     if external_ref is None:
         return False
     if environment == RunnerEnvironment.GCPBATCH.value:
@@ -171,7 +171,7 @@ def job_started(environment: str, status: RunStatus, external_ref: str | None) -
             handle = GcpBatchHandle.model_validate_json(external_ref)
         except ValidationError:
             handle = None
-        if handle is not None and _halting_before_running(handle):
+        if handle is not None and _agent_stopped(handle):
             return False
     placed = run_group_phase_stage(environment, status, external_ref)
     if placed is None:
