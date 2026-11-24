@@ -19,9 +19,7 @@ from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.schedules import housekeeping
 from ge_worker.service import _held_image_group_of
-from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
 
@@ -82,10 +80,6 @@ async def test_interrupted_ready_pin_recovers_its_old_followers(
     assert rows[follower.job_id].look_at is None
 
     assert await lane.service.prepare_wait(head.job_id, "run-1") is False
-    if "retry_held_preparation" in {
-        row.method for row in housekeeping(WorkerSettings())
-    }:
-        await activities.retry_held_preparation()
     await activities.drain_held_image_handoffs()
     await activities.wake_due()
     assert f"job-{follower.job_id}" in client.woken

@@ -516,7 +516,7 @@ async def test_policy_change_hands_retry_to_old_identity(lane, sessions) -> None
     assert rows[follower.job_id].due_at == deadline
 
 
-@pytest.mark.parametrize("recovery", ["start", "event", "sweep"])
+@pytest.mark.parametrize("recovery", ["start", "event"])
 async def test_interrupted_postcommit_handoff_recovers(
     lane, sessions, recovery
 ) -> None:
@@ -551,10 +551,8 @@ async def test_interrupted_postcommit_handoff_recovers(
     assert rows[follower.job_id].due_at is None
     if recovery == "start":
         await lane.service.recover_held_preparations()
-    elif recovery == "event":
-        await lane.service._authorize_held_preparations([follower.job_id])
     else:
-        await lane.service.recover_unarmed_held_heads()
+        await lane.service._authorize_held_preparations([follower.job_id])
     [recovered] = await _rows(sessions, [follower.job_id])
     assert recovered.runner_image_retry_at is not None
     assert recovered.due_at == recovered.runner_image_retry_at

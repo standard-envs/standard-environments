@@ -10,7 +10,14 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlalchemy as sa
 from temporalio.service import RPCError, RPCStatusCode
-from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient, _verdict
+from test_preparation_awaiter import (
+    DIGEST,
+    _deliver_looks,
+    _jobs,
+    _rows,
+    _SignalClient,
+    _verdict,
+)
 
 from ge_api.db.tables import JobSubmission
 from ge_core.config import TemporalSettings
@@ -72,6 +79,8 @@ async def test_held_event_parity(
     if event in ("registry_ready", "policy", "restart"):
         lane.runner.reasons = []
         if event == "registry_ready":
+            # Consume the holds' looks, so the wake below can only be the deadline's.
+            await _deliver_looks(activities, client, [head, follower])
             async with sessions() as session:
                 await session.execute(
                     sa.update(JobSubmission)
@@ -82,7 +91,7 @@ async def test_held_event_parity(
                     )
                 )
                 await session.commit()
-            assert await activities.retry_held_preparation() == 1
+            await activities.wake_due()
             assert f"job-{head}" in client.woken
         elif event == "policy":
             reference = lane.runner.runner_image_reference + "-rotated"
@@ -130,6 +139,8 @@ async def test_held_event_parity(
         return
 
     if event == "cancel":
+        # Consume the holds' looks first, so none stands in for the wake below.
+        await _deliver_looks(activities, client, [head, follower])
         async with sessions() as session:
             values = {"cancel_requested_at": sa.func.clock_timestamp()}
             if role == "head":
@@ -166,7 +177,7 @@ async def test_held_event_parity(
                     )
                 )
                 await session.commit()
-        assert await activities.retry_held_preparation() == 1
+        await activities.wake_due()
         assert client.woken == [f"job-{remaining}"]
         return
 

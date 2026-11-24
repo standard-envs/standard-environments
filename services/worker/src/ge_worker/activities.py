@@ -114,7 +114,6 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 _ACTIVITY_SWEEPS = frozenset(
     {
         "reconcile_orphans",
-        "retry_held_preparation",
         "sweep_batch_status",
         "wake_dispatcher",
     }
@@ -756,15 +755,6 @@ class JobActivities:
         """Nudge the dispatcher, starting it if gone: the recovery for a lost wake."""
         await start_dispatcher(
             self._client, self._temporal, self._service.heartbeat_seconds, wake=True
-        )
-
-    async def retry_held_preparation(self) -> int:
-        """Wake the oldest hold per image and pinned digest for a retry; a policy
-        change can wake it sooner."""
-        await self._service.recover_unarmed_held_heads()
-        return await self._wake(
-            await self._service.held_preparation_heads(due_only=True),
-            source="compatibility_sweep",
         )
 
     async def reconcile_orphans(self) -> int:
