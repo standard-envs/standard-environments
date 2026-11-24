@@ -57,11 +57,12 @@ class JobDispatcherWorkflow:
             wake_only = workflow.patched("reconcile-wake-v1")
             if not wake_only and not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
+            handoffs = workflow.patched("held-image-handoffs-v1")
+            if not handoffs and not workflow.unsafe.is_replaying():
+                workflow.continue_as_new(request)
             next_look: float | None = None
             for name in PASS_ACTIVITIES:
-                if name == "dispatch_held_image_handoffs" and not workflow.patched(
-                    "held-image-handoffs-v1"
-                ):
+                if name == "dispatch_held_image_handoffs" and not handoffs:
                     continue
                 result = await self._run(name, request)
                 if name == WAKE_DUE_PASS:
