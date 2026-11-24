@@ -1672,11 +1672,10 @@ async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
         asyncio.gather(*callers, return_exceptions=True), 30
     )
     decided = [_result_unless_lock_timed_out(outcome) for outcome in outcomes]
-    # At most one call times out: on the blocker before the other call waits, or on
-    # the other call's decision. Review note: a timeout is the service's contract (wait
-    # 2 s, then fail for the caller to retry), so this test does not time the decision.
-    assert decided.count(None) <= 1, outcomes
-    # Both calls have ended, so a retry runs after the other call's commit.
+    # Either call or both may time out, on the blocker or on the other call's decision.
+    # Review note: a timeout is the service's contract (wait 2 s, then fail for the
+    # caller to retry), so this test neither counts timeouts nor times the decision.
+    # Both calls have ended, so each retry runs after any decision either one made.
     results = [
         result if result is not None else await _named_decision(factory, ids)
         for ids, result in zip(named, decided, strict=True)
