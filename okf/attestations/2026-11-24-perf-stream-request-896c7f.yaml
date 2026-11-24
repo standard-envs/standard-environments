@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the local-lane stream paragraph (about lines 586-602) against may_continue_trial_stream, _may_read_job_stream, resolve_trial_stream and the router's reauthorize and trial_stream_subjects after scoping the six and five statement counts to the job's submitter and naming the shared reader's grant lookup and the reauthorize subject reads. Did not re-read the rest of the note."
   details: "Wording only, answering a PR review finding: the counts name what the tests measure; the shared reader lookup and the subject reads are read from the code, not measured by these tests."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T21:26:39.664299Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-603) against test_trial_stream_queries.py, where the four named tests now live, and against resolve_trial_stream, may_continue_trial_stream and the router's reauthorize. Did not re-read the rest of the note."
+  details: "Names the module the tests moved to; the counts and the scope sentences are unchanged from the previous record."

@@ -587,8 +587,8 @@ is refused with 503 before any read. Opening a stream loads the job row without 
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
 adds none. It reads `meta.json` on a thread. A running local job opened by trial id takes at most
 six statements from `resolve_trial_stream` to the first `read_steps` for the job's submitter, and no
-`meta.json` read runs on the event loop
-(`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
+`meta.json` read runs on the event loop (all in `test_trial_stream_queries.py`:
+`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
 `test_a_model_routed_stream_loads_no_route_rows`,
 `test_opening_a_local_stream_reads_meta_json_off_the_event_loop`). Each authorization recheck
 loads the row the same way: `may_continue_trial_stream` takes at most five statements for the
