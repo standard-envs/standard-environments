@@ -56,6 +56,21 @@ def _api(tmp_path: Path, path: str, body: object) -> None:
     (tmp_path / "api" / f"{path.replace('/', '_')}.json").write_text(json.dumps(body))
 
 
+def _payload(commit: str, head: str, billing: str | None = None) -> dict[str, str]:
+    """The fields deploy.yml stores. None is a release from before billing_job."""
+    body = {
+        "commit": commit,
+        "control_plane": billing or "sha256:control",
+        "web": "sha256:web",
+        "alembic_head": head,
+    }
+    if billing is not None:
+        body["plugin_run"] = "sha256:plugin"
+        body["zero"] = "sha256:zero"
+        body["billing_job"] = billing
+    return body
+
+
 @pytest.fixture
 def github(tmp_path: Path) -> dict[str, str]:
     (tmp_path / "api").mkdir()
@@ -142,39 +157,15 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     _api(
         tmp_path,
         f"{repo}/deployments/6",
-        {
-            "id": 6,
-            "payload": {
-                "commit": newer,
-                "alembic_head": "head-9",
-                "billing_job": "sha256:other",
-            },
-        },
+        {"id": 6, "payload": _payload(newer, "head-9", "sha256:other")},
     )
     _api(
         tmp_path,
         f"{repo}/deployments/5",
-        {
-            "id": 5,
-            "payload": {
-                "commit": migrated,
-                "alembic_head": "head-2",
-                "billing_job": "sha256:unreleased",
-            },
-        },
+        {"id": 5, "payload": _payload(migrated, "head-2", "sha256:unreleased")},
     )
-    _api(
-        tmp_path,
-        f"{repo}/deployments/2",
-        {
-            "id": 2,
-            "payload": {
-                "commit": NEW,
-                "alembic_head": "head-2",
-                "billing_job": "sha256:matched",
-            },
-        },
-    )
+    matched = _payload(NEW, "head-2", "sha256:matched")
+    _api(tmp_path, f"{repo}/deployments/2", {"id": 2, "payload": matched})
 
     rollback = _last(github, "payload", migrated)
     digest = _last(github, "billing-digest", migrated)
@@ -182,11 +173,7 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     assert rollback.returncode == 1
     assert "no successful production release" in rollback.stderr
     assert digest.returncode == 0, digest.stderr
-    assert json.loads(digest.stdout) == {
-        "commit": NEW,
-        "alembic_head": "head-2",
-        "billing_job": "sha256:matched",
-    }
+    assert json.loads(digest.stdout) == matched
 
 
 def test_a_recorded_head_absent_from_successful_releases_yields_no_digest(
@@ -198,7 +185,7 @@ def test_a_recorded_head_absent_from_successful_releases_yields_no_digest(
     _api(
         tmp_path,
         f"{repo}/deployments/3",
-        {"id": 3, "payload": {"commit": FAILED, "alembic_head": "head-absent"}},
+        {"id": 3, "payload": _payload(FAILED, "head-absent")},
     )
 
     done = _last(github, "billing-digest", FAILED)
@@ -232,45 +219,21 @@ def test_an_older_same_head_digest_is_kept_when_the_newest_omits_it(
     _api(
         tmp_path,
         f"{repo}/deployments/8",
-        {"id": 8, "payload": {"commit": NEW, "alembic_head": "head-same"}},
+        {"id": 8, "payload": _payload(NEW, "head-same")},
     )
     _api(
         tmp_path,
         f"{repo}/deployments/7",
-        {
-            "id": 7,
-            "payload": {
-                "commit": target,
-                "alembic_head": "head-same",
-                "billing_job": "sha256:unreleased",
-            },
-        },
+        {"id": 7, "payload": _payload(target, "head-same", "sha256:unreleased")},
     )
-    _api(
-        tmp_path,
-        f"{repo}/deployments/6",
-        {
-            "id": 6,
-            "payload": {
-                "commit": older,
-                "alembic_head": "head-same",
-                # Review (2026-11-24): this token matches the file's other
-                # billing_job values. The lookup returns the field as stored.
-                "billing_job": "sha256:kept",
-            },
-        },
-    )
+    # Review (2026-11-24): this token matches the file's other
+    # billing_job values. The lookup returns the field as stored.
+    kept = _payload(older, "head-same", "sha256:kept")
+    _api(tmp_path, f"{repo}/deployments/6", {"id": 6, "payload": kept})
     _api(
         tmp_path,
         f"{repo}/deployments/5",
-        {
-            "id": 5,
-            "payload": {
-                "commit": OLD,
-                "alembic_head": "head-other",
-                "billing_job": "sha256:other",
-            },
-        },
+        {"id": 5, "payload": _payload(OLD, "head-other", "sha256:other")},
     )
 
     done = _last(github, "billing-digest", target)
@@ -297,19 +260,12 @@ def test_a_later_digest_is_used_when_the_commits_own_release_omits_it(
     )
     _api(tmp_path, f"{repo}/deployments/12/statuses", [{"state": "success"}])
     _api(tmp_path, f"{repo}/deployments/11/statuses", [{"state": "success"}])
-    own = {"commit": schema, "alembic_head": "head-db"}
+    own = _payload(schema, "head-db")
     _api(tmp_path, f"{repo}/deployments/11", {"id": 11, "payload": own})
     _api(
         tmp_path,
         f"{repo}/deployments/12",
-        {
-            "id": 12,
-            "payload": {
-                "commit": later,
-                "alembic_head": "head-db",
-                "billing_job": "sha256:later",
-            },
-        },
+        {"id": 12, "payload": _payload(later, "head-db", "sha256:later")},
     )
 
     payload = _last(github, "payload", schema)
@@ -339,29 +295,100 @@ def test_the_commits_own_digest_wins_over_a_newer_same_head(
     )
     _api(tmp_path, f"{repo}/deployments/22/statuses", [{"state": "success"}])
     _api(tmp_path, f"{repo}/deployments/21/statuses", [{"state": "success"}])
-    own = {
-        "commit": schema,
-        "alembic_head": "head-db",
-        "billing_job": "sha256:own",
-    }
+    own = _payload(schema, "head-db", "sha256:own")
     _api(tmp_path, f"{repo}/deployments/21", {"id": 21, "payload": own})
     _api(
         tmp_path,
         f"{repo}/deployments/22",
-        {
-            "id": 22,
-            "payload": {
-                "commit": newer,
-                "alembic_head": "head-db",
-                "billing_job": "sha256:newer",
-            },
-        },
+        {"id": 22, "payload": _payload(newer, "head-db", "sha256:newer")},
     )
 
     digest = _last(github, "billing-digest", schema)
 
     assert digest.returncode == 0, digest.stderr
     assert json.loads(digest.stdout) == own
+
+
+def test_a_failed_read_of_a_same_head_candidate_is_not_an_older_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed read of a successful candidate is a lookup error.
+    It is not treated as a missing billing_job."""
+    schema, newer, older = "6" * 40, "9" * 40, "a" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 42, "sha": newer, "task": release},
+            {"id": 41, "sha": schema, "task": release},
+            {"id": 40, "sha": older, "task": release},
+        ],
+    )
+    for number in (42, 41, 40):
+        _api(tmp_path, f"{repo}/deployments/{number}/statuses", [{"state": "success"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/41",
+        {"id": 41, "payload": _payload(schema, "head-db")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/40",
+        {"id": 40, "payload": _payload(older, "head-db", "sha256:older")},
+    )
+    (tmp_path / "api" / f"{repo.replace('/', '_')}_deployments_42.json.err").write_text(
+        "gh: HTTP 500\n"
+    )
+
+    done = _last(github, "billing-digest", schema)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "HTTP 500" in done.stderr
+
+
+def test_same_head_successes_that_name_no_billing_job_yield_no_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Every successful release of the head can omit billing_job.
+    The lookup then prints no payload."""
+    schema, other = "b" * 40, "c" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 52, "sha": other, "task": release},
+            {"id": 51, "sha": schema, "task": release},
+            {"id": 50, "sha": schema, "task": release},
+        ],
+    )
+    for number in (52, 51, 50):
+        _api(tmp_path, f"{repo}/deployments/{number}/statuses", [{"state": "success"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/52",
+        {"id": 52, "payload": _payload(other, "head-other", "sha256:other")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/51",
+        {"id": 51, "payload": _payload(schema, "head-db")},
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/50",
+        {"id": 50, "payload": _payload(schema, "head-db")},
+    )
+
+    done = _last(github, "billing-digest", schema)
+
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "no successful production release" in done.stderr
 
 
 def test_a_commit_never_released_successfully_is_refused(

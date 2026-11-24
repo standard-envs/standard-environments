@@ -82,6 +82,9 @@ success_with_billing() {
     fields="$(release_fields "${deployment%%:*}")" || return 1
     head="${fields%%$'\t'*}"
     job="${fields#*$'\t'}"
+    # Review (2026-11-24): prune can delete this digest after two newer
+    # builds. The scan still returns the newest same-head name, and it does
+    # not read the registry. A missing image fails the operator's update.
     if [[ "${head}" == "$1" && -n "${job}" ]]; then
       echo "${deployment}"
       return 0
