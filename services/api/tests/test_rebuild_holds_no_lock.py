@@ -518,26 +518,30 @@ async def _move_group_boards(case: Case, section: str) -> None:
         else (AnalyzeDatasetStats, AnalyzeDatasetStats.dataset_id)
     )
     async with case.factory() as session:
-        for board in await session.scalars(
-            sa.select(table.board_id).where(key == owner)
-        ):
-            document = await analyze_parts.read_document(session, board)
+        for stats in await session.scalars(sa.select(table).where(key == owner)):
+            if section in ("trial_ids", "run_group_ids"):
+                # The row's own list gains an id, its parts unmoved.
+                setattr(stats, section, [*getattr(stats, section), uuid4()])
+                continue
+            document = await analyze_parts.read_document(session, stats.board_id)
             # A list gains a copy of its first entry, so its part's content moves.
             if section == "moved":
                 document[section] = 1
             else:
                 document[section] = [*document[section], document[section][0]]
-            await analyze_parts.store_parts(session, board, document)
+            await analyze_parts.store_parts(session, stats.board_id, document)
         await session.commit()
 
 
-@pytest.mark.parametrize("section", ["tasks", "cells", "moved"])
+@pytest.mark.parametrize(
+    "section", ["tasks", "cells", "moved", "trial_ids", "run_group_ids"]
+)
 @pytest.mark.parametrize("build", [_removal_benchmark, _removal_dataset])
 async def test_a_group_rebuilt_during_a_first_judge_build_is_not_paired_stale(
     isolated_engine, monkeypatch, build, section
 ):
-    """A group rebuilt meanwhile (tasks, cells or the board-wide rest) leaves no judge
-    mark: the store refuses the pairing built on the old parts; the next pass pairs."""
+    """A group rebuilt meanwhile (a judged part, the rest, or the row's trial or run
+    list) leaves no judge mark: the store refuses the old pairing; the next pairs."""
     case, _, judged = await build(isolated_engine, monkeypatch)
     _, first = await _meanwhile(case, lambda: _move_group_boards(case, section))
     assert first.again

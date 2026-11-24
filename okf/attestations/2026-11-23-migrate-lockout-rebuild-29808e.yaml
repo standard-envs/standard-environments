@@ -46,3 +46,17 @@
   status: pass
   method: "Re-read the one sentence round 2 changes (a saved setup holding no groups keeps no stored row) against build_model_setup's docstring and its store, which drop the row and its parts when no page is built; the rest of the note was not re-read."
   details: "The note names the store build_model_setup returns, in place of the renamed store_model_setup, as what drops a setup's row when it holds no groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T04:09:50.263610Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages round 3 changes (the judge freshness sentence now names the boards' trial and run lists beside their ids and the judged parts' digests; the sentence on what build_model_setup returns and its store checks under lock_setup) against _judged_boards, _judged_now, both Computed.fresh closures, _saved_boards, _public_boards and build_model_setup's store. Did not re-read the rest of the note."
+  details: "The note says a judge pairing stores nothing and the pass asks again when the boards it read, their trial and run lists, or a judged part's digest differ once the lock is held, and that the store function build_model_setup returns checks the snapshot under lock_setup."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T04:09:52.428245Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one sentence round 3 rewords (a saved setup holding no groups keeps no stored row) against build_model_setup's docstring and the store it returns, which drops the row and its parts when no page is built; the rest of the note was not re-read."
+  details: "The note says the store function build_model_setup returns drops the row of a setup holding no groups."

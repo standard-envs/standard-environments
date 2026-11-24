@@ -322,8 +322,8 @@ definition mark keeps its `why` and moves the digest, so it refuses too. A score
 held mark is not owed and does not refuse. A board that takes data marks faster than
 its build runs is stored each pass, and one that takes definition marks that fast is not. The judge
 pairing, of a benchmark and of a dataset alike, also stores nothing, and the pass is `again`,
-when the boards it read are not the boards of the saved groups, or the digest of a part it
-judged (tasks, cells, the board-wide rest) has moved, once the lock is held (`Computed.fresh`):
+when the boards it read (their ids and their trial and run lists) are not those of the saved
+groups, or the digest of a part it judged (tasks, cells, the board-wide rest) has moved, once the lock is held (`Computed.fresh`):
 a group removed or rebuilt meanwhile leaves no mark on a judge row not yet built. Until
 2026-11-23 the lock came first and the reads, the
 compute and the write shared one transaction, 90 to 175 s a step on production, so its
@@ -1246,7 +1246,7 @@ Its builds read and compute `model_group_page`, `_document` and `_trial_tasks` o
 transaction (each read its own statement, `reading`) and without holding the setup's
 advisory lock, then one short transaction takes `lock_setup` (`analyze-setup:<id>`, via
 `lock_and_verify_setup`) only to store and never hold the setup's row. Under `lock_setup`,
-The store `build_model_setup` returns checks that `setup_definition_digest` and the pre-compute snapshot
+the store function that `build_model_setup` returns checks that `setup_definition_digest` and the pre-compute snapshot
 (`read_setup_build_snapshot`: the setup and board `computed_at` stamps and stored page md5
 digest, queried as scalar columns so `settings.updated_at` in `session.identity_map` is
 never overwritten) still match; if a save changed the

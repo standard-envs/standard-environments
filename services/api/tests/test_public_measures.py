@@ -61,7 +61,7 @@ _BOARD_QUERIES = {
     "TOOL_NAMES": "ea5ecfd5bae552a7f5b29300e8cb93d2fef69b18eb4d4abf674d0d9a312a24fe",
     "TRIALS": "7829cd0035770d71e9aa5c016d8c9a7fb1355a68f19d8701104cb0de18a3c26c",
 }
-# Cells read the counted trials from arrays, not the stored table (2026-11-23).
+# Cells read the counted trials from arrays, not the stored table.
 _STORED = "7a07a73305234f2e9600c3fbfc7a33938ab1e163a80b253ef93a166848f27cba"
 
 #: The figures each carried measure keeps from its `configs` row, by the part's name:

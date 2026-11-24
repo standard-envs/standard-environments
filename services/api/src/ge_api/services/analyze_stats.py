@@ -1088,8 +1088,8 @@ async def _keep_page(
 
 
 # Review finding shown invalid: no module-length rule is in CLAUDE.md or the lint
-# config, this module held 3,522 lines before the split, and moving its rebuild code
-# out is a refactor of unrelated functions, outside this PR's one purpose.
+# config, this module held 3,739 lines on main before this change, and moving its
+# rebuild code out is a refactor of unrelated functions, outside this PR's one purpose.
 @dataclass(frozen=True, slots=True)
 class Computed:
     """A step's result, built with no transaction open: the lock its short write takes
@@ -1492,8 +1492,8 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
     paired = await _judge_pairing(rows)
 
     async def fresh(writer: AsyncSession) -> bool:
-        """Whether the saved groups' boards and their judged parts are those the pairing
-        read, none removed or rebuilt."""
+        """Whether the saved groups' boards, their trial and run lists and judged parts
+        are those the pairing read, none removed or rebuilt."""
         return read == await _judged_now(writer, await _saved_boards(writer, benchmark))
 
     async def store(writer: AsyncSession) -> None:
@@ -1514,8 +1514,11 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
 #: The parts the judge pairing reads from each board: its task list and cells, of which
 #: it keeps the reward rows (cells split by run group and task, not by measure).
 _JUDGED_PARTS = (("tasks",), ("cells",))
-#: What a pairing read: the boards it listed and the digest of each part it judged.
-_JudgedRead = tuple[set[UUID], dict[tuple[UUID, str], str]]
+#: What a pairing read: the (board id, trials, runs) rows it listed and the digest of
+#: each part it judged.
+_JudgedRead = tuple[
+    list[tuple[UUID, list[UUID], list[UUID]]], dict[tuple[UUID, str], str]
+]
 
 
 async def _judged_boards(
@@ -1523,17 +1526,22 @@ async def _judged_boards(
 ) -> tuple[list[tuple[dict[str, Any], list[UUID], list[UUID]]], _JudgedRead]:
     """Each (board id, trials, runs) row as the (document, trials, runs) the pairing
     reads, its document holding only the parts it needs, and what was read."""
-    listed = list(await session.execute(query))
+    listed = [
+        (board, trials, runs) for board, trials, runs in await session.execute(query)
+    ]
     boards = [board for board, *_ in listed]
     documents, digests = await read_documents_digested(session, boards, _JUDGED_PARTS)
     rows = [(documents.get(board, {}), trials, runs) for board, trials, runs in listed]
-    return rows, (set(boards), digests)
+    return rows, (listed, digests)
 
 
 async def _judged_now(session: AsyncSession, query: sa.Select[Any]) -> _JudgedRead:
-    """The boards *query* lists now and the digest of each part the pairing judges."""
-    boards = set(await session.scalars(sa.select(query.subquery().c.board_id)))
-    return boards, await read_digests(session, sorted(boards), _JUDGED_PARTS)
+    """The rows *query* lists now and the digest of each part the pairing judges."""
+    listed = [
+        (board, trials, runs) for board, trials, runs in await session.execute(query)
+    ]
+    boards = [board for board, *_ in listed]
+    return listed, await read_digests(session, boards, _JUDGED_PARTS)
 
 
 async def _store_judge(
@@ -2813,14 +2821,14 @@ async def rebuild_dataset(
         saved = await read_saved(session)
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
         pair, read = (
-            (None, (set(), {}))
+            (None, ([], {}))
             if publication is None
             else await _pair_dataset_judge(session, dataset_id, saved)
         )
 
         async def fresh(writer: AsyncSession) -> bool:
-            """Whether the public groups' boards and their judged parts are those the
-            pairing read."""
+            """Whether the public groups' boards, trial and run lists and judged parts
+            are those the pairing read."""
             now = await read_saved(writer)
             return read == await _judged_now(writer, _public_boards(dataset_id, now))
 
