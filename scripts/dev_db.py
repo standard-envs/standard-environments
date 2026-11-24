@@ -139,6 +139,9 @@ async def seed_gateway_models(session: AsyncSession, gateway_id: str) -> None:
         stored = await stored_gateway_models(
             session, provider_id, gateway_id=gateway_id
         )
+        # Review note (2026-11-24): the runbook runs `dev:db` before the stack starts,
+        # so no sync races this check; one that did would be replaced by the next
+        # worker start or admin refresh, the two writers of these lists.
         if stored is not None:
             continue
         alias = PLATFORM_GATEWAY_PROVIDERS[provider_id].model_name(SEED_MODEL_ID)
