@@ -2037,9 +2037,10 @@ async def test_gcpbatch_submit_never_starts_the_registry_liveness_probe(
         # The probe blocks until released, so the POST finishing first proves submit
         # never waits on it.
         await asyncio.wait({post, probe_started}, return_when=asyncio.FIRST_COMPLETED)
-        # Review finding shown invalid: a probe task started inside submit sets `called`
-        # before the POST ends (checked by mutating submit_group). No timeout on
-        # purpose: a hung POST hangs any API test alike, and a cap needs an incident.
+        # Review finding shown invalid: a probe started inside submit, as a task or as
+        # BackgroundTasks after the response, sets `called` before the POST ends
+        # (checked by mutating submit_group). No timeout on purpose: a hung POST hangs
+        # any API test alike, and a cap needs an incident (Code rule 12).
         assert post.done() and not probe_called.is_set(), "submit started the probe"
         response = post.result()
         assert response.status_code == 202, response.text
