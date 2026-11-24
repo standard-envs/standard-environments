@@ -664,8 +664,9 @@ def test_ready_refuses_when_only_another_pr_carries_the_marker(repo, run_dir, ta
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
     (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
-    gh.bodies = {other: f"## Other\n\nError-Group: {group}\n"}
-    gh.open_body = ""
+    # Only a read of the wrong PR can pass: this run's PR has no marker, any other does.
+    gh.bodies = {URL: "## Mine\n\n"}
+    gh.open_body = f"## Other\n\nError-Group: {group}\n"
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
         report(run_dir / "out", state="ready", rounds=1, note="")
