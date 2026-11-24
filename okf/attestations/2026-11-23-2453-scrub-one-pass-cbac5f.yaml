@@ -54,3 +54,73 @@
   status: pass
   method: "Re-read the TM-05 token-key sentence this round rewrote against sensitive-key-policy.json (token_expiry and token_type stay safe_exact; token_uri, token_url and token_endpoint are not) and nested_secrets in scrubber.py (a token-named key not in _SAFE_KEYS is read whatever its value shape), and grepped okf for _url_carries_secret (none left in a note). Did not re-read the rest of the note."
   details: "A token_uri, token_url or token_endpoint value is masked whatever its shape, as before this PR."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:11.845689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for scrub, Scrubber, nested_secrets, _forms_in and _mask_exact_forms. Its mentions say text is scrubbed, hashed before or after scrubbing, or scrubbed on the VM; none names the window mechanics or the token_uri rule that run-submission.md and TM-05 now describe, and the masking itself is unchanged. Did not read the rest of the note."
+  details: "Named by the impact check because run-submission.md or security-threat-model.md changed; no statement in it changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:11.845689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for scrub, Scrubber, nested_secrets, _forms_in and _mask_exact_forms. Its mentions say text is scrubbed, hashed before or after scrubbing, or scrubbed on the VM; none names the window mechanics or the token_uri rule that run-submission.md and TM-05 now describe, and the masking itself is unchanged. Did not read the rest of the note."
+  details: "Named by the impact check because run-submission.md or security-threat-model.md changed; no statement in it changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:11.845689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for scrub, Scrubber, nested_secrets, _forms_in and _mask_exact_forms. Its mentions say text is scrubbed, hashed before or after scrubbing, or scrubbed on the VM; none names the window mechanics or the token_uri rule that run-submission.md and TM-05 now describe, and the masking itself is unchanged. Did not read the rest of the note."
+  details: "Named by the impact check because run-submission.md or security-threat-model.md changed; no statement in it changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:11.845689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for scrub, Scrubber, nested_secrets, _forms_in and _mask_exact_forms. Its mentions say text is scrubbed, hashed before or after scrubbing, or scrubbed on the VM; none names the window mechanics or the token_uri rule that run-submission.md and TM-05 now describe, and the masking itself is unchanged. Did not read the rest of the note."
+  details: "Named by the impact check because run-submission.md or security-threat-model.md changed; no statement in it changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:11.845689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for scrub, Scrubber, nested_secrets, _forms_in and _mask_exact_forms. Its mentions say text is scrubbed, hashed before or after scrubbing, or scrubbed on the VM; none names the window mechanics or the token_uri rule that run-submission.md and TM-05 now describe, and the masking itself is unchanged. Did not read the rest of the note."
+  details: "Named by the impact check because run-submission.md or security-threat-model.md changed; no statement in it changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:13.487475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for scrub, Scrubber, nested_secrets, _forms_in and _mask_exact_forms: no match. Did not read the note."
+  details: "Named by the impact check because run-submission.md changed; it says nothing about the scrubber."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:21.139456Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for env_for, judge_credential and spec.credential. The mentions say what env_for hands or refuses each role; credential.py's only change is a two-line comment in the Meta OAUTH_SUBSCRIPTION case saying the agent's env and the judge's are never merged, which no statement contradicts. Did not read the rest of the note."
+  details: "Named by the impact check because credential.py changed; the change is a comment and alters no behaviour the note states."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:21.139456Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for env_for, judge_credential and spec.credential. The mentions say what env_for hands or refuses each role; credential.py's only change is a two-line comment in the Meta OAUTH_SUBSCRIPTION case saying the agent's env and the judge's are never merged, which no statement contradicts. Did not read the rest of the note."
+  details: "Named by the impact check because credential.py changed; the change is a comment and alters no behaviour the note states."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:22.749933Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_local_runner and _statements_after: the note lists test_local_runner.py as a source and names its _await_terminal helpers at the end; the change is a three-line comment above _statements_after. Did not read the rest of the note."
+  details: "Named by the impact check because test_local_runner.py changed; the change is a comment."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T09:16:24.358510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_credentials and _MUSE_LOGIN: the ADR lists test_credentials.py as a source and no passage describes the Meta sign-in fixture; the change is a three-line comment above it. Did not read the rest of the ADR."
+  details: "Named by the impact check because test_credentials.py changed; the change is a comment."
