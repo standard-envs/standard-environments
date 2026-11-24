@@ -35,6 +35,7 @@ from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
 from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, ReconcileRow
 from ge_worker.workflows.reconcile import (
+    ADOPT_ITERATION_BOUND,
     RECONCILE_BOUND_FROM_CONFIGURE,
     ReconcileWorkflow,
     due_rows,
@@ -721,6 +722,69 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
         assert len(configure_ids) >= 2, recorded
         assert recorded[configure_ids[0]] is False
         # The handle follows the latest run, which is the continuation; read the first.
+        history = await env.client.get_workflow_handle(
+            handle.id, run_id=handle.result_run_id
+        ).fetch_history()
+    monkeypatch.setattr(workflow, "patched", real_patched)
+
+    await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)
+
+
+async def test_the_live_configure_patch_lowers_the_bound_when_adopt_stays_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Adopt stays false, so only the live configure patch can end the run early.
+    A false result on that patch keeps the original tick count."""
+    request = _input(iterations=180)
+    real_patched = workflow.patched
+    recorded: dict[str, bool] = {}
+
+    def before_the_patch(patch_id: str) -> bool:
+        """The adopt id stays false.
+        The first configure id stays false; a later one is live."""
+        if patch_id == ADOPT_ITERATION_BOUND:
+            return False
+        if patch_id not in recorded:
+            seen = any(
+                item.startswith(f"{RECONCILE_BOUND_FROM_CONFIGURE}/")
+                for item in recorded
+            )
+            recorded[patch_id] = False if not seen else real_patched(patch_id)
+        return recorded[patch_id]
+
+    monkeypatch.setattr(workflow, "patched", before_the_patch)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            request,
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        started = await env.get_current_time()
+        await handle.signal(ReconcileWorkflow.configure, request)
+        await env.sleep(timedelta(seconds=2 * request.tick_seconds))
+        await handle.signal(
+            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+        )
+        with pytest.raises(WorkflowContinuedAsNewError):
+            await handle.result(follow_runs=False)
+        assert await env.get_current_time() - started < timedelta(seconds=10)
+        configure_ids = [
+            patch_id
+            for patch_id in recorded
+            if patch_id.startswith(f"{RECONCILE_BOUND_FROM_CONFIGURE}/")
+        ]
+        assert len(configure_ids) >= 2, recorded
+        assert recorded[configure_ids[0]] is False
+        assert recorded[configure_ids[-1]] is True
         history = await env.client.get_workflow_handle(
             handle.id, run_id=handle.result_run_id
         ).fetch_history()
