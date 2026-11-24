@@ -1161,9 +1161,10 @@ async def _fail(
             last_error=f"{type(error).__name__}: {error}"[:2000],
         )
     )
-    # Review finding (the key outlives a rolled-back stamp) does not hold: this runs
-    # only after the UPDATE, and a row an outer rollback leaves unstamped is one
-    # `drain_queued` takes, since it reads the rows whose `failed_at` is null.
+    # Review finding (the key outlives a rolled-back savepoint) cannot happen: no caller
+    # rolls back a savepoint that projected and then commits. The builder retries only
+    # on ForkRefused, raised before forks.py projects; a follow's savepoint locks
+    # campaigns first, so a projection there raises LockOrderError before any _fail.
     session.info.setdefault(FAILED_KEY, set()).update(ids)
 
 
