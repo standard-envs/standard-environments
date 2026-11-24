@@ -36,7 +36,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     ScoreRefreshQueue,
 )
-from ge_api.services import campaign_cells, score_projection
+from ge_api.services import campaign_cells, campaign_reconcile, score_projection
 from ge_api.services.campaign_reconcile import (
     ABANDONED_AFTER,
     _publish,
@@ -714,6 +714,42 @@ async def test_a_handed_back_task_its_group_scored_is_finished_by_the_sweep(
     assert (first.last_failure, first.return_count) == ("not_comparable", 1)
     campaign = await _fresh_campaign(session, started)
     assert (campaign.finished_count, campaign.score_so_far) == (1, 0.5)
+
+
+async def test_a_sweep_that_fails_after_its_restores_keeps_them_and_their_counts(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """The sweep commits its restores first: a failure after that commit keeps tile 0
+    restored and counted, and the next pass repairs tile 1, which the drain missed."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.5, configured=False)
+    await _hand_back(session, started)
+
+    async def broken(*_args, **_kwargs):
+        """Fail a step, the drain's cell step or the sweep's repair."""
+        raise RuntimeError("step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        await _land(session, jobs[1], reward=0.25)
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_reconcile, "_repair_cells", broken)
+        with pytest.raises(RuntimeError, match="step failed"):
+            await reconcile_campaigns(session)
+    await session.rollback()
+
+    [first, missed] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.reward) == ("finished", 0.5)
+    assert missed.state == "claimed"
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.finished_count, campaign.score_so_far) == (1, 0.5)
+
+    await reconcile_campaigns(session)
+
+    [_, repaired] = await _cells(session, started["campaign_id"])
+    assert (repaired.state, repaired.reward) == ("finished", 0.25)
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.finished_count == 2
 
 
 async def test_a_join_reuses_its_campaigns_returned_score_before_launch(

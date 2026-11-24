@@ -744,7 +744,8 @@ async def _waits_on_a_lock(observer, pending: asyncio.Task) -> None:
             break
         waiting = await observer.scalar(
             sa.text(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
             )
         )
         # A new transaction reads a fresh activity snapshot.

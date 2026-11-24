@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-followup"
+  at: "2026-11-24T08:18:20.210378Z"
+  kind: reread
+  status: pass
+  method: "Read the Ending bullet against join_campaign, _claim_launch_bind, _release_after_late_score, readopt_open_returned, follow_jobs and end_campaign/_end on this branch; did not reread the note's other bullets"
+  details: "Ending: a returned task's own score landing after End, a join's late-score release included, leaves its tile open; every restore path reads only a live campaign"
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-followup"
+  at: "2026-11-24T08:33:48.882403Z"
+  kind: reread
+  status: pass
+  method: "Read the reconcile_campaigns paragraph against reconcile_campaigns, readopt_open_returned, adopt_scored and _carry_unheld on this branch; did not reread the other paragraphs"
+  details: "The sweep commits its own-group restores and their recount before the rest of the pass (the 2026-11-24 deadlock with a join's claim insert), at the cost of a tile freed later in the pass being restored a pass later"

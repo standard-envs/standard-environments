@@ -490,6 +490,14 @@ async def test_a_score_after_a_bulk_joins_bind_fence_waits_for_its_bind(
         release.set()
     assert joined.status_code == 202, joined.text
     assert joined.json()["claimed"] == 2
+    joined_group = UUID(joined.json()["group_id"])
+    async with sessions() as check:
+        bound, _, last = await _cells(check, started["campaign_id"])
+        # The score committed after the bind, so the join's launch keeps tile 0.
+        assert (bound.group_id, bound.state) == (joined_group, "claimed")
+        assert (bound.reward, bound.trial_id) == (None, None)
+        assert bound.job_id not in (None, job_id)
+        assert last.group_id == joined_group
 
 
 async def test_a_join_restore_and_a_sweep_carry_on_two_tiles_never_cycle(
@@ -858,7 +866,8 @@ async def _finishes_or_waits(observer, pending: asyncio.Task) -> None:
             return
         waiting = await observer.scalar(
             sa.text(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
             )
         )
         # A new transaction reads a fresh activity snapshot.
@@ -1019,6 +1028,173 @@ async def test_a_join_claim_never_waits_on_a_tile_while_its_preclaim_holds_anoth
             UUID(started["group_id"]),
             joined_group,
         ]
+
+
+async def test_a_score_between_a_joins_preclaim_and_claim_leaves_the_join_unrefused(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """Tile 2's own score lands after the preclaim with its follow queued: the claim
+    restores it, so the join gets 202 for tile 0 instead of the bind fence's 409."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, last=2)
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        cells = await _cells(setup, started["campaign_id"])
+        unclaimed, returned_job = cells[0].task_id, cells[2].job_id
+        await _hand_back(setup, started, ordinal=0, return_count=0)
+        await _hand_back(setup, started, ordinal=2, last_failure="failed")
+        join_run = await _other_run(client, setup, run)
+        await setup.commit()
+
+    original = campaigns._held_claim_generations
+    landed: list[Trial] = []
+
+    async def scored_first(*args):
+        """Commit tile 2's own score once, after the preclaim and before the claim."""
+        if not landed:
+            async with sessions() as writer:
+                job_row = await writer.get(JobSubmission, returned_job)
+                assert job_row is not None
+                # Its follow is queued behind the drain, so tile 2 is still open.
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        campaign_cells,
+                        "follow_jobs",
+                        lambda *_a, **_k: asyncio.sleep(0, result=set()),
+                    )
+                    landed.append(
+                        await _trial(writer, job_row, reward=0.7, configured=False)
+                    )
+                    await drain_score_queue(writer, rebuild=False)
+                await writer.commit()
+        return await original(*args)
+
+    monkeypatch.setattr(campaigns, "_held_claim_generations", scored_first)
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 2, "score-before-claim"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    assert joined.json()["claimed"] == 1
+    joined_group = UUID(joined.json()["group_id"])
+    async with sessions() as check:
+        first, _, last = await _cells(check, started["campaign_id"])
+        assert first.group_id == joined_group
+        assert (last.state, last.reward, last.trial_id) == (
+            "finished",
+            0.7,
+            landed[0].trial_id,
+        )
+        assert (last.group_id, last.job_id) == (UUID(started["group_id"]), returned_job)
+        charged = list(
+            await check.scalars(
+                sa.select(RunGroupJob.task_id).where(
+                    RunGroupJob.group_id == joined_group
+                )
+            )
+        )
+        assert charged == [unclaimed]
+
+
+async def test_a_sweep_restore_never_holds_its_tile_while_its_carry_waits_on_a_join(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """The sweep restores tile 2, then its carry inserts tile 0, which a join's claim
+    inserted before waiting on tile 2; the sweep must not hold tile 2 through that."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, first=1, last=2)
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        unclaimed = await setup.scalar(
+            sa.select(CanonicalDatasetTask.task_id).where(
+                CanonicalDatasetTask.dataset_id == await _dataset_id(setup, started),
+                CanonicalDatasetTask.ordinal == 0,
+            )
+        )
+        returned_job = (await _cells(setup, started["campaign_id"]))[1].job_id
+        await _hand_back(setup, started, ordinal=2, last_failure="failed")
+        join_run = await _other_run(client, setup, run)
+        await setup.commit()
+
+    restored, release = asyncio.Event(), asyncio.Event()
+    readopt = campaign_reconcile.readopt_open_returned
+
+    async def holding(*args, **kwargs):
+        """Hold the sweep once, right after its restore locked and finished tile 2."""
+        found = await readopt(*args, **kwargs)
+        restored.set()
+        await release.wait()
+        return found
+
+    original = campaigns._held_claim_generations
+    sweeping: list[asyncio.Task[int]] = []
+
+    async def scored_then_swept(*args):
+        """Once, after the join's preclaim: land tile 2's own score and an outside
+        score on tile 0, then run the sweep to its held restore."""
+        if not sweeping:
+            async with sessions() as writer:
+                job_row = await writer.get(JobSubmission, returned_job)
+                assert job_row is not None
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        campaign_cells,
+                        "follow_jobs",
+                        lambda *_a, **_k: asyncio.sleep(0, result=set()),
+                    )
+                    await _trial(writer, job_row, reward=0.7, configured=False)
+                    outside = await _plain_job(writer, unclaimed)
+                    await _land(writer, outside, reward=0.4)
+                    await drain_score_queue(writer, rebuild=False)
+                await writer.commit()
+            sweeping.append(asyncio.create_task(reconcile_campaigns(sweeper)))
+            await asyncio.wait_for(restored.wait(), 30)
+        return await original(*args)
+
+    monkeypatch.setattr(campaign_reconcile, "readopt_open_returned", holding)
+    monkeypatch.setattr(campaigns, "_held_claim_generations", scored_then_swept)
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with sessions() as sweeper, sessions() as observer:
+            joining = asyncio.create_task(
+                client.post(
+                    f"/campaigns/{started['campaign_id']}/joins",
+                    json=_range(join_run, 0, 2, "claim-under-a-sweep"),
+                    headers=as_user(OTHER),
+                )
+            )
+            try:
+                await asyncio.wait_for(restored.wait(), 60)
+                await _finishes_or_waits(observer, joining)
+            finally:
+                release.set()
+            joined, swept = await asyncio.wait_for(
+                asyncio.gather(joining, *sweeping, return_exceptions=True), 60
+            )
+    assert not deadlocks, deadlocks
+    assert not isinstance(swept, BaseException), swept
+    assert not isinstance(joined, BaseException), joined
+    assert joined.status_code == 202, joined.text
+    async with sessions() as check:
+        last = (await _cells(check, started["campaign_id"]))[-1]
+        assert (last.state, last.reward) == ("finished", 0.7)
+        assert last.group_id == UUID(started["group_id"])
 
 
 async def test_a_join_never_claims_a_tile_the_sweep_freed_before_its_carry(

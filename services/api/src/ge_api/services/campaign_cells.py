@@ -162,6 +162,7 @@ async def _attempts(
             TrialOutcome.score_reward,
             TrialOutcome.outcome_class,
             TrialOutcome.finished_at,
+            _scored_outcome().label("scored"),
         )
         .join(Trial, Trial.job_id == jobs.c.job_id)
         .join(TrialOutcome, TrialOutcome.root_trial_id == Trial.trial_id)
@@ -177,13 +178,14 @@ async def _attempts(
         reward,
         kind,
         finished,
+        scored,
     ) in outcomes:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
         # A scored run fills its task before a round can hold it (23 such production
         # trials, 2026-11-11, lacked only their record). Review finding shown invalid:
         # `eligible` is the trial's own, never relative to this campaign's round, so
         # a trial of another judge or lane was already counted here before.
-        if reward is not None and (eligible or kind == "scored"):
+        if scored:
             attempts.scores.append((finished, trial_id, job_id, reward))
             attempts.uncounted = attempts.uncounted or not eligible
         elif attempts.failure is None:
@@ -342,6 +344,15 @@ async def hold_campaigns(
     return scope
 
 
+def _scored_outcome() -> sa.ColumnElement[bool]:
+    """Whether a `TrialOutcome` scores its task: the one rule `_attempts` finishes a
+    cell on and a returned tile is restored on."""
+    return sa.and_(
+        TrialOutcome.score_reward.is_not(None),
+        sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
+    )
+
+
 def _group_scored_task() -> tuple[sa.ColumnElement[bool], ...]:
     """Conditions for `RunGroup` holding an authoritative score on `CampaignTask`'s
     task, for the caller's `exists` to correlate."""
@@ -351,10 +362,7 @@ def _group_scored_task() -> tuple[sa.ColumnElement[bool], ...]:
         Trial.job_id == RunGroupAttemptExecution.job_id,
         TrialOutcome.root_trial_id == Trial.trial_id,
         TrialOutcome.authoritative,
-        # An eligible trial is always class `scored` (`counted_trial`), so this
-        # is the rule `_attempts` finishes a cell on, and adopts nothing more.
-        TrialOutcome.score_reward.is_not(None),
-        sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
+        _scored_outcome(),
     )
 
 
@@ -861,6 +869,8 @@ async def follow_queued_jobs(
     except LockOrderError:
         raise
     except Exception as exc:
+        # A follow lost here leaves its regrade unapplied for good; #2737 removed every
+        # known cause, so a production count of this warning reopens a sweep refollow.
         logger.warning(
             "campaign cells failed for %d jobs type=%s",
             len(job_ids),

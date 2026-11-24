@@ -353,11 +353,18 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
     # Campaign before tile, the order a claim and a task fix lock in: a pass that held
     # a tile while it waited for its campaign would deadlock with a fix.
     await hold_campaigns(session)
+    # Own-group restores commit first, as a join's entry does, so no carry insert waits
+    # holding a restored tile; they show only finished tiles, which no join can claim.
+    if restored := await readopt_open_returned(session, now):
+        await recount_campaigns(session, restored)
+    await session.commit()
+    # A family that failed to project is retried before the campaigns are held again.
+    await project_before_locks(session)
+    await hold_campaigns(session)
     touched = (
         await _repair_cells(session)
         | await _free_abandoned(session, now)
         | await _refollow_carried(session, now)
-        | await readopt_open_returned(session, now)
         | await adopt_scored(session, skip_locked=True)
     )
     await session.execute(
