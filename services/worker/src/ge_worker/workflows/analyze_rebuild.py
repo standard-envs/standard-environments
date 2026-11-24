@@ -23,10 +23,11 @@ REBUILD_GAP = timedelta(seconds=30)
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
 SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
-#: Events past which a run continues as new before its next pass. 2026-11-20: a rebuild
-#: run passed event 4000 with 5 to 10 s workflow tasks; the cause is not proven.
+#: Events above which a run continues as new, server suggestion or not. Incident
+#: 2026-11-20 (TMPRL1101 log records, not in this repo): 1,350 to 4,200 events.
 HISTORY_BOUND = 1000
-#: Patch id prefix for the `HISTORY_BOUND` check; each pass appends its number.
+#: Patch id prefix for the history bound; each pass appends its number.
+#: One 2026-11-20 run passed event 4000 before its next pass; the cause is unproven.
 HISTORY_HAND_OVER = "analyze-rebuild-history-hand-over"
 #: Gates the wait after a failed pass, so a run begun before it replays its old path;
 #: with `/<pass>` appended, such a run adopts the wait at its first live failure.
@@ -70,8 +71,8 @@ class AnalyzeBoardRebuildWorkflow:
 
     @staticmethod
     def _past_history_bound(passes: int) -> bool:
-        """True once this run's history passes `HISTORY_BOUND` events. A patch id per
-        pass lets a run begun earlier adopt it at its next live pass."""
+        """True once history passes the bound, suggested or not.
+        A patch id per pass lets an earlier run adopt it and still replay."""
         return workflow.info().get_current_history_length() > HISTORY_BOUND and (
             workflow.patched(f"{HISTORY_HAND_OVER}/{passes}")
         )

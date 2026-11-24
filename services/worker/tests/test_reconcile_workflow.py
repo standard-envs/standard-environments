@@ -8,6 +8,7 @@ import gc
 import logging
 import shutil
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +34,12 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
 from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, ReconcileRow
-from ge_worker.workflows.reconcile import ReconcileWorkflow, due_rows, wake_due
+from ge_worker.workflows.reconcile import (
+    RECONCILE_BOUND_FROM_CONFIGURE,
+    ReconcileWorkflow,
+    due_rows,
+    wake_due,
+)
 
 #: Every optional row on, so no setting-gated row escapes a check.
 ALL_ROWS = housekeeping(
@@ -536,7 +542,11 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
             for event in first.events
             if event.event_type == EventType.EVENT_TYPE_MARKER_RECORDED
         ]
-        assert len(markers) == 1, len(markers)
+        # This tick records the configure patch and the adopt patch.
+        recorded = "\n".join(str(event) for event in markers)
+        assert len(markers) == 2, len(markers)
+        assert "reconcile-bound-from-configure/" in recorded
+        assert "reconcile-adopt-iteration-bound" in recorded
     START_NOTICES.clear()
 
 
@@ -628,5 +638,92 @@ async def test_the_loop_recorded_on_a_local_server_still_replays() -> None:
     to it that breaks this needs a `workflow.patched` branch."""
     recorded = Path(__file__).parent / "data" / "reconcile_loop_history.json"
     history = WorkflowHistory.from_json("reconcile-recorded", recorded.read_text())
+
+    await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)
+
+
+async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
+    """A run opened at 180 ticks, then configured to 2, hands over after about 2 ticks
+    of simulated time, not after its 180 (a deploy's configure reaches a live run)."""
+    request = _input(iterations=180)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        started = await env.get_current_time()
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            request,
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        await handle.signal(
+            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+        )
+        with pytest.raises(WorkflowContinuedAsNewError):
+            await handle.result(follow_runs=False)
+        assert await env.get_current_time() - started < timedelta(seconds=10)
+
+
+async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pre-patch `configure` replays with no marker. A live one after it must still
+    lower the bound: the run hands over early, and its replay stays deterministic."""
+    request = _input(iterations=180)
+    real_patched = workflow.patched
+    recorded: dict[str, bool] = {}
+    pre_deploy = True
+
+    def before_the_patch(patch_id: str) -> bool:
+        """One id keeps its first result. The pre-deploy configure is the first id."""
+        nonlocal pre_deploy
+        if patch_id not in recorded:
+            recorded[patch_id] = False if pre_deploy else real_patched(patch_id)
+            pre_deploy = False
+        return recorded[patch_id]
+
+    monkeypatch.setattr(workflow, "patched", before_the_patch)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            request,
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        started = await env.get_current_time()
+        await handle.signal(ReconcileWorkflow.configure, request)
+        await env.sleep(timedelta(seconds=2 * request.tick_seconds))
+        await handle.signal(
+            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+        )
+        with pytest.raises(WorkflowContinuedAsNewError):
+            await handle.result(follow_runs=False)
+        assert await env.get_current_time() - started < timedelta(seconds=10)
+        configure_ids = [
+            patch_id
+            for patch_id in recorded
+            if patch_id.startswith(f"{RECONCILE_BOUND_FROM_CONFIGURE}/")
+        ]
+        assert len(configure_ids) >= 2, recorded
+        assert recorded[configure_ids[0]] is False
+        # The handle follows the latest run, which is the continuation; read the first.
+        history = await env.client.get_workflow_handle(
+            handle.id, run_id=handle.result_run_id
+        ).fetch_history()
+    monkeypatch.setattr(workflow, "patched", real_patched)
 
     await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)

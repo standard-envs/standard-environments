@@ -269,16 +269,17 @@ async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> No
     await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
-async def test_a_run_past_the_history_bound_before_the_change_still_replays(
+async def test_a_run_past_the_history_bound_replays_after_the_hand_over_change(
     monkeypatch,
 ) -> None:
-    """A run open at deploy, past a lowered `HISTORY_BOUND` of 40, replays its passes
-    and does not hand over: its history check is patched per pass, so no marker here."""
+    """The recorded 65-event run, open at deploy, replays with `HISTORY_BOUND` at 40.
+    Its check is patched per pass, so it replays what it took and does not hand over."""
     monkeypatch.setattr(rebuild_workflow, "HISTORY_BOUND", 40)
     recorded = (
         Path(__file__).parent / "data" / "analyze_rebuild_past_suggestion_history.json"
     )
     history = WorkflowHistory.from_json("analyze-rebuild", recorded.read_text())
+    # Unsandboxed: the sandbox reloads the module and would not see the lowered bound.
     await Replayer(
         workflows=[AnalyzeBoardRebuildWorkflow],
         workflow_runner=UnsandboxedWorkflowRunner(),
@@ -523,6 +524,41 @@ async def test_a_run_that_keeps_finding_marks_continues_as_new(monkeypatch) -> N
         await handle.result(follow_runs=True)
     assert len(passes.calls) == 9
     assert len(set(passes.runs)) >= 2
+
+
+async def test_asks_without_a_suggestion_still_hand_over_before_the_history_grows(
+    monkeypatch,
+) -> None:
+    """Several hundred asks a round with no server suggestion: the run continues as new
+    before its history passes the bound, so no run holds every ask."""
+    monkeypatch.setattr(rebuild_workflow, "REBUILD_GAP", timedelta(seconds=0.01))
+    bound, asks_per_round, rounds = 1000, 300, 5
+    passes = Passes([])
+    passes.gate = asyncio.Event()
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        _worker(env.client, passes),
+    ):
+        owner = str(uuid4())
+        handle = await _start(env.client, owner)
+        for opened in range(1, rounds + 1):
+            await _passes_reach(passes, opened)
+            for _ in range(asks_per_round):
+                await _start(env.client, owner)
+            held, passes.gate = passes.gate, asyncio.Event()
+            held.set()
+        await _passes_reach(passes, rounds + 1)
+        runs = list(dict.fromkeys(passes.runs))
+        lengths = [
+            len((await _history(env.client, handle.id, run)).events) for run in runs
+        ]
+    assert len(runs) > 1, lengths
+    # Asks are sent while the pass waits, then the gate opens, so they are one batch.
+    # Review (PR 2660), shown invalid: the other test budgets four events an unbatched
+    # ask takes, and its ceiling moves with HISTORY_BOUND. This fails unless that
+    # constant stays 1,000, and a run may pass it by at most this one batch.
+    assert bound == rebuild_workflow.HISTORY_BOUND
+    assert max(lengths) <= bound + 3 * asks_per_round, lengths
 
 
 @asynccontextmanager

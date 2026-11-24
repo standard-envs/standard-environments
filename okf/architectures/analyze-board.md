@@ -103,7 +103,7 @@ settings change, by definition) and `mark_dataset_boards` (a publish, by definit
 no setup, since no setup reads Standard groups. A score mark (a job of a run still going, below) reaches only the setups saving the changed family (`setup_families`); one that follows its benchmark's members (`follows_members`) saves no fixed set, so any changed family marks it. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
 built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
 rebuilds each marked setup in its own commit and clears only the marks it read before
-the build. A benchmark setup is built as the benchmark's current owner, never the
+the build; its worker run now continues as new past 1,000 history events even when Temporal does not suggest it (2026-11-23). A benchmark setup is built as the benchmark's current owner, never the
 account that saved it. A public dataset setup is built from community evidence with no
 account, and a personal one as its creator. A setup with no active owner or creator, or
 whose saved tasks are unavailable, keeps no row. The score worker's start runs
@@ -1251,7 +1251,7 @@ which the 5-minute pass below then recovered. From
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so asks arriving together (runs' ends, a removal) share the next pass, and an owed
 mark or an ask that arrived by then runs it. Each ask is one history event and adds no pass, so the run continues as new
-when Temporal suggests it (checked before each pass), and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
+when Temporal suggests it or once its history passes 1,000 events (checked before each pass), and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
 per-run advisory lock (`watched-run:<run>`, a key kept from the removed watched groups so
 processes on both sides of a deploy share it), held to the

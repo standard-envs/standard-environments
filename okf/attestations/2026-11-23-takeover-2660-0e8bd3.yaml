@@ -1,0 +1,28 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/watch-takeover-2660"
+  at: "2026-11-23T15:25:46.683527Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile loop paragraph (line 510 onward) against services/worker/src/ge_worker/workflows/reconcile.py run() and configure(): the bound now comes from the configured request from its next tick, under a workflow.patched gate. NOT reread: the rest of temporal-orchestration.md and the other workflow notes."
+  details: "The paragraph says a configure sets the bound from its next tick, so a run open at 180 ends at 40 on its next iteration; histories recorded before the patch keep the start bound."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/watch-takeover-2660"
+  at: "2026-11-23T15:47:31.024895Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile loop paragraph (line 510 onward) against services/worker/src/ge_worker/workflows/reconcile.py run() (the patch id per consumed tick) and the installed Temporal SDK workflow_patch in temporalio/worker/_workflow_instance.py (the _patches_memoized check, lines 1415-1442). NOT reread: the rest of temporal-orchestration.md and the other workflow notes."
+  details: "The paragraph says the patch id is reconcile-bound-from-configure/<tick>, one per consumed configure, because the SDK memoizes a patch result per id for the run; histories recorded before the patch keep the start bound."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watch-takeover-2660"
+  at: "2026-11-23T16:00:19.029170Z"
+  kind: reread
+  status: pass
+  method: "Reread the run-continuation sentence in the AnalyzeBoardRebuildWorkflow summary (the 'Each ask is one history event' paragraph) against services/worker/src/ge_worker/workflows/analyze_rebuild.py: _handed_over (suggested, patch per pass) and _past_history_bound (history past HISTORY_BOUND, suggested or not, patch per pass) and the run loop that checks both before each pass. NOT reread: the rest of analyze-board.md and the other workflow notes."
+  details: "The sentence now says the run continues as new when Temporal suggests it or once its history passes 1,000 events, checked before each pass, matching _handed_over and _past_history_bound."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/lane7-2660"
+  at: "2026-11-23T23:16:28.966572Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile continue-as-new paragraph against reconcile.py's adopt marker and the per-tick configure patch. NOT reread: the rest of okf/architectures/temporal-orchestration.md."
+  details: "Histories from before the configure patch keep their start bound until the adopt marker ends the run at the new count. A run still under that count continues until it reaches it."
