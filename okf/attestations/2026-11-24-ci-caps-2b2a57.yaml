@@ -52,3 +52,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for the workflow job caps; neither names one (the migration and deploy timeouts were job-level only), so their words stand (dependency-only)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:52:08.800513Z"
+  kind: reread
+  status: pass
+  method: "Re-read the migration note against the new bound (no job cap; GitHub's 360-minute default) and the CI note's timeout paragraph."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:52:08.800513Z"
+  kind: reread
+  status: pass
+  method: "Re-read the migration note against the new bound (no job cap; GitHub's 360-minute default) and the CI note's timeout paragraph."

@@ -128,7 +128,7 @@ starts again on a fresh connection (`ge_api.db.migration_retry`, called from `mi
 
 - The pauses before attempts 2, 3 and onward are 5, 10, 20 and 40 s, then 60 s every time, so while a
   long holder keeps its lock, reads queue for 2 s about once a minute.
-- There is no attempt limit; the migrate job's 60-minute timeout ends a run that never applies.
+- There is no attempt limit; the job sets no timeout, so a run that never applies ends at GitHub's 360-minute default (2026-11-24).
 - Each lost attempt prints the oldest other transaction holding a lock on a non-catalog table
   (pid, user, application, client address, state, age and those tables) as the likely winner.
   A cancelled wait no longer shows its blocker, and `ge-dev-migrator` reads other sessions
@@ -152,7 +152,7 @@ statistics, so no migration has to prepare for them. The shared re-key
 (`migrations/round_identity_rekey.py`) still runs `ANALYZE score_refresh_queue` after its
 bulk update and before `SET CONSTRAINTS ALL IMMEDIATE`, because `e7b2c9d4a1f6` runs before
 that revision. Before either, on 2026-11-12, revision `e7b2c9d4a1f6` sat in
-that flush until the job's 60-minute timeout while app sessions queued behind its row locks
+that flush until GitHub's 360-minute default (the job sets no timeout since 2026-11-24) while app sessions queued behind its row locks
 on the stored page tables. A migrate job GitHub ends at that timeout does not end its
 database session: Postgres finishes the statement it is in, so the session keeps its locks,
 its work can never commit, and the next migrate run waits behind it on the advisory lock.
