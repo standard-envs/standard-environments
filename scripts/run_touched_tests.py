@@ -149,6 +149,10 @@ SHARED_GUARD_INPUTS = {
         "packages/plugins/run-analysis/plugin.toml",
         "packages/plugins/run-analysis/src/*",
     ),
+    "packages/ge-core/tests/test_plugin_exec_integrity.py": (
+        "packages/plugins/run-analysis/plugin.toml",
+        "packages/plugins/run-analysis/src/*",
+    ),
     # These parse every production module as text, so the map links neither.
     "services/api/tests/test_r4b_trust_ingest_boundary.py": (
         "packages/ge-core/src/*",
