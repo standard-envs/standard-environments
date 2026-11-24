@@ -31,3 +31,9 @@
   kind: reread
   status: pass
   method: "Reread the receipt-parser section against _code_spans, _escape_end, _tick_end and _span_end in scripts/review_receipt.py after the r3 scanner change."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/receipt-parser-brackets"
+  at: "2026-11-24T02:47:58.603544Z"
+  kind: reread
+  status: pass
+  method: "Reread the receipt-parser section against _string_end, _code_spans and _span_end in scripts/review_receipt.py after the r6 prose-string change."

@@ -2693,6 +2693,13 @@ def test_review_receipt_reads_no_array_inside_a_quoted_backtick() -> None:
     assert _load_review_receipt()._findings_array('x = ["`", `b`,\n[]\n]') is None
 
 
+def test_review_receipt_reads_no_report_after_a_quoted_backtick_in_prose() -> None:
+    """A backtick in a prose string opens no span, so the bare `[` after it still holds
+    the `[]` on its own line, and main refuses this receipt too (PR 2726 r5, r6)."""
+    text = 'The token is "`" then [draft `x`\n[]\n]'
+    assert _load_review_receipt()._findings_array(text) is None
+
+
 def test_review_receipt_reads_no_array_inside_escaped_backticks() -> None:
     """An escaped backtick opens no code span, so the `]` between two of them closes
     the outer array and the `[]` inside it is no report (PR 2726 r2)."""

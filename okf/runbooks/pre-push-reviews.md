@@ -186,7 +186,8 @@ mid-sentence is prose, a `[]` inside another array is part of it, even one opene
 mid-sentence or one that is not JSON (PR 2712 r5), though a lone `[` or `]` quoted
 on one line pairs with no bracket outside its code span (Devin, PR 2712 r5); a span
 is two whole backtick runs of one length on one line, found in order, and neither a
-backtick inside a string nor one after an odd backslash run opens one (PR 2726 r1-r3), and a
+backtick inside a string, a prose one closed on its line included, nor one after an odd
+backslash run opens one (PR 2726 r1-r3, r6), and a
 `{}` in prose is no report; a result that is all JSON but no report,
 `{}` included, is refused (PR 2712 r2). A session message that is all `{}` is that
 session's last report, so no older one counts (PR 2712 r4).
