@@ -92,7 +92,13 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
     try:
         await asyncio.wait_for(entered.wait(), timeout=HANG_GUARD_S)
         async with factory() as writer:
-            await writer.execute(sa.text("SET LOCAL statement_timeout = '750ms'"))
+            # NOWAIT fails at once if the poller holds the row lock. The trigger's new
+            # run_list_asks row cannot be locked, and the poller writes none.
+            await writer.execute(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == job_id)
+                .with_for_update(nowait=True, key_share=True)
+            )
             row = await persisted_job(writer, job_id)
             assert row.workflow_run_id == "owner"
             assert row.external_ref is not None
