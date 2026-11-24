@@ -530,6 +530,7 @@ async def serve(settings: WorkerSettings) -> None:
 
     from ge_api.services.campaign_follow_asks import campaign_follows
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.services.comparison_asks import comparison_asks
     from ge_api.services.compute_usage_stored import compute_usage_stored
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.run_group_summaries import run_group_summaries
@@ -581,6 +582,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             follows = (
                 asyncio.create_task(campaign_follows(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            measures = (
+                asyncio.create_task(comparison_asks(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -737,6 +743,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("cli listing", listings),
                     ("run group summary", summaries),
                     ("campaign follow", follows),
+                    ("comparison ask", measures),
                     ("compute usage", usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),

@@ -1,0 +1,59 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:54.102101Z"
+  kind: reread
+  status: pass
+  method: "Reread the worker ask-queue paragraphs (compute usage, campaign follows, and the new comparison paragraph) against the migration's trigger, COMPARISON_SUBJECT, comparison_asks.finish_ask and ask_consumer.serve_asks; the rest of the note was not reread."
+  details: "Adds the queue:comparison-asks ask, who writes it, and the consumer that measures it under the families' score locks."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:55.071089Z"
+  kind: reread
+  status: pass
+  method: "Reread the control worker consumer paragraphs against ge_worker/main.py's consumers map and ask_consumer.serve_asks; the rest of the runbook was not reread."
+  details: "Adds the comparison ask consumer beside the campaign follow consumer."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:56.048419Z"
+  kind: reread
+  status: pass
+  method: "Reread the Measured verdicts paragraphs on follow_comparisons and reconcile_comparisons against comparison_verdicts.py and run_ends.ask_after_retry_decisions; the rest of the note was not reread."
+  details: "A failed lookup or measure, a retry decision and a cancel now leave a comparison_asks row; the sweep stays as a safety net."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:57.002700Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'A run is scored' bullet against score_projection._drain and follow_comparisons; the rest of the note was not reread."
+  details: "A failed comparison measure leaves an ask the worker measures by id, not a sweep repair."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:57.978153Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile_campaigns paragraph's last sentence against reconcile_comparisons and comparison_asks; the rest of the note was not reread."
+  details: "Names the comparison ask beside the sweep's comparison measure."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-campaign-c5"
+  at: "2026-11-24T12:14:59.115455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new ComparisonAsk export) or live-events.md changed; searched each for tables/__init__, live-events, comparison_ask, ComparisonAsk, comparison_verdicts and follow_comparisons and found only the dependency entries and existing citations; the notes were not reread."

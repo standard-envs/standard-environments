@@ -27,6 +27,7 @@ from ge_api.services.analyze_stats import (
     lock_family_owners,
     mark_family_boards,
 )
+from ge_api.services.comparison_verdicts import ask_after_settlement
 from ge_api.services.custom_benchmarks import refresh_listings
 from ge_api.services.lock_order import lock_runs
 from ge_api.services.run_group_settlement import parked_batch_trial, unsettled
@@ -176,6 +177,8 @@ async def ask_after_retry_decisions(
             session, ended, jobs=await run_jobs(session, closed)
         )
         request_rebuilds(session, marked, run_finished=True, cause="run_settlement")
+    # A comparison waiting on this decision has no score event, so it asks as well.
+    await ask_after_settlement(session, jobs)
 
 
 async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:

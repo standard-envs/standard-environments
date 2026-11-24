@@ -6,6 +6,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.analysis_targets import MeasuredVerdict
@@ -72,3 +73,18 @@ class ComparisonVerdict(Base):
     #: Holm-adjusted across the comparison's siblings on this measure.
     p_holm: Mapped[float | None] = mapped_column(sa.Float)
     computed_at: Mapped[datetime] = created_at()
+
+
+class ComparisonAsk(Base):
+    """A comparison measure that failed or found no event after its score committed,
+    retried by the worker. Append-only with no foreign key, so no row blocks it."""
+
+    __tablename__ = "comparison_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    #: Jobs whose comparisons are looked up again, when the first lookup failed.
+    job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    #: Comparisons to measure as named.
+    comparison_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
