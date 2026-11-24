@@ -91,6 +91,78 @@ async def test_interrupted_ready_pin_recovers_its_old_followers(
     assert f"job-{follower.job_id}" in client.woken
 
 
+@pytest.mark.parametrize("drain_before_release", [True, False])
+async def test_ready_pin_handoff_is_harmless_around_release(
+    lane, sessions, monkeypatch, drain_before_release
+) -> None:
+    """A pin's ask does not repeat a probe or rearm an already released group."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await activities.wake_due()
+    client.woken.clear()
+    await lane.service._authorize_held_preparations([head.job_id])
+    lane.runner.reasons = []
+
+    entered, proceed = asyncio.Event(), asyncio.Event()
+    group_lock = lane.service._lock_held_preparation_group
+    head_task = None
+    calls = 0
+
+    async def pause_after_pin(session, group, **kwargs):
+        """Pause the head between its pin commit and its old-group lock."""
+        nonlocal calls
+        if asyncio.current_task() is head_task:
+            calls += 1
+            if calls == 2:
+                entered.set()
+                await proceed.wait()
+        return await group_lock(session, group, **kwargs)
+
+    monkeypatch.setattr(lane.service, "_lock_held_preparation_group", pause_after_pin)
+    head_task = asyncio.create_task(lane.service.prepare_wait(head.job_id, "run-1"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        [pinned] = await _rows(sessions, [head.job_id])
+        assert pinned.runner_image_digest == DIGEST
+        probes = len(lane.runner.inspections)
+        if not drain_before_release:
+            proceed.set()
+            assert await asyncio.wait_for(head_task, timeout=10) is False
+            [released] = await _rows(sessions, [follower.job_id])
+            assert released.runner_image_held_at is None
+            assert released.runner_image_retry_at is None
+        assert await lane.service.drain_held_image_handoffs() == 1
+        if not drain_before_release:
+            [after_drain] = await _rows(sessions, [follower.job_id])
+            assert after_drain.runner_image_held_at is None
+            assert after_drain.runner_image_retry_at is None
+        await activities.wake_due()
+        assert f"job-{follower.job_id}" in client.woken
+        assert await lane.service.prepare_wait(follower.job_id, "run-1") is False
+        assert len(lane.runner.inspections) == probes
+    finally:
+        proceed.set()
+        if not head_task.done():
+            await asyncio.wait_for(head_task, timeout=10)
+    assert await head_task is False
+    await lane.service.drain_held_image_handoffs()
+    [released] = await _rows(sessions, [follower.job_id])
+    assert released.runner_image_held_at is None
+    assert released.runner_image_retry_at is None
+    assert len(lane.runner.inspections) == probes
+
+
 async def test_dispatcher_recovers_handoff_after_departure_commit(
     lane, sessions, monkeypatch
 ) -> None:
