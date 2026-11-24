@@ -517,6 +517,6 @@ async def fork_for_user(
         forks = [made[task_id] for task_id in task_ids]
         await session.flush()
         if benchmark is not None:
-            # Its member marks project the forks' queued scores first, owner locked.
+            # append_forks' member marks project the forks' queued scores, owner locked.
             await append_forks(session, benchmark, forks)
     return ForkBatch(forks=forks, benchmark=benchmark)

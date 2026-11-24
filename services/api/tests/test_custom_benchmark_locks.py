@@ -737,8 +737,8 @@ async def test_a_fork_batch_takes_identity_locks_in_name_order(
 async def test_a_fork_batch_projects_once_deferred_by_its_member_marks(
     isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
 ) -> None:
-    """PR 2773 review: a fork batch projected inline before `append_forks`, whose member
-    marks project again, so its follow ran before the marks; it now projects once."""
+    """PR 2773 review: a fork batch projected inline, then again in `append_forks`'
+    marks, so its follow ran before the marks. It now projects once, deferred."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
