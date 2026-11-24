@@ -304,6 +304,7 @@ export function useCredentialSwitch({
         setPickRefusal(`${card.harness}: ${refusal || "no model available"}`);
         return;
       }
+      /** True for the card this read started from, still at its index and on the same row. */
       const moves = (item: RunTargetSelection, itemIndex: number) =>
         itemIndex === index && cardRowKey(item) === cardRowKey(readFor);
       applyToLatest(
