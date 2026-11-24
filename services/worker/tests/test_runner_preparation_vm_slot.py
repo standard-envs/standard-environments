@@ -347,7 +347,8 @@ async def test_resumed_agent_group_observer_completes_under_slot_owner_lock(
 
 
 async def test_slot_checkpoint_releases_lock_and_fences_owner_update(engine):
-    """An owner update commits promptly but cannot authorize the captured phase."""
+    """An owner update commits while `owned` is open, yet cannot authorize the
+    captured phase."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     ids = await _rows(factory)
     service = _service(factory, [])
@@ -360,8 +361,12 @@ async def test_slot_checkpoint_releases_lock_and_fences_owner_update(engine):
             row = await owned.get(JobSubmission, ids[0])
             assert await service._reacquire_prepared_vm_slot(owned, row)
             async with factory() as challenger:
+                # NOWAIT fails at once if `owned` holds the job row. The trigger's
+                # run_list_asks row is new, so it can't be locked; `owned` writes none.
                 await challenger.execute(
-                    sa.text("SET LOCAL statement_timeout = '200ms'")
+                    sa.select(JobSubmission.job_id)
+                    .where(JobSubmission.job_id == ids[0])
+                    .with_for_update(nowait=True, key_share=True)
                 )
                 await challenger.execute(
                     sa.update(JobSubmission)
