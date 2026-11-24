@@ -320,6 +320,7 @@ async def test_an_active_gateway_replay_is_answered_when_the_balance_drops(
     gateway, _ = await _routes(session, first)
     assert gateway is not None
     services = api_app.state.services
+    # api_app is function-scoped, so this meter swap ends with the test.
     meter = MeterSettings(default_max_job_usd=0.5)
     api_app.state.services = replace(services, meter=NoopCostMeter(meter))
 

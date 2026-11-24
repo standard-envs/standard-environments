@@ -4618,6 +4618,8 @@ async def submit_task_job(
         ):
             # Direct when a direct job replays, a gateway judge's refusal must stand
             # (TM-26), a per-request charge is unpriced, or the own-key quote fails.
+            # A gateway replay reuses its stored quote (request_usd unset); a stale
+            # quote makes the intent differ from the job, a 409 with or without this.
             gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.
