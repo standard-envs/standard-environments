@@ -353,6 +353,9 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         await recount_campaigns(session, due)
     await session.commit()
     published = await _publish(session, now)
+    # Review finding shown invalid: `recounted` counts every filling or open campaign on
+    # purpose, so zeros in the other fields are what show the event paths left no repair
+    # (okf/architectures/campaigns.md says so); a stricter count would add a query.
     logger.info(
         "campaign sweep restored=%d repaired=%d freed=%d refollowed=%d adopted=%d"
         " recounted=%d published=%d",
