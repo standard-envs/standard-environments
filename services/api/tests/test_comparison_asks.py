@@ -25,7 +25,7 @@ from test_comparison_verdicts import (
     _verdicts,
 )
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
-from test_transaction_lock_order import _cross, _deadlocks
+from test_transaction_lock_order import _cross, _deadlocks, _pause_follow
 
 from ge_api.analysis_targets import IssueState, MeasuredVerdict
 from ge_api.db.session import ask_at_commit
@@ -628,6 +628,73 @@ async def test_the_operator_retry_and_the_worker_finish_one_comparison_without_d
             )
         )
         assert list(rows)
+
+
+async def test_a_regrade_drain_and_the_operator_retry_finish_without_deadlock(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """A regrade's drain holds one task's family, then its first verdict insert
+    key-shares the groups; the operator retry holds a group and wants that family."""
+    factory, _comparison_id, group_id = await _committed_refused_retry(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    async with factory() as seed:
+        failed_task = await seed.scalar(
+            sa.select(JobSubmission.task_id)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.group_id == group_id,
+                JobSubmission.status == RunStatus.FAILED,
+            )
+        )
+        job = (
+            await seed.scalars(
+                sa.select(JobSubmission).where(
+                    JobSubmission.task_id == failed_task,
+                    JobSubmission.status == RunStatus.SUCCEEDED,
+                )
+            )
+        ).one()
+        regrade = await _grading(seed, job, await _trial(seed, job, reward=0.7))
+        await seed.commit()
+    retried: list[OperatorRetryResult] = []
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as drain, factory() as retry, factory() as observer:
+            reached, release = _pause_follow(monkeypatch, drain)
+            pid = await retry.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def regrade_lands() -> None:
+                """Land the regrade; its commit drains the family, then follows the
+                comparison."""
+                await _land(
+                    drain,
+                    await drain.get_one(JobSubmission, regrade.job_id),
+                    reward=0.25,
+                )
+
+            async def retries() -> None:
+                """Press Retry on the failed group as the operator does, and commit."""
+                retried.append(
+                    await retry_run_group_failures(
+                        retry,
+                        group_id,
+                        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                        meter=api_app.state.services.meter,
+                        idempotency_key="operator-retry",
+                        reason_codes=None,
+                        max_replacements=1,
+                        now=datetime.now(UTC),
+                        may_spend_owner_keys=True,
+                    )
+                )
+                await retry.commit()
+
+            await _cross(regrade_lands, retries, reached, release, observer, pid)
+        assert not deadlocks, deadlocks
+    assert [(r.created_count, r.skipped_count) for r in retried] == [(1, 0)]
 
 
 async def test_the_worker_locks_its_families_before_it_measures_and_reports_the_hold(
