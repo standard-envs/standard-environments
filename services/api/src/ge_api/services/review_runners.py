@@ -373,6 +373,8 @@ class GithubRunners:
 
     async def listed(self, installation_id: int, repository: str) -> set[str]:
         """The name of every runner GitHub lists in the repository, busy or idle."""
+        # Review finding shown invalid: the pass mints one token per repository and
+        # removes runners with it too, which needs `administration: write`.
         headers = await self._headers(installation_id, repository)
         runners = await self._pages(
             f"{API}/repos/{repository}/actions/runners", "runners", headers
@@ -668,9 +670,8 @@ async def relaunch(
 async def relaunch_waiting(
     github: Installed, jobs: Jobs, shape: RunnerShape, now: datetime
 ) -> int:
-    """Launch each review job still waiting `RELAUNCH_AFTER` past its queueing, retire
-    runners their ended jobs left, and delete VMs left without a runner; returns how
-    many it launched."""
+    """Launch each review job waiting `RELAUNCH_AFTER` past queueing, retire runners of
+    ended jobs, and delete VMs left without a runner; returns how many it launched."""
     launched = 0
     failed: list[str] = []
 
@@ -697,6 +698,9 @@ async def relaunch_waiting(
         for repository in repositories or []:
             here = github.listed(installation, repository)
             found = await attempt(f"{repository} runner names", here)
+            # Review finding kept as is: a VM's label names its installation, not its
+            # repository, so one failed read leaves that installation's VMs to end at
+            # MAX_RUN_SECONDS, and the failed read fails the pass.
             names = None if names is None or found is None else names | found
             queued_before = now - RELAUNCH_AFTER
             runs = github.runs(installation, repository)
@@ -718,6 +722,10 @@ async def relaunch_waiting(
         names = named.get(vm.labels.get(INSTALLATION_LABEL, ""))
         runner = vm.name.rsplit("/", 1)[1]
         live = vm.state in LIVE_STATES and vm.state != CANCELLATION_IN_PROGRESS
+        # Review findings kept as is: a list that lags a registration costs only a VM
+        # not yet booted (2+ min), whose job the next pass relaunches, and a repository
+        # dropped mid-review loses its VM (OKF note). If production shows either, a
+        # per-runner read by id before the delete is the fix.
         if live and names is not None and runner not in names:
             await attempt(runner, jobs.delete_job(vm.name))
     # The pass raises only once every repository, run, job and runner was tried.
