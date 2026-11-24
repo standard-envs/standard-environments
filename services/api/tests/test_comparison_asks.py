@@ -346,6 +346,37 @@ async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backo
     assert await _verdicts(session, comparison_id) != {}
 
 
+def _always_failing_measure(monkeypatch) -> list[UUID]:
+    """Make every `measure_comparison` raise; the list fills with each id asked."""
+    asked: list[UUID] = []
+
+    async def failing(_session, comparison_id: UUID) -> bool:
+        """Note the comparison, then fail as a measure that never succeeds does."""
+        asked.append(comparison_id)
+        raise RuntimeError("measure_comparison failed")
+
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", failing)
+    return asked
+
+
+async def test_a_measure_that_keeps_failing_leaves_one_ask_and_is_measured_once_a_pass(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Three score events of a comparison whose measure never succeeds leave one ask
+    for it, and one worker pass measures it once, not once per event."""
+    comparison_id, (base, _edit) = await _launched(client, session, fake_catalogs)
+    asked = _always_failing_measure(monkeypatch)
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    assert asked == [comparison_id] * 3
+    asked.clear()
+
+    assert await drain_comparison_asks(_worker(session)) == (True, True)
+
+    asks = await _asks(session)
+    assert (len(asks), len(asked)) == (1, 1)
+    assert asks == [([], [comparison_id])]
+
+
 async def test_the_consumer_locks_every_family_a_drain_of_its_jobs_locks(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
