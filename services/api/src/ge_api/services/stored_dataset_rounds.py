@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -272,7 +273,9 @@ async def create_dataset_headers(
         )
     )
     if dataset_ids is not None:
-        missing = missing.where(CanonicalDatasetPublication.dataset_id.in_(dataset_ids))
+        missing = missing.where(
+            CanonicalDatasetPublication.dataset_id == sa.any_(uuid_array(dataset_ids))
+        )
     # The server fills `board_id` per row; a Python default would run once for all.
     made = await session.execute(
         insert(StoredDatasetRounds)
@@ -310,7 +313,9 @@ async def with_names(
     names: dict[Any, str | None] = {}
     if users:
         named = await session.execute(
-            sa.select(User.user_id, User.display_name).where(User.user_id.in_(users))
+            sa.select(User.user_id, User.display_name).where(
+                User.user_id == sa.any_(text_array(users))
+            )
         )
         names = dict(named.tuples().all())
     return [

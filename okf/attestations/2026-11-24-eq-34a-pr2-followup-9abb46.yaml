@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-34a-pr2-followup"
+  at: "2026-11-24T03:55:42.134573Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the rounds-header paragraph of analyze-board.md (the 'A marking pass reads the headers' sentences) against analyze_stats.py (_dataset_boards, _dataset_header_boards) and against my own statement and write counts of one scored event's marking, taken with SQLAlchemy cursor events on this tree and on f46c0b6237 (scratch test, not committed). Did not re-read the rest of the note."
+  details: "Added the counts of an event no saved group compares: four statements and one write, or six and two with headers missing, the same for two datasets or four (13 statements and no write on f46c0b6237, 17 and 19 here)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-34a-pr2-followup"
+  at: "2026-11-24T03:55:43.084109Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the 'Stored dataset rounds' paragraph against stored_dataset_rounds.py (create_dataset_headers, with_names) and the tests that call them (test_dataset_header_board.py, test_stored_dataset_rounds.py). Did not re-read the rest of the note."
+  details: "Added one sentence: create_dataset_headers and with_names bind their ids as one array, so no count of datasets or contributors reaches asyncpg's 32,767-argument limit."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-34a-pr2-followup"
+  at: "2026-11-24T03:55:44.045875Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md changed and this note lists it as a resource. Searched this note for stored_dataset, rounds header, dataset_rounds, mark_dataset_boards, rebuild_dataset, BOARD_OWNERS, backfill_dataset, StoredDatasetRounds, create_dataset_headers, group-free, shared-group and group id: no match. Did not read the rest of the note."

@@ -388,7 +388,10 @@ A marking pass reads the headers of every pooled dataset in one select
 (`_dataset_header_boards`) and makes the missing ones in one insert, so the header adds
 two statements to an event's marking, or four with headers missing, however many
 datasets, rounds or benchmark holders there are (measured against `f46c0b6237`,
-2026-11-24). The rows written grow by one mark per dataset. A scored trial marks a
+2026-11-24). The rows written grow by one mark per dataset. An event that no saved
+group compares adds four statements and one write, or six and two with headers missing,
+the same for two datasets or four, because main marked nothing for it (13 statements
+and no write on `f46c0b6237`, 17 and 19 here). A scored trial marks a
 published dataset's header before any group exists, so a rolled-back campaign publish
 leaves that one mark and none of a group board's.
 `rebuild_dataset` writes the rows first, before the group boards, in one commit under the
