@@ -205,6 +205,27 @@ async def test_every_gateway_provider_lists_a_seeded_model_once(session) -> None
     assert stored == len(gateway_providers())
 
 
+async def test_seeding_a_list_tells_open_pickers_once(
+    session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding (2026-11-24): a seeded list reaches open model pickers as a synced
+    one does, once per run; a reseed that stores nothing tells none."""
+    dev_db = _load_dev_db()
+    sent: list[str] = []
+
+    async def notify(_session) -> None:
+        """Record one notice instead of sending it."""
+        sent.append("platform_models")
+
+    monkeypatch.setattr(dev_db, "notify_platform_model_pages", notify)
+
+    await dev_db.seed_gateway_models(session, GATEWAY)
+    assert sent == ["platform_models"]
+
+    await dev_db.seed_gateway_models(session, GATEWAY)
+    assert sent == ["platform_models"]
+
+
 async def test_a_reseed_keeps_a_gateway_list_the_sync_already_stored(session) -> None:
     """Review finding (2026-11-24): `dev:db` run again must not replace a model list the
     gateway sync stored; only providers with no list get the seeded one."""

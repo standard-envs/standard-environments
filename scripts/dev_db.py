@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 
 from ge_api.db.clock import database_now  # noqa: E402
 from ge_api.db.tables import Task, User, UserCapability  # noqa: E402
+from ge_api.services.live_changes import notify_platform_model_pages  # noqa: E402
 from ge_api.services.platform_catalogs import (  # noqa: E402
     gateway_providers,
     store_gateway_catalog,
@@ -128,8 +129,9 @@ def configured_gateway_id() -> str | None:
 
 async def seed_gateway_models(session: AsyncSession, gateway_id: str) -> None:
     """List one fake model for each gateway provider with no list under *gateway_id*,
-    the row key the picker reads; the gateway's own sync replaces it once it answers."""
+    the picker's row key, and tell open pickers; a sync of that provider replaces it."""
     observed_at = await database_now(session)
+    changed = False
     for provider_id in gateway_providers():
         stored = await stored_gateway_models(
             session, provider_id, gateway_id=gateway_id
@@ -154,7 +156,11 @@ async def seed_gateway_models(session: AsyncSession, gateway_id: str) -> None:
             stale_until=None,
             provider_total=1,
         )
-        await store_gateway_catalog(session, gateway_id, provider_id, catalog)
+        changed |= await store_gateway_catalog(
+            session, gateway_id, provider_id, catalog
+        )
+    if changed:
+        await notify_platform_model_pages(session)
 
 
 async def _seed(url: URL) -> str | None:
