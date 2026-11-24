@@ -1048,6 +1048,8 @@ async def test_purge_fence_survives_commits_and_releases(
                 release.set()
                 # Hang guard, not a speed bound. #1158's score projection runs
                 # in this commit, and that drain ran past 5s on 2026-11-24.
+                # The date stays beside this cap. "This commit" is the writer
+                # transaction's projection, which is what the wait has to cover.
                 result = await asyncio.wait_for(deletion, 30)
                 assert result.outcome == (
                     "deleted" if finish == "deleted" else "archived"
