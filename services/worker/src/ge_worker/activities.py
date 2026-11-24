@@ -819,20 +819,7 @@ class JobActivities:
         job_id, run_id = row
         if await self._workflow_running(job_id):
             return False
-        async with self._service.sessionmaker() as session:
-            result = cast(
-                sa.CursorResult[Any],
-                await session.execute(
-                    sa.update(JobSubmission)
-                    .where(
-                        JobSubmission.job_id == job_id,
-                        JobSubmission.workflow_run_id == run_id,
-                    )
-                    .values(workflow_run_id=None)
-                ),
-            )
-            await session.commit()
-        if not result.rowcount:
+        if not await self._service.release_orphaned_job(job_id, run_id):
             return False
         logger.warning("job %s had no running workflow; released", job_id)
         return True

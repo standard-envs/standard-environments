@@ -1321,6 +1321,11 @@ head=<id> followers=<count>` after commit; each signalled follower still waiting
 an image logs `runner image wake delivered job-<id>`. Use those lines to verify the
 deadline and release paths before the separate removal of `held-preparation-retry`;
 the existing 30-second row remains during rollout and recovers unarmed successors.
+Cancellation or a missing workflow transfers the retry and later delivery deadline
+to the next head. Preparation failures and identity changes arm the old group's
+next head after commit; a crash in that gap still needs startup, an event or the sweep.
+An unconfirmed NOT_FOUND leaves the owner for orphan reconciliation; the sweep can
+recover an unarmed successor only after the vanished owner is released.
 
 A missing or invalid runner publication key is isolated to its image lane during
 control startup and admission. The controller retains the last selected SQL policy.
