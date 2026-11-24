@@ -330,6 +330,8 @@ async def test_due_pass_does_not_wake_a_head_early(lane, sessions) -> None:
     await _deliver_looks(activities, client, [job_id])
     wait = await activities.wake_due()
     assert wait is not None and wait > 0
+    # Not redundant with `wait`, which is positive for any future deadline: a due
+    # pass that treats a look or deadline as always due fails on this line.
     assert client.woken == []
     async with sessions() as session:
         await session.execute(

@@ -554,6 +554,8 @@ async def test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing(lane) -
             )
             seen: list[tuple[str, str | None]] = []
             try:
+                # Real time on purpose, as in this file's other loop tests;
+                # each wait is bounded by its own 20 s timeout.
                 with env.auto_time_skipping_disabled():
                     while [name for name, _ in seen].count(survivor) < 3:
                         seen.append(await asyncio.wait_for(outcomes.get(), timeout=20))

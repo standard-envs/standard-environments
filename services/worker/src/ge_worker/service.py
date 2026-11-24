@@ -7156,11 +7156,7 @@ class JobService:
         group = _held_image_group()
         async with self._sessionmaker() as session:
             query = (
-                sa.select(
-                    JobSubmission.job_id,
-                    JobSubmission.runner_image_retry_at,
-                    JobSubmission.due_at,
-                )
+                sa.select(JobSubmission.job_id)
                 .where(
                     _eligible_held_preparation(self.deployment),
                     JobSubmission.runner_image_held_at.is_not(None),
