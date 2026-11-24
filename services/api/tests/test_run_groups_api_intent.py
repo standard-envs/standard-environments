@@ -2032,7 +2032,9 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
         request["run"]["sandbox"] = {"provider": "gcpbatch"}
         # Production's workers drain the warm-up's queue after its commit. Draining it
-        # here keeps api_app from draining it at the start of the timed request.
+        # here keeps api_app from draining it at the start of the timed request. api_app
+        # calls this same helper, so the timed request finds nothing left to drain and
+        # only scans the emptied queues (11 statements).
         await settle_workers(session)
 
         started = time.monotonic()
