@@ -34,7 +34,12 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
 from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, ReconcileRow
-from ge_worker.workflows.reconcile import ReconcileWorkflow, due_rows, wake_due
+from ge_worker.workflows.reconcile import (
+    RECONCILE_BOUND_FROM_CONFIGURE,
+    ReconcileWorkflow,
+    due_rows,
+    wake_due,
+)
 
 #: Every optional row on, so no setting-gated row escapes a check.
 ALL_ROWS = housekeeping(
@@ -665,14 +670,16 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
     lower the bound: the run hands over early, and its replay stays deterministic."""
     request = _input(iterations=180)
     real_patched = workflow.patched
-    pre_deploy: list[str] = []
+    recorded: dict[str, bool] = {}
+    pre_deploy = True
 
     def before_the_patch(patch_id: str) -> bool:
-        """The first consumed `configure` ran on a worker without the patch."""
-        if not pre_deploy:
-            pre_deploy.append(patch_id)
-            return False
-        return real_patched(patch_id)
+        """One id keeps its first result. The pre-deploy configure is the first id."""
+        nonlocal pre_deploy
+        if patch_id not in recorded:
+            recorded[patch_id] = False if pre_deploy else real_patched(patch_id)
+            pre_deploy = False
+        return recorded[patch_id]
 
     monkeypatch.setattr(workflow, "patched", before_the_patch)
     async with (
@@ -699,6 +706,13 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
         with pytest.raises(WorkflowContinuedAsNewError):
             await handle.result(follow_runs=False)
         assert await env.get_current_time() - started < timedelta(seconds=10)
+        configure_ids = [
+            patch_id
+            for patch_id in recorded
+            if patch_id.startswith(f"{RECONCILE_BOUND_FROM_CONFIGURE}/")
+        ]
+        assert len(configure_ids) >= 2, recorded
+        assert recorded[configure_ids[0]] is False
         # The handle follows the latest run, which is the continuation; read the first.
         history = await env.client.get_workflow_handle(
             handle.id, run_id=handle.result_run_id

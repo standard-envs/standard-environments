@@ -553,9 +553,10 @@ async def test_asks_without_a_suggestion_still_hand_over_before_the_history_grow
             len((await _history(env.client, handle.id, run)).events) for run in runs
         ]
     assert len(runs) > 1, lengths
-    # The round is sent while the pass waits, so the asks land as one batch.
-    # Review finding shown invalid: a lone ask's four events is the other test.
-    # This ceiling is that batch, measured under 3 events per ask.
+    # Asks are sent while the pass waits, then the gate opens, so they are one batch.
+    # Review (PR 2660), shown invalid: the other test budgets four events an unbatched
+    # ask takes, and its ceiling moves with HISTORY_BOUND. This fails unless that
+    # constant stays 1,000, and a run may pass it by at most this one batch.
     assert bound == rebuild_workflow.HISTORY_BOUND
     assert max(lengths) <= bound + 3 * asks_per_round, lengths
 
