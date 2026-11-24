@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "lane7/lane7-2660-followup"
+  at: "2026-11-24T03:24:52.851190Z"
+  kind: reread
+  status: pass
+  method: "Reread the HISTORY_BOUND sentence against a633cbd8d2 (authored 2026-11-23) and the same sentence in okf/architectures/temporal-orchestration.md. NOT reread: the rest of analyze-board.md."
+  details: "The handover was added 2026-11-23, after the 2026-11-20 incident, matching temporal-orchestration.md."
+- note: "okf/architectures/campaigns.md"
+  by: "lane7/lane7-2660-followup"
+  at: "2026-11-24T03:33:09.766287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for HISTORY_BOUND, continue as new, handover, and 2026-11-20 or 2026-11-23. No match. The note does not describe the worker history handover. Not re-read otherwise."
+  details: "Named because analyze-board.md is a source. The handover date sentence does not change a claim in campaigns.md."
