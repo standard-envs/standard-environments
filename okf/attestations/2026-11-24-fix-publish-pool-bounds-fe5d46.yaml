@@ -11,3 +11,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for the blocking pool, upload fan-out, and a stored-manifest read inside a publication session. It names none of those. Not re-read otherwise."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "grok/publish-pool-bounds"
+  at: "2026-11-24T05:18:16.948640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for the blocking pool, upload concurrency, and a stored-manifest read. It names none of those. Not re-read otherwise."
