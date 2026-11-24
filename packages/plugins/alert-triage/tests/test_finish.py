@@ -600,6 +600,19 @@ def test_ready_reports_a_body_read_failure_not_a_missing_marker(repo, run_dir, t
         report(run_dir / "out", state="ready", rounds=1, note="")
 
 
+def test_ready_refuses_a_trailing_marker_for_another_group(repo, run_dir, target, signed_in, gh):
+    """A body naming a stale group cannot satisfy the run's own marker."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/mine": {}}))
+    gh.open_body = "## Existing\n\nError-Group: projects/p/groups/stale\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
     """A republish that failed keeps the earlier PR's link, but the fix it carried never
     went up, so `ready` is refused until a publish succeeds (PR 1773 review)."""

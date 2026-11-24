@@ -1386,13 +1386,15 @@ def test_the_retry_branch_copies_the_marked_checkpoint_to_the_fresh_object(
 retry=false
 for arg in "$@"; do
   if [ "$retry" = true ]; then out="$arg"; retry=false; fi
+  if [ "$take_fixing" = true ]; then fixing="$arg"; take_fixing=false; fi
   case "$arg" in
     --write-checkpoint|--mark-retry) retry=true ;;
+    --fixing) take_fixing=true ;;
   esac
 done
 case "$*" in
   *--trusted-pulls*) echo {group} ;;
-  *--write-checkpoint*) printf '%s\t%s\t0\n' {group} 0 > "$out" ;;
+  *--write-checkpoint*) printf '%s\t%s\t0\n' {group} "$fixing" > "$out" ;;
   *--mark-retry*) sed -i '' 's/\t0$/\t1/' "$out" 2>/dev/null ||
                   sed -i 's/\t0$/\t1/' "$out"; echo mark >> {log} ;;
 esac""",
@@ -1433,5 +1435,8 @@ esac""",
     fresh = copies / "gs___bucket_alert-triage-fresh.txt"
     state = copies / "gs___bucket_alert-triage-unresolved.txt"
     for uploaded in (fresh, state):
-        assert uploaded.read_text().rstrip().splitlines()[-1].endswith("\t1"), uploaded
+        group_name, fixing, retry = (
+            uploaded.read_text().rstrip().splitlines()[-1].split("\t")
+        )
+        assert group_name == group and fixing.isdigit() and retry == "1", uploaded
     assert "::warning title=Error group not resolved::" in done.stdout
