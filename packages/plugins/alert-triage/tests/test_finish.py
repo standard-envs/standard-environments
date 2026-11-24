@@ -41,7 +41,10 @@ class FakeGh:
         if args[:2] == ("pr", "view"):
             if "--json" in args and "body" in args:
                 return subprocess.CompletedProcess(
-                    args, 0 if not self.body_fail else 1, self.open_body + "\n", self.body_fail
+                    args,
+                    0 if not self.body_fail else 1,
+                    json.dumps({"body": self.open_body}),
+                    self.body_fail,
                 )
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
         if args[:2] == ("pr", "edit") and self.edit_fail:
@@ -608,6 +611,20 @@ def test_ready_refuses_a_trailing_marker_for_another_group(repo, run_dir, target
     evidence.mkdir(parents=True)
     (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/mine": {}}))
     gh.open_body = "## Existing\n\nError-Group: projects/p/groups/stale\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_ready_refuses_a_crlf_body_deploy_cannot_read(repo, run_dir, target, signed_in, gh):
+    """Deploy's raw pattern needs LF; a CRLF body must not be accepted as ready."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    gh.open_body = f"## x\r\n\r\nError-Group: {group}\r\n"
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
         report(run_dir / "out", state="ready", rounds=1, note="")

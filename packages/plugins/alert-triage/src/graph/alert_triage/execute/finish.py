@@ -105,10 +105,10 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
     )
     if found.returncode == 0 and found.stdout.strip():
         marker = re.search(r"(?m)^Error-Group:.*$", body)
-        current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body", "-q", ".body")
+        current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body")
         if current.returncode != 0:
             raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
-        existing = current.stdout
+        existing = json.loads(current.stdout).get("body") or ""
         # Only deploy's own trailing marker is ours; prose keeps its text.
         trailing = LONE_MARKER.search(existing.rstrip())
         cleaned = (existing[: trailing.start()] if trailing else existing).rstrip()
@@ -205,10 +205,10 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
         url = last.pr_url
         if url is None:
             raise ValueError("ready needs a published pull request: run `finish publish` first")
-        current = _gh(Path.cwd(), "pr", "view", url, "--json", "body", "-q", ".body")
+        current = _gh(Path.cwd(), "pr", "view", url, "--json", "body")
         if current.returncode != 0:
             raise ValueError(f"gh pr view body failed: {redact(current.stderr.strip())}")
-        found = TRAILING_MARKER.search(current.stdout)
+        found = TRAILING_MARKER.search(json.loads(current.stdout).get("body") or "")
         expected = marker.removeprefix("Error-Group:").strip()
         if found is None or found[1] != expected:
             raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
