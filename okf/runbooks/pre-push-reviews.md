@@ -328,6 +328,10 @@ Harbor with what GE records or reads from it; `HARBOR_READERS` now names ten (`t
 issue 1863): a Harbor pin move changes the
 lock, and no Harbor test names it. A package's `pyproject.toml` alone selects none of
 them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update.md`.
+Since 2026-11-24 a run-analysis `plugin.toml` or `src/` change selects both ge-core plugin-exec
+tests (`test_plugin_exec.py` and `test_plugin_exec_integrity.py`) from one `SHARED_GUARD_INPUTS`
+row, because both run the shipped `ra_report.py finish`; before then only the first was selected,
+and #2598's attempt-contract change left the second red on main.
 Since 2026-11-15 a new revision under `services/api/migrations/versions/` also selects
 `services/api/tests/test_schema_revision.py`, which keeps `migrations/HEAD` equal to the scripts'
 single head so two migration PRs conflict on that file. Before then a revision selected only

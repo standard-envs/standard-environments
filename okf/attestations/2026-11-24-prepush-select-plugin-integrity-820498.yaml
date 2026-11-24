@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/lane4-prepush-select"
+  at: "2026-11-24T03:07:45.331108Z"
+  kind: reread
+  status: pass
+  method: "Read the SHARED_GUARD_INPUTS paragraph against scripts/run_touched_tests.py and the two new test_prepush_scope cases; the new sentence names the row this PR adds. Did not reread the rest of the note."
+  details: "Name the run-analysis plugin-exec guard row"
