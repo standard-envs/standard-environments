@@ -109,13 +109,34 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
     assert len(api) == 3
 
 
+def _timeout_key(line: str) -> bool:
+    """A `timeout-minutes` key, including a sequence-entry step's `- ` form."""
+    return bool(re.match(r"^\s*-?\s*timeout-minutes: ", line))
+
+
+def _shell_timeout(run: str) -> bool:
+    """A shell command named `timeout`, at a command position, not quoted prose."""
+    return bool(re.search(r"(?m)(?:^|[;&|]\s*)timeout\s", run))
+
+
+def test_the_timeout_matchers_see_every_form():
+    """The two matchers that the guard rests on, pinned on sample strings."""
+    assert _timeout_key("    timeout-minutes: 5")
+    assert _timeout_key("      - timeout-minutes: 5")
+    assert not _timeout_key("    # timeout-minutes: 5")
+    assert _shell_timeout("timeout 5m pytest")
+    assert _shell_timeout("echo start && timeout 5m pytest")
+    assert _shell_timeout("echo start; timeout 5m pytest")
+    assert not _shell_timeout("echo 'timeout 5m pytest'")
+
+
 def test_every_workflow_timeout_has_a_dated_incident():
     """Code rule 12: a job or step timeout needs a dated comment beside it; the
     per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
     for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
         lines = path.read_text().splitlines()
         for index, line in enumerate(lines):
-            if not re.match(r"^\s*-?\s*timeout-minutes: ", line):
+            if not _timeout_key(line):
                 continue
             above: list[str] = []
             for row in reversed(lines[:index]):
@@ -146,9 +167,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
     for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             for step in job.get("steps") or ():
-                assert not re.search(
-                    r"(?m)(?:^|[;&|]\s*)timeout\s", step.get("run") or ""
-                ), (path.name, name)
+                assert not _shell_timeout(step.get("run") or ""), (path.name, name)
 
 
 def test_python_type_gate_covers_every_workspace_source_root():

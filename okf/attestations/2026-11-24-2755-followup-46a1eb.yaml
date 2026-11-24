@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/2755-followup"
+  at: "2026-11-24T16:21:45.914900Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manual CI paragraph against the widened timeout guard (yaml, sequence-entry steps, shell operators)."
