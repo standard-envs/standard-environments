@@ -90,7 +90,7 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
     replacement_ref = None
     polling = asyncio.create_task(service.poll_once(job_id, "owner"))
     try:
-        await asyncio.wait_for(entered.wait(), timeout=5)
+        await asyncio.wait_for(entered.wait(), timeout=HANG_GUARD_S)
         async with factory() as writer:
             await writer.execute(sa.text("SET LOCAL statement_timeout = '750ms'"))
             row = await persisted_job(writer, job_id)
