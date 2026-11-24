@@ -2562,7 +2562,7 @@ async def _benchmark_boards(
     # Every board of a benchmark is built as its owner, who must read the change.
     await read_counts(
         session,
-        [(counted[o], owner_of[o]) for o in owner_of if counted[o] is not None],
+        [(view, owner_of[o]) for o in owner_of if (view := counted[o]) is not None],
     )
     readable = [
         o
@@ -2892,7 +2892,8 @@ async def _rounds_owners(
         )
     }
     await read_counts(
-        session, [(counted[b], o) for b, o in owners.items() if counted[b] is not None]
+        session,
+        [(view, o) for b, o in owners.items() if (view := counted[b]) is not None],
     )
     counting = [
         (benchmark_id, owner)
