@@ -341,6 +341,9 @@ def _span_end(text: str, start: int, codes: list[tuple[int, int]]) -> int | None
     """Where the `[` at *start* closes, counting brackets only in its own span of
     *codes*, skipping strings; None when nothing closes it, so it hides nothing."""
     at = bisect.bisect_right(codes, (start, len(text))) - 1
+    # Review finding shown invalid (Codex, PR 2726 r5): prose quotes are no strings, so
+    # a `[` after a quoted backtick sits in the span CommonMark pairs; markdown-it puts
+    # "[draft" of 'is "`" then [draft `x`' inside <code>, so that `[` opens no array.
     home = at >= 0 and start < codes[at][1]
     # A quoted `[` closes inside its own code span; a bare one finds and skips each code
     # span outside strings as it walks, so a backtick in a string pairs with none.
