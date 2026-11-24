@@ -399,9 +399,8 @@ async def _committed_failed_measure(
 async def _committed_refused_retry(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ):
-    """A committed comparison whose last edit job failed on a retryable reason the
-    scheduler declined to retry, its ask left: the factory, the comparison id and the
-    failed edit group's id."""
+    """Commit a comparison whose last edit job failed retryably, its retry declined and
+    its ask left; return the factory, comparison id and the failed edit group's id."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     async with factory() as seed:
         comparison_id, (base, edit) = await _committed_launch(
