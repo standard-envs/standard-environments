@@ -688,10 +688,8 @@ async def _follow_dropped(
     from ge_api.services.score_projection import project_before_locks
 
     if families := set((await _member_families(session, dropped)).values()):
-        # Review finding shown invalid: rows this transaction queued would lock families
-        # after the marks above, but on main they project at `before_commit`, after the
-        # same marks, so this adds no LockOrderError; it projects them before the follow
-        # instead.
+        # A member mark above projected this transaction's rows (`_mark_member_boards`),
+        # so after one this asks no family; a close with no mark projects them here.
         await project_before_locks(session)
         await follow_queued_jobs(session, (), extra, families=families)
 
@@ -771,7 +769,11 @@ async def _mark_member_boards(
     # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
     # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards
+    from ge_api.services.score_projection import project_before_locks
 
+    # Queued scores project first (`lock_order.STAGES`), this owner locked with theirs,
+    # since neither a family nor an owner may be asked once a mark began.
+    await project_before_locks(session, [benchmark.benchmark_id])
     await mark_member_boards(
         session, benchmark, await _member_families(session, changed)
     )
