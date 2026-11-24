@@ -6391,15 +6391,17 @@ class JobService:
                 and row.status is RunStatus.PENDING
                 and row.wait_reason in (None, *store.ADMISSIBLE_WAIT_REASONS)
             ):
+                # Nothing else writes an admissible reason, so a queued row asked for
+                # its pass when it was set; the image reset below clears the sign.
+                queued = row.wait_reason is not None
                 if row.environment in RUNNER_IMAGE_LANES:
                     row.wait_reason = "runner_image"
                     await self._check_runner_image(session, row)
-                # Nothing else writes an admissible reason, so a row already admissible
-                # asked for its pass when it was set.
                 if row.status is RunStatus.PENDING and row.wait_reason is None:
                     row.wait_reason = "capacity"
                     # Admissible now, and no wake column changed: ask for the pass.
-                    wake_dispatcher_on_commit(session.sync_session)
+                    if not queued:
+                        wake_dispatcher_on_commit(session.sync_session)
                 # Nothing is due while it queues: only a claim, or a change, moves it.
                 row.due_at = None
             await session.commit()
