@@ -1588,7 +1588,10 @@ async def test_an_own_key_cli_order_with_a_self_hosted_judge_keeps_the_refusal(
     )
 
     class Judge:
+        """A judge transport that always answers pass."""
+
         async def post(self, url, *, headers, json_body):
+            """Return a passing verdict for any request."""
             content = '{"verdict": "pass", "reason": "READY"}'
             return 200, json.dumps(
                 {"choices": [{"message": {"content": content}}]}
