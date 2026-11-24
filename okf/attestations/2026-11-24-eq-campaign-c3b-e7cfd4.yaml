@@ -1,0 +1,32 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-c3b"
+  at: "2026-11-24T17:09:16.673432Z"
+  kind: reread
+  status: pass
+  method: "Reread the close rule and the sweep paragraph against campaigns.py (_end, end_benchmark_campaigns), custom_benchmarks.py (follow_closed, _follow_dropped), campaign_cells.py (follow_jobs lock order, hold_campaigns, lock_campaigns) and campaign_reconcile.py (reconcile_campaigns). Not reread: the rest of the note."
+  details: "The close rule says the close follows its members' carries inside _end in one id-sorted FOR UPDATE; the sweep paragraph names its per-pass count line."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaign-c3b"
+  at: "2026-11-24T17:09:17.647120Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign-pin and member-removal sentence against follow_closed in custom_benchmarks.py and its caller end_benchmark_campaigns in campaigns.py. Not reread: the rest of the note."
+  details: "Unpublish, archive and delete now reopen carried tiles for every member in their own commit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/campaign-c3b"
+  at: "2026-11-24T17:09:18.663739Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched the bodies for follow_closed, end_benchmark_campaigns, set_member_order, carried tile and the campaign-reconcile sweep; the hits (set_member_order mark order, the sweep marking boards) are unchanged, since this diff adds no mark and the sweep line writes nothing. Not read beyond the hits."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/campaign-c3b"
+  at: "2026-11-24T17:09:18.663739Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched the bodies for follow_closed, end_benchmark_campaigns, set_member_order, carried tile and the campaign-reconcile sweep; the hits (set_member_order mark order, the sweep marking boards) are unchanged, since this diff adds no mark and the sweep line writes nothing. Not read beyond the hits."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/campaign-c3b"
+  at: "2026-11-24T17:09:18.663739Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched the bodies for follow_closed, end_benchmark_campaigns, set_member_order, carried tile and the campaign-reconcile sweep; the hits (set_member_order mark order, the sweep marking boards) are unchanged, since this diff adds no mark and the sweep line writes nothing. Not read beyond the hits."
