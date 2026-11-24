@@ -8,6 +8,7 @@ import logging
 import re
 import time as clock
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -27,9 +28,12 @@ from test_custom_benchmark_rounds_api import (
     _trial as _score_trial,
 )
 from test_leaderboard_model_refresh import _settings as _model_settings
+from test_run_ends import _slot
 
-from ge_api.db.tables import ScoreRefreshQueue, TrialOutcome, User
+from ge_api.db import background
+from ge_api.db.tables import ScoreRefreshQueue, Task, TrialOutcome, User
 from ge_api.services import (
+    analyze_rebuild,
     analyze_stats,
     campaign_cells,
     comparison_verdicts,
@@ -542,3 +546,100 @@ async def test_a_successful_drain_does_not_report_a_commit_on_outer_rollback(
     fields = _fields(line)
     assert fields["jobs"] == 1
     assert fields["projection_to_commit_ms"] == 0
+
+
+async def test_a_held_projection_logs_an_arrival_then_its_run_end_asks_once(
+    isolated_engine, caplog, monkeypatch
+) -> None:
+    """A held projection logs an owner arrival. The run's end asks once."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        started = []
+
+        async def start(kind, owner, run_finished):
+            """Count the starts produced by the held write and its run's end."""
+            started.append((kind, owner, run_finished))
+
+        monkeypatch.setattr(analyze_rebuild, "_starter", start)
+        caplog.clear()
+        job, _trial_row = await _score_trial(session, group, task, reward=0.5)
+        job.status = RunStatus.RUNNING
+        await _slot(session, group, task, job)
+        await session.commit()
+        await background.drain_beside()
+        assert started == []
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == analyze_rebuild._ask_line.name
+        ] == [
+            f"analyze held score kind=benchmark owner={group.custom_benchmark_id} "
+            "arrivals=1"
+        ]
+
+        caplog.clear()
+        job.status = job.terminal_status = RunStatus.SUCCEEDED
+        await session.commit()
+        await background.drain_beside()
+        assert started == [("benchmark", group.custom_benchmark_id, True)]
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == analyze_rebuild._ask_line.name
+        ] == [
+            f"analyze rebuild ask kind=benchmark owner={group.custom_benchmark_id} "
+            "reasons=run_completion gap_bypass=true"
+        ]
+
+
+async def test_task_insert_and_removal_log_their_exact_rebuild_reasons(
+    isolated_engine, caplog
+) -> None:
+    """A task version insert adds family data, while its delete removes data."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        await _score_trial(session, group, task, reward=0.5)
+        await session.commit()
+
+        added = Task(
+            org=task.org,
+            name=task.name,
+            version=task.version + 1,
+            digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            contributor_id=task.contributor_id,
+            title=task.title,
+        )
+        caplog.clear()
+        session.add(added)
+        await session.commit()
+        await background.drain_beside()
+        data_asks = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == analyze_rebuild._ask_line.name
+        ]
+
+        caplog.clear()
+        await session.delete(added)
+        await session.commit()
+        await background.drain_beside()
+        removal_asks = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == analyze_rebuild._ask_line.name
+        ]
+
+    expected_prefix = (
+        f"analyze rebuild ask kind=benchmark owner={group.custom_benchmark_id} "
+    )
+    assert (data_asks, removal_asks) == (
+        [expected_prefix + "reasons=score_data gap_bypass=false"],
+        [expected_prefix + "reasons=removal gap_bypass=false"],
+    )

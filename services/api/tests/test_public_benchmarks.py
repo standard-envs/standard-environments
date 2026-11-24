@@ -51,7 +51,7 @@ from ge_api.db.tables import (
 from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
-from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY
+from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY, rebuild_causes
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
@@ -623,6 +623,8 @@ async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, use
     await session.flush()
     admin = Principal(user_id=ADMIN, role=Role.ADMIN)
     await set_published(session, admin, other.benchmark_id, published=True)
+    listing_owner = (LISTING, listing.benchmark_id)
+    assert rebuild_causes(session)[listing_owner] == ("listing_publication",)
     group = await _group(session, other, tasks[:1])
     finished = FINISHED + timedelta(hours=5)
     await _trial(session, group, tasks[0], reward=0.3, finished_at=finished)

@@ -1,0 +1,42 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T03:44:51.306607Z"
+  kind: reread
+  status: pass
+  method: "Read the changed timing and recount paragraphs against the frame commit hook, existing score and listing writers, and pass snapshots. Reviewed the start recovery log and gap flag. Runtime tests pending."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T03:44:52.268460Z"
+  kind: reread
+  status: pass
+  method: "Read the callback and indexing sections against object_metadata, batch_events.store_call_records and the dated metadata ruling. The runtime path was not exercised."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T03:44:53.218317Z"
+  kind: reread
+  status: pass
+  method: "Read the public listing section against set_listed, refresh_listings and the listing commit listener. The changes label existing asks and preserve the listed-owner selection and start arguments. Other sections were not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T03:44:54.151217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for Analyze, board rebuild and score-drain references. Its Analyze source now describes diagnostic logs. Campaign scheduling and accounting were not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T03:44:55.095213Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/session, outer commit and replacement recheck and compared the changed Analyze-only listener with the recheck section. Classifier and backfill behavior were not exercised or reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T03:44:56.038285Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched benchmark service, listing publication and security-approval sections. The benchmark diff only labels existing listing refresh asks. Conversion and authorization were not exercised or reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq/analyze-pr1a-small"
+  at: "2026-11-24T04:27:08.748511Z"
+  kind: reread
+  status: pass
+  method: "Read the R1 reason descriptions against the existing settlement listener, the visibility-triggered listing refresh, and the two real-path red and green witnesses. The request flow and stored results are unchanged."

@@ -550,7 +550,9 @@ async def write_model_settings(
 
     # A changed definition: the stored page is the old setup's until the rebuild.
     await mark_setups(session, setup_kind(row), [row.id], DEFINITION)
-    request_rebuilds(session, [(setup_kind(row), context.owner.owner_id)])
+    request_rebuilds(
+        session, [(setup_kind(row), context.owner.owner_id)], cause="definition"
+    )
     return ModelGroupContext(
         context.owner,
         context.evidence,

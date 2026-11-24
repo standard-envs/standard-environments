@@ -80,6 +80,7 @@ from ge_api.services.leaderboard_model_groups import (
     model_group_page,
 )
 from ge_api.services.leaderboard_sort import COLUMNS, model_label
+from ge_api.services.pass_timing import pass_count
 from ge_api.services.public_run_labels import (
     Usage,
     cost_label,
@@ -998,6 +999,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         session, families, counted_trials(STRANGER)
     )
     held = {part: wait and going for part, wait in waits.items()}
+    pass_count("listing_hold_analysis", int(held[ANALYSIS]))
+    pass_count("listing_hold_measures", int(held[MEASURES]))
     stale = {LEADERBOARD: moved or sources.get(LEADERBOARD) != source} | {
         part: (moved or sources.get(part) not in (want, _ABSENT + want))
         and not held[part]
@@ -1109,7 +1112,11 @@ async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> 
                 )
             )
         )
-        request_rebuilds(session, [(LISTING, listed_id) for listed_id in listed])
+        request_rebuilds(
+            session,
+            [(LISTING, listed_id) for listed_id in listed],
+            cause="listing_recovery",
+        )
     return len(listed)
 
 
@@ -1147,7 +1154,7 @@ async def ask_pass_listing(
             )
         )
         if listed is not None:
-            request_rebuilds(session, [(LISTING, benchmark_id)])
+            request_rebuilds(session, [(LISTING, benchmark_id)], cause="listing_pass")
 
 
 async def ask_setup_listing(
@@ -1163,7 +1170,7 @@ async def ask_setup_listing(
     # A *final* board, which leaves no mark, is the event the listing waits for, so it
     # skips the gap as a run's last job does; a mark left means another build follows.
     owners = [(LISTING, benchmark_id) for benchmark_id in listed]
-    request_rebuilds(session, owners, run_finished=final)
+    request_rebuilds(session, owners, run_finished=final, cause="listing_setup")
 
 
 def ask_listings_on_commit(sync_session: Session) -> None:
@@ -1196,5 +1203,12 @@ def ask_listings_on_commit(sync_session: Session) -> None:
         for kind, owner in frame.run_finished
         if kind == "benchmark" and owner in listed
     }
-    request_rebuilds(session, [(LISTING, owner) for owner in ended], run_finished=True)
-    request_rebuilds(session, [(LISTING, owner) for owner in listed - ended])
+    request_rebuilds(
+        session,
+        [(LISTING, owner) for owner in ended],
+        run_finished=True,
+        cause="listing_commit",
+    )
+    request_rebuilds(
+        session, [(LISTING, owner) for owner in listed - ended], cause="listing_commit"
+    )

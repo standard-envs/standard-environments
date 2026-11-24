@@ -1540,7 +1540,9 @@ The session is the first of `x-claude-code-session-id`, `session-id` and `thread
 `trial-<id>`, else `job-<id>`, else `none/<date>`. Each call has its own object, written with
 `if_generation_match=0`, so two instances never write one name. The indexed fields are set as object
 metadata (`object_metadata`). A failed write logs the call id and the error class and never fails the
-call. `global_disable_no_log_param: true` makes LiteLLM ignore a body's `no-log`, which otherwise skips
+call. GCS allows 8 KiB of custom metadata. The record feeds the transcript row and the fallback
+`minted_at` stamp. The 2026-11-24 production log search found no upload rejections over two weeks.
+`global_disable_no_log_param: true` makes LiteLLM ignore a body's `no-log`, which otherwise skips
 every callback (probe 2026-11-10). LiteLLM logs a stream the client stopped reading as a success with
 error code 499, and the record calls it `client_disconnected`. The gateway's Cloud Run service gets CPU only
 while a request runs, so a write still running after the response is throttled; only an instance stopped within about 10 s of

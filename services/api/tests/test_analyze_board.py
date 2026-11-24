@@ -2527,9 +2527,10 @@ async def test_deleting_a_version_refreshes_its_benchmarks_in_id_order(
         await session.flush()
     refreshed: list[UUID] = []
 
-    async def record(_session, benchmark, _versions) -> None:
+    async def record(_session, benchmark, _versions, *, cause: str = "") -> None:
         """Note which benchmark is refreshed, in order."""
         refreshed.append(benchmark.benchmark_id)
+        assert cause == "removal"
 
     monkeypatch.setattr(task_deletion, "mark_member_boards", record)
     await task_deletion.remove_version(session, task)

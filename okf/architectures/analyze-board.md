@@ -1416,10 +1416,23 @@ the log under the API's WARNING root. It records time and counts and changes not
 does or writes.
 
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
-counts `again`, `groups`, `partitions`, `held` and `setups`, then `groups_ms`, `judge_ms`,
+counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
+`mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms` and `setup_wait_ms`, each as `name=value`.
+
+The mark counts come from the initial snapshots of Standard, Model, judge and dataset
+rounds header boards.
+The listing counts record whether the pass chose to hold Analysis and Measures.
+`analyze rebuild ask` logs `kind`, `owner`, distinct `reasons` and `gap_bypass` at
+outer commit. `run_settlement` covers both cancellation and a retry decision that ends
+a run through the settlement listener. `listing_publication` records visibility changes
+that can add or remove runs from listings. `analyze held score` counts committed
+arrivals on the held-score path once per affected owner and family.
+`analyze rebuild recovery` logs the attempts the start pass makes from its usual scan.
+For the 24-hour recount, aggregate by owner kind, owner ID and UTC hour. A worker may
+coalesce asks or repeat a pass, so the counts support comparison at the hourly grain.
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,

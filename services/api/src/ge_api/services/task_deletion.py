@@ -517,7 +517,7 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
     await project_before_locks(session, sorted(held))
     for benchmark_id in sorted(held):
         benchmark, changed = held[benchmark_id]
-        await mark_member_boards(session, benchmark, changed)
+        await mark_member_boards(session, benchmark, changed, cause="removal")
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

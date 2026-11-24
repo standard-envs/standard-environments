@@ -74,7 +74,7 @@ async def set_listed(
         )
     )
     if listing_id is not None:
-        request_rebuilds(session, [(LISTING, benchmark_id)])
+        request_rebuilds(session, [(LISTING, benchmark_id)], cause="listing_publish")
         return benchmark
     require_live(benchmark)
     if not is_published(benchmark):
@@ -96,5 +96,5 @@ async def set_listed(
     await session.flush()
     # Review (PR 1529, persist the first refresh) still holds: the start pass and its
     # retry start a listing with no refresh time (`behind_listings`).
-    request_rebuilds(session, [(LISTING, benchmark_id)])
+    request_rebuilds(session, [(LISTING, benchmark_id)], cause="listing_publish")
     return benchmark

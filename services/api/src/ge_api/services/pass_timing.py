@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -17,7 +17,24 @@ from ge_core.process_logging import info_line
 _rebuild_line = info_line(f"{__name__}.rebuild")
 
 #: The counts a pass's line logs after its owner, in order.
-Count = Literal["again", "groups", "partitions", "held", "setups"]
+Count = Literal[
+    "again",
+    "groups",
+    "partitions",
+    "held",
+    "setups",
+    "mark_score",
+    "mark_data",
+    "mark_definition",
+    "listing_hold_analysis",
+    "listing_hold_measures",
+]
+#: Mark classes in the snapshots a pass already reads, independent of ask causes.
+MARK_COUNTS: dict[str, Count] = {
+    "score": "mark_score",
+    "data": "mark_data",
+    "definition": "mark_definition",
+}
 #: The phases of a pass, in order, which with `other` sum to its total.
 Phase = Literal["groups", "judge", "setups", "listing", "rounds"]
 #: The kinds of work inside the phases, summed across standard groups and setups.
@@ -154,6 +171,13 @@ def pass_count(name: Counted, n: int = 1) -> None:
     tally = PASS.get()
     if tally is not None:
         tally.counts[name] += n
+
+
+def pass_marks(marks: Mapping[UUID, tuple[str, str]]) -> None:
+    """Count each board's mark class in an existing pre-build snapshot, once."""
+    for _digest, why in marks.values():
+        if name := MARK_COUNTS.get(why):
+            pass_count(name)
 
 
 @contextmanager

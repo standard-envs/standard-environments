@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from uuid import UUID
@@ -15,8 +15,10 @@ from sqlalchemy.orm import Session, SessionTransaction
 
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.services.pass_timing import pass_lap, timed_pass
+from ge_core.process_logging import info_line
 
 logger = logging.getLogger(__name__)
+_ask_line = info_line(f"{__name__}.ask")
 
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
@@ -40,6 +42,7 @@ class RebuildAskFrame:
     owners: set[Owner] = field(default_factory=set)
     run_finished: set[Owner] = field(default_factory=set)
     causes: dict[Owner, set[str]] = field(default_factory=dict)
+    held_scores: dict[Owner, int] = field(default_factory=dict)
     # Causes ride in the frame so a released savepoint's labels merge into its parent
     # and a rolled-back one's are dropped with the asks they describe.
 
@@ -50,6 +53,8 @@ class RebuildAskFrame:
         for owner, labels in child.causes.items():
             if owner in child.owners and labels:
                 self.causes.setdefault(owner, set()).update(labels)
+        for owner, arrivals in child.held_scores.items():
+            self.held_scores[owner] = self.held_scores.get(owner, 0) + arrivals
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +124,11 @@ def _frames(
         ):
             root_frame.run_finished.clear()
             root_frame.run_finished.update(session.info.get(RUN_FINISHED_KEY) or ())
-        if not root_frame.owners and not root_frame.run_finished:
+        if (
+            not root_frame.owners
+            and not root_frame.run_finished
+            and not root_frame.held_scores
+        ):
             frames.pop(root, None)
     if not frames:
         session.info.pop(_FRAMES_KEY, None)
@@ -192,12 +201,29 @@ def request_rebuilds(
     *,
     run_finished: bool = False,
     cause: str | None = None,
+    causes: Mapping[Owner, Collection[str]] | None = None,
 ) -> None:
     """Ask for these owners' rebuilds once this session's outermost commit succeeds;
     *run_finished* (a run's end, or a listed setup's last board) skips the gap."""
     asked = set(owners)
     if not asked:
         return
+    frame = _write_frame(session)
+    frame.owners.update(asked)
+    if run_finished:
+        frame.run_finished.update(asked)
+    for owner in asked:
+        labels = set(causes.get(owner, ())) if causes is not None else set()
+        if cause is not None:
+            labels.add(cause)
+        if labels:
+            frame.causes.setdefault(owner, set()).update(labels)
+    if session.sync_session.get_nested_transaction() is None:
+        _mirror_root(session.sync_session, frame)
+
+
+def _write_frame(session: AsyncSession) -> RebuildAskFrame:
+    """The current transaction's frame, shared by ask and held-score observations."""
     sync = session.sync_session
     tx = sync.get_nested_transaction() or sync.get_transaction() or sync.begin()
     frames = _frames(sync, create=True)
@@ -206,14 +232,33 @@ def request_rebuilds(
         frame = RebuildAskFrame()
         frames[tx] = frame
         sync.info[_FRAMES_KEY] = frames
-    frame.owners.update(asked)
-    if run_finished:
-        frame.run_finished.update(asked)
-    if cause is not None:
-        for owner in asked:
-            frame.causes.setdefault(owner, set()).add(cause)
-    if sync.get_nested_transaction() is None:
-        _mirror_root(sync, frame)
+    return frame
+
+
+def note_held_scores(session: AsyncSession, owners: Iterable[Owner]) -> None:
+    """Record affected owners from a held-score write, without asking for a rebuild."""
+    found = set(owners)
+    if found:
+        frame = _write_frame(session)
+        for owner in found:
+            frame.held_scores[owner] = frame.held_scores.get(owner, 0) + 1
+
+
+def log_rebuild_frame(frame: RebuildAskFrame) -> None:
+    """Log committed asks and held-score arrivals once per affected owner."""
+    for kind, owner_id in sorted(frame.owners):
+        owner = (kind, owner_id)
+        _ask_line.info(
+            "analyze rebuild ask kind=%s owner=%s reasons=%s gap_bypass=%s",
+            kind,
+            owner_id,
+            ",".join(sorted(frame.causes.get(owner) or {"unknown"})),
+            str(owner in frame.run_finished).lower(),
+        )
+    for (kind, owner_id), arrivals in sorted(frame.held_scores.items()):
+        _ask_line.info(
+            "analyze held score kind=%s owner=%s arrivals=%d", kind, owner_id, arrivals
+        )
 
 
 def start_rebuilds(
@@ -281,6 +326,13 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     starter = _starter
     if starter is None:
         return len(owners)
+    for kind, owner_id in sorted(owners):
+        _ask_line.info(
+            "analyze rebuild recovery kind=%s owner=%s "
+            "reasons=recovery gap_bypass=false",
+            kind,
+            owner_id,
+        )
     # Starting an owner again only adds an ask to its running workflow (`USE_EXISTING`);
     # a retried start carries no `run_finished`, so a run in its gap waits out its 30 s.
     started = await asyncio.gather(
