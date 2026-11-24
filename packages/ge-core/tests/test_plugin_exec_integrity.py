@@ -224,6 +224,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
     for path, raw in (
         ("responses.json", json.dumps(responses).encode()),
         ("recorded/round.json", b'{"round": "r1"}'),
+        # Staged as production does; run-analysis 0.21.0 no longer reads it.
         (
             "previous-recommendations.json",
             b'{"source_analysis_id": "original", "suggestions": []}',
@@ -245,7 +246,8 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
         "if u['executions'][0]['execution_id'] == execution['execution_id'])\n"
         "entry = {'execution_id': execution['execution_id'], "
         "'error_type': None, 'error_reason': '', 'failure_mode': '', "
-        "'strengths': [], 'weaknesses': []}\n"
+        "'own_score': None, 'failures': [], 'grader': {'rating': None, 'missed': []}, "
+        "'issues': []}\n"
         "entry['observations'] = [{'kind': 'usage', "
         "'finding': 'Recorded input usage', 'basis': 'observed', "
         "'evidence': [{'path': facts_path.relative_to(out).as_posix(), "
@@ -253,7 +255,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
         "summary = {'task_id': unit['task_id'], "
         "'configuration': unit['configuration'], "
         "'attempts': [e['execution_id'] for e in unit['executions']], "
-        "'misses': [], 'what_changed': '', 'improvement': ''}\n"
+        "'what_changed': '', 'realism': []}\n"
         "first = unit['executions'][0]\n"
         "for path, block in ((ra_common.attempt_path(index, unit, first), entry), "
         "(ra_common.summary_path(index, unit), summary)):\n"
@@ -305,7 +307,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
         entry for entry in report_entries if entry.path == "recommendations.json"
     )
     recommendations = json.loads(await storage.get_bytes(previous_entry.digest))
-    assert recommendations["previous_analysis_id"] == "original"
+    assert recommendations == {"schema": 1, "suggestions": [], "verdicts": []}
     assert metrics["reward"] == 1
     assert metrics["metrics"]["input_tokens"]["value"] == 10
     assert metrics["metrics"]["cost_usd"]["value"] == 1
