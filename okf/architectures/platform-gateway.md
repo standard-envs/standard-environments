@@ -451,7 +451,8 @@ Only a held campaign pledge whose own-key quote was fresh at submission and
 expired by `fired_at` can be repriced; the route must still be unminted and
 unreleased. New jobs store `ge_own_key_budget` in the existing
 `harbor_job_config`, with the base estimate, total token allowance,
-additional estimate and trial count. The worker closes its read transaction
+additional estimate and trial count. A pledge stored before that field still
+replays when a resubmit only adds it. The worker closes its read transaction
 before fetching a fresh quote from the original account. The reprice reads
 the fresh catalog's request fee and that stored trial count, one fee per
 trial, through the same attempt helper as admission. It writes the fresh fee
@@ -468,6 +469,8 @@ Each child of a multi-child pledge is limited to its admitted estimate even
 when siblings refresh concurrently. A rebuilt own-key estimate equal to the stored one
 at one hundred-millionth of a dollar keeps that stored number, so a fee-free
 resubmit does not 409 and the pledge is not refused; a larger difference still is.
+A finite estimate the decimal context cannot quantize compares as itself, so
+that replay does not 500.
 An ordinary submission compares `estimated_usd` exactly, except that an estimate difference does not block the replay when both sides already have a model route.
 The activation reread includes the request fee in the route identity. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write

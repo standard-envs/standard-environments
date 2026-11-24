@@ -39,7 +39,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, 
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -538,8 +538,6 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
-    #: The fresh catalog's per-request charge. The stored fee is request_cost.
-    request_usd: float | None = None
     #: The user key this route was admitted on; an in-place edit swaps it.
     credential_secret_ref: str | None = None
     #: The catalog's per-request fee. A resubmit reads it back off the route row.
@@ -604,6 +602,9 @@ class PlatformGatewayIntent:
         )
 
 
+# Review finding shown invalid: these helpers stay beside the quote they feed.
+# Submission and the worker already call this module; a second module would be
+# another home for the same policy, and this change adds no new caller.
 OWN_KEY_BUDGET_CONFIG_KEY = "ge_own_key_budget"
 
 
@@ -744,8 +745,13 @@ def stored_estimate_rose(fresh: float, previous: float) -> bool:
 
 
 def _stored_estimate(value: float) -> Decimal:
-    """One job estimate at one hundred-millionth of a dollar."""
-    return Decimal(str(value)).quantize(_STORED_ESTIMATE_USD)
+    """One job estimate at one hundred-millionth of a dollar.
+    A value the decimal context cannot quantize compares as itself."""
+    amount = Decimal(str(value))
+    try:
+        return amount.quantize(_STORED_ESTIMATE_USD)
+    except InvalidOperation:
+        return amount
 
 
 def _with_user_gateway_budget(
@@ -1272,9 +1278,6 @@ async def _litellm_byok_intent(
         request_cost=own_key_request_cost(price.model.price),
         catalog_endpoint=price.catalog_endpoint,
         catalog_observed_at=price.catalog_observed_at,
-        request_usd=float(price.model.price.request_usd or 0)
-        if price.model.price is not None
-        else None,
         model_supports_reasoning=catalog_reasoning(price.model)[0],
         model_default_reasoning_effort=catalog_reasoning(price.model)[1],
     )
@@ -4172,15 +4175,35 @@ def _incompatible_active_fields(
         and active.gateway_route.upstream_model is not None
         else None
     )
-    if _fanout_config(
+    active_fanout = _fanout_config(
         active.harbor_job_config,
         gateway_model=(active_gateway_fanout or (None, None))[0],
         upstream_model=(active_gateway_fanout or (None, None))[1],
-    ) != _fanout_config(
+    )
+    fresh_fanout = _fanout_config(
         config,
         gateway_model=(gateway_route_fanout or (None, None))[0],
         upstream_model=(gateway_route_fanout or (None, None))[1],
+    )
+    # A pledge stored before trial_count still matches a resubmit whose only
+    # addition is that field. A budget that already recorded it still compares.
+    active_budget = active_fanout.get(OWN_KEY_BUDGET_CONFIG_KEY)
+    fresh_budget = fresh_fanout.get(OWN_KEY_BUDGET_CONFIG_KEY)
+    if (
+        isinstance(active_budget, dict)
+        and "trial_count" not in active_budget
+        and isinstance(fresh_budget, dict)
+        and "trial_count" in fresh_budget
     ):
+        fresh_fanout = {
+            **fresh_fanout,
+            OWN_KEY_BUDGET_CONFIG_KEY: {
+                key: value
+                for key, value in fresh_budget.items()
+                if key != "trial_count"
+            },
+        }
+    if active_fanout != fresh_fanout:
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")

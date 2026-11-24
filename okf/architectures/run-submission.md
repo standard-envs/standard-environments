@@ -3522,7 +3522,8 @@ existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.
 For a held own-key campaign job, submission stores estimate inputs in
 `ge_own_key_budget` inside the existing `harbor_job_config`, including the
-trial count. Only a quote fresh
+trial count. A pledge stored before that field still replays when a resubmit
+only adds it. Only a quote fresh
 at submission and expired by campaign fire is eligible, while the route remains
 unminted and unreleased. Before minting, the worker refreshes on the original
 account, adds one fresh request fee per stored trial, and checks the estimate
@@ -3534,6 +3535,8 @@ submitter's estimates separately. Reordering estimates preserves the ceiling
 decision. Each job in a multi-task pledge keeps its admitted estimate as the
 upper bound. A rebuilt own-key estimate equal at one hundred-millionth of a dollar
 keeps that admitted number, so a fee-free resubmit does not 409.
+A finite estimate the decimal context cannot quantize compares as itself, so
+that replay does not 500.
 An ordinary submission compares its estimate exactly, except that an estimate difference does not block the replay when both sides already have a model route. A legacy pledge can refresh
 when every price component is no higher than stored, and a fresh request fee
 refuses it because the stored route has none, with its existing estimate

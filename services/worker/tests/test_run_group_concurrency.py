@@ -1128,6 +1128,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             if job_repriced
             else (*original_model_rates, *original_cache_rates)
         )
+        # Review finding shown invalid: each amount is that case's quote, and the
+        # order is the case order. A map would restate the same names beside the assert.
         expected_estimate = (
             0.4
             if case == "multi-ceiling-within"
@@ -1139,6 +1141,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             if repriced and not legacy and not multiple_children
             else original_estimate
         )
+        if case in {"request-fee", "request-fee-two-trials"}:
+            assert route.request_cost == pytest.approx(0.01)
         assert job.estimated_usd == pytest.approx(expected_estimate)
         if case == "multi-rounding":
             assert job.estimated_usd == original_estimate

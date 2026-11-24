@@ -152,3 +152,24 @@
   status: pass
   method: "Read the CLI redirect paragraph in platform-gateway.md and the Run setup CLI sentence in docs-authoring.md against submit_task_job and the run-setup guide. Did not reread the rest of these notes."
   details: "A redirected CLI order with a per-request charge stays on the gateway route. The quote adds the fee once per trial and the route stores request_cost."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T17:43:31.382683Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and estimate-compare paragraphs in these three notes against _stored_estimate and the replay fanout compare. Did not reread the rest of each note."
+  details: "A pledge stored before trial_count still replays when a resubmit only adds that field. A finite estimate the decimal context cannot quantize compares as itself."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T17:43:31.382683Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and estimate-compare paragraphs in these three notes against _stored_estimate and the replay fanout compare. Did not reread the rest of each note."
+  details: "A pledge stored before trial_count still replays when a resubmit only adds that field. A finite estimate the decimal context cannot quantize compares as itself."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T17:43:31.382683Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and estimate-compare paragraphs in these three notes against _stored_estimate and the replay fanout compare. Did not reread the rest of each note."
+  details: "A pledge stored before trial_count still replays when a resubmit only adds that field. A finite estimate the decimal context cannot quantize compares as itself."
