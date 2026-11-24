@@ -311,7 +311,8 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
 
 
 async def reconcile_campaigns(session: AsyncSession) -> int:
-    """The `campaign-reconcile` pass; returns how many campaigns it published."""
+    """The `campaign-reconcile` pass; logs how many campaigns each job touched, and
+    returns how many it published."""
     # Imported here because the projection reaches this module through the boards.
     from ge_api.services.score_projection import project_before_locks
 
@@ -333,12 +334,11 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
     # Keep the pass's original cutoff, and project before taking the repair locks.
     await project_before_locks(session)
     await hold_campaigns(session)
-    touched = (
-        await _repair_cells(session)
-        | await _free_abandoned(session, now)
-        | await _refollow_carried(session, now)
-        | await adopt_scored(session, skip_locked=True)
-    )
+    repaired = await _repair_cells(session)
+    freed = await _free_abandoned(session, now)
+    refollowed = await _refollow_carried(session, now)
+    adopted = await adopt_scored(session, skip_locked=True)
+    touched = repaired | freed | refollowed | adopted
     # Activation recounts starters. The sweep may hold a tile their expiry is deleting.
     ids = await session.scalars(
         sa.select(Campaign.campaign_id).where(
@@ -352,4 +352,16 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
     if due := set(ids):
         await recount_campaigns(session, due)
     await session.commit()
-    return await _publish(session, now)
+    published = await _publish(session, now)
+    logger.info(
+        "campaign sweep restored=%d repaired=%d freed=%d refollowed=%d adopted=%d"
+        " recounted=%d published=%d",
+        len(restored),
+        len(repaired),
+        len(freed),
+        len(refollowed),
+        len(adopted),
+        len(due),
+        published,
+    )
+    return published
