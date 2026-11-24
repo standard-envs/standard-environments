@@ -46,3 +46,17 @@
   status: pass
   method: "Read the campaign event chain and control-worker expiry in these notes against campaign_expiry, adopt_scored and the committed sweep and join witnesses. Other sections were not reread."
   details: "The expiry transaction follows newer pinned versions and carries eligible outside scores only onto the reopened ordinals of a live campaign before recount and commit. The worker and sweep use the same transition."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T15:22:53.374252Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and deadline-consumer paragraphs against reconcile_campaigns and expire_due_campaigns, including the stale and fully scored cases. Other sections were not reread."
+  details: "The sweep preserves atomic expiry adoption and defers firing and completion until its final recount after carry repair."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T15:22:53.374252Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and deadline-consumer paragraphs against reconcile_campaigns and expire_due_campaigns, including the stale and fully scored cases. Other sections were not reread."
+  details: "The sweep preserves atomic expiry adoption and defers firing and completion until its final recount after carry repair."

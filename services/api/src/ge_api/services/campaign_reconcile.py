@@ -355,7 +355,8 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         await recount_campaigns(session, restored, settle=False)
     # Commit even without a restore so timed expiry holds none of the restore locks.
     await session.commit()
-    await expire_due_campaigns(session, now)
+    # Count expiry's carries now and settle after repairing the remaining carries.
+    await expire_due_campaigns(session, now, settle=False)
     # Keep the pass's original cutoff, and project before taking the repair locks.
     await project_before_locks(session)
     await hold_campaigns(session)

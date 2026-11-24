@@ -8,13 +8,13 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER
+from run_groups_api_support import USER, _children
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_campaign_cells import _cells, _land, _plain_job
 from test_campaign_reconcile import _stray_claim
 from test_campaign_returned_scores import _committed_sessions
 from test_campaigns_api import _bench, _other_run, _range, _start
-from test_campaigns_custom_api import _community
+from test_campaigns_custom_api import _community, _push_fix
 from test_campaigns_custom_api import _start as _start_community
 from test_round_completion_api import OTHER
 from test_transaction_lock_order import _cross, _deadlocks
@@ -66,20 +66,64 @@ async def _assert_deadline_delay(factory, delay, stamp):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["library", "community_repoint"])
 async def test_expiry_with_outside_adoption_commits_while_a_join_waits(
-    library_campaign, isolated_engine, monkeypatch
+    source, client, api_app, isolated_engine, fake_catalogs, tmp_path, monkeypatch
 ) -> None:
     """A join waiting on its stale claim resumes after expiry commits the carry."""
-    factory, started, run = library_campaign
-    campaign_id = UUID(started["campaign_id"])
+    factory = await _committed_sessions(api_app, isolated_engine, monkeypatch)
     async with factory() as seed:
-        ordinal = await _stray_claim(seed, started, age=timedelta(minutes=16))
-        tile = next(
-            t for t in await _cells(seed, str(campaign_id)) if t.ordinal == ordinal
-        )
-        task_id = tile.task_id
-        tile.return_count = 1
-        trial = await _land(seed, await _plain_job(seed, task_id), reward=0.75)
+        if source == "library":
+            dataset, run = await _bench(client, seed, fake_catalogs, count=3)
+            await seed.commit()
+            started = await _start(client, dataset, run, last=0)
+            ordinal = await _stray_claim(seed, started, age=timedelta(minutes=16))
+            tile = next(
+                t
+                for t in await _cells(seed, started["campaign_id"])
+                if t.ordinal == ordinal
+            )
+            old_task = task_id = tile.task_id
+            tile.return_count = 1
+            job = await _plain_job(seed, task_id)
+        else:
+            benchmark, run, tasks = await _community(
+                client, seed, fake_catalogs, count=3
+            )
+            started = await _start_community(client, benchmark, run, last=0)
+            ordinal, old_task = 1, tasks[1]
+            tile = await seed.get_one(
+                CampaignTask, (UUID(started["campaign_id"]), old_task)
+            )
+            tile.state = "claimed"
+            tile.contributor_user_id = USER
+            tile.contributor_ref = "old-claim"
+            tile.join_key = "stray"
+            tile.claimed_at = await database_now(seed) - timedelta(minutes=16)
+            tile.return_count = 1
+            await seed.commit()
+            task_id = await _push_fix(client, seed, tmp_path, old_task)
+            assert task_id != old_task
+            await seed.refresh(tile)
+            assert (tile.task_id, tile.ordinal, tile.state) == (
+                old_task,
+                ordinal,
+                "claimed",
+            )
+            scored_run = await client.post(
+                "/run-groups",
+                json={
+                    "custom_benchmark_id": benchmark,
+                    "idempotency_key": "outside-score-on-repoint",
+                    "selection": {"mode": "subset", "task_ids": [str(task_id)]},
+                    "run": run,
+                },
+                headers=as_user(USER),
+            )
+            assert scored_run.status_code == 202, scored_run.text
+            [job] = await _children(seed, scored_run)
+        trial = await _land(seed, job, reward=0.75)
+    campaign_id = UUID(started["campaign_id"])
 
     adopted, release = asyncio.Event(), asyncio.Event()
     adopt = campaign_expiry.adopt_scored
@@ -87,7 +131,6 @@ async def test_expiry_with_outside_adoption_commits_while_a_join_waits(
     async def pause_carry(*args, **kwargs):
         """Keep the real carry's tile lock until the competing join waits on it."""
         result = await adopt(*args, **kwargs)
-        assert result == {campaign_id}
         adopted.set()
         await release.wait()
         return result
@@ -129,7 +172,13 @@ async def test_expiry_with_outside_adoption_commits_while_a_join_waits(
             assert not deadlocks, deadlocks
             after = await observer.get(CampaignTask, (campaign_id, task_id))
             assert after is not None
-            assert (after.state, after.trial_id) == ("finished", trial.trial_id)
+            assert (after.ordinal, after.state, after.trial_id) == (
+                ordinal,
+                "finished",
+                trial.trial_id,
+            )
+            if old_task != task_id:
+                assert await observer.get(CampaignTask, (campaign_id, old_task)) is None
 
 
 @pytest.mark.asyncio
@@ -346,14 +395,14 @@ async def test_two_control_workers_expire_the_same_claim_once(
     original = campaign_expiry._expire_claims
     seen = 0
 
-    async def expire(session, campaign, stamps, now):
+    async def expire(session, campaign, stamps, now, *, settle):
         """Hold both passes after the unlocked deadline selection."""
         nonlocal seen
         seen += 1
         if seen == 2:
             both_read.set()
         await asyncio.wait_for(both_read.wait(), 4)
-        await original(session, campaign, stamps, now)
+        await original(session, campaign, stamps, now, settle=settle)
 
     monkeypatch.setattr(campaign_expiry, "_expire_claims", expire)
     async with (

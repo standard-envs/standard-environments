@@ -70,6 +70,8 @@ async def _expire_claims(
     campaign_id: UUID,
     stamps: Mapping[UUID, tuple[str | None, datetime]],
     now: datetime,
+    *,
+    settle: bool = True,
 ) -> None:
     """Lock a campaign before its tiles and reopen only the observed generations."""
     status = await session.scalar(
@@ -117,11 +119,13 @@ async def _expire_claims(
         await adopt_scored(session, {campaign_id}, ordinals=list(expired.values()))
     # Expiry writes campaign and tile rows only. It queues no scores or settlement
     # jobs for recount to lock after the campaign key share.
-    await recount_campaigns(session, {campaign_id})
+    await recount_campaigns(session, {campaign_id}, settle=settle)
 
 
-async def expire_due_campaigns(session: AsyncSession, now: datetime) -> None:
-    """Process the deadlines due at *now*, with one campaign per commit."""
+async def expire_due_campaigns(
+    session: AsyncSession, now: datetime, *, settle: bool = True
+) -> None:
+    """Expire due deadlines one campaign per commit; the sweep defers settlement."""
     cutoff = now - ABANDONED_AFTER
     starts = await session.execute(
         sa.select(Campaign.campaign_id, Campaign.created_at)
@@ -146,7 +150,7 @@ async def expire_due_campaigns(session: AsyncSession, now: datetime) -> None:
     for campaign_id, task_id, key, claimed_at in due:
         campaigns[campaign_id][task_id] = (key, claimed_at)
     for campaign_id, stamps in campaigns.items():
-        await _expire_claims(session, campaign_id, stamps, now)
+        await _expire_claims(session, campaign_id, stamps, now, settle=settle)
         await session.commit()
 
 

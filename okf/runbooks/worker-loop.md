@@ -511,7 +511,8 @@ Its first pass, reconnect and committed notices read due campaign reservations a
 claim generations. It waits until the earliest remaining deadline or the next notice.
 Each changed campaign commits separately. For live campaigns, the commit includes any
 eligible outside scores for the reopened tiles. The compatibility sweep calls the same
-expiry operations. A shared worker leaves this consumer to the control worker.
+expiry operations and defers firing and completion to its recount after carry repairs.
+A shared worker leaves this consumer to the control worker.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
