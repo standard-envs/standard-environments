@@ -339,7 +339,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
-| `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent only by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
+| `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
