@@ -1335,14 +1335,26 @@ async def _failed_retry_sources(
     return pairs
 
 
+def _lock_timed_out(error: BaseException | None) -> bool:
+    """Whether *error* is a lock wait that ran past the 2 s `lock_timeout` (55P03)."""
+    return (
+        isinstance(error, sa.exc.DBAPIError)
+        and getattr(error.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
+    )
+
+
 async def _until_lock_waits(factory, count: int, *tasks: asyncio.Task) -> None:
-    """Return once *count* backends in this test's database wait on a lock; a task that
-    ends first fails the test with its result, as the suite's other lock probes do."""
+    """Return once *count* backends in this test's database wait on a lock, counting a
+    timed-out task as one; any other early end fails the test with its result."""
     async with factory() as probe:
         for _ in range(200):
+            timed_out = 0
             for task in tasks:
-                if task.done():
+                if not task.done():
+                    continue
+                if not _lock_timed_out(task.exception()):
                     raise AssertionError(f"ended without waiting: {task.result()!r}")
+                timed_out += 1
             waiting = await probe.scalar(
                 sa.text(
                     "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type ="
@@ -1351,7 +1363,7 @@ async def _until_lock_waits(factory, count: int, *tasks: asyncio.Task) -> None:
             )
             # Activity stats are snapshotted per transaction; end it to re-read.
             await probe.rollback()
-            if waiting >= count:
+            if waiting + timed_out >= count:
                 return
             await asyncio.sleep(0.05)
     raise AssertionError(f"fewer than {count} backends waited on a lock")
@@ -1620,17 +1632,14 @@ async def test_a_named_retry_decision_holds_the_lower_group_while_waiting_on_hig
 def _result_unless_lock_timed_out(
     outcome: AutomaticRetryBatchResult | BaseException,
 ) -> AutomaticRetryBatchResult | None:
-    """A gathered decision's result, or None when its lock wait ran past the 2 s
-    `lock_timeout` (SQLSTATE 55P03); any other exception is re-raised."""
+    """A gathered decision's result, or None when its lock wait timed out; any other
+    exception is re-raised."""
     if not isinstance(outcome, BaseException):
         return outcome
     # Review note: a deadlock (40P01) is not retried, since groups lock in id order
     # (test_a_named_retry_decision_holds_the_lower_group_while_waiting_on_higher), so
     # a deadlock here would be a lock-order regression to report.
-    if (
-        isinstance(outcome, sa.exc.DBAPIError)
-        and getattr(outcome.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
-    ):
+    if _lock_timed_out(outcome):
         return None
     raise outcome
 
@@ -1638,8 +1647,8 @@ def _result_unless_lock_timed_out(
 async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
     api_app, isolated_engine
 ) -> None:
-    """Two calls naming the same sources decide each slot once, and one whose lock wait
-    times out is retried once, as the worker's `_drain_automatic_retries` does."""
+    """Two calls naming the same sources decide each slot once; a call whose lock wait
+    timed out runs again after both end, as the worker runs a batch after a failure."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     (first_group, first), (_, second) = sorted(
         await _failed_retry_sources(api_app, factory, ["cross-one", "cross-two"])
@@ -1663,10 +1672,9 @@ async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
         asyncio.gather(*callers, return_exceptions=True), 30
     )
     decided = [_result_unless_lock_timed_out(outcome) for outcome in outcomes]
-    # The blocker commits as soon as both calls wait, so only the call queued behind
-    # the other may time out. Review note: that call timing out while the other decides
-    # is the service's contract (wait 2 s, then fail for the caller to retry), so this
-    # test does not time the decision.
+    # At most one call times out: on the blocker before the other call waits, or on
+    # the other call's decision. Review note: a timeout is the service's contract (wait
+    # 2 s, then fail for the caller to retry), so this test does not time the decision.
     assert decided.count(None) <= 1, outcomes
     # Both calls have ended, so a retry runs after the other call's commit.
     results = [
