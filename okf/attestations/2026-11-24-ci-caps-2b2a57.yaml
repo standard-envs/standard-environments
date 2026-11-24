@@ -1,0 +1,12 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:00:30.014415Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CI workflow and hook notes against the removed job/step caps; the per-test timeout remains the hang guard."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:00:30.014415Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CI workflow and hook notes against the removed job/step caps; the per-test timeout remains the hang guard."

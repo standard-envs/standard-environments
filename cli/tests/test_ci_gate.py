@@ -109,22 +109,18 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
     assert len(api) == 3
 
 
-def test_python_gate_retains_runtime_and_diagnostic_headroom():
-    job = workflow()["jobs"]["python-tests"]
-    step = next(step for step in job["steps"] if step.get("name") == "Python tests")
-    match = re.search(r"timeout .*? (\d+)s uv run pytest", step["run"])
-    assert match is not None
-    process_seconds = int(match.group(1))
-    kill_match = re.search(r"--kill-after=(\d+)s", step["run"])
-    assert kill_match is not None
-    kill_grace_seconds = int(kill_match.group(1))
-    shard_preparation_seconds = 60
-
-    assert process_seconds >= 480
-    assert step["timeout-minutes"] * 60 >= (
-        process_seconds + kill_grace_seconds + shard_preparation_seconds
-    )
-    assert job["timeout-minutes"] >= step["timeout-minutes"] + 2
+def test_no_ci_timeout_cap_lacks_a_dated_incident():
+    """Code rule 12: a cap with no dated incident beside it is removed, not raised.
+    No job or step in ci.yml carries one; the per-test `--timeout=60` stays as the
+    hang guard (it never fired on legitimate work in run 45330201594, 2026-11-24)."""
+    for name, job in workflow()["jobs"].items():
+        assert "timeout-minutes" not in job, name
+        for step in job.get("steps") or ():
+            assert "timeout-minutes" not in step, name
+    python = workflow()["jobs"]["python-tests"]
+    step = next(step for step in python["steps"] if step.get("name") == "Python tests")
+    assert "--timeout=60" in step["run"]
+    assert "kill-after=" not in step["run"]
 
 
 def test_python_type_gate_covers_every_workspace_source_root():

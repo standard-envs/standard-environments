@@ -22,14 +22,12 @@ jobs:
   merged:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 1
     steps:
       - run: echo "main moved; tests ran in the local pre-push gate"
 
   plan:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 1
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       python: ${{ steps.select.outputs.python }}
@@ -48,7 +46,6 @@ jobs:
     needs: plan
     if: needs.plan.outputs.python == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -124,7 +121,6 @@ jobs:
 
       - run: uv sync --locked --all-packages
       - name: Python tests
-        timeout-minutes: 10
         run: |
           set -euo pipefail
           mkdir -p test-results
@@ -139,7 +135,7 @@ jobs:
           else
             read -r -a test_paths <<< '${{ matrix.paths }}'
           fi
-          timeout --signal=TERM --kill-after=10s 510s uv run pytest -c pyproject.toml "${test_paths[@]}" \
+          uv run pytest -c pyproject.toml "${test_paths[@]}" \
             -vv -n 2 --dist loadfile --timeout=60 --timeout-method=thread \
             --max-worker-restart=0 --durations=30 \
             --junitxml=test-results/python.xml \
@@ -157,7 +153,6 @@ jobs:
     needs: plan
     if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,12 +169,11 @@ jobs:
       - run: cd web && pnpm install --frozen-lockfile
       - run: make services/zero/node_modules
       - name: Vitest
-        timeout-minutes: 7
         run: |
           set -euo pipefail
           mkdir -p test-results
           cd web
-          timeout --signal=TERM --kill-after=10s 390s pnpm exec vitest run \
+          pnpm exec vitest run \
             --maxWorkers=2 --reporter=default --reporter=junit \
             --outputFile.junit=../test-results/web.xml 2>&1 | tee ../test-results/web.log
       - name: Retain Vitest diagnostics
@@ -194,7 +188,6 @@ jobs:
     if: always() && github.event_name == 'workflow_dispatch'
     needs: [plan, python-tests, web-tests, lint]
     runs-on: ubuntu-latest
-    timeout-minutes: 1
     steps:
       - name: Require all test jobs to succeed
         env:
@@ -220,7 +213,6 @@ jobs:
   lint:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 9
     env:
       # No mise on the runner: setup-terraform below installs mise.toml's pin.
       TERRAFORM: terraform
