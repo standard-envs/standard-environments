@@ -479,9 +479,7 @@ async def submit(**knobs) -> UUID:
 async def activities_in_history(job_id: UUID) -> list[str]:
     """Activity names Temporal recorded for the job, in order, across the runs a
     wait continued as new (each run names its predecessor)."""
-    # Review: a terminated job's new chain is not followed, and scenario 5 never calls
-    # this. Callers' 0.3 s pause after a success outlasts the last two steps, which are
-    # in-process fakes.
+    # Review: a terminated job's new chain is not followed; scenario 5 never calls this.
     names: list[str] = []
     run_id: str | None = None
     while True:
@@ -509,6 +507,11 @@ async def wait_row(job_id: UUID, pred, what: str, timeout=30.0):
                 return row
         await asyncio.sleep(0.1)
     raise TimeoutError(what)
+
+
+async def finished(job_id: UUID) -> None:
+    """Wait for the job's workflow to return, so its last steps are in the trace."""
+    await client.get_workflow_handle(f"job-{job_id}").result()
 
 
 def flush(title: str) -> None:
@@ -558,7 +561,7 @@ async def main() -> None:
             j = await submit()
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "happy")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush("1. happy path: pending row -> succeeded row")
             print(
                 "Temporal history, activities in order:", await activities_in_history(j)
@@ -569,7 +572,7 @@ async def main() -> None:
             j = await submit(die_in_submit=True)
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "crash-launch")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush("2. worker dies inside runner.submit (before the handle is written)")
             h = await activities_in_history(j)
             print("Temporal history, activities in order:", h)
@@ -584,7 +587,7 @@ async def main() -> None:
             j = await submit(poll_dies_once=True)
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "poll-dies")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush(
                 "3. a status look dies once: Temporal retries it, "
                 "the row already holds the handle"
@@ -607,7 +610,7 @@ async def main() -> None:
             )
             await client.get_workflow_handle("job-dispatcher").signal("wake")
             await wait_row(j, lambda r: r.status is RunStatus.CANCELLED, "cancel")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush("4. cancel while running: cancel_requested_at outranks everything")
             print(
                 "Temporal history, activities in order:", await activities_in_history(j)
@@ -661,7 +664,7 @@ async def main() -> None:
                 "orphan-resume",
                 timeout=60,
             )
-            await asyncio.sleep(0.3)
+            await finished(j)
             row = await wait_row(j, lambda r: True, "x")
             flush(
                 "5. a second chain is refused; the owner is lost; the row is released; "
