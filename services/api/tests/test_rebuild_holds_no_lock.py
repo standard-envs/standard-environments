@@ -509,8 +509,8 @@ async def test_a_group_removed_during_a_first_judge_build_is_not_paired(
     assert await judged() == 1
 
 
-async def _move_group_boards(case: Case) -> None:
-    """Rewrite what each group board stores, as its group's rebuild meanwhile does."""
+async def _move_group_boards(case: Case, section: str) -> None:
+    """Rewrite *section* of each group board, as its group's rebuild meanwhile does."""
     kind, owner = case.owner
     table, key = (
         (AnalyzeGroupStats, AnalyzeGroupStats.benchmark_id)
@@ -522,18 +522,24 @@ async def _move_group_boards(case: Case) -> None:
             sa.select(table.board_id).where(key == owner)
         ):
             document = await analyze_parts.read_document(session, board)
-            await analyze_parts.store_parts(session, board, {**document, "moved": 1})
+            # A list gains a copy of its first entry, so its part's content moves.
+            if section == "moved":
+                document[section] = 1
+            else:
+                document[section] = [*document[section], document[section][0]]
+            await analyze_parts.store_parts(session, board, document)
         await session.commit()
 
 
+@pytest.mark.parametrize("section", ["tasks", "cells", "moved"])
 @pytest.mark.parametrize("build", [_removal_benchmark, _removal_dataset])
 async def test_a_group_rebuilt_during_a_first_judge_build_is_not_paired_stale(
-    isolated_engine, monkeypatch, build
+    isolated_engine, monkeypatch, build, section
 ):
-    """A group rebuilt meanwhile keeps its board and leaves no judge mark: the store
-    refuses the pairing built on the old parts, and the next pass pairs the new."""
+    """A group rebuilt meanwhile (tasks, cells or the board-wide rest) leaves no judge
+    mark: the store refuses the pairing built on the old parts; the next pass pairs."""
     case, _, judged = await build(isolated_engine, monkeypatch)
-    _, first = await _meanwhile(case, lambda: _move_group_boards(case))
+    _, first = await _meanwhile(case, lambda: _move_group_boards(case, section))
     assert first.again
     assert await judged() is None
     second = await case.run()
