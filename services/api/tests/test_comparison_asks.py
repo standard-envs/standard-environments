@@ -819,10 +819,16 @@ async def test_the_operator_retry_and_the_worker_finish_one_comparison_without_d
 
 
 async def _regrade_crossing_retry(
-    client, api_app, isolated_engine, monkeypatch, fake_catalogs, unmeasured
+    client,
+    api_app,
+    isolated_engine,
+    monkeypatch,
+    fake_catalogs,
+    unmeasured,
+    partial=False,
 ):
-    """Land a regrade whose drain follows the comparison while the operator's retry
-    holds its failed group; return the factory, ids and the stored rows' times."""
+    """A regrade's drain follows the comparison while the operator's retry holds its
+    failed group (`partial`: one measure dropped first); returns ids and times."""
     factory, comparison_id, group_id = await _committed_refused_retry(
         client, api_app, isolated_engine, monkeypatch, fake_catalogs, unmeasured
     )
@@ -849,6 +855,16 @@ async def _regrade_crossing_retry(
         regrade = await _grading(seed, job, await _trial(seed, job, reward=0.7))
         await seed.commit()
         # That commit's drain measured the comparison, or failed to when `unmeasured`.
+        if partial:
+            # A deploy added a measure: the last one's rows are the ones not yet stored.
+            dropped = comparison_verdicts.VERDICT_MEASURES[-1].key
+            await seed.execute(
+                sa.delete(ComparisonVerdict).where(
+                    ComparisonVerdict.comparison_id == comparison_id,
+                    ComparisonVerdict.measure == dropped,
+                )
+            )
+            await seed.commit()
         rows = await _verdicts(seed, comparison_id)
         shown = {key: row.computed_at for key, row in rows.items()}
         assert bool(shown) is not unmeasured
@@ -946,6 +962,27 @@ async def test_a_regrade_drain_measures_in_place_while_the_operator_retry_holds_
         assert set(stored) == set(shown)
         assert all(stored[key].computed_at > shown[key] for key in shown)
         assert await _asks(check) == [([], [comparison_id])]
+
+
+async def test_a_drain_with_a_new_measure_fails_at_once_beside_the_operator_retry(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """One measure's rows are not stored, so the upsert would check the group the retry
+    holds: the drain fails at once, drops the stale rows and leaves an ask."""
+    factory, comparison_id, _group_id, shown = await _regrade_crossing_retry(
+        client,
+        api_app,
+        isolated_engine,
+        monkeypatch,
+        fake_catalogs,
+        unmeasured=False,
+        partial=True,
+    )
+    assert shown
+    async with factory() as check:
+        assert await _verdicts(check, comparison_id) == {}
+        # The seed's settled ask and the refused insert's.
+        assert await _asks(check) == [([], [comparison_id])] * 2
 
 
 async def test_the_worker_locks_its_families_before_it_measures_and_reports_the_hold(

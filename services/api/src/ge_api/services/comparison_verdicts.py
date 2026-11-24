@@ -422,8 +422,8 @@ async def measure_comparison(
     }
     # Review note: only groups the stored rows say the upsert will FK-check are locked;
     # a rewrite of stored keys checks none, so locking every group would refuse a write
-    # that never waits. A second writer deleting these rows mid-drain is the named gap
-    # in the PR body, not closed here.
+    # that never waits. Rows another drain deletes after that read leave this set empty
+    # and the upsert may wait: that window is open.
     if nowait and (checked := _checked_groups(rows, stored)):
         await _key_share_groups(session, checked, nowait=True)
     statement = insert(ComparisonVerdict).values(
