@@ -480,7 +480,9 @@ async def activities_in_history(job_id: UUID) -> list[str]:
     """Activity names Temporal recorded for the job, in order, across the runs a
     wait continued as new (each run names its predecessor)."""
     # A terminated job restarts as a new chain, which this does not follow; scenario 5,
-    # the only one that terminates a job, never calls it.
+    # the only one that terminates a job, never calls it. Callers pause 0.3 s after the
+    # row succeeds; job_finish and job_release_gateway are in-process fakes, and every
+    # history printed in ten runs held both.
     names: list[str] = []
     run_id: str | None = None
     while True:

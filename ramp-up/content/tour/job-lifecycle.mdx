@@ -50,7 +50,6 @@ sequenceDiagram
     S->>DB: ingest_job_result, then store.ack: status=succeeded
     J->>S: job_finish
     J->>S: job_release_gateway
-    S->>DB: revoke the job's key and its judge's
 ```
 
 *One job: API, row, dispatcher, `JobWorkflow`, `JobService`, runner. Admission is done by the **dispatcher**, not by the job workflow.*
