@@ -53,7 +53,7 @@ from ge_api.services.run_groups import (
     cancel_run_group,
     read_run_group_attempt_slots,
 )
-from ge_api.testing import as_user, statement_binds
+from ge_api.testing import HANG_GUARD_S, as_user, statement_binds
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -1253,7 +1253,7 @@ async def test_automatic_retry_defers_to_group_serialized_competing_paths(
                 schedule_automatic_run_group_retries(
                     retry, now=datetime.now(UTC), limit=10
                 ),
-                timeout=1,
+                timeout=HANG_GUARD_S,
             )
         assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
         assert result.held == (source_id,)

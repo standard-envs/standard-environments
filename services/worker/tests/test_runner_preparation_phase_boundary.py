@@ -11,6 +11,7 @@ from test_runner_preparation_vm_slot import _service
 from ge_api.db.tables import JobSubmission
 from ge_api.services.jobs import request_job_cancellation
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.testing import HANG_GUARD_S
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunStatus
@@ -134,7 +135,7 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
                 )
         release.set()
         if change == "unchanged":
-            assert await asyncio.wait_for(polling, timeout=5)
+            assert await asyncio.wait_for(polling, timeout=HANG_GUARD_S)
             assert len(harness.batch.requests) == 1
             async with factory() as reader:
                 row = await persisted_job(reader, job_id)
@@ -145,7 +146,7 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
                 )
         else:
             with pytest.raises(store.StaleRun):
-                await asyncio.wait_for(polling, timeout=5)
+                await asyncio.wait_for(polling, timeout=HANG_GUARD_S)
             assert harness.batch.requests == []
             if change in {"owner", "handle"}:
                 async with factory() as reader:

@@ -32,7 +32,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import benchmark_deletion, owned_run_deletion
 from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
-from ge_api.testing import PROJECTION_HANG_S, as_user
+from ge_api.testing import HANG_GUARD_S, as_user
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.ports.runner import RunStatus
@@ -1018,7 +1018,7 @@ async def test_purge_fence_survives_commits_and_releases(
             )
         )
         try:
-            await asyncio.wait_for(entered.wait(), PROJECTION_HANG_S)
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             from ge_api.services.run_groups import RunGroupRefused, _select_custom_tasks
 
             with pytest.raises(RunGroupRefused, match="deletion has started"):
@@ -1046,7 +1046,7 @@ async def test_purge_fence_survives_commits_and_releases(
                     await deleting.close()
             else:
                 release.set()
-                result = await asyncio.wait_for(deletion, PROJECTION_HANG_S)
+                result = await asyncio.wait_for(deletion, HANG_GUARD_S)
                 assert result.outcome == (
                     "deleted" if finish == "deleted" else "archived"
                 )

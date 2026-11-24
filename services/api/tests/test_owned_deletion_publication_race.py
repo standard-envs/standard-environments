@@ -28,7 +28,7 @@ from ge_api.services import owned_run_deletion as deletion
 from ge_api.services.bundles import index_prepared_bundle
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
-from ge_api.testing import drain_score_queue
+from ge_api.testing import HANG_GUARD_S, drain_score_queue
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Role
@@ -182,7 +182,7 @@ async def test_publication_wins_preserves_reused_digest_grade(
             release.set()
             assert (await asyncio.wait_for(publication, 5)).status == "accepted"
             with pytest.raises(ValueError, match="changed"):
-                await asyncio.wait_for(removal, 5)
+                await asyncio.wait_for(removal, HANG_GUARD_S)
             assert serialized, "deletion bypassed the task publication mutex"
         finally:
             release.set()
@@ -223,7 +223,7 @@ async def test_deletion_wins_publication_excludes_purged_score(
         )
         tasks = [removal]
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             publication = asyncio.create_task(run.publisher.publish(run.validated))
             tasks.append(publication)
             for _ in range(100):
@@ -233,9 +233,8 @@ async def test_deletion_wins_publication_excludes_purged_score(
             assert waiter is not None
             serialized = await blocked_by(run, waiter, holder)
             release.set()
-            assert (await asyncio.wait_for(removal, 5))["deleted_job_ids"] == [
-                run.job_id
-            ]
+            removed = await asyncio.wait_for(removal, HANG_GUARD_S)
+            assert removed["deleted_job_ids"] == [run.job_id]
             assert (await asyncio.wait_for(publication, 5)).status == "accepted"
             assert serialized, "publication bypassed the confirmed deletion mutex"
         finally:
