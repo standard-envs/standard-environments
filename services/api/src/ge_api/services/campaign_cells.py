@@ -569,6 +569,28 @@ async def follow_jobs(
         lost.append(
             _lost_keys(CampaignTask.task_id.in_(sa.select(Task.task_id).where(named)))
         )
+    setup_changed = [Trial.job_id == sa.any_(jobs)]
+    if families:
+        setup_changed.append(named)
+    pending = aliased(Campaign)
+    has_pending = (
+        sa.exists()
+        .where(pending.status == "complete", pending.published_at.is_(None))
+        .correlate(None)
+    )
+    setup_carries = (
+        sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
+        .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+        .join(Trial, Trial.trial_id == CampaignTask.trial_id)
+        .join(Task, Task.task_id == CampaignTask.task_id)
+        .where(
+            carried_tile(),
+            Campaign.status == "complete",
+            Campaign.published_at.is_(None),
+            sa.or_(*setup_changed),
+            has_pending,
+        )
+    )
     executed = sa.union(
         sa.select(
             RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id
@@ -620,11 +642,24 @@ async def follow_jobs(
             Campaign.status.in_(LIVE_STATUSES),
         ),
     ).subquery()
-    candidates = (
-        await session.execute(sa.select(touched.c.campaign_id, touched.c.task_id))
+    selected = (
+        await session.execute(
+            sa.union_all(
+                sa.select(
+                    touched.c.campaign_id,
+                    touched.c.task_id,
+                    sa.literal(False).label("setup_only"),
+                ),
+                setup_carries.add_columns(sa.literal(True).label("setup_only")),
+            )
+        )
     ).all()
+    setup_campaigns = {row.campaign_id for row in selected if row.setup_only}
+    candidates = [
+        (row.campaign_id, row.task_id) for row in selected if not row.setup_only
+    ]
     if not candidates:
-        return set()
+        return setup_campaigns
     touched_campaigns = {campaign_id for campaign_id, _ in candidates}
     if extra:
         # The caller ends FOR UPDATE on these; a key share upgraded after the tile locks
@@ -713,7 +748,7 @@ async def follow_jobs(
     ]
     if returned:
         moved |= await adopt_returned_locked(session, returned, now)
-    return moved
+    return moved | setup_campaigns
 
 
 async def follow_carried(
@@ -831,10 +866,14 @@ def _regraded_carry(select: sa.Select[Any], jobs: Any) -> sa.Select[Any]:
 
 
 async def recount_campaigns(
-    session: AsyncSession, campaign_ids: Collection[UUID], *, settle: bool = True
+    session: AsyncSession,
+    campaign_ids: Collection[UUID],
+    *,
+    settle: bool = True,
+    ask_for_publish: bool = True,
 ) -> None:
-    """Recount *campaign_ids*: keep the first scored digest, fire or complete a campaign
-    only when *settle*; a racing miss is the sweep's to repair."""
+    """Recount and settle campaigns, then ask to publish those complete.
+    A racing miss is the sweep's to repair."""
     # Imported here because the projection imports this module's step.
     from ge_api.services.score_projection import project_before_locks
 
@@ -894,7 +933,7 @@ async def recount_campaigns(
     # The old API can write an open row with no fired_at between Migrate and Deploy.
     unstamped = sa.and_(Campaign.status == "open", Campaign.fired_at.is_(None))
     now = datetime.now(UTC)
-    fired = await session.scalars(
+    updated = (
         sa.update(Campaign)
         .where(
             Campaign.campaign_id == tally.c.campaign_id,
@@ -926,12 +965,41 @@ async def recount_campaigns(
             ),
             updated_at=now,
         )
-        .returning(Campaign.fired_at == now)
-        .execution_options(synchronize_session=False)
+        .returning(
+            (Campaign.fired_at == now).label("fired"),
+            Campaign.campaign_id,
+            Campaign.status,
+            Campaign.published_at,
+        )
+        .cte("updated_campaigns")
     )
+    selected = sa.select(
+        updated.c.fired,
+        updated.c.campaign_id,
+        updated.c.status,
+        updated.c.published_at,
+    )
+    statement: sa.Select[Any] | sa.CompoundSelect[Any] = selected
+    if ask_for_publish:
+        statement = selected.union_all(
+            sa.select(
+                sa.false(), Campaign.campaign_id, Campaign.status, Campaign.published_at
+            ).where(
+                Campaign.campaign_id == sa.any_(ids),
+                Campaign.status == "complete",
+                Campaign.published_at.is_(None),
+                Campaign.campaign_id.not_in(sa.select(updated.c.campaign_id)),
+            )
+        )
+    rows = await session.execute(statement.execution_options(synchronize_session=False))
+    results = rows.all()
     # The held jobs wait on admission, so the commit that fires asks for a pass.
-    if any(fired):
+    if any(fired for fired, _, _, _ in results):
         wake_dispatcher_on_commit(session.sync_session)
+    if ask_for_publish:
+        for _, campaign_id, status, published_at in results:
+            if status == "complete" and published_at is None:
+                session.add(CampaignFollowAsk(job_ids=[], campaign_ids=[campaign_id]))
 
 
 async def follow_queued_jobs(
