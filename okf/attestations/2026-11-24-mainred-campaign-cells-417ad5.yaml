@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "lane8/mainred-campaign-cells"
+  at: "2026-11-24T10:12:47.299664Z"
+  kind: reread
+  status: pass
+  method: "Re-read the scored-cell and authoritative-trial paragraph against the unchanged SQL; only the return annotation widened to ColumnExpressionArgument."
