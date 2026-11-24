@@ -64,3 +64,15 @@
   kind: reread
   status: pass
   method: "Re-read the migration note against the new bound (no job cap; GitHub's 360-minute default) and the CI note's timeout paragraph."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:54:07.307428Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trials table for the 39-minute run cited beside the kept 60-minute review cap."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:54:09.306465Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for workflow caps; it names no ci.yml timeout, so its text stands (dependency-only)."
