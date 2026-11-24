@@ -224,7 +224,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
     for path, raw in (
         ("responses.json", json.dumps(responses).encode()),
         ("recorded/round.json", b'{"round": "r1"}'),
-        # Staged because production still stages it; run-analysis 0.21.0 no longer reads it.
+        # Staged as production does; run-analysis 0.21.0 no longer reads it.
         (
             "previous-recommendations.json",
             b'{"source_analysis_id": "original", "suggestions": []}',
