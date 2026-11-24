@@ -551,9 +551,15 @@ async def test_the_pass_returns_seconds_to_the_next_future_look(sessions) -> Non
     activities = _activities(sessions, client)
     assert await activities.wake_due() is None
 
-    await _row(sessions, look_at=datetime.now(UTC) + timedelta(seconds=7))
+    stamped = datetime.now(UTC) + timedelta(seconds=7)
+    await _row(sessions, look_at=stamped)
+    before = datetime.now(UTC)
     wait = await activities.wake_due()
-    assert wait is not None and 5.0 < wait <= 7.0
+    after = datetime.now(UTC)
+    assert wait is not None
+    assert (
+        (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
+    )
 
 
 async def test_unowned_and_finished_rows_are_not_woken(sessions) -> None:
@@ -602,11 +608,17 @@ async def test_an_owner_due_time_written_during_a_wake_survives_the_clear(
 
 async def test_a_future_due_time_is_not_woken_and_is_reported(sessions) -> None:
     """A future due time wakes nothing and comes back as the next wait."""
-    job_id = await _row(sessions, due_at=datetime.now(UTC) + timedelta(seconds=7))
+    stamped = datetime.now(UTC) + timedelta(seconds=7)
+    job_id = await _row(sessions, due_at=stamped)
     client = _Client()
+    before = datetime.now(UTC)
     wait = await _activities(sessions, client).wake_due()
+    after = datetime.now(UTC)
     assert client.signals == []
-    assert wait is not None and 5.0 < wait <= 7.0
+    assert wait is not None
+    assert (
+        (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
+    )
     assert await _due(sessions, job_id) is not None
 
 

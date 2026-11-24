@@ -20,6 +20,7 @@ from test_job_workflow import FakeDispatch
 from test_preparation_awaiter import _jobs, _rows, _SignalClient
 
 from ge_api.db.tables import JobSubmission
+from ge_api.testing import HANG_GUARD_S
 from ge_core.config import TemporalSettings
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import HELD_PREPARATION_RETRY, housekeeping
@@ -147,7 +148,6 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
                 now = await session.scalar(sa.select(sa.func.clock_timestamp()))
                 assert now is not None
                 old_retry = now - timedelta(seconds=1)
-                later_retry = now + timedelta(seconds=6)
                 await session.execute(
                     sa.update(JobSubmission)
                     .where(JobSubmission.job_id == old_head)
@@ -159,7 +159,7 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
                     .values(
                         runner_image_workflow_id=lane.identity,
                         runner_image_held_at=None,
-                        runner_image_retry_at=later_retry,
+                        runner_image_retry_at=now + HELD_PREPARATION_RETRY,
                         due_at=None,
                         look_at=None,
                     )
@@ -168,6 +168,17 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
             assert await lane.service.release_orphaned_job(old_head, "run-1")
             [a] = await _rows(sessions, [pending_a])
             assert a.runner_image_retry_at == old_retry
+            async with sessions() as session:
+                # Stamped after the slow release so setup time cannot spend the 6 s.
+                later_retry = await session.scalar(
+                    sa.select(sa.func.clock_timestamp() + timedelta(seconds=6))
+                )
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == pending_b)
+                    .values(runner_image_retry_at=later_retry, due_at=None)
+                )
+                await session.commit()
             group = _held_image_group_of(a)
             lost_wake = Mock()
             if lose_registration_wake:
@@ -197,7 +208,7 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
             )
             try:
                 with env.auto_time_skipping_disabled():
-                    await asyncio.wait_for(probed.wait(), timeout=20)
+                    await asyncio.wait_for(probed.wait(), timeout=HANG_GUARD_S)
             finally:
                 await env.client.get_workflow_handle(dispatcher.id).terminate()
 
@@ -283,7 +294,10 @@ async def test_reconcile_nudge_recovers_lost_wake_of_idle_dispatcher(
             reconcile_id: str | None = None
             try:
                 with env.auto_time_skipping_disabled():
-                    assert await asyncio.wait_for(passes.get(), timeout=10) is None
+                    assert (
+                        await asyncio.wait_for(passes.get(), timeout=HANG_GUARD_S)
+                        is None
+                    )
                     [job_id] = await _jobs(sessions, 1)
                     await env.client.start_workflow(
                         HeldWakeProbe.run,
@@ -328,11 +342,13 @@ async def test_reconcile_nudge_recovers_lost_wake_of_idle_dispatcher(
                         id=reconcile_id,
                         task_queue=queue,
                     )
-                    nudge_wait = await asyncio.wait_for(passes.get(), timeout=8)
+                    nudge_wait = await asyncio.wait_for(
+                        passes.get(), timeout=HANG_GUARD_S
+                    )
                     assert nudge_wait is not None and nudge_wait > 0
                     await env.client.get_workflow_handle(reconcile_id).terminate()
                     reconcile_id = None
-                    await asyncio.wait_for(probed.wait(), timeout=15)
+                    await asyncio.wait_for(probed.wait(), timeout=HANG_GUARD_S)
             finally:
                 if reconcile_id is not None:
                     await env.client.get_workflow_handle(reconcile_id).terminate()
