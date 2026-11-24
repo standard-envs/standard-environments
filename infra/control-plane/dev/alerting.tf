@@ -24,6 +24,7 @@ locals {
     "credential_unusable",
     "owner_inactive",
     "environment_configuration",
+    "task_secret_missing",
   ]
   uptime_paths = {
     site = { path = "/health", name = "site down" }
