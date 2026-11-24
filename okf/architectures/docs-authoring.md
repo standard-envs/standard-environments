@@ -64,7 +64,8 @@ Its rules table has a Tasks added later row: a task added to a Community benchma
 campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
 The Run setup guide's who-pays row
 for a saved key says a gateway launch includes a request fee once for each
-trial when that key's catalog price has one.
+trial when that key's catalog price has one. Its CLI route says that same fee
+is in the gateway quote for those redirected orders.
 The Evaluations guide's fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and

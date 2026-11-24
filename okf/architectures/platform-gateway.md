@@ -1375,14 +1375,14 @@ records their provider. The bypass is the direct OpenRouter route's nine CLI age
 `direct_route_records_no_provider`): each makes its own calls with the user's key and the
 direct job has a `JobModelRoute` and no gateway route. Since #1610 an order of such CLIs on
 the submitter's OpenRouter key that names no gateway takes the own-key gateway route anyway
-(`_own_key_gateway_model` in `submit_task_job`), so its calls log a provider. It stays direct,
+(`_own_key_gateway_model` in `submit_task_job`), so its calls log a provider. A catalog
+price with a per-request charge still takes that route: the quote adds the fee once
+per trial and the route stores it as `request_cost`. It stays direct,
 as before and with no new refusal, when own-key routing is off, the order names several
 models or the CLIs' registry plans differ, no smoke-proven registry plan fits, a named
 launch option is not carried by every CLI of the order or not listed for the model in the
 gateway catalog, the key is not the submitter's OpenRouter key, the launch names no
-`credential_id`, the model's price carries a per-request charge (the route's own-key
-budget prices tokens only, and the stored route keeps no such charge to replay), a cloud
-lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
+`credential_id`, a cloud lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
 mirrors the worker's launch check, so local Docker is never held back), the own-key budget
 (`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
 ceiling (an active gateway job of the same order skips that check: the order is answered

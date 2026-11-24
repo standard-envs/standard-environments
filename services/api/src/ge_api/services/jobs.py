@@ -538,7 +538,7 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
-    #: The per-request charge a fresh quote carried; the route's budget omits it.
+    #: The fresh catalog's per-request charge. The stored fee is request_cost.
     request_usd: float | None = None
     #: The user key this route was admitted on; an in-place edit swaps it.
     credential_secret_ref: str | None = None
@@ -4706,7 +4706,6 @@ async def submit_task_job(
         if (
             direct_replay
             or gateway_intent.judge_model is not None
-            or (gateway_intent.request_usd or 0.0) > 0
             or not (
                 gateway_replay
                 or (
@@ -4717,9 +4716,7 @@ async def submit_task_job(
             )
         ):
             # Direct when a direct job replays, a gateway judge's refusal must stand
-            # (TM-26), a per-request charge is unpriced, or the own-key quote fails.
-            # A gateway replay reuses its stored quote (request_usd unset); a stale
-            # quote makes the intent differ from the job, a 409 with or without this.
+            # (TM-26), or the own-key quote including the request fee fails.
             gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.

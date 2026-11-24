@@ -138,3 +138,17 @@
   status: pass
   method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
   details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T13:23:37.070821Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI redirect paragraph in platform-gateway.md and the Run setup CLI sentence in docs-authoring.md against submit_task_job and the run-setup guide. Did not reread the rest of these notes."
+  details: "A redirected CLI order with a per-request charge stays on the gateway route. The quote adds the fee once per trial and the route stores request_cost."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T13:23:37.070821Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI redirect paragraph in platform-gateway.md and the Run setup CLI sentence in docs-authoring.md against submit_task_job and the run-setup guide. Did not reread the rest of these notes."
+  details: "A redirected CLI order with a per-request charge stays on the gateway route. The quote adds the fee once per trial and the route stores request_cost."

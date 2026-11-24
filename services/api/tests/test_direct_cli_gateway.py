@@ -448,10 +448,11 @@ async def test_a_launch_only_the_direct_quote_fits_runs_direct(
     assert direct is not None
 
 
-async def test_a_per_request_charge_the_route_cannot_budget_stays_direct(
+async def test_a_redirected_cli_order_stores_the_request_fee(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """The own-key budget omits request charges, so a charged price runs direct."""
+    """A charged OpenRouter price takes the gateway route with that fee in the quote.
+    100_000 tokens at 0.000003 plus one 5 fee is 5.3, above the 1.5 blended floor."""
     credential = await _own_key(
         api_app, session, tmp_path, max_job_usd=50.0, request_usd=Decimal("5")
     )
@@ -466,8 +467,10 @@ async def test_a_per_request_charge_the_route_cannot_budget_stays_direct(
 
     assert response.status_code == 202, response.text
     gateway, direct = await _routes(session, response)
-    assert gateway is None
-    assert direct is not None
+    assert direct is None
+    assert gateway is not None
+    assert gateway.request_cost == pytest.approx(5)
+    assert response.json()["estimated_usd"] == pytest.approx(5.3)
 
 
 class _AnyPlan:
