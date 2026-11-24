@@ -41,12 +41,9 @@ async def test_a_sweep_logs_the_carried_tile_it_freed(
 ) -> None:
     """A carried tile whose trial is gone is the freed job's one campaign."""
     converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    child_id = children[0].task_id
     campaign_id = converted.json()["campaign_id"]
-    [carried] = [
-        t
-        for t in await _cells(session, campaign_id)
-        if t.task_id == children[0].task_id
-    ]
+    [carried] = [t for t in await _cells(session, campaign_id) if t.task_id == child_id]
     carried.trial_id = None
     await session.commit()
 

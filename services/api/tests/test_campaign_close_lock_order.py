@@ -141,7 +141,9 @@ async def test_a_close_locks_its_campaigns_in_one_sorted_pass_before_any_tile(
             await closer.commit()
 
     events = _lock_events(seen)
-    first_tile = [kind for kind, _, _ in events].index("tile")
+    kinds = [kind for kind, _, _ in events]
+    assert "tile" in kinds, events
+    first_tile = kinds.index("tile")
     before, after = events[:first_tile], events[first_tile:]
     ids = [touched] if own_id is None else [touched, own_id]
     mode = "FOR KEY SHARE" if own_id is None else "FOR UPDATE"
