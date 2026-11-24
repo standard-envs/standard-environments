@@ -568,7 +568,14 @@ async def follow_jobs(
             ),
         )
         .where(
-            CampaignTask.state == "open",
+            # A join's unbound claim is locked too, never adopted below: the score waits
+            # on its bind fence instead of committing between the fence read and bind.
+            sa.or_(
+                CampaignTask.state == "open",
+                sa.and_(
+                    CampaignTask.state == "claimed", CampaignTask.group_id.is_(None)
+                ),
+            ),
             CampaignTask.return_count > 0,
             Campaign.status.in_(LIVE_STATUSES),
         ),

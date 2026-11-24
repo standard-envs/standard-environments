@@ -1019,6 +1019,37 @@ async def test_repeating_a_join_replays_it(
     assert len(await _cells(session, started["campaign_id"])) == 4
 
 
+async def test_a_repeat_whose_twin_binds_after_its_replay_check_replays_it(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A repeat that checked for its run before its twin's bind committed still
+    answers that run, without claiming or launching anything more."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+    first = await client.post(
+        url, json=_range(other, 2, 3, "join"), headers=as_user(OTHER)
+    )
+    assert first.status_code == 202, first.text
+    original = campaigns_service._replay
+    checks: list[bool] = []
+
+    async def early(*args, **kwargs):
+        """The repeat's entry check runs before the twin commits, so it finds no run."""
+        checks.append(True)
+        return None if len(checks) == 1 else await original(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_service, "_replay", early)
+    repeat = await client.post(
+        url, json=_range(other, 2, 5, "join"), headers=as_user(OTHER)
+    )
+
+    assert repeat.status_code == 202, repeat.text
+    assert repeat.json() == first.json()
+    assert len(await _cells(session, started["campaign_id"])) == 4
+
+
 async def test_one_key_used_by_two_people_stays_two_joins(
     client, session, users, fake_catalogs
 ) -> None:

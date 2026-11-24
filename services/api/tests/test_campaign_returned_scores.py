@@ -41,7 +41,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.deps import get_session
 from ge_api.routers import campaigns as campaigns_router
-from ge_api.services import campaign_cells, campaigns
+from ge_api.services import campaign_cells, campaigns, score_projection
 from ge_api.services.lock_order import LockOrderError, reach
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.testing import as_user, drain_score_queue
@@ -423,6 +423,60 @@ async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadloc
     async with sessions() as check:
         restored = (await _cells(check, started["campaign_id"]))[0]
         assert (restored.state, restored.reward) == ("finished", 0.8)
+
+
+async def test_a_score_after_a_bulk_joins_bind_fence_waits_for_its_bind(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A join across two families leaves its projection to the drain and holds no
+    family lock, so a returned task's score must wait on the tile its fence locked."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    started, (job_id, _), join_run = await _open_with_returned(
+        client, sessions, fake_catalogs
+    )
+    # The API process can ask for the drain, so a launch over two families defers.
+    monkeypatch.setattr(score_projection, "can_drain", lambda: True)
+    reached, release = asyncio.Event(), asyncio.Event()
+    original = campaigns.returned_finished_tiles
+
+    async def fenced(session, tiles):
+        """Hold the join right after its bind fence read found no score."""
+        found = await original(session, tiles)
+        reached.set()
+        await release.wait()
+        return found
+
+    monkeypatch.setattr(campaigns, "returned_finished_tiles", fenced)
+    joining = asyncio.create_task(
+        client.post(
+            f"/campaigns/{started['campaign_id']}/joins",
+            json=_range(join_run, 0, 2, "bulk-fence"),
+            headers=as_user(OTHER),
+        )
+    )
+    try:
+        await asyncio.wait_for(reached.wait(), 30)
+        async with sessions() as scorer, sessions() as observer:
+            job_row = await scorer.get(JobSubmission, job_id)
+            assert job_row is not None
+
+            async def score() -> None:
+                """The returned task's original run lands its score and drains."""
+                await _land(scorer, job_row, reward=0.6, configured=False)
+                await drain_score_queue(scorer, rebuild=False)
+                await scorer.commit()
+
+            scoring = asyncio.create_task(score())
+            try:
+                await _waits_on_a_lock(observer, scoring)
+            finally:
+                release.set()
+            joined = await asyncio.wait_for(joining, 60)
+            await asyncio.wait_for(scoring, 60)
+    finally:
+        release.set()
+    assert joined.status_code == 202, joined.text
+    assert joined.json()["claimed"] == 2
 
 
 async def test_a_late_score_release_holds_its_campaign_as_the_bind_fence_does(

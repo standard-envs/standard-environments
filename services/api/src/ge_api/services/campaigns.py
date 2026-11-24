@@ -465,31 +465,31 @@ async def held_claims(
 
 async def _held_claim_generations(
     session: AsyncSession, join: _Join, principal: Principal
-) -> tuple[list[tuple[UUID, int]], dict[UUID, tuple[datetime, int]]]:
-    """Unbound tasks this join claimed earlier, with `(claimed_at, return_count)`."""
-    rows = (
+) -> tuple[list[tuple[UUID, int]], dict[UUID, tuple[datetime, int]], bool]:
+    """Unbound tasks this join claimed earlier, with `(claimed_at, return_count)`, and
+    whether it holds any claim a run group already bound."""
+    held = (
         await session.execute(
             sa.select(
                 CampaignTask.task_id,
                 CampaignTask.ordinal,
                 CampaignTask.claimed_at,
                 CampaignTask.return_count,
+                CampaignTask.state,
+                CampaignTask.group_id,
             )
-            .where(
-                *_this_join(join, principal.user_id),
-                CampaignTask.state == "claimed",
-                CampaignTask.group_id.is_(None),
-            )
+            .where(*_this_join(join, principal.user_id))
             .order_by(CampaignTask.ordinal)
         )
     ).all()
-    tasks = [(task_id, ordinal) for task_id, ordinal, _, _ in rows]
+    rows = [row for row in held if row.state == "claimed" and row.group_id is None]
+    tasks = [(row.task_id, row.ordinal) for row in rows]
     generations = {
-        task_id: (claimed_at, return_count)
-        for task_id, _, claimed_at, return_count in rows
-        if claimed_at is not None
+        row.task_id: (row.claimed_at, row.return_count)
+        for row in rows
+        if row.claimed_at is not None
     }
-    return tasks, generations
+    return tasks, generations, len(rows) < len(held)
 
 
 async def _hold_open(session: AsyncSession, join: _Join) -> str:
@@ -873,7 +873,16 @@ async def _claim_launch_bind(
     restored, checked_returned = await _preclaim_returned(
         session, join, principal, live=live
     )
-    tasks, generations = await _held_claim_generations(session, join, principal)
+    tasks, generations, bound = await _held_claim_generations(session, join, principal)
+    # An earlier request under this key commits its group with its bound claims, so a
+    # join holding only bound claims asks for that run again instead of claiming more.
+    if (
+        not tasks
+        and bound
+        and locked is not None
+        and (replayed := await _replay(session, join, principal)) is not None
+    ):
+        return replayed, dict(locked)
     if not tasks:
         tasks, generations, claim_restored = await _claim(
             session,
