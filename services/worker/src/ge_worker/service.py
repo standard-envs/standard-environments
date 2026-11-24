@@ -1062,8 +1062,9 @@ class JobService:
         except JobSubmissionRefused:
             return None
         if budget is None:
+            fresh_fee = own_key_request_cost(price.model.price)
             fresh_prices = _pledge_price_components(price)
-            if (
+            if fresh_fee or (
                 previous_estimated_usd is None
                 or fresh_prices is None
                 or previous_prices is None

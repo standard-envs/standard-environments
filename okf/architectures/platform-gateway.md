@@ -467,7 +467,8 @@ refreshed route prices and revised `JobSubmission.estimated_usd` together.
 Each child of a multi-child pledge is limited to its admitted estimate even
 when siblings refresh concurrently. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write
-price is no higher than its stored counterpart; the existing estimate remains
+price is no higher than its stored counterpart, and a fresh request fee
+refuses the refresh because the stored route has none; the existing estimate remains
 the upper bound checked against the same account ceiling before minting. If the
 account listing returns a retryable error such as throttling or a timeout, the
 worker uses the existing gateway transport backoff and restores the unstarted

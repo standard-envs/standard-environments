@@ -33,3 +33,24 @@
   status: unknown
   method: "Dependency-only: Searched skill2env-authoring.md for request fee, own-key budget, trial count and quote; hits are the jobs.py source entry and older attestation text. Searched local-workos-setup.md for the same words and test_jobs_api; hits are older attestation records and dotenv quoting. Neither note's body was read."
   details: "jobs.py and test_jobs_api.py are listed sources. Nothing these notes describe changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:28:35.345707Z"
+  kind: reread
+  status: pass
+  method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
+  details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:28:35.345707Z"
+  kind: reread
+  status: pass
+  method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
+  details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:28:35.345707Z"
+  kind: reread
+  status: pass
+  method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
+  details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."

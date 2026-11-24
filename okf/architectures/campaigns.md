@@ -112,7 +112,8 @@ preserving the original total across concurrent refreshes. The ceiling check
 includes estimates for tasks that can still launch with unminted keys. It skips
 finished tasks and tasks marked for cancellation.
 Legacy pledges without those inputs can refresh only when every refreshed price
-component is no higher than its stored counterpart; the worker checks their
+component is no higher than its stored counterpart, and a fresh request fee
+refuses the refresh because the stored route has none; the worker checks their
 original estimate against the account ceiling as the upper bound. A retryable
 account listing failure delays launch. A nonretryable listing failure, missing
 price, ceiling refusal, higher legacy price, or missing, unusable or replaced

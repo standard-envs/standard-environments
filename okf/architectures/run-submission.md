@@ -3533,7 +3533,8 @@ comparisons, operator group retries and held-pledge launches all use
 submitter's estimates separately. Reordering estimates preserves the ceiling
 decision. Each job in a multi-task pledge keeps its admitted estimate as the
 upper bound. A legacy pledge can refresh
-when every price component is no higher than stored, with its existing estimate
+when every price component is no higher than stored, and a fresh request fee
+refuses it because the stored route has none, with its existing estimate
 as the upper bound for the same account-ceiling check. Other price, ceiling or
 original-key refusals return the task to the board. See
 [platform gateway](platform-gateway.md) for the detailed checks.

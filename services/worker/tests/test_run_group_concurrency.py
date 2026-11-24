@@ -385,6 +385,7 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
         "borrowed",
         "legacy-lower",
         "legacy-higher",
+        "legacy-request-fee",
         "stale-at-pledge",
         "legacy-cache-read-higher",
         "legacy-cache-write-higher",
@@ -644,6 +645,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     elif case == "legacy-higher":
         # The output rate rose even though the sum of the two rates fell.
         refreshed_rates = (0.5e-6, 3.2e-6)
+    elif case == "legacy-request-fee":
+        refreshed_rates = (0.5e-6, 2.5e-6)
     elif case == "legacy-cache-read-higher":
         refreshed_rates = (0.5e-6, 2.5e-6)
         refreshed_cache_rates = (0.3e-6, 0.2e-6)
@@ -782,7 +785,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                             observed_at=now,
                             **(
                                 {"request_usd": Decimal("0.01")}
-                                if case == "request-fee"
+                                if case in {"request-fee", "legacy-request-fee"}
                                 else {}
                             ),
                         ),
