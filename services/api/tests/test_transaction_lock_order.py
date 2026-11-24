@@ -188,19 +188,10 @@ async def _settled(observer, world) -> None:
     assert outcome is not None and outcome.score_reward == 0.5
 
 
-async def _tile_free(probe, campaign_id: UUID, task_id: UUID) -> bool:
-    """Whether a second connection takes the tile's row lock at once, then lets go."""
+async def _row_free(probe, query) -> bool:
+    """Whether a second connection takes this row's lock at once, then lets go."""
     try:
-        (
-            await probe.execute(
-                sa.select(CampaignTask.task_id)
-                .where(
-                    CampaignTask.campaign_id == campaign_id,
-                    CampaignTask.task_id == task_id,
-                )
-                .with_for_update(nowait=True)
-            )
-        ).one()
+        (await probe.execute(query.with_for_update(nowait=True))).one()
     except sa.exc.DBAPIError as error:
         if "could not obtain lock" not in str(error):
             raise
@@ -239,6 +230,12 @@ async def test_follow_jobs_takes_its_campaign_lock_before_it_locks_a_tile(
     )
     world = await _claimed_world(factory)
     campaign_id, task_id = world.campaign.campaign_id, world.t1.task_id
+    tile = sa.select(CampaignTask.task_id).where(
+        CampaignTask.campaign_id == campaign_id, CampaignTask.task_id == task_id
+    )
+    campaign = sa.select(Campaign.campaign_id).where(
+        Campaign.campaign_id == campaign_id
+    )
     name = "lock_campaigns" if extra else "hold_campaigns"
     original = getattr(campaign_cells, name)
     free_at_lock: list[bool] = []
@@ -246,7 +243,7 @@ async def test_follow_jobs_takes_its_campaign_lock_before_it_locks_a_tile(
 
         async def at_the_lock(session, *args, **kwargs):
             """Record whether the tile is free as the campaign lock begins."""
-            free_at_lock.append(await _tile_free(probe, campaign_id, task_id))
+            free_at_lock.append(await _row_free(probe, tile))
             return await original(session, *args, **kwargs)
 
         monkeypatch.setattr(campaign_cells, name, at_the_lock)
@@ -257,8 +254,11 @@ async def test_follow_jobs_takes_its_campaign_lock_before_it_locks_a_tile(
         assert free_at_lock == [True], (
             "the tile was locked before its campaign lock began"
         )
-        assert not await _tile_free(probe, campaign_id, task_id), (
+        assert not await _row_free(probe, tile), (
             "follow_jobs returned without locking the tile"
+        )
+        assert not await _row_free(probe, campaign), (
+            "follow_jobs returned without holding its campaign"
         )
 
 
