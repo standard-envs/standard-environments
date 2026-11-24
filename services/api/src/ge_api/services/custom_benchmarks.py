@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Campaign,
     CustomBenchmark,
@@ -706,6 +707,8 @@ async def follow_closed(
             CustomBenchmarkTask.benchmark_id == benchmark_id
         )
     )
+    # Two closes of a task's last two publications that run together each see the
+    # other's and reopen nothing; the sweep reopens the tile, as before this follow.
     await _follow_dropped(session, set(members), extra)
 
 
@@ -798,7 +801,7 @@ async def _member_families(
             row.task_id: (row.org, row.name)
             for row in await session.execute(
                 sa.select(Task.task_id, Task.org, Task.name).where(
-                    Task.task_id.in_(ids)
+                    Task.task_id == sa.any_(uuid_array(ids))
                 )
             )
         }
