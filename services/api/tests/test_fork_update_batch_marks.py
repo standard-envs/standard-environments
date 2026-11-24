@@ -151,16 +151,23 @@ async def test_repoint_and_score_mark_two_owners_without_deadlock(
         await seed.commit()
 
     reached_second, continue_score = asyncio.Event(), asyncio.Event()
-    original = analyze_stats.mark_model_group_settings
+    original = analyze_stats.mark_model_settings_of
 
-    async def paused(session, kind, owner_id, *args, **kwargs):
-        """Pause the score after its first owner and before its second."""
-        if session is score_session and kind == "benchmark" and owner_id == owners[1]:
+    async def paused(session, kind, held, *args, **kwargs):
+        """Pause the score after its group-board marks, before both owners' setups."""
+        # Review (pre-push, this no longer pauses between two owners' marks) kept: one
+        # sorted `mark_boards` writes every owner's boards, so no such point exists;
+        # with `lock_owners` skipped this test goes red, so it still guards lock order.
+        if (
+            session is score_session
+            and kind == "benchmark"
+            and set(owners) <= set(held)
+        ):
             reached_second.set()
             await continue_score.wait()
-        return await original(session, kind, owner_id, *args, **kwargs)
+        return await original(session, kind, held, *args, **kwargs)
 
-    monkeypatch.setattr(analyze_stats, "mark_model_group_settings", paused)
+    monkeypatch.setattr(analyze_stats, "mark_model_settings_of", paused)
     async with factory() as score_session, factory() as fork, factory() as observer:
         pid = await fork.scalar(sa.text("SELECT pg_backend_pid()"))
 

@@ -13,15 +13,16 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
-from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity import read_principals
 from ge_api.services.lock_order import reach
 from ge_api.services.run_visibility import counted_trials
+from ge_core.ports.identity import Principal
 
 #: The row lists split into parts by the fields one scored trial changes. On APEX one
 #: trial rewrites 12 KB of these, against 2.8 MB split by measure and run group.
@@ -305,6 +306,7 @@ class _ChangeReads:
     counts: dict[tuple[str | None, frozenset[tuple[str, str]] | None], bool] = field(
         default_factory=dict
     )
+    principals: dict[str, Principal | None] = field(default_factory=dict)
 
 
 class CountedBy:
@@ -351,47 +353,115 @@ class CountedBy:
     async def __call__(self, session: AsyncSession, builder: str | None) -> bool:
         """Whether a board built as *builder* may count a trial of these jobs; a gone
         account counts nothing, since its board stores nothing."""
-        key = (builder, self.families)
-        if key not in self._cache.counts:
-            self._cache.counts[key] = await self._reads(session, builder)
-        return self._cache.counts[key]
+        await CountedBy.read_all(session, [(self, builder)])
+        return self._cache.counts[(builder, self.families)]
 
-    async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
-        """`counted_trials` for the account, or for the community pool when None."""
-        if not self.jobs or self.families == frozenset():
-            return False
-        principal = None
-        if builder is not None:
-            principal = await DatabasePrincipalRepository.read_principal(
-                session, builder
-            )
-            if principal is None:
-                return False
-        found = sa.exists().where(
-            Trial.job_id == sa.any_(uuid_array(self.jobs)),
-            counted_trials(principal),
-            self._on_families(),
-        )
-        return bool(await session.scalar(sa.select(found)))
+    @staticmethod
+    async def read_all(
+        session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
+    ) -> None:
+        """Answer each (view, builder) not yet read: for each change, one read of its
+        builders' accounts, then one select with a row per answer that counts."""
+        changes: dict[
+            int, dict[tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy]
+        ] = {}
+        for view, builder in asks:
+            if view is None or (key := (builder, view.families)) in view._cache.counts:
+                continue
+            if not view.jobs or view.families == frozenset():
+                view._cache.counts[key] = False
+            else:
+                # Each change keeps its own answers, so two changes asked together
+                # never share one.
+                changes.setdefault(id(view._cache), {}).setdefault(key, view)
+        for missing in changes.values():
+            await CountedBy._read_change(session, missing)
 
-    def _on_families(self) -> sa.ColumnElement[bool]:
-        """A trial on one of the held families or on a returned fork of one, which a
-        board files under the fork while its parent's holder counts it."""
-        if self.families is None:
-            return sa.true()
-        held = sorted(self.families)
-        own = aliased(Task)
-        return sa.or_(
-            sa.exists().where(
-                own.task_id == Trial.task_id, sa.tuple_(own.org, own.name).in_(held)
-            ),
-            sa.exists().where(
-                TaskRunReturn.fork_task_id == Trial.task_id,
-                sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
-                    held
-                ),
-            ),
-        )
+    @staticmethod
+    async def _read_change(
+        session: AsyncSession,
+        missing: Mapping[
+            tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
+        ],
+    ) -> None:
+        """Answer one change's unread keys in one account read and one select."""
+        view = next(iter(missing.values()))
+        cache = view._cache
+        # A change's views share its jobs, so one bind serves every key.
+        jobs = Trial.job_id == sa.any_(uuid_array(view.jobs))
+        # Review (#2716, a tombstone committing after this read) kept: a mark only asks
+        # for a rebuild and carries no trial, and every rebuild reads its account again
+        # and stores nothing for a gone one (`_refresh_benchmark_group`,
+        # `_refresh_dataset_group`, the model-setup build).
+        unread = {b for b, _ in missing if b is not None and b not in cache.principals}
+        if unread:
+            found = await read_principals(session, unread)
+            cache.principals.update({b: found.get(b) for b in unread})
+        keys: list[tuple[str | None, frozenset[tuple[str, str]] | None]] = []
+        # Each builder's keys, by index: those holding every family, and the rows of
+        # (index, org, name) for those holding some.
+        every: dict[str | None, list[int]] = {}
+        some: dict[str | None, list[tuple[int, str, str]]] = {}
+        for builder, families in missing:
+            if builder is not None and cache.principals[builder] is None:
+                # A gone account counts nothing, since its board stores nothing.
+                cache.counts[builder, families] = False
+                continue
+            i = len(keys)
+            keys.append((builder, families))
+            if families is None:
+                every.setdefault(builder, []).append(i)
+            else:
+                some.setdefault(builder, []).extend((i, o, n) for o, n in families)
+        if not keys:
+            return
+        # One arm per builder: its keys go in as rows of three array binds however
+        # many saved groups ask, so no count of them meets a column or bind limit.
+        arms: list[sa.Select[tuple[int]]] = []
+        for builder in {*every, *some}:
+            principal = None if builder is None else cache.principals[builder]
+            counted = sa.and_(jobs, counted_trials(principal))
+            if builder in every:
+                listed = sa.func.unnest(
+                    sa.literal(every[builder], sa.ARRAY(sa.Integer))
+                )
+                arms.append(sa.select(listed).where(sa.exists().where(counted)))
+            if builder in some:
+                rows = some[builder]
+                keyed = (
+                    sa.func.unnest(
+                        sa.literal([i for i, _, _ in rows], sa.ARRAY(sa.Integer)),
+                        text_array(o for _, o, _ in rows),
+                        text_array(n for _, _, n in rows),
+                    )
+                    .table_valued(
+                        sa.column("i", sa.Integer),
+                        sa.column("org", sa.Text),
+                        sa.column("name", sa.Text),
+                    )
+                    .render_derived(name="keyed")
+                )
+                ran = _counted_families(counted)
+                on = sa.and_(ran.c.org == keyed.c.org, ran.c.name == keyed.c.name)
+                arms.append(sa.select(keyed.c.i).distinct().join_from(keyed, ran, on))
+        answered = set((await session.scalars(sa.union_all(*arms))).all())
+        cache.counts.update({key: i in answered for i, key in enumerate(keys)})
+
+
+def _counted_families(counted: sa.ColumnElement[bool]) -> sa.Subquery:
+    """The families the *counted* trials ran on, a returned fork's under its parent too,
+    so a board's holder counts it: one union per builder, joined to its keys."""
+    own = aliased(Task)
+    return sa.union(
+        sa.select(own.org.label("org"), own.name.label("name"))
+        .select_from(Trial)
+        .join(own, own.task_id == Trial.task_id)
+        .where(counted),
+        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+        .select_from(Trial)
+        .join(TaskRunReturn, TaskRunReturn.fork_task_id == Trial.task_id)
+        .where(counted),
+    ).subquery("ran")
 
 
 async def mark_boards(
@@ -406,19 +476,26 @@ async def mark_boards(
     # Zero publishes `value` to the board's readers and never `changes`, whose digests
     # can name a run those readers may not see.
     scored = [[org, name, sorted(found)] for org, name, found in changes]
-    rows = [
-        {
-            "board_id": board_id,
-            "part": MARK,
-            "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
-            "value": {"why": why, "held": True} if why == SCORE else {"why": why},
-            "changes": scored if why == SCORE else sa.null(),
-        }
-        for board_id in sorted(set(board_ids))
-    ]
-    if not rows:
+    ids = sorted(set(board_ids))
+    if not ids:
         return
-    statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(rows)
+    # One array bind for every board, inserted in sorted order as the row locks need.
+    given = (
+        sa.func.unnest(uuid_array(ids))
+        .table_valued(sa.column("board_id", sa.Uuid), with_ordinality="n")
+        .render_derived(name="given")
+    )
+    value = {"why": why, "held": True} if why == SCORE else {"why": why}
+    rows = sa.select(
+        given.c.board_id,
+        sa.literal(MARK),
+        sa.cast(sa.func.clock_timestamp(), sa.Text),
+        sa.literal(value, JSONB),
+        sa.literal(scored, JSONB) if why == SCORE else sa.null(),
+    ).order_by(given.c.n)
+    statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).from_select(
+        ["board_id", "part", "digest", "value", "changes"], rows
+    )
     table = statement.table
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
     held = _gathered(table.c.changes, table.c.value)
@@ -467,7 +544,7 @@ async def marks_of(
         sa.select(
             AnalyzeBoardPart.board_id, AnalyzeBoardPart.digest, AnalyzeBoardPart.content
         ).where(
-            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.board_id == sa.any_(uuid_array(board_ids)),
             AnalyzeBoardPart.part == MARK,
             OWED if owed else sa.true(),
         )
@@ -488,7 +565,7 @@ async def scored_changes(
             AnalyzeBoardPart.content,
             _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content),
         ).where(
-            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.board_id == sa.any_(uuid_array(board_ids)),
             AnalyzeBoardPart.part == MARK,
         )
     )

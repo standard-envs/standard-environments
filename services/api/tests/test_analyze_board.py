@@ -2727,9 +2727,13 @@ async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
     for target in (first, other):
         await analyze_stats.mark_boards(
             session,
-            await analyze_stats._benchmark_boards(
-                session, target.benchmark_id, {(tasks[0].org, tasks[0].name)}
-            ),
+            (
+                await analyze_stats._benchmark_boards(
+                    session,
+                    {target.benchmark_id: None},
+                    {(tasks[0].org, tasks[0].name)},
+                )
+            )[target.benchmark_id],
         )
     await session.flush()
     # The commits of the rebuild project any queued family, which loads every holder.

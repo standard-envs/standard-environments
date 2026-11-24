@@ -389,15 +389,15 @@ def selected_families(
     retained: dict[str, Any] = next(
         (g for g in stored if g["group_id"] == str(group.group_id)), {}
     )
+    # A set, as every saved identity and task row is checked against the group's tasks.
+    listed = set(group.task_ids)
     identities = {
         UUID(task_id): (family[0], family[1])
         for task_id, family in retained.get("task_families", {}).items()
-        if UUID(task_id) in group.task_ids
+        if UUID(task_id) in listed
     }
     return {
-        r[0].task_id: (r[0].org, r[0].name)
-        for r in tasks
-        if r[0].task_id in group.task_ids
+        r[0].task_id: (r[0].org, r[0].name) for r in tasks if r[0].task_id in listed
     } | identities
 
 

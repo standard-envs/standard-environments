@@ -175,11 +175,39 @@ the commit (see "Marks and the rebuild"). The writers:
   acquisition of the score-family locks before the marks loop begins.
 
   The marks sub-laps show the initial turn lock, owner locks, holdings reads and rereads,
-  per-owner mark selection, and mark writes. They break down `marks_ms`. `owners` counts
+  mark selection, and mark writes. They break down `marks_ms`. `owners` counts
   distinct holding owners the mark loop examined, and `setup_rows` counts rows it examined
-  for model-group marks. `db_ms` measures elapsed time within the driver's cursor calls
-  during the drain, including lock wait, network time and client scheduling around the
-  call. The difference from `total_ms` is elapsed time outside cursor calls.
+  for model-group marks. Each read and write of the mark loop covers every holder of a kind
+  at once: their benchmarks or datasets, saved groups, the groups' tasks, boards, stored
+  trials, model setups, the mark upsert and the /rounds check. The ids go in as one array
+  each, the mark upsert too (`mark_boards` inserts from `unnest`), so their holder count
+  never reaches asyncpg's 32,767-parameter limit; the benchmark saved-group read matches
+  every holder with one array (`group_owners.benchmarks_hold`), since any contributor may
+  list a public task in as many private benchmarks as they like. Read
+  one owner at a time, a family held by 30 benchmarks ran 544 statements a drain
+  (2026-11-23), which held `trial_outcomes` past
+  a migration's 2 s lock wait. Whether each builder may count the change is batched too:
+  each reader hands `CountedBy.read_all` every (builder, families) pair it needs. That is
+  one read of the builders' accounts (`identity.read_principals`, the accounts
+  `can_sign_in` admits) and one select with one arm per builder, returning the index of
+  each pair that counts. A builder's pairs go in as rows of one `unnest` of three arrays
+  (pair index, org, name), joined to the families that builder's counted trials ran on (a
+  returned fork's under its parent). `_counted_families` reads them once per builder as
+  one union that scans its counted trials twice, once for their own tasks and once for
+  returned forks' parents, so the
+  select grows with trials plus pairs, not their product: a 500-trial change against 180
+  groups of 500 families took 3,363 ms checking each pair, 45 ms joined (2026-11-24).
+  No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767
+  parameters; a custom dataset group is any user's to save,
+  and one select carries every holder's groups. Each distinct builder adds its own
+  `counted_trials` binds (about 11), so roughly 2,000 builders in one change would still
+  reach the parameter limit. A drain's statements then grow with neither the holders
+  nor how many users own them. Before this, each of 30 owners added four statements.
+  The pause-only /rounds check still issues reads per eligible idle benchmark
+  (`_rounds_owners` with `held_only` reads its owner's account and stored page).
+  `db_ms` measures elapsed time within the driver's cursor calls during
+  the drain, including lock wait, network time and client scheduling around the call.
+  The difference from `total_ms` is elapsed time outside cursor calls.
 
   `projection_to_commit_ms` runs from the earliest successful projection in the drain to
   its outer transaction's commit. It is zero if the drain did not project or its transaction

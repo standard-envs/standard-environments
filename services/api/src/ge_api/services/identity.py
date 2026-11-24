@@ -12,6 +12,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import text_array
 from ge_api.db.tables.identity import (
     Contributor,
     Identity,
@@ -107,6 +108,29 @@ async def _account_with_principal(
         return None
     user = rows[0][0]
     return user, _to_principal(user, (cap for _, cap in rows if cap is not None))
+
+
+async def read_principals(
+    session: AsyncSession, user_ids: Iterable[str]
+) -> dict[str, Principal]:
+    """`read_principal` for several accounts in one read; an account that cannot sign
+    in (`can_sign_in`) is left out."""
+    rows = await session.execute(
+        sa.select(User, UserCapability.capability)
+        .outerjoin(UserCapability, UserCapability.user_id == User.user_id)
+        .where(
+            User.user_id == sa.any_(text_array(sorted(set(user_ids)))), can_sign_in()
+        )
+    )
+    users: dict[str, User] = {}
+    grants: dict[str, list[Capability]] = {}
+    for user, capability in rows:
+        users[user.user_id] = user
+        if capability is not None:
+            grants.setdefault(user.user_id, []).append(capability)
+    return {
+        uid: _to_principal(user, grants.get(uid, ())) for uid, user in users.items()
+    }
 
 
 #: The account fields a WorkOS lookup fills; one empty or missing makes the account due.
