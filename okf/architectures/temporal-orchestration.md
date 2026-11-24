@@ -349,8 +349,11 @@ local lanes against `max_running_jobs`, and every `uses_vm` lane in
 `ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100), counted across every job kind, minus
 quota-waiting rows, with Studio lanes and run-group concurrency allocated
 jointly. Only a row whose workflow
-marked it waiting (`wait_reason` capacity) is admissible. The dispatcher then
-signals `wake` to each admitted job. A workflow launches only a reservation it
+marked it waiting (`wait_reason` capacity) is admissible. The `mark_waiting`
+commit that makes it admissible asks for a dispatcher pass itself
+(`wake_dispatcher_on_commit`), since `wait_reason` is not a column the commit hook
+watches; without it a pass that ran before the mark left the row to the 30 s
+reconcile nudge. The dispatcher then signals `wake` to each admitted job. A workflow launches only a reservation it
 just saw admitted; `job_launch` has one attempt, and any other RUNNING row
 without a handle goes through `job_recover_launch`, which adopts a handle, waits
 while the runtime may be live, fails an exhausted row, or requeues it.
@@ -395,7 +398,8 @@ at the first wake a new worker handles. An `after_commit` listener in
 at once; it waits for the outermost commit, since a released savepoint also fires `after_commit`,
 and only the outermost rollback drops it. Its table registry (`dispatch_wakes`) names `job_submissions`,
 plugin-run `analyses` and `task_qa_sessions` (a new row, or a changed `status`), and the two
-`preparation_builds` inserts ask for the same wake directly (`wake_dispatcher_on_commit`). A lost signal
+`preparation_builds` inserts and the `mark_waiting` commit that makes a row admissible ask for the same wake
+directly (`wake_dispatcher_on_commit`). A lost signal
 costs at most one nudge (30 s): the reconcile loop signals the dispatcher itself, and starts the
 `wake_dispatcher` row (signal-with-start) only when no dispatcher is running to take the signal.
 `TIMERLESS_WAITS` is a deprecated marker: histories from before it no longer replay. Every activity heartbeats, and its heartbeat timeout

@@ -20,6 +20,7 @@ from temporalio.exceptions import TimeoutError as TemporalTimeoutError
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
+from test_look_at import _passes
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -169,7 +170,10 @@ def lane(sessions, monkeypatch):
 
 
 async def _jobs(
-    sessions: async_sessionmaker, count: int, *, wait_reason: str = "runner_image"
+    sessions: async_sessionmaker,
+    count: int,
+    *,
+    wait_reason: str | None = "runner_image",
 ) -> list[UUID]:
     """Queued gcpbatch rows owned by workflow run `run-1`, as admission leaves them."""
     ids = [uuid4() for _ in range(count)]
@@ -265,6 +269,23 @@ async def test_a_job_admitted_after_the_build_reads_the_row_and_never_waits(
     assert (row.wait_reason, row.runner_image_digest) == ("capacity", DIGEST)
     assert lane.runner.inspections[probes:] == []
     assert lane.builds.started == []
+
+
+async def test_mark_waiting_asks_for_a_pass_only_for_a_row_it_admits(
+    lane, sessions
+) -> None:
+    """The VM lane's step re-derives the reason, but only the call that admits a row
+    asks for a dispatcher pass; a repeat call on the queued row asks for none."""
+    lane.runner.reasons = []
+    await lane.service.prepare_runner_images()
+    [job_id] = await _jobs(sessions, 1, wait_reason=None)
+    async with _passes() as first:
+        await lane.service.mark_waiting(job_id, "run-1")
+    async with _passes() as repeat:
+        await lane.service.mark_waiting(job_id, "run-1")
+    [row] = await _rows(sessions, [job_id])
+    assert (row.wait_reason, row.runner_image_digest) == ("capacity", DIGEST)
+    assert (first, repeat) == (["pass"], [])
 
 
 async def test_four_hundred_waiting_rows_are_released_by_one_update(
