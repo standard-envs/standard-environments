@@ -953,7 +953,7 @@ round, complete or not, under dataset, configuration digest, round pool and roun
 The header's `trial_ids` is what the generic stored-trial lookup reads, and deleting a
 header drops its board parts. A row stores the round's scores and shares and, for an
 incomplete one, the ordinals of the public tasks it lacks; contributor names, observed
-effort, round ids and latest analysis ids are read when a row is read. Hidden pinned members still count toward
+effort, round ids and latest analysis ids are read when a row is read. `create_dataset_headers` (for a named set of datasets) and `with_names` (contributor names) bind their ids as one array, so no count of datasets or contributors reaches asyncpg's 32,767-argument limit. Hidden pinned members still count toward
 the member count, and the build uses the signed-in view of which gaps block a round.
 A build takes the header's row lock before it scores, so two builds of one dataset run in
 turn and the later one scores what the earlier committed. The header is a board: events that

@@ -821,3 +821,20 @@ async def test_names_are_not_read_when_no_share_has_a_user(session) -> None:
         {"user_id": None, "attributed": 1.0, "display_name": None}
     ]
     assert named[1]["contributors"] == []
+
+
+async def test_names_are_read_for_more_contributors_than_one_statement_can_bind(
+    session,
+) -> None:
+    """More contributor ids than asyncpg's 32,767 parameters still name the one user
+    that exists, as the ids go in one array bind."""
+    session.add(User(user_id="named", role=Role.CONTRIBUTOR, display_name="Ada"))
+    await session.flush()
+    ids = ["named", *(f"ghost-{i}" for i in range(40_000))]
+    rounds: list[dict[str, Any]] = [
+        {"contributors": [{"user_id": user_id, "attributed": 1.0} for user_id in ids]}
+    ]
+    shares = (await with_names(session, rounds))[0]["contributors"]
+    names = {share["user_id"]: share["display_name"] for share in shares}
+    assert names["named"] == "Ada"
+    assert names["ghost-7"] is None
