@@ -21,8 +21,8 @@ from test_campaign_cells import (
     _plain_job,
     _trial,
 )
-from test_campaigns_api import _bench, _start
-from test_round_completion_api import ROUND_DIGEST
+from test_campaigns_api import _bench, _other_run, _range, _start
+from test_round_completion_api import OTHER, ROUND_DIGEST
 
 from ge_api.db import session as db_session
 from ge_api.db.tables import (
@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
     RunGroupAttemptExecution,
+    RunGroupJob,
     ScoreRefreshQueue,
 )
 from ge_api.services import campaign_cells, score_projection
@@ -713,6 +714,152 @@ async def test_a_handed_back_task_its_group_scored_is_finished_by_the_sweep(
     assert (first.last_failure, first.return_count) == ("not_comparable", 1)
     campaign = await _fresh_campaign(session, started)
     assert (campaign.finished_count, campaign.score_so_far) == (1, 0.5)
+
+
+async def test_a_join_reuses_its_campaigns_returned_score_before_launch(
+    client, session, users, fake_catalogs
+) -> None:
+    """A late score's commit and a preclaim join both restore returned tiles without the
+    sweep, charging only the still-open task and updating the campaign's read counts."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=4)
+    started = await _start(client, dataset_id, run, last=2)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    jobs = [await session.get(JobSubmission, cell.job_id) for cell in cells]
+
+    # Tile 0: handed back first, then late score commits and restores via follow_jobs.
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+    trial_0 = await _land(session, jobs[0], reward=0.5, configured=False)
+    [after_score, _, _] = await _cells(session, started["campaign_id"])
+    assert (after_score.state, after_score.reward) == ("finished", 0.5)
+
+    # Tile 1: scored then handed back, so it is open when _preclaim_returned runs.
+    trial_1 = await _land(session, jobs[1], reward=0.25, configured=False)
+    await _hand_back(session, started, ordinal=1, last_failure="failed")
+    [_, before_join, _] = await _cells(session, started["campaign_id"])
+    assert (before_join.state, before_join.return_count) == ("open", 1)
+
+    join_run = await _other_run(client, session, run)
+    response = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 3, "join-reuse"),
+        headers=as_user(OTHER),
+    )
+    assert response.status_code == 202, response.text
+    joined = response.json()
+    assert joined["claimed"] == 1
+    assert joined["last_ordinal"] == 3
+
+    [first, second, third, fourth] = await _cells(session, started["campaign_id"])
+    for restored, trial, job, expected_reward in (
+        (first, trial_0, jobs[0], 0.5),
+        (second, trial_1, jobs[1], 0.25),
+    ):
+        assert (restored.state, restored.reward) == ("finished", expected_reward)
+        assert (restored.trial_id, restored.job_id) == (trial.trial_id, job.job_id)
+        assert restored.group_id == UUID(started["group_id"])
+        assert (restored.contributor_user_id, restored.contributor_ref) == (
+            USER,
+            third.contributor_ref,
+        )
+        assert (restored.last_failure, restored.return_count) == ("not_comparable", 1)
+    assert fourth.group_id == UUID(joined["group_id"])
+    charged_tasks = list(
+        await session.scalars(
+            sa.select(RunGroupJob.task_id).where(
+                RunGroupJob.group_id == UUID(joined["group_id"])
+            )
+        )
+    )
+    assert charged_tasks == [fourth.task_id]
+
+    read = await client.get(f"/campaigns/{started['campaign_id']}")
+    assert read.status_code == 200, read.text
+    board = read.json()
+    assert (board["finished_count"], board["claimed_count"]) == (2, 2)
+    assert board["score_so_far"] == pytest.approx(0.375)
+
+
+async def test_a_join_restores_its_groups_returned_score_before_an_outside_carry(
+    client, session, users, fake_catalogs
+) -> None:
+    """A configured score the campaign's own group left on an open returned tile goes
+    back to that group and contributor on the next join, as the sweep restores it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    job = await session.get(JobSubmission, cells[0].job_id)
+    # Scored, then handed back, as when a score commits during its tile's hand-back.
+    trial = await _land(session, job, reward=0.25)
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+    [before_join, kept] = await _cells(session, started["campaign_id"])
+    assert (before_join.state, before_join.return_count) == ("open", 1)
+
+    join_run = await _other_run(client, session, run)
+    response = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 2, "join-restore-first"),
+        headers=as_user(OTHER),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["claimed"] == 1
+
+    [restored, _, _] = await _cells(session, started["campaign_id"])
+    assert (restored.state, restored.reward) == ("finished", 0.25)
+    assert (restored.trial_id, restored.job_id) == (trial.trial_id, job.job_id)
+    assert restored.group_id == UUID(started["group_id"])
+    assert (restored.contributor_user_id, restored.contributor_ref) == (
+        USER,
+        kept.contributor_ref,
+    )
+
+
+async def test_a_join_restore_projects_a_queued_family_before_its_campaign_hold(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A queued score whose projection fails is still owed; a join that restores a
+    returned tile projects it before each campaign hold and is not refused."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    jobs = [await session.get(JobSubmission, cell.job_id) for cell in cells]
+    trial = await _land(session, jobs[0], reward=0.25)
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+    join_run = await _other_run(client, session, run)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the projection, so the score stays queued."""
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(score_projection, "project_changes", broken)
+        await _land(session, jobs[1], reward=0.5)
+        response = await client.post(
+            f"/campaigns/{started['campaign_id']}/joins",
+            json=_range(join_run, 0, 2, "join-queued-family"),
+            headers=as_user(OTHER),
+        )
+    assert response.status_code == 202, response.text
+    [restored, _, _] = await _cells(session, started["campaign_id"])
+    assert (restored.state, restored.trial_id) == ("finished", trial.trial_id)
+    assert restored.group_id == UUID(started["group_id"])
 
 
 async def test_a_handed_back_task_someone_took_again_stays_theirs(

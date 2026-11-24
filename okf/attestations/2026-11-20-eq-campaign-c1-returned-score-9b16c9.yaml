@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/eq-campaign-c1-returned-score"
+  at: "2026-11-20T02:41:57Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/campaigns.md in full and verified _preclaim_returned, _claim_launch_bind, _release_after_late_score, follow_jobs, adopt_returned_locked and readopt_open_returned against campaigns.py, campaign_cells.py and campaign_reconcile.py."
+  details: "Campaign C1: reuse returned scores before paid launch across _preclaim_returned, score-commit follow_jobs, and the bind-fence rollback under campaign-before-tile lock order, keeping reconcile_campaigns as recovery."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/eq-campaign-c1-returned-score"
+  at: "2026-11-20T02:43:55Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md in full (lines 1-146) against services/api/src/ge_api/docs_seed/campaigns.json and verified test_docs_seed_content.py and test_owner_keys_copy.py pass; no authoring/import/target claim in docs-authoring.md moved."
+  details: "Update Scored tasks rule in services/api/src/ge_api/docs_seed/campaigns.json for returned-score reuse before paid launch."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:19:18.085445Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections of okf/architectures/campaigns.md (claim, bind fence, event chain, reconcile) against campaigns.py (_hold_open, _preclaim_returned, _claim_launch_bind, _release_after_late_score, _bind), campaign_cells.py (hold_campaigns, follow_jobs, returned_finished_tiles, adopt_returned_tiles_locked, readopt_open_returned, finished_cells) and campaign_reconcile.py (_readopt_returned); did not re-read the unchanged sections."
+  details: "Split the C1 paragraphs into plain sentences with every identifier kept; follow_jobs holds campaigns before tile locks, and the re-adopt predicate equals finished_cells' rule since eligible trials are always class scored."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:31:24.071074Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the event-chain paragraph against follow_jobs and follow_queued_jobs after the task-fix lock change (extra campaigns locked FOR UPDATE once via lock_campaigns(ending=True))."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:32:34.308533Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "custom_benchmarks.py changed only in the review-invalid comment at repoint_members (lines 848-851). Searched the note for repoint_members, follow_queued_jobs and open tiles and re-read the repoint paragraph (~line 830) against the code; it still holds. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:32:35.265881Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "custom_benchmarks.py changed only in a code comment at repoint_members (lines 848-851). Searched the note for repoint_members and custom_benchmarks: it names the file only in its dependency list and makes no claim about campaign locks. The note was not read beyond that search."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T07:22:41.558114Z"
+  kind: reread
+  status: pass
+  method: "Re-read the event-chain and reconcile paragraphs (lines 119-127) against campaign_cells.follow_jobs, campaigns._carry/adopt_scored and campaign_reconcile.reconcile_campaigns at round 6"
+  details: "Round 6: the join commits after its readopt whenever the readopt ran; the sweep's carry skips existing tiles another transaction holds (skip_locked=True) while a join's carry waits; follow_jobs locks its tiles in their own statement and reads the joined rows after, because a row rechecked after a lock wait keeps its first outer-joined columns."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T07:39:05.632347Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reconcile paragraph (line 127) against campaigns._carry/_carry_unheld and campaign_reconcile.reconcile_campaigns at round 7"
+  details: "Round 7: the sweep's carry walks its tiles one at a time in ordinal order, locking existing tiles SKIP LOCKED and inserting missing ones ON CONFLICT DO NOTHING, leaving held or concurrently written tiles to the next pass."
