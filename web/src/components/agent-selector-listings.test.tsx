@@ -316,6 +316,12 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     expect(runTargetRefusal([keyed], [keyless])).toBe("Select a credential for this CheaperInference model.");
     render(<AgentSelector {...selectorRoster([keyed])} targets={[keyless]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+    cleanup();
+    // A whole gateway list lacking it says no more, since Run still asks for that key (PR 2707 IvA0).
+    const keyedWhole = { ...whole, modelRoutes: [...(routedAt().modelRoutes ?? []), ...whole.modelRoutes] };
+    expect(runTargetRefusal([keyedWhole], [keyless])).toBe("Select a credential for this CheaperInference model.");
+    render(<AgentSelector {...selectorRoster([keyedWhole])} targets={[keyless]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
   });
 
   it("leaves an unavailable row's gateway pick unlabeled, since Run names the row's own reason (PR 2707 r4)", () => {

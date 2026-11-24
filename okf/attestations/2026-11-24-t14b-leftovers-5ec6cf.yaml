@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: reread"
   details: "Named only because run-submission.md changed. Searched note bodies for asPickedCards, keysChosen, switchCredential, pickByokRoute, gatewayPickNotOffered, 'not offered', 'roster fill' and 'satisfying'; the one match (campaigns.md round conversion) is unrelated, and no claim rests on the launcher's key handling. Rest of each note not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-leftovers"
+  at: "2026-11-24T00:37:26.725361Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launcher key paragraph against gatewayPickNotOffered, which now also returns false when byokModelProvider finds an own-key route listing the pick (PR 2707 IvA0)."
