@@ -508,20 +508,19 @@ async def _hold_open(session: AsyncSession, join: _Join) -> str:
 
 
 async def _preclaim_returned(
-    session: AsyncSession, join: _Join, principal: Principal, *, live: bool
-) -> tuple[set[UUID], set[UUID]]:
+    session: AsyncSession, join: _Join, principal: Principal
+) -> set[UUID]:
     """Lock returned candidates in the range or `only` set, or this join's unbound
     claims, and restore any whose campaign score landed; caller holds `_hold_open`."""
-    if not live:
-        return set(), set()
     in_scope = (
         CampaignTask.task_id == sa.any_(uuid_array(join.only))
         if join.only is not None
         else CampaignTask.ordinal.between(join.from_ordinal, join.to_ordinal)
     )
     # Review finding shown invalid: locking every returned tile in range is deliberate.
-    # The claim commits before the launch, so these locks last one short transaction,
-    # and restoring each scored tile is how a join learns no open task is left unpaid.
+    # The caller commits these restores before it claims, so the locks last one short
+    # transaction, and restoring each scored tile is how a join learns no open task
+    # is left unpaid.
     candidates = (
         await session.execute(
             sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
@@ -547,7 +546,7 @@ async def _preclaim_returned(
         # The claim writes only campaign_tasks and campaigns, which queue no score, so
         # the recount's projection, run after the key share, locks no families.
         await recount_campaigns(session, restored)
-    return restored, {tid for _, tid in pairs}
+    return restored
 
 
 def _matching_claim_stamps(
@@ -621,7 +620,7 @@ async def _claim(
     join: _Join,
     principal: Principal,
     *,
-    checked_returned: set[UUID] | None = None,
+    check_returned: bool = False,
 ) -> tuple[list[tuple[UUID, int]], dict[UUID, tuple[datetime, int]], set[UUID]]:
     """Claim the range's open tasks in order, up to one launch or the join's count;
     caller already holds `_hold_open`."""
@@ -692,15 +691,14 @@ async def _claim(
                 )
             )
         ).all()
-        if checked_returned is not None:
-            unchecked = [
+        if check_returned:
+            returned = [
                 (join.campaign_id, task_id)
                 for task_id, _, _, return_count in rows
-                if return_count > 0 and task_id not in checked_returned
+                if return_count > 0
             ]
-            if unchecked:
-                checked_returned.update(task_id for _, task_id in unchecked)
-                adopted = await adopt_returned_tiles_locked(session, unchecked, now)
+            if returned:
+                adopted = await adopt_returned_tiles_locked(session, returned, now)
                 if adopted:
                     restored.add(join.campaign_id)
                     adopted_ids = {task_id for _, task_id in adopted}
@@ -869,11 +867,18 @@ async def _claim_launch_bind(
 ) -> tuple[CampaignJoinRead, dict[str, Any]]:
     """Claim and commit first, so overlapping joiners never wait on a long launch, then
     launch and bind in one commit. A refusal gives the claims back and re-raises."""
-    status = await _hold_open(session, join)
-    live = status in LIVE_STATUSES
-    restored, checked_returned = await _preclaim_returned(
-        session, join, principal, live=live
-    )
+    # Imported here because the projection reaches this module through the boards.
+    from ge_api.services.score_projection import project_before_locks
+
+    live = await _hold_open(session, join) in LIVE_STATUSES
+    if live:
+        # The preclaim commits before the claim, so a claim waiting on a tile holds no
+        # returned tile the preclaim locked.
+        await _preclaim_returned(session, join, principal)
+        await session.commit()
+        await project_before_locks(session)
+        live = await _hold_open(session, join) in LIVE_STATUSES
+    restored: set[UUID] = set()
     tasks, generations, bound = await _held_claim_generations(session, join, principal)
     # An earlier request under this key commits its group with its bound claims, so a
     # join holding only bound claims asks for that run again instead of claiming more.
@@ -885,13 +890,9 @@ async def _claim_launch_bind(
     ):
         return replayed, dict(locked)
     if not tasks:
-        tasks, generations, claim_restored = await _claim(
-            session,
-            join,
-            principal,
-            checked_returned=checked_returned if live else None,
+        tasks, generations, restored = await _claim(
+            session, join, principal, check_returned=live
         )
-        restored |= claim_restored
     if not tasks:
         refusal = await _empty_range(session, join)
         if restored:
@@ -924,9 +925,6 @@ async def _claim_launch_bind(
             raise CampaignRefused(
                 f"this campaign's setup is locked; {', '.join(differ)} differ"
             )
-        # Imported here because the projection reaches this module through the boards.
-        from ge_api.services.score_projection import project_before_locks
-
         # Review finding shown invalid: no repoint holds a family while it waits on this
         # campaign, since the launch's run group key-share locks the benchmark row to
         # commit and the repoint's first FOR UPDATE waits on it. An end takes no
