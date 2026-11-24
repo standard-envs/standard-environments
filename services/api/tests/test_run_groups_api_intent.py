@@ -59,8 +59,6 @@ from ge_api.services.run_groups import (
 from ge_api.testing import (
     allow_only_lanes,
     as_user,
-    drain_group_asks,
-    drain_score_queue,
     view_of,
 )
 from ge_core.config import Settings
@@ -1975,17 +1973,11 @@ async def test_a_launch_that_cannot_reach_task_storage_answers_503(
     }
 
 
-async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(
+async def test_gcpbatch_submit_never_starts_the_registry_liveness_probe(
     client, session, users, api_app, monkeypatch, tmp_path
 ) -> None:
-    """427 red-then-green: before this ticket, the request called
-    `image_liveness` inline and blocked on it (`_SUBMIT_PROBES`, up to 30s a
-    call, ~76s observed with several stacked calls). Now the registry probe
-    never runs in the request at all -- the liveness the test wires up sleeps
-    20s and the POST still returns in well under 2s, because the group is
-    accepted with the liveness check deferred to the worker's claim tick."""
-    import time
-
+    """Submit finishes with the registry probe never started: the liveness check is
+    deferred to the worker's claim tick (427)."""
     dataset_id, tasks = await _benchmark(session, count=1)
     task = tasks[0]
     task.runtime_verifier_environment_mode = "separate"
@@ -2021,33 +2013,37 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
     )
 
     liveness_calls: list[set[str]] = []
+    probe_called = asyncio.Event()
+    release_probe = asyncio.Event()
 
-    async def slow_liveness(refs: set[str]) -> set[str]:
+    async def blocked_liveness(refs: set[str]) -> set[str]:
+        """Record the call, then block until the test releases it."""
         liveness_calls.append(refs)
-        await asyncio.sleep(20)
+        probe_called.set()
+        await release_probe.wait()
         return set()
 
-    api_app.state.image_liveness = slow_liveness
+    api_app.state.image_liveness = blocked_liveness
+    request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    # Review finding shown invalid: no warm-up or drains are needed. They take the
+    # session, not the app, so never reach `image_liveness`, and a cold submit that
+    # starts the probe still fails this test (checked by mutating submit_group).
+    post = asyncio.create_task(
+        client.post("/run-groups", json=request, headers=as_user(USER))
+    )
+    probe_started = asyncio.create_task(probe_called.wait())
     try:
-        # A first submit pays the cold path (0.24-0.36 s under the parallel gate, 2.1 s
-        # once); the timed one then measures the request alone (about 0.06 s).
-        warm_up = _request(dataset_id, tasks, key="gcpbatch-slow-liveness-warm-up")
-        warm_up["run"]["sandbox"] = {"provider": "gcpbatch"}
-        warmed = await client.post("/run-groups", json=warm_up, headers=as_user(USER))
-        assert warmed.status_code == 202, warmed.text
-        request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
-        request["run"]["sandbox"] = {"provider": "gcpbatch"}
-        # Drain the warm-up's queues as production's workers do after its commit,
-        # so api_app's own drains in the timed request find them empty.
-        await drain_score_queue(session)
-        await drain_group_asks(session)
-
-        started = time.monotonic()
-        response = await client.post("/run-groups", json=request, headers=as_user(USER))
-        elapsed = time.monotonic() - started
-
+        # The probe blocks until released, so the POST finishing first proves submit
+        # never waits on it.
+        await asyncio.wait({post, probe_started}, return_when=asyncio.FIRST_COMPLETED)
+        # Review finding shown invalid: a probe started inside submit, as a task or as
+        # BackgroundTasks after the response, sets `called` before the POST ends
+        # (checked by mutating submit_group). No timeout on purpose: a hung POST hangs
+        # any API test alike, and a cap needs an incident (Code rule 12).
+        assert post.done() and not probe_called.is_set(), "submit started the probe"
+        response = post.result()
         assert response.status_code == 202, response.text
-        assert elapsed < 2.0, f"submit took {elapsed:.1f}s, expected under 2s"
         assert liveness_calls == []
         [child] = response.json()["children"]
         assert child["stage"] == "checking_images"
@@ -2055,7 +2051,10 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         assert job is not None
         assert job.wait_reason == "sandbox_preflight"
     finally:
+        release_probe.set()
         api_app.state.image_liveness = None
+        probe_started.cancel()
+        await asyncio.gather(post, probe_started, return_exceptions=True)
 
 
 # --- 429: user-set max concurrency for a subscription-routed run -----------
