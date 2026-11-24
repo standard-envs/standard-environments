@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the event-chain and reconcile paragraphs (lines 119-127) against campaign_cells.follow_jobs, campaigns._carry/adopt_scored and campaign_reconcile.reconcile_campaigns at round 6"
   details: "Round 6: the join commits after its readopt whenever the readopt ran; the sweep's carry skips existing tiles another transaction holds (skip_locked=True) while a join's carry waits; follow_jobs locks its tiles in their own statement and reads the joined rows after, because a row rechecked after a lock wait keeps its first outer-joined columns."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T07:39:05.632347Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reconcile paragraph (line 127) against campaigns._carry/_carry_unheld and campaign_reconcile.reconcile_campaigns at round 7"
+  details: "Round 7: the sweep's carry walks its tiles one at a time in ordinal order, locking existing tiles SKIP LOCKED and inserting missing ones ON CONFLICT DO NOTHING, leaving held or concurrently written tiles to the next pass."

@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.util import await_only
 from test_campaign_cells import (
     FINISHED,
     _campaign,
@@ -21,7 +22,7 @@ from test_campaign_cells import (
     _plain_job,
     _trial,
 )
-from test_campaign_reconcile import _hand_back, _stray_claim
+from test_campaign_reconcile import _dataset_id, _hand_back, _stray_claim
 from test_campaigns_api import ADMIN, _bench, _other_run, _range, _start
 from test_round_completion_api import OTHER
 from test_transaction_lock_order import _cross, _deadlocks, _waits_on_a_lock
@@ -30,6 +31,7 @@ from ge_api.db import session as db_session
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
+    CanonicalDatasetTask,
     Contributor,
     JobSubmission,
     RunGroup,
@@ -847,6 +849,106 @@ async def test_a_sweep_carry_skips_a_held_tile_and_the_next_pass_carries_it(
     async with sessions() as check:
         [carried, _] = await _cells(check, started["campaign_id"])
         assert (carried.state, carried.trial_id) == ("finished", outside.trial_id)
+
+
+async def _finishes_or_waits(observer, pending: asyncio.Task) -> None:
+    """Return once *pending* has finished or waits in PostgreSQL on a lock."""
+    for _ in range(500):
+        if pending.done():
+            return
+        waiting = await observer.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+            )
+        )
+        # A new transaction reads a fresh activity snapshot.
+        await observer.rollback()
+        if waiting:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the carry neither finished nor waited on a lock")
+
+
+async def test_a_sweep_carry_never_holds_a_later_tile_while_a_lower_one_is_inserted(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """Tile 0 has no row yet and tile 2 is open, both scored outside; the sweep's carry
+    pauses at its first skip-locked tile read while a join's carry writes both."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
+        await setup.commit()
+    started = await _start(client, dataset_id, run, first=1, last=2)
+    campaign_id = UUID(started["campaign_id"])
+    async with sessions() as setup:
+        await setup.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == campaign_id)
+            .values(status="open", fired_at=sa.func.now())
+        )
+        await setup.commit()
+        unclaimed = await setup.scalar(
+            sa.select(CanonicalDatasetTask.task_id).where(
+                CanonicalDatasetTask.dataset_id == await _dataset_id(setup, started),
+                CanonicalDatasetTask.ordinal == 0,
+            )
+        )
+        handed_back = (await _cells(setup, started["campaign_id"]))[1].task_id
+        await _hand_back(setup, started, ordinal=2, last_failure="failed")
+        first = await _land(setup, await _plain_job(setup, unclaimed), reward=0.4)
+        last = await _land(setup, await _plain_job(setup, handed_back), reward=0.6)
+        await drain_score_queue(setup, rebuild=False)
+        await setup.commit()
+
+    sweep_carry, reached, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = campaign_reconcile.adopt_scored
+
+    async def marked(*args, **kwargs):
+        """Mark the sweep's carry, so the pause takes its first tile lock read."""
+        sweep_carry.set()
+        return await original(*args, **kwargs)
+
+    def paused(conn, cursor, statement, parameters, context, executemany):
+        """Hold the sweep once, right after its carry's first skip-locked tile read."""
+        if sweep_carry.is_set() and not reached.is_set() and "SKIP LOCKED" in statement:
+            reached.set()
+            await_only(release.wait())
+
+    monkeypatch.setattr(campaign_reconcile, "adopt_scored", marked)
+    sa.event.listen(isolated_engine.sync_engine, "after_cursor_execute", paused)
+    try:
+        with _deadlocks(isolated_engine) as deadlocks:
+            async with sessions() as sweeper, sessions() as joiner:
+
+                async def carry() -> None:
+                    """A join's carry: both tiles in one ordinal-ordered upsert."""
+                    await score_projection.project_before_locks(joiner)
+                    await campaigns.adopt_scored(joiner, {campaign_id})
+                    await joiner.commit()
+
+                sweeping = asyncio.create_task(reconcile_campaigns(sweeper))
+                try:
+                    await asyncio.wait_for(reached.wait(), 30)
+                    async with sessions() as observer:
+                        carrying = asyncio.create_task(carry())
+                        try:
+                            await _finishes_or_waits(observer, carrying)
+                        finally:
+                            release.set()
+                    swept, carried = await asyncio.wait_for(
+                        asyncio.gather(sweeping, carrying, return_exceptions=True), 60
+                    )
+                finally:
+                    release.set()
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "after_cursor_execute", paused)
+    assert not deadlocks, deadlocks
+    assert not isinstance(swept, BaseException), swept
+    assert not isinstance(carried, BaseException), carried
+    async with sessions() as check:
+        [lower, _, upper] = await _cells(check, started["campaign_id"])
+    assert (lower.state, lower.trial_id) == ("finished", first.trial_id)
+    assert (upper.state, upper.trial_id) == ("finished", last.trial_id)
 
 
 async def test_a_join_claim_never_waits_on_a_tile_while_its_preclaim_holds_another(

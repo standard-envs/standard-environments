@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -1074,27 +1074,6 @@ async def _carry(
     """Write each scored task as a finished tile on a trial of this campaign's setup
     and `judge`, credited to its submitter; fills open tiles only and counts them."""
     trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
-    if skip_locked and trial_tasks:
-        # The sweep carries only tiles it can lock now, so its restore locks never wait
-        # here; a tile another transaction holds is carried on the next pass.
-        mine = (
-            CampaignTask.campaign_id == campaign_id,
-            CampaignTask.task_id == sa.any_(uuid_array(set(trial_tasks.values()))),
-        )
-        taken = set(
-            await session.scalars(
-                sa.select(CampaignTask.task_id)
-                .where(*mine)
-                .order_by(CampaignTask.ordinal)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        held = set(await session.scalars(sa.select(CampaignTask.task_id).where(*mine)))
-        trial_tasks = {
-            trial_id: task_id
-            for trial_id, task_id in trial_tasks.items()
-            if task_id in taken or task_id not in held
-        }
     if not trial_tasks:
         return 0
     # Review finding shown invalid: a regrade landing between a caller's read and this
@@ -1170,33 +1149,71 @@ async def _carry(
         }
     # Upserted by ordinal, the order every tile lock takes, not in score order.
     rows = sorted(tiles.values(), key=lambda tile: tile["ordinal"])
+    if skip_locked:
+        return await _carry_unheld(session, rows)
     filled = 0
     for start in range(0, len(rows), _CARRY_BATCH):
-        statement = insert(CampaignTask).values(rows[start : start + _CARRY_BATCH])
         written = await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
-                set_={
-                    **{
-                        column: statement.excluded[column]
-                        for column in (
-                            "state",
-                            "contributor_user_id",
-                            "contributor_ref",
-                            "contributor_label",
-                            "trial_id",
-                            "job_id",
-                            "reward",
-                            "finished_at",
-                        )
-                    },
-                    # A task given back keeps why while open; a finished tile keeps
-                    # this field for the not-counted mark only.
-                    "last_failure": None,
-                },
-                where=CampaignTask.state == "open",
-            )
+            _fill_open(insert(CampaignTask).values(rows[start : start + _CARRY_BATCH]))
         )
+        filled += int(written.rowcount)  # type: ignore[attr-defined]
+    return filled
+
+
+def _fill_open(statement: Insert) -> Insert:
+    """The upsert that writes a carried score onto a tile only while it is open."""
+    return statement.on_conflict_do_update(
+        index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+        set_={
+            **{
+                column: statement.excluded[column]
+                for column in (
+                    "state",
+                    "contributor_user_id",
+                    "contributor_ref",
+                    "contributor_label",
+                    "trial_id",
+                    "job_id",
+                    "reward",
+                    "finished_at",
+                )
+            },
+            # A task given back keeps why while open; a finished tile keeps
+            # this field for the not-counted mark only.
+            "last_failure": None,
+        },
+        where=CampaignTask.state == "open",
+    )
+
+
+async def _carry_unheld(session: AsyncSession, rows: Sequence[dict[str, Any]]) -> int:
+    """The sweep's carry, tile by tile in ordinal order: it never holds a later tile
+    while it waits; a tile another transaction holds or wrote is carried next pass."""
+    filled = 0
+    for row in rows:
+        tile = (
+            CampaignTask.campaign_id == row["campaign_id"],
+            CampaignTask.task_id == row["task_id"],
+        )
+        locked = await session.scalar(
+            sa.select(CampaignTask.task_id)
+            .where(*tile)
+            .with_for_update(skip_locked=True)
+        )
+        if locked is not None:
+            statement = _fill_open(insert(CampaignTask).values(row))
+        elif await session.scalar(sa.select(CampaignTask.task_id).where(*tile)):
+            continue
+        else:
+            # Waits only on another transaction's insert of this tile, then leaves it.
+            statement = (
+                insert(CampaignTask)
+                .values(row)
+                .on_conflict_do_nothing(
+                    index_elements=[CampaignTask.campaign_id, CampaignTask.task_id]
+                )
+            )
+        written = await session.execute(statement)
         filled += int(written.rowcount)  # type: ignore[attr-defined]
     return filled
 
