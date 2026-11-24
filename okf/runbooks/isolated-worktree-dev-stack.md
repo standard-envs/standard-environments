@@ -50,7 +50,7 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   writes `.env`), and prints its URL; storage is local and the vault is the file vault.
   A reseed leaves the identities, the task and any model list already stored as they
   are, and the app's own gateway sync replaces the seeded models once a gateway answers.
-  The task has no bundle in storage, so the walk covers run setup and not a submitted
+  The task has no bundle in storage, so this stack covers run setup and not a submitted
   run. It runs its own
   listing consumer for the loopback `ge_test_dev_<user>` database and its own Zero
   (section 2a). Shared and developer databases do not enable the local consumer.

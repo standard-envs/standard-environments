@@ -98,7 +98,7 @@ async def seed_identities(session: AsyncSession) -> None:
 
 async def seed_task(session: AsyncSession) -> None:
     """Write the one accepted benchmark task the launcher lists; a row already there
-    stays. No bundle is stored under its digest, so a submitted run would fail."""
+    stays. No bundle is stored under its digest, so a run has nothing to fetch."""
     digest = "sha256:" + hashlib.sha256(b"dev-seed task").hexdigest()
     await session.execute(
         insert(Task)

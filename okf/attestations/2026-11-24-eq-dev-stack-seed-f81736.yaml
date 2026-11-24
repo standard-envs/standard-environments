@@ -1,0 +1,37 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:15.682198Z"
+  kind: reread
+  status: pass
+  method: "Read the Isolated bullet and the paragraph after it against scripts/dev_db.py and services/api/tests/test_dev_db.py (identities, the dev-seed/hello-world task, the per-provider dev-seed-model rows, no .env write, what a reseed keeps). Read ge_api platform_catalogs _store_catalog for the replace-on-sync claim; did not run a sync. Did not re-read the rest of the note."
+  details: "dev:db also seeds one accepted benchmark task and, with both meter lines set, a fake gateway model list; a reseed keeps what is stored."
+- note: "okf/runbooks/main-vm.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/architectures/live-events.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/runbooks/harbor-update.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "sonnet/eq-dev-stack-seed"
+  at: "2026-11-24T01:35:16.638507Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for dev:db, dev_db, ge_test_dev, LITELLM_BASE_URL, LITELLM_MASTER_KEY, dev-seed and dev identit. The only hits are main-vm.md's two .env.local.example lines (lines 44 and 842), which describe the switch-row template test; I read that test, and it stops parsing at the Isolated mode marker, where the new commented lines sit. Did not read the notes."
