@@ -52,8 +52,8 @@
   at: "2026-11-23T22:06:45.582104Z"
   kind: reread
   status: pass
-  method: "Re-read the TM-05 token-key sentence this round rewrote against sensitive-key-policy.json (token_expiry and token_type stay safe_exact; token_uri, token_url and token_endpoint are not) and nested_secrets in scrubber.py (a token-named key not in _SAFE_KEYS is read whatever its value shape), and grepped okf for _url_carries_secret (none left in a note). Did not re-read the rest of the note."
-  details: "A token_uri, token_url or token_endpoint value is masked whatever its shape, as before this PR."
+  method: "Re-read the TM-05 token-key sentence this round rewrote against sensitive-key-policy.json (token_expiry and token_type stay safe_exact; token_uri, token_url and token_endpoint are not) and nested_secrets in scrubber.py (a token-named key not in _SAFE_KEYS is read whatever URL its value holds, and the value is collected when has_credential_shape passes), and grepped okf for _url_carries_secret (none left in a note). Did not re-read the rest of the note."
+  details: "A token_uri, token_url or token_endpoint value is masked whatever URL it holds once it passes has_credential_shape (8 characters, 5 distinct), as before this PR."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "claude/2453-scrub-one-pass"
   at: "2026-11-24T09:16:11.845689Z"

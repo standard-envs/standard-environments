@@ -1,0 +1,14 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2453-tm05-wording"
+  at: "2026-11-24T10:59:55.366194Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded TM-05 token-key sentence against nested_secrets and has_credential_shape in scrubber.py (a token-named key not in _SAFE_KEYS is read whatever URL its value holds; the value is collected only at 8 or more characters with 5 or more distinct ones, MIN_CREDENTIAL_LENGTH and MIN_DISTINCT_CHARACTERS). Did not re-read the rest of the note."
+  details: "The TM-05 sentence no longer says a token_uri, token_url or token_endpoint value is masked whatever its shape; it says the value is read whatever URL it holds and collected once it passes the length and distinct-character check. Wording only; no behaviour changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2453-tm05-wording"
+  at: "2026-11-24T11:02:55.977481Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for security-threat-model, TM-05, token_uri, token_url, token_endpoint, nested_secrets and 'whatever its shape': it names security-threat-model.md only as a resource and a source (lines 27 and 207) and says nothing about the TM-05 token-key sentence. Did not read the rest of the 1,081-line note."
+  details: "Named only because security-threat-model.md changed one sentence in TM-05 about which sign-in file values the scrubber collects; the note makes no claim about it."
