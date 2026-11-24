@@ -53,8 +53,9 @@ NOT_COMPARABLE = "not_comparable"
 
 
 def carried_lineage() -> sa.ColumnElement[bool]:
-    """The graded `Trial` ran the tile's own task at its version or earlier, or, on
-    a Library campaign, a fork run that a standing return files under that task."""
+    """On a Library campaign, the graded `Trial` ran the tile's own task at its version
+    or earlier, or a fork run that a standing return files under that task."""
+    # A Community conversion carries what its model group counts, newer versions too.
     # Review finding shown invalid (2026-11-24): no explicit `.correlate`, since both
     # reads of this clause join `Campaign`, `CampaignTask` and the graded `Trial`.
     # Review finding shown invalid (2026-11-24): adoption also checks the run's digest
@@ -70,14 +71,13 @@ def carried_lineage() -> sa.ColumnElement[bool]:
     )
     returned = sa.exists().where(
         tile.task_id == CampaignTask.task_id,
-        Campaign.custom_benchmark_id.is_(None),
         TaskRunReturn.fork_task_id == Trial.task_id,
         TaskRunReturn.fork_digest == Trial.task_digest,
         TaskRunReturn.parent_org == tile.org,
         TaskRunReturn.parent_name == tile.name,
         TaskRunReturn.parent_version <= tile.version,
     )
-    return sa.or_(own, returned)
+    return sa.or_(Campaign.custom_benchmark_id.is_not(None), own, returned)
 
 
 #: Whether a carried tile may rest on the graded `Trial`, and the judges to compare,

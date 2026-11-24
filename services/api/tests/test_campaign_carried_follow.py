@@ -316,7 +316,9 @@ async def test_a_carried_tile_reopens_when_its_owner_deletes_the_run(
     assert await _finished(session, campaign_id) == finished - 1
 
 
-@pytest.mark.parametrize("drain", ["commit", "worker", "published", "sweep"])
+@pytest.mark.parametrize(
+    "drain", ["commit", "worker", "published", "published_worker", "sweep"]
+)
 async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
     drain, client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:
@@ -340,7 +342,7 @@ async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
         client, session, {"custom_benchmark_id": fork_benchmark}, run, [UUID(fork_id)]
     )
     scored = (await _land(session, job, reward=0.5)).trial_id
-    if drain in ("published", "sweep"):
+    if drain in ("published", "published_worker", "sweep"):
         # On Community the fork's run stays readable, so only its lineage is lost.
         await _publish(client, str(fork_benchmark))
     returned = await client.post(

@@ -890,6 +890,92 @@ async def test_a_convert_carries_no_regrade_on_an_unreviewed_successor(
     assert tile.state == "claimed"
 
 
+async def test_a_converted_carry_on_a_newer_version_survives_the_sweep(
+    client, session, users, fake_catalogs
+) -> None:
+    """A model group admitting versions 1 to 2 counts a regrade on version 2, so the
+    converted Community tile keeps that run when the reconcile weighs every carry."""
+    benchmark, tasks, children, _ = await _private_source(
+        client, session, fake_catalogs
+    )
+    scored = tasks[0].task_id
+    original = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[0].job_id)
+    )
+    regrade = await _grading(session, children[0], original)
+    newer = _newer_version(tasks[0])
+    session.add(newer)
+    await session.flush()
+    tasks[0].superseded_by_task_id = newer.task_id
+    regrade.task_id = newer.task_id
+    regrade_job = regrade.job_id
+    await _score(session, regrade, harness_version="0.155.0")
+    await session.commit()
+    regraded = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == regrade_job)
+    )
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Both versions",
+                "legacy": False,
+                "task_ids": [str(task.task_id) for task in tasks],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 2,
+                "harness_versions": {"codex": ["0.155.0"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in tasks
+                },
+            }
+        ],
+    )
+    await session.commit()
+    await _publish(client, str(benchmark.benchmark_id))
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(USER),
+    )
+    [row] = [*page.json()["items"], *page.json()["incomplete"]]
+    assert [e["trial_id"] for e in row["evidence"]] == [str(regraded)]
+    url, params = _standard_url(
+        benchmark, configuration_id=row["configuration_id"], group_id=group_id
+    )
+    plan = await client.get(url, params=params, headers=as_user(USER))
+    assert plan.status_code == 200, plan.text
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            plan.json()["requests"][0]["run"],
+            0,
+            1,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            round=_standard_round(params, group_id),
+        ),
+        headers=as_user(USER),
+    )
+    assert converted.status_code == 202, converted.text
+    campaign_id = converted.json()["campaign_id"]
+    tile = await _carried(session, campaign_id, scored)
+    # A reopen would be re-adopted in the same pass, so its write time is what shows it.
+    held = (tile.state, tile.trial_id, tile.updated_at)
+    assert held[:2] == ("finished", regraded)
+
+    await reconcile_campaigns(session)
+
+    tile = await _carried(session, campaign_id, scored)
+    assert (tile.state, tile.trial_id, tile.updated_at) == held
+
+
 async def test_a_carried_tile_does_not_follow_a_regrade_on_an_unreviewed_successor(
     client, session, users, fake_catalogs
 ) -> None:
