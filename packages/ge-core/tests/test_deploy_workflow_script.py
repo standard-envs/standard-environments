@@ -1438,5 +1438,6 @@ esac""",
         group_name, fixing, retry = (
             uploaded.read_text().rstrip().splitlines()[-1].split("\t")
         )
-        assert group_name == group and int(fixing) > 0 and retry == "1", uploaded
+        assert group_name == group and fixing.isdigit() and int(fixing) > 0, uploaded
+        assert retry == "1", uploaded
     assert "::warning title=Error group not resolved::" in done.stdout

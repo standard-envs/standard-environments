@@ -40,10 +40,12 @@ class FakeGh:
             return subprocess.CompletedProcess(args, 0 if self.signed_in else 1, "", "")
         if args[:2] == ("pr", "view"):
             if "--json" in args and "body" in args:
+                asked = args[args.index("--json") + 1]
+                plain = asked == "body" and "-q" in args
                 return subprocess.CompletedProcess(
                     args,
                     0 if not self.body_fail else 1,
-                    json.dumps({"body": self.open_body}),
+                    self.open_body + "\n" if plain else json.dumps({"body": self.open_body}),
                     self.body_fail,
                 )
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
