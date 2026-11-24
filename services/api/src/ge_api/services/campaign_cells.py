@@ -55,6 +55,8 @@ NOT_COMPARABLE = "not_comparable"
 def carried_lineage() -> sa.ColumnElement[bool]:
     """The graded `Trial` ran the tile's own task at its version or earlier, or, on
     a Library campaign, a fork run that a standing return files under that task."""
+    # Review finding shown invalid (2026-11-24): no explicit `.correlate`, since both
+    # reads of this clause join `Campaign`, `CampaignTask` and the graded `Trial`.
     tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
     own = sa.exists().where(
         tile.task_id == CampaignTask.task_id,
@@ -929,8 +931,10 @@ async def follow_carried(
 
 def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
     """Carried tiles (narrowed by *where*) whose trial stops counting, passing
-    `carried_trial_clause` or following `carried_lineage`, each with the lineage
-    grade `follow_carried` weighs."""
+    `carried_trial_clause` or following `carried_lineage`, with the grade weighed."""
+    # Review finding shown invalid (2026-11-24): an undone return reopens a tile on a
+    # fork run that stays readable on Community, since the parent's Library board
+    # counts a fork's run only through a standing return.
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     counted = sa.exists().where(
         TrialOutcome.trial_id == CampaignTask.trial_id,
