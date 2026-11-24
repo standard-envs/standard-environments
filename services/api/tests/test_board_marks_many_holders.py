@@ -11,8 +11,9 @@ from test_board_marks_privacy import _private, _public
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
 from test_custom_benchmark_rounds_api import _benchmark as _bench
 from test_custom_benchmark_rounds_api import _group as _run_group
-from test_dataset_reads_api import CURATOR, READER, _run, _score
+from test_dataset_reads_api import CURATOR, READER, _publication, _run, _score
 from test_fork_run_returns import _fork
+from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import (
     AnalyzeDatasetJudgeStats,
@@ -21,12 +22,18 @@ from ge_api.db.tables import (
     AnalyzeJudgeStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    LeaderboardGroup,
     User,
 )
-from ge_api.services import analyze_parts
+from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_parts import DATA, SCORE, CountedBy
 from ge_api.services.analyze_stats import mark_family_boards
-from ge_api.services.leaderboard_model_refresh import mark_setups
+from ge_api.services.group_owners import dataset_owner
+from ge_api.services.leaderboard_model_refresh import (
+    mark_model_settings_of,
+    mark_setups,
+)
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
@@ -56,9 +63,9 @@ async def _listing(session, owner: str, tasks) -> CustomBenchmark:
     return benchmark
 
 
-async def _statements(session, families, jobs) -> int:
+async def _statements(session, families, jobs) -> tuple[int, set]:
     """How many statements one mark of these families for *jobs* runs, after a first
-    mark has placed every holder's boards; each mark commits, as a drain's does."""
+    mark has placed every holder's boards, and the owners it marked; each commits."""
     await session.commit()
     await mark_family_boards(session, families, jobs=jobs)
     await session.commit()
@@ -67,11 +74,11 @@ async def _statements(session, families, jobs) -> int:
     count = lambda *_args: seen.append(1)  # noqa: E731
     sa.event.listen(connection, "before_cursor_execute", count)
     try:
-        await mark_family_boards(session, families, jobs=jobs)
+        owners = await mark_family_boards(session, families, jobs=jobs)
     finally:
         sa.event.remove(connection, "before_cursor_execute", count)
     await session.commit()
-    return len(seen)
+    return len(seen), {owner for _, owner in owners}
 
 
 def _saved(tasks) -> dict:
@@ -91,18 +98,18 @@ def _saved(tasks) -> dict:
     }
 
 
-async def _holder(session, tasks, distinct: bool) -> None:
+async def _holder(session, tasks, distinct: bool) -> UUID:
     """One more holder: the owner's listing, or a new account's with a saved group
     comparing these tasks, as holders by different users are in production."""
     if not distinct:
-        await _listing(session, OWNER, tasks)
-        return
+        return (await _listing(session, OWNER, tasks)).benchmark_id
     user = User(user_id=f"holder-{uuid4().hex}", role=Role.CONTRIBUTOR)
     session.add(user)
     await session.flush()
     benchmark = await _listing(session, user.user_id, tasks)
     await store_groups(session, benchmark, [_saved(tasks)])
     await session.flush()
+    return benchmark.benchmark_id
 
 
 @pytest.mark.parametrize("distinct", [False, True])
@@ -110,17 +117,19 @@ async def test_a_change_marks_every_holder_in_statements_that_do_not_grow_with_t
     session, users, distinct
 ):
     """Two holders or seven, one owner's or each a different user's, cost one change
-    the same reads and writes (2026-11-23: 30 holders ran 544 statements a drain)."""
+    the same reads and writes."""
     benchmark, tasks = await _bench(session, 2)
     await _public(session, tasks)
     run = await _run_group(session, benchmark, tasks)
     job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
     family = {(tasks[0].org, tasks[0].name)}
-    await _holder(session, tasks, distinct)
-    few = await _statements(session, family, [job.job_id])
-    for _ in range(5):
-        await _holder(session, tasks, distinct)
-    assert await _statements(session, family, [job.job_id]) == few
+    held = [await _holder(session, tasks, distinct)]
+    few, _ = await _statements(session, family, [job.job_id])
+    held += [await _holder(session, tasks, distinct) for _ in range(5)]
+    many, marked = await _statements(session, family, [job.job_id])
+    assert many == few
+    # A flat count must not come from skipping the added holders.
+    assert set(held) <= marked
 
 
 async def test_a_group_counts_only_the_change_on_the_families_it_compares(
@@ -285,7 +294,7 @@ async def test_a_held_only_mark_reaches_only_holders_with_a_score_mark(
 
 async def test_one_mark_takes_more_boards_than_one_statement_can_bind(session, users):
     """A mark over more boards than asyncpg's 32,767 parameters writes and reads them
-    all, as a family's holders now share one statement (review of this PR)."""
+    all, as a family's holders now share one statement."""
     boards = [uuid4() for _ in range(33_000)]
     await analyze_parts.mark_boards(session, boards)
     assert set(await analyze_parts.marks_of(session, boards)) == set(boards)
@@ -295,13 +304,13 @@ async def test_one_setup_mark_takes_more_setups_than_one_statement_can_bind(
     session, users
 ):
     """Marking more setups than asyncpg's 32,767 parameters runs, as every holder's
-    setups now share one statement (review of this PR)."""
+    setups now share one statement."""
     await mark_setups(session, "benchmark", [uuid4() for _ in range(33_000)])
 
 
 async def test_one_ask_of_two_changes_answers_each_from_its_own_jobs(session, users):
     """Asked together, a change with no trials and one with a pool-counted trial each
-    keep their own answer for the pool (review of this PR)."""
+    keep their own answer for the pool."""
     benchmark, tasks = await _bench(session, 1)
     await _public(session, tasks)
     run = await _run_group(session, benchmark, tasks)
@@ -310,3 +319,73 @@ async def test_one_ask_of_two_changes_answers_each_from_its_own_jobs(session, us
     await CountedBy.read_all(session, [(empty, "nobody"), (counted, None)])
     assert await counted(session, None) is True
     assert await empty(session, None) is False
+
+
+async def test_one_ask_on_more_families_than_one_statement_can_bind(session, users):
+    """A change narrowed to more families than asyncpg's 32,767 parameters still
+    answers, as every holder's families share one select."""
+    benchmark, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    held = {(tasks[0].org, tasks[0].name), *((f"org-{i}", "t") for i in range(8_200))}
+    assert await CountedBy([job.job_id]).on(held)(session, None) is True
+
+
+async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, users):
+    """A group id is unique only within its dataset, so two datasets saving one id over
+    a scored family each get a board to mark."""
+    first, members, families = await _dataset(session)
+    group = await _group(session, first, members)
+    definition = await session.scalar(
+        sa.select(LeaderboardGroup.definition).where(
+            LeaderboardGroup.dataset_id == first
+        )
+    )
+    second = await _publication(session, name="copy", seed="q", task_count=2)
+    session.add(dataset_owner(second, "public", None).row(group, 0, definition))
+    await session.flush()
+    boards = await analyze_stats._dataset_boards(
+        session, {first: None, second: None}, families
+    )
+    assert {first, second} <= set(boards)
+
+
+async def test_one_ask_of_more_answers_than_a_select_has_columns(session, users):
+    """A change asked for more (builder, families) keys than a select's 1,664 columns,
+    as saved groups over distinct task sets ask, answers each one."""
+    benchmark, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    real, change = (tasks[0].org, tasks[0].name), CountedBy([job.job_id])
+    views = [change.on({real, (f"org-{i}", "t")}) for i in range(1_700)]
+    views.append(change.on({("org-none", "t")}))
+    await CountedBy.read_all(session, [(view, None) for view in views])
+    assert [await view(session, None) for view in views] == [True] * 1_700 + [False]
+
+
+@pytest.mark.parametrize("owner_only", [False, True])
+async def test_two_owners_setups_each_count_a_change_as_their_own_builder(
+    session, users, owner_only
+):
+    """Two owners' setups save one family and are asked together: a run anyone may
+    read marks both, a private one only its submitter's."""
+    mine, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    theirs = await _listing(session, OWNER, tasks)
+    await _settings(session, mine, tasks)
+    await _settings(session, theirs, tasks)
+    theirs.owner_id = STRANGER
+    # Production saves a setup and scores its trials in separate requests.
+    forget_for_harness(session)
+    run = await _run_group(session, mine, tasks)
+    job, trial = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    if owner_only:
+        await _private(session, job, trial)
+    family = {(tasks[0].org, tasks[0].name)}
+    change = CountedBy([job.job_id]).on(family)
+    owners = {mine.benchmark_id: change, theirs.benchmark_id: change}
+    marked = await mark_model_settings_of(session, "benchmark", owners, families=family)
+    every = {mine.benchmark_id, theirs.benchmark_id}
+    assert marked == ({theirs.benchmark_id} if owner_only else every)
