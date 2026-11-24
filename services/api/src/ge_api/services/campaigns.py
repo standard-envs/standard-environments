@@ -1745,13 +1745,13 @@ async def _end(
     from ge_api.services.score_projection import project_before_locks
 
     # Every earlier lock stage is taken before the first campaign row.
-    await project_before_locks(session)
+    deferred = await project_before_locks(session, defer=closed is not None)
     if closed is not None:
         # Local: custom_benchmarks imports this module. The follow locks these rows with
         # the touched ones in one id-sorted FOR UPDATE; the lock below finds them held.
         from ge_api.services.custom_benchmarks import follow_closed
 
-        await follow_closed(session, closed, ids)
+        await follow_closed(session, closed, ids, deferred=deferred)
     await lock_campaigns(session, ids, ending=True)
     live = []
     for campaign in campaigns:

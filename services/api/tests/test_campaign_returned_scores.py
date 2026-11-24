@@ -402,9 +402,9 @@ async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadloc
     with _deadlocks(isolated_engine) as deadlocks:
         async with sessions() as fixer, sessions() as joiner, sessions() as observer:
 
-            async def paused(session, *args):
+            async def paused(session, *args, **kwargs):
                 """Hold the fix after its tile locks, before its campaign's end lock."""
-                moved = await original(session, *args)
+                moved = await original(session, *args, **kwargs)
                 if session is fixer:
                     reached.set()
                     await release.wait()
