@@ -6,6 +6,8 @@ import os
 import shutil
 import threading
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -15,17 +17,24 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import (
     Job,
+    JobModelRoute,
+    JobModelTarget,
     JobSubmission,
     Task,
     TaskShare,
     Trial,
+    UserCredential,
     ValidityGateRun,
 )
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
 from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
-from ge_api.services.trial_stream import current_attempt_failure, resolve_trial_stream
+from ge_api.services.trial_stream import (
+    current_attempt_failure,
+    may_continue_trial_stream,
+    resolve_trial_stream,
+)
 from ge_api.services.visibility import revoke_share
 from ge_api.testing import HANG_GUARD_S, as_user, write_bundle
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
@@ -38,9 +47,11 @@ from ge_core.live_trajectory import (
     write_authoritative,
     write_meta,
 )
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import GateRung, TaskVisibility
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import GatewayKind
 from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -1098,7 +1109,52 @@ async def _add_trial_row(session, task: Task, job: JobSubmission, trial: Path) -
     session.expunge_all()
 
 
-async def _open_local_stream(client, session, task, tmp_path, monkeypatch):
+async def _add_model_route(session, job: JobSubmission) -> None:
+    """Give the job an OpenRouter model route with one priced target."""
+    observed = datetime(2026, 8, 31, tzinfo=UTC)
+    credential = UserCredential(
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="route",
+        secret_ref="file:" + "ab" * 16,
+        fingerprint="fp-stream-route",
+        hint="sk-or",
+    )
+    session.add(credential)
+    await session.flush()
+    session.add(
+        JobModelRoute(
+            route_id=uuid4(),
+            job_id=job.job_id,
+            gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=credential.credential_id,
+            credential_source=CredentialSource.BYO_API_KEY,
+            endpoint="https://openrouter.ai/api/v1",
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            catalog_observed_at=observed,
+            fresh_until=observed + timedelta(hours=1),
+            total_estimated_usd=Decimal("0.25"),
+            targets=[
+                JobModelTarget(
+                    ordinal=0,
+                    harness_name="codex",
+                    provider_model_id="gpt-5.2",
+                    harbor_model_name="openrouter/gpt-5.2",
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000002"),
+                    price_observed_at=observed,
+                )
+            ],
+        )
+    )
+
+
+async def _open_local_stream(
+    client, session, task, tmp_path, monkeypatch, *, with_route: bool = False
+):
     """Stream a running local trial by UUID, recording the statements and the threads
     that read `meta.json`, up to the first `read_steps`."""
     import ge_api.routers.trials as trials_router
@@ -1106,6 +1162,8 @@ async def _open_local_stream(client, session, task, tmp_path, monkeypatch):
 
     job, trial = await _stream_job(session, task, tmp_path)
     _terminal_stream(job, trial)
+    if with_route:
+        await _add_model_route(session, job)
     await _add_trial_row(session, task, job, trial)
     statements: list[str] = []
     meta_threads: list[int] = []
@@ -1176,6 +1234,43 @@ async def test_opening_a_local_stream_reads_meta_json_off_the_event_loop(
 
     assert opened.meta_threads
     assert threading.get_ident() not in opened.meta_threads
+
+
+async def test_a_model_routed_stream_loads_no_route_rows(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """A job with a model route and a priced target streams in at most 6 statements."""
+    opened = await _open_local_stream(
+        client, session, stream_task, tmp_path, monkeypatch, with_route=True
+    )
+
+    assert len(opened.statements) <= 6, "\n".join(s[:110] for s in opened.statements)
+
+
+async def test_the_authorization_recheck_loads_none_of_the_jobs_collections(
+    session, users, stream_task, tmp_path
+) -> None:
+    """At most 5 statements a recheck: job, trial, then evidence, gate, quality."""
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    _terminal_stream(job, trial)
+    await _add_trial_row(session, stream_task, job, trial)
+    resolved = await resolve_trial_stream(session, CONTRIBUTOR, str(FINAL_TRIAL_ID))
+    assert resolved is not None
+    statements: list[str] = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Record each statement the recheck issues."""
+        statements.append(statement)
+
+    bind = session.sync_session.bind
+    sa.event.listen(bind, "before_cursor_execute", capture)
+    try:
+        allowed = await may_continue_trial_stream(session, CONTRIBUTOR, resolved)
+    finally:
+        sa.event.remove(bind, "before_cursor_execute", capture)
+
+    assert allowed
+    assert len(statements) <= 5, "\n".join(s[:110] for s in statements)
 
 
 async def test_degraded_stream_recovers_on_the_same_connection(

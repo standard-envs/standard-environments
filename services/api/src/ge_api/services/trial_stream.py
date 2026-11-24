@@ -307,7 +307,13 @@ async def may_continue_trial_stream(
 ) -> bool:
     """Recheck mutable sharing and immutable execution privacy while streaming."""
     if resolved.draft_id is None:
-        job = await session.get(JobSubmission, resolved.job_id, populate_existing=True)
+        # Fresh row, still no collections: the privacy checks read only its columns.
+        job = await session.get(
+            JobSubmission,
+            resolved.job_id,
+            populate_existing=True,
+            options=[raiseload("*")],
+        )
         if job is None:
             return False
         trial = (

@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: named because live-events.md changed. Searched in-app-docs.md for live-events, trial stream, trial_stream, resolve_trial, meta.json, raiseload, selectin, read_meta and statement; the only hit is the live-events.md entry in its frontmatter sources. Did not read the rest of the note."
   details: "No note text changes: live-events.md gained a sentence on how a stream is opened; no in-app guide is user-visible-affected."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T20:52:17.391622Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-596) after adding the model-route and recheck sentences, against resolve_trial_stream, may_continue_trial_stream, relay_final_trajectory, build_run_scrubber and credential_scrubber, and the three new tests. Did not re-read the rest of the note."
+  details: "Added: a model route adds no statements to opening a stream; each authorization recheck loads the job row without its collections and takes five statements for an owner; the closing scrubber reloads the row whole because it reads credentials and gateway_route."
