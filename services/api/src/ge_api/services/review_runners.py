@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -34,8 +35,8 @@ logger = logging.getLogger(__name__)
 
 #: The `runs-on` labels that ask for one of these runners.
 LABELS = frozenset({"self-hosted", "review"})
-#: Served review jobs started 1.8 min after queueing (median) and 3.4 at most, over 167
-#: on 2026-11-24, so a job still waiting after this lost its queued delivery.
+#: Of 167 review jobs served on 2026-11-24, the median started 1.8 min after queueing
+#: and the slowest 3.4 min, so a job still waiting after this lost its delivery.
 RELAUNCH_AFTER = timedelta(minutes=5)
 #: A runner's name and its Batch job's id, followed by the workflow job's id.
 RUNNER_PREFIX = "review-runner-"
@@ -193,7 +194,7 @@ class GithubRunners:
             client_secret="",
         )
         self._client = client
-        #: One token per repository, so a pass over several never mixes their scopes.
+        #: One token per repository, so each repository's calls carry its own token.
         self._tokens: dict[str, str] = {}
 
     async def _headers(self, job: ReviewJob) -> dict[str, str]:
@@ -219,8 +220,8 @@ class GithubRunners:
         headers: dict[str, str],
         params: dict[str, str] | None = None,
     ) -> list[Any]:
-        """Every item of a GitHub list across its pages of 100: the body itself, or the
-        list under *key*."""
+        """Every item of a GitHub list read 100 per page, from the body itself or from
+        the list under *key*."""
         items: list[Any] = []
         page = 1
         while True:
@@ -308,18 +309,20 @@ class GithubRunners:
         for runner in await self._pages(
             f"{API}/repos/{repository}/actions/runners", "runners", headers
         ):
-            name = str(runner["name"])
-            if runner["busy"] or not name.startswith(RUNNER_PREFIX):
+            # A repository's admins name runners too: only the exact name `launch`
+            # gives (no padding or sign) is read as a job id.
+            number = str(runner["name"]).removeprefix(RUNNER_PREFIX)
+            if runner["busy"] or not re.fullmatch(r"[1-9][0-9]*", number):
                 continue
-            job = ReviewJob(
-                "completed",
-                int(name.removeprefix(RUNNER_PREFIX)),
-                repository,
-                installation_id,
-                (),
-            )
-            if await self.ended(job):
-                ended.append(job)
+            job = ReviewJob("completed", int(number), repository, installation_id, ())
+            if str(runner["name"]) != job.runner:
+                continue
+            try:
+                if await self.ended(job):
+                    ended.append(job)
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code != 404:
+                    raise  # A 404 is a runner whose number names no job here.
         return ended
 
     async def _status(self, job: ReviewJob) -> str:
@@ -508,8 +511,8 @@ async def retire(
 def runner_settings(
     api: ApiSettings, batch: GcpBatchSettings
 ) -> tuple[int, str, str, RunnerShape] | None:
-    """The App's id, key and webhook secret and where runners start; None while any is
-    unset, which keeps both the route and the relaunch row off."""
+    """The App's id, key and webhook secret, and the runners' Batch shape; None while
+    any setting is unset, which turns off both the route and the relaunch row."""
     secret, key = api.review_runners_webhook_secret, api.review_runners_private_key
     secret_value = secret.get_secret_value() if secret is not None else ""
     key_value = key.get_secret_value() if key is not None else ""
@@ -565,17 +568,17 @@ async def connected(
 async def relaunch(
     job: ReviewJob, runners: Runners, jobs: Jobs, shape: RunnerShape
 ) -> bool:
-    """Launch a job whose queued delivery was lost. A held name or Batch id that
-    cannot serve it is cleared, and the job launched once Batch holds no such job."""
+    """Launch a job whose queued delivery was lost, first removing a held runner name
+    or Batch job that cannot serve it; while Batch holds the id, a later pass does."""
     try:
         return await launch(job, runners, jobs, shape)
     except RunnerWithoutVm:
-        # A late delivery may still be starting this runner; its VM then cannot
-        # connect, and a later pass deletes it, so the job still gets one runner.
+        # A late delivery may still be starting this runner. Its VM then cannot
+        # connect, and a later pass deletes that VM and launches the job.
         if not await runners.remove_unused(job):
             return False
     except BatchJobExists:
-        pass  # `launch` took its runner back, so that Batch job serves no runner.
+        pass  # `launch` removed the runner it registered, so that Batch job has none.
     name = shape.job_name(job.runner)
     try:
         vm = await jobs.get_job(name)
@@ -591,24 +594,32 @@ async def relaunch_waiting(
     github: Installed, jobs: Jobs, shape: RunnerShape, now: datetime
 ) -> int:
     """Launch each review job still waiting `RELAUNCH_AFTER` past its queueing, then
-    retire runners their ended jobs left; the count launched."""
+    retire runners their ended jobs left; returns how many it launched."""
     launched = 0
     failed: list[str] = []
     for installation_id, repository in await github.repositories():
-        queued_before = now - RELAUNCH_AFTER
-        for job in await github.waiting(installation_id, repository, queued_before):
+        try:
+            waiting = await github.waiting(
+                installation_id, repository, now - RELAUNCH_AFTER
+            )
+            left = await github.left_over(installation_id, repository)
+        except Exception as exc:
+            logger.exception("review runners of %s were not read", repository)
+            failed.append(f"{repository}: {type(exc).__name__}")
+            continue
+        for job in waiting:
             try:
                 launched += await relaunch(job, github, jobs, shape)
             except Exception as exc:
                 logger.exception("review runner %s did not relaunch", job.runner)
                 failed.append(f"{job.runner}: {type(exc).__name__}")
-        for job in await github.left_over(installation_id, repository):
+        for job in left:
             try:
                 await retire(job, github, jobs, shape)
             except Exception as exc:
                 logger.exception("review runner %s was not retired", job.runner)
                 failed.append(f"{job.runner}: {type(exc).__name__}")
-    # One job's failure skips none of the others; the pass reports it once they ran.
+    # A failed repository or job does not stop the others; the pass raises at the end.
     if failed:
         raise RuntimeError("review runner relaunch failed -- " + "; ".join(failed))
     return launched

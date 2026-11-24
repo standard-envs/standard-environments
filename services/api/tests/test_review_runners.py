@@ -1011,6 +1011,8 @@ class Estate:
             return httpx.Response(200, json={"jobs": self.jobs[run_id]})
         if path.startswith("/repos/acme/widgets/actions/jobs/"):
             job_id = int(path.rsplit("/", 1)[1])
+            if job_id not in self.states:
+                return httpx.Response(404, json={"message": "Not Found"})
             return httpx.Response(200, json={"status": self.states[job_id]})
         return httpx.Response(200, json={"runners": self.runners})
 
@@ -1089,6 +1091,55 @@ async def test_a_left_over_runner_is_an_idle_review_runner_whose_job_ended(
         left = await GithubRunners(5772031, pem, client).left_over(77, REPOSITORY)
 
     assert left == [LEFT]
+
+
+async def test_a_runner_only_named_like_ours_is_never_taken_for_one(app_key) -> None:
+    """Anyone who administers an installed repository can name a runner: a name that
+    is no job number, a zero-padded one, or one naming no job here is skipped."""
+    pem, _ = app_key
+    estate = Estate(
+        runners=[
+            {"id": 35, "name": "review-runner-abc", "busy": False},
+            {"id": 36, "name": "review-runner-04242", "busy": False},
+            {"id": 37, "name": "review-runner-9999", "busy": False},
+            {"id": 38, "name": "review-runner-+4242", "busy": False},
+            {"id": 31, "name": "review-runner-4242", "busy": False},
+        ],
+        states={4242: "completed"},
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        left = await GithubRunners(5772031, pem, client).left_over(77, REPOSITORY)
+
+    assert left == [LEFT]
+
+
+async def test_one_repositorys_failure_skips_no_other_repository() -> None:
+    """A repository GitHub will not list for still lets the next one's jobs start,
+    and the pass fails once every repository was read."""
+    other = ReviewJob("queued", 5151, "acme/gadgets", 78, LABELS)
+
+    class TwoRepositories(FakeInstalled):
+        """The App on two repositories, the first of which cannot be listed."""
+
+        async def repositories(self) -> list[tuple[int, str]]:
+            """Widgets first, then gadgets."""
+            return [(77, REPOSITORY), (78, "acme/gadgets")]
+
+        async def waiting(
+            self, installation_id: int, repository: str, queued_before: datetime
+        ) -> list[ReviewJob]:
+            """Fail for widgets; gadgets has one waiting job."""
+            if repository == REPOSITORY:
+                raise RuntimeError("listing refused")
+            return [other]
+
+    github, batch = TwoRepositories(), FakeBatch()
+
+    with pytest.raises(RuntimeError, match="acme/widgets: RuntimeError"):
+        await relaunch_waiting(github, batch, SHAPE, NOW)
+
+    assert [request.job_id for request in batch.requests] == [other.runner]
 
 
 async def test_each_repository_in_a_pass_gets_a_token_for_itself(app_key) -> None:
