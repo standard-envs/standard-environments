@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: Searched held-image, runner-image, runner preparation, handoff and dispatcher; only a dispatcher capacity reference matched. The full note was not read."
   details: "The durable handoff changes no capacity accounting."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:52:41.006639Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged held-image retry and due passages and durable ask/drain against the post-rebase transfer and dispatcher code."
+  details: "Combined main handoff semantics with the durable departure queue after the rebase."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:52:41.006639Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged held-image retry and due passages and durable ask/drain against the post-rebase transfer and dispatcher code."
+  details: "Combined main handoff semantics with the durable departure queue after the rebase."
