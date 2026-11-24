@@ -129,7 +129,6 @@ def stack_gateway(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GE_METER__LITELLM_BASE_URL", f"{GATEWAY}/")
     monkeypatch.setenv("GE_METER__LITELLM_MASTER_KEY", "sk-master")
     yield
-    monkeypatch.undo()
     get_settings.cache_clear()
 
 
@@ -145,7 +144,8 @@ def test_a_stack_missing_either_gateway_setting_has_no_gateway_id(
     stack_gateway, monkeypatch: pytest.MonkeyPatch, unset: str
 ) -> None:
     """The app builds no proxy without both settings, so no id would ever be read."""
-    monkeypatch.delenv(unset)
+    # Review note (2026-11-24): set empty, not deleted, so `.env` cannot refill it.
+    monkeypatch.setenv(unset, "")
     get_settings.cache_clear()
 
     assert _load_dev_db().configured_gateway_id() is None
@@ -203,6 +203,25 @@ async def test_every_gateway_provider_lists_a_seeded_model_once(session) -> None
         )
     ).scalar_one()
     assert stored == len(gateway_providers())
+
+
+async def test_a_reseed_keeps_a_gateway_list_the_sync_already_stored(session) -> None:
+    """Review finding (2026-11-24): `dev:db` run again must not replace a model list the
+    gateway sync stored; only providers with no list get the seeded one."""
+    from test_agents_roster import _store_gateway_rows
+
+    dev_db = _load_dev_db()
+    synced, *others = gateway_providers()
+    await _store_gateway_rows(session, f"{synced}/real-model", gateway_id=GATEWAY)
+
+    await dev_db.seed_gateway_models(session, GATEWAY)
+
+    kept = await stored_gateway_models(session, synced, gateway_id=GATEWAY)
+    assert kept is not None
+    assert [m.provider_model_id for m in kept] == [f"{synced}/real-model"]
+    for provider_id in others:
+        seeded = await stored_gateway_models(session, provider_id, gateway_id=GATEWAY)
+        assert seeded is not None, provider_id
 
 
 async def test_the_picker_lists_the_seeded_models_only_under_the_proxys_gateway(

@@ -26,6 +26,7 @@ from ge_api.db.tables import Task, User, UserCapability  # noqa: E402
 from ge_api.services.platform_catalogs import (  # noqa: E402
     gateway_providers,
     store_gateway_catalog,
+    stored_gateway_models,
 )
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES  # noqa: E402
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient  # noqa: E402
@@ -97,7 +98,7 @@ async def seed_identities(session: AsyncSession) -> None:
 
 async def seed_task(session: AsyncSession) -> None:
     """Write the one accepted benchmark task the launcher lists; a row already there
-    stays as it is. The archive digest makes it runnable, with no bundle to read."""
+    stays. No bundle is stored under its digest, so a submitted run would fail."""
     digest = "sha256:" + hashlib.sha256(b"dev-seed task").hexdigest()
     await session.execute(
         insert(Task)
@@ -126,10 +127,15 @@ def configured_gateway_id() -> str | None:
 
 
 async def seed_gateway_models(session: AsyncSession, gateway_id: str) -> None:
-    """List one fake model per gateway provider under *gateway_id*, the row key the
-    picker reads; the gateway's own sync replaces them once it answers."""
+    """List one fake model for each gateway provider with no list under *gateway_id*,
+    the row key the picker reads; the gateway's own sync replaces it once it answers."""
     observed_at = await database_now(session)
     for provider_id in gateway_providers():
+        stored = await stored_gateway_models(
+            session, provider_id, gateway_id=gateway_id
+        )
+        if stored is not None:
+            continue
         alias = PLATFORM_GATEWAY_PROVIDERS[provider_id].model_name(SEED_MODEL_ID)
         model = CatalogModel(
             provider_model_id=alias,
@@ -180,6 +186,9 @@ def main(argv: Sequence[str]) -> int:
     gateway_id = asyncio.run(_seed(url))
     names = ", ".join(p.user_id for p in DEFAULT_FIXTURES)
     print(f"dev db: dev identities present: {names}", flush=True)
+    # Review note (2026-11-24): a skipped insert is not misreported here; the digest
+    # hashes text only this seed writes and the key's org is dev-seed, so a skip means
+    # this row is already there.
     task = f"{SEED_TASK['org']}/{SEED_TASK['name']}"
     print(f"dev db: seed task present: {task}", flush=True)
     if gateway_id is None:
