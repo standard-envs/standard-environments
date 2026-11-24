@@ -5,3 +5,36 @@
   status: pass
   method: "Read the plan-pin section against score_projection.compute_family and the family statement. The jobs SELECT pin is gone. The other three pins were not re-read as code."
   details: "compute_family no longer pins a jobs SELECT. One family read carries the trials, both round branches, jobless jobs, and the job-wide trial count and counted-trial check."
+- note: "okf/architectures/analyze-board.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:27:12.751885Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain log sentence against the family read. The jobs read, its planner pin and its savepoint are gone. The rest of the note was not re-read."
+  details: "The drain log no longer includes the jobs read's planner and savepoint statements. That read is folded into the family read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:27:14.900113Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence that compute_round_trials still carries the representative rule. It still does, through the shared round statement. The rest of the note was not re-read."
+  details: "The live leaderboard still uses compute_round_trials. Eligible and ungraded trials share that statement."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:27:16.705194Z"
+  kind: reread
+  status: pass
+  method: "Read the three sentences that name compute_round_trials or eligible_round_trials. The shared statement still reads replaces_its_ancestors, and eligible_round_trials is unchanged. The rest of the note was not re-read."
+  details: "A job's stored eligible flag is still a full unpurged inventory with a counted trial, now taken from the family read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:27:18.694013Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched gcp-control-plane.md for plan_as, compute_family, jobs SELECT, plan pin and n_total_trials. None are in the note. Not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:27:21.109125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched skill2env-authoring.md for compute_round_trials, family_round, score drain and score_projection. None are in the note. Not re-read."
