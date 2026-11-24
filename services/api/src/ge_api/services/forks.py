@@ -69,7 +69,6 @@ from ge_api.services.custom_benchmarks import (
     require_unpublished,
 )
 from ge_api.services.orgs import fork_org
-from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.visibility import runnable_to
@@ -518,8 +517,13 @@ async def fork_for_user(
         forks = [made[task_id] for task_id in task_ids]
         await session.flush()
         if benchmark is not None:
-            # The forks' queued scores project before any board is marked, the
-            # benchmark's own board owners locked first.
-            await project_before_locks(session, [benchmark.benchmark_id])
+            # append_forks' member marks project the forks' queued scores, owner locked.
+            # Review finding (an empty batch skips that projection) cannot happen:
+            # `ForkRequest` asks for one task at least, and the builder forks only while
+            # some remain.
+            # Review finding (the member insert's summary-ask trigger fires before the
+            # projection) takes no lock: it reads `run_groups` plainly and appends to
+            # `run_group_summary_asks`, which has no foreign key, as other member
+            # writes do.
             await append_forks(session, benchmark, forks)
     return ForkBatch(forks=forks, benchmark=benchmark)

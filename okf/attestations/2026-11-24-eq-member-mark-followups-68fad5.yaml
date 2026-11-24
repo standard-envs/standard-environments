@@ -1,0 +1,19 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-member-mark-followups"
+  at: "2026-11-24T21:06:44.183379Z"
+  kind: reread
+  status: pass
+  method: "Reread the member-write projection sentence (lines 806-812) against forks.py fork_for_user, custom_benchmarks.py append_forks and _mark_member_boards, and score_projection.py project_before_locks on this branch."
+  details: "A fork batch no longer projects before append_forks; its member marks project once with the follow deferred, as the sentence already says of an append of forks."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-member-mark-followups"
+  at: "2026-11-24T21:06:45.187069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through forks.py; searched both for fork, project and queued-score wording and found only forks.py in source lists and the org-refusal read, none about projection. Not reread in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-member-mark-followups"
+  at: "2026-11-24T21:06:45.187069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through forks.py; searched both for fork, project and queued-score wording and found only forks.py in source lists and the org-refusal read, none about projection. Not reread in full."

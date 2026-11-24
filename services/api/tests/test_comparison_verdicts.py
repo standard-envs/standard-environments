@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    Task,
 )
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.comparison_verdict_reads import measured_by_issue
@@ -32,6 +33,7 @@ from ge_api.services.comparison_verdicts import (
     measure_comparison,
     reconcile_comparisons,
 )
+from ge_api.services.custom_benchmarks import append_owned_tasks
 from ge_api.services.improvement_issues import issue_context, readable_issue
 from ge_api.testing import as_user
 from ge_core.models.trial import CostMeasurementSource
@@ -257,6 +259,49 @@ async def test_a_regrade_recomputes_the_verdict(
     ]
     for grading in regrades:
         await _land(session, grading, reward=0.25)
+
+    row = await _reward(session, comparison_id, edit[0])
+    assert row.delta < original
+    assert row.verdict != MeasuredVerdict.IMPROVED
+
+
+# Review finding (passes on the base commit, so it proves no fix) does not hold as a
+# defect: it is the coverage PR 2773's review found missing, and it fails once
+# `_mark_member_boards` stops following comparisons.
+async def test_a_member_write_remeasures_a_regrade_its_transaction_left_queued(
+    client, session, users, fake_catalogs
+) -> None:
+    """PR 2773 review: a member write projects with its follow deferred to after the
+    marks, so the comparison its projected regrade belongs to is measured there too."""
+    comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    trials = await _land_arm(session, edit, [0.7, 0.8, 0.75])
+    before = await _reward(session, comparison_id, edit[0])
+    assert before.verdict == MeasuredVerdict.IMPROVED
+    original = before.delta
+    task = await session.get(Task, base[0].task_id)
+    owner = task.contributor_id
+    draft = CustomBenchmark(
+        owner_id=owner,
+        name=f"draft-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(draft)
+    for job, trial in zip(edit, trials, strict=True):
+        grading = await _grading(session, job, trial)
+        await _trial(session, grading, reward=0.25)
+        grading.status = grading.terminal_status = RunStatus.SUCCEEDED
+    # Uncommitted, the regrades' score rows wait in this transaction for its drain.
+    await session.flush()
+
+    await append_owned_tasks(
+        session,
+        Principal(user_id=owner, role=Role.CONTRIBUTOR),
+        draft.benchmark_id,
+        [(task.task_id, task.digest)],
+    )
 
     row = await _reward(session, comparison_id, edit[0])
     assert row.delta < original
