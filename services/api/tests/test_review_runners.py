@@ -28,6 +28,7 @@ from ge_api.services.review_runners import (
     RunnerShape,
     RunnerWithoutVm,
     launch,
+    relaunch,
     relaunch_waiting,
     retire,
     signature_matches,
@@ -149,6 +150,10 @@ class FakeRunners:
             return False
         self.removed.append(job.runner)
         return True
+
+    async def held(self, job: ReviewJob) -> bool:
+        """Whether a runner is registered under the job's runner name."""
+        return job.runner in self.registered
 
 
 class FakeBatch:
@@ -808,6 +813,30 @@ async def test_an_unused_runner_is_removed_by_its_own_name(
     assert dict(listing.url.params) == {"name": "review-runner-4242"}
 
 
+@pytest.mark.parametrize(
+    ("listed", "held"),
+    [
+        ([{"id": 31, "name": "review-runner-4242", "busy": False}], True),
+        ([{"id": 9, "name": "review-runner-42", "busy": False}], False),
+        ([], False),
+    ],
+    ids=["named", "only-other-runners", "none-listed"],
+)
+async def test_a_runner_name_is_held_only_by_the_runner_of_that_name(
+    app_key, listed: list[dict], held: bool
+) -> None:
+    """Only a runner listed under the job's exact name holds it, whatever else the
+    listing returns."""
+    pem, _ = app_key
+    github = GitHub(runners=listed)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        assert await GithubRunners(5772031, pem, client).held(JOB) is held
+
+    listing = next(r for r in github.seen if r.url.path.endswith("/actions/runners"))
+    assert dict(listing.url.params) == {"name": "review-runner-4242"}
+
+
 #: A reconcile pass's clock: a job queued before 09:55 has waited past five minutes.
 NOW = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
 LEFT = ReviewJob("completed", 4242, REPOSITORY, 77, ())
@@ -839,8 +868,16 @@ class FakeInstalled(FakeRunners):
         """The one repository that installation covers."""
         return [REPOSITORY]
 
+    async def runs(self, installation_id: int, repository: str) -> list[int]:
+        """The repository's one active run."""
+        return [1]
+
     async def waiting(
-        self, installation_id: int, repository: str, queued_before: datetime
+        self,
+        installation_id: int,
+        repository: str,
+        run_id: int,
+        queued_before: datetime,
     ) -> list[ReviewJob]:
         """The waiting jobs, recording the cut-off the pass asked with."""
         self.asked_before.append(queued_before)
@@ -849,6 +886,12 @@ class FakeInstalled(FakeRunners):
     async def left_over(self, installation_id: int, repository: str) -> list[ReviewJob]:
         """The ended jobs whose runner is still listed."""
         return self.jobs_left
+
+    async def remove(self, job: ReviewJob, runner_id: int) -> None:
+        """Take the runner back by id and free its name, as GitHub does."""
+        await super().remove(job, runner_id)
+        if job.runner in self.registered:
+            self.registered.remove(job.runner)
 
     async def remove_unused(self, job: ReviewJob) -> bool:
         """Take the runner back and free its name unless it is busy."""
@@ -988,7 +1031,8 @@ class Estate:
         runners: list[dict] | None = None,
         states: dict[int, str] | None = None,
     ) -> None:
-        """Each argument is what GitHub lists or reports for this repository."""
+        """Each argument is what GitHub lists or reports for this repository; a run
+        with no entry in *jobs* answers its job list with a 502."""
         self.runs, self.jobs = runs or {}, jobs or {}
         self.runners, self.states = runners or [], states or {}
         self.seen: list[httpx.Request] = []
@@ -1015,7 +1059,12 @@ class Estate:
             )
         if path.startswith("/repos/acme/widgets/actions/runs/"):
             run_id = int(path.split("/")[-2])
+            if run_id not in self.jobs:
+                return httpx.Response(502, json={"message": "Server Error"})
             return httpx.Response(200, json={"jobs": self.jobs[run_id]})
+        if path.endswith("/actions/runners/generate-jitconfig"):
+            registered = {"runner": {"id": 901}, "encoded_jit_config": "jit-config"}
+            return httpx.Response(201, json=registered)
         if path.startswith("/repos/acme/widgets/actions/jobs/"):
             job_id = int(path.rsplit("/", 1)[1])
             if job_id not in self.states:
@@ -1069,12 +1118,19 @@ async def test_only_an_old_waiting_review_job_on_an_open_pull_request_is_waiting
         github = GithubRunners(5772031, pem, client)
         installed = await github.installations()
         repositories = await github.repositories(77)
-        waiting = await github.waiting(77, REPOSITORY, NOW - timedelta(minutes=5))
+        runs = await github.runs(77, REPOSITORY)
+        cutoff = NOW - timedelta(minutes=5)
+        waiting = [
+            job
+            for run in runs
+            for job in await github.waiting(77, REPOSITORY, run, cutoff)
+        ]
 
     # A suspended installation cannot mint a token, so the pass never asks it.
     assert installed == [77]
     assert repositories == [REPOSITORY]
     assert not any("/installations/76/" in r.url.path for r in estate.seen)
+    assert runs == [1, 4]
     assert waiting == [JOB, later]
     asked = [
         r.url.params["status"] for r in estate.seen if r.url.path.endswith("/runs")
@@ -1141,12 +1197,20 @@ async def test_one_repositorys_failure_skips_no_other_repository() -> None:
             """Each installation's one repository."""
             return [REPOSITORY if installation_id == 77 else "acme/gadgets"]
 
-        async def waiting(
-            self, installation_id: int, repository: str, queued_before: datetime
-        ) -> list[ReviewJob]:
-            """Fail for widgets; gadgets has one waiting job."""
+        async def runs(self, installation_id: int, repository: str) -> list[int]:
+            """Fail for widgets; gadgets has one active run."""
             if repository == REPOSITORY:
                 raise RuntimeError("listing refused")
+            return [1]
+
+        async def waiting(
+            self,
+            installation_id: int,
+            repository: str,
+            run_id: int,
+            queued_before: datetime,
+        ) -> list[ReviewJob]:
+            """Gadgets' run has one waiting job."""
             return [other]
 
     github, batch = TwoRepositories(), FakeBatch()
@@ -1176,7 +1240,11 @@ async def test_one_installations_failure_skips_no_other_installation() -> None:
             return ["acme/gadgets"]
 
         async def waiting(
-            self, installation_id: int, repository: str, queued_before: datetime
+            self,
+            installation_id: int,
+            repository: str,
+            run_id: int,
+            queued_before: datetime,
         ) -> list[ReviewJob]:
             """Gadgets has one waiting job."""
             return [other]
@@ -1237,6 +1305,58 @@ async def test_a_late_delivery_taking_the_job_back_is_left_to_the_next_pass(
     assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
     assert batch.requests == []
+
+
+class Replaced(FakeInstalled):
+    """A late delivery registers the freed name and creates its VM before the pass
+    looks the Batch id up."""
+
+    def __init__(self, batch: FakeBatch, **kwargs: Any) -> None:
+        """*batch* is where the late delivery's VM appears."""
+        super().__init__(**kwargs)
+        self.batch = batch
+
+    async def remove_unused(self, job: ReviewJob) -> bool:
+        """Free the name, then let the late delivery register it and queue its VM."""
+        removed = await super().remove_unused(job)
+        await self.register(job)
+        self.batch.states[job.runner] = QUEUED
+        return removed
+
+
+async def test_a_late_deliverys_new_vm_is_not_deleted_as_a_leftover() -> None:
+    """The VM found after clearing a held name belongs to whoever holds the name now,
+    so the pass leaves it and its runner to serve the job."""
+    batch = FakeBatch()
+    github = Replaced(batch, waiting=(JOB,), held=(JOB.runner,))
+
+    assert await relaunch(JOB, github, batch, SHAPE) is False
+
+    assert batch.deleted == []
+    assert github.registered == [JOB.runner]
+
+
+async def test_one_runs_refused_job_list_skips_no_other_run(app_key) -> None:
+    """A run whose job list GitHub refuses still lets another run's waiting job start,
+    and the pass fails once every run was read."""
+    pem, _ = app_key
+    later = replace(JOB, job_id=4270)
+    estate = Estate(
+        runs={
+            "queued": [{"id": 1, "pull_requests": [{"number": 10}]}],
+            "in_progress": [{"id": 4, "pull_requests": [{"number": 12}]}],
+        },
+        jobs={4: [_job(4270, "2026-11-24T09:50:00Z")]},
+        states={4270: "queued"},
+    )
+    batch = FakeBatch()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        github = GithubRunners(5772031, pem, client)
+        with pytest.raises(RuntimeError, match="acme/widgets run 1: HTTPStatusError"):
+            await relaunch_waiting(github, batch, SHAPE, NOW)
+
+    assert [request.job_id for request in batch.requests] == [later.runner]
 
 
 async def test_each_repository_in_a_pass_gets_a_token_for_itself(app_key) -> None:

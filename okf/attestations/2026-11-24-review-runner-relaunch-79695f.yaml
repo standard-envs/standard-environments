@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (installations, repositories, waiting, left_over, relaunch, relaunch_waiting) after the pre-push review fixes; the other sections were not re-read again."
   details: "A lost delivery now names suspended installations, the fork pull request exclusion, a refused runner list, and a late delivery taking the name or id back between clearing and launching."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T11:32:57.307604Z"
+  kind: reread
+  status: pass
+  method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (runs, waiting, left_over, held, relaunch, relaunch_waiting) after review round 1; the other sections were not re-read again."
+  details: "A lost delivery now states the open pull request filter exactly (a job is relaunched when its run's head branch or SHA has an open pull request, a closed one sharing that head included), the held-name check before deleting a found Batch job, and a refused run read as its own failure."

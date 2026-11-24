@@ -172,14 +172,26 @@ class Installed(Runners, Protocol):
         """Each repository the installation covers."""
         ...
 
+    async def runs(self, installation_id: int, repository: str) -> list[int]:
+        """The id of each queued or in-progress run whose head has an open PR."""
+        ...
+
     async def waiting(
-        self, installation_id: int, repository: str, queued_before: datetime
+        self,
+        installation_id: int,
+        repository: str,
+        run_id: int,
+        queued_before: datetime,
     ) -> list[ReviewJob]:
-        """Review jobs queued before *queued_before* that still wait, on an open PR."""
+        """The run's review jobs queued before *queued_before* that still wait."""
         ...
 
     async def left_over(self, installation_id: int, repository: str) -> list[ReviewJob]:
         """The ended jobs whose idle review runner GitHub still lists."""
+        ...
+
+    async def held(self, job: ReviewJob) -> bool:
+        """Whether GitHub lists a runner under the job's runner name."""
         ...
 
 
@@ -264,11 +276,9 @@ class GithubRunners:
         )
         return [str(r["full_name"]) for r in listed]
 
-    async def waiting(
-        self, installation_id: int, repository: str, queued_before: datetime
-    ) -> list[ReviewJob]:
-        """The repository's review jobs queued before *queued_before* that still wait,
-        on a pull request that is still open."""
+    async def runs(self, installation_id: int, repository: str) -> list[int]:
+        """The id of each queued or in-progress run whose head branch or SHA has an
+        open pull request."""
         scope = ReviewJob("queued", 0, repository, installation_id, ())
         headers = await self._headers(scope)
         runs: list[Any] = []
@@ -280,36 +290,45 @@ class GithubRunners:
                 headers,
                 {"status": status},
             )
+        # Review finding kept as is: GitHub lists each open PR whose head branch or
+        # SHA matches the run's. A closed PR's job still runs when an open PR shares
+        # its head, as its own lost delivery would have launched it. The filter only
+        # skips runs that no open PR matches.
+        return [int(run["id"]) for run in runs if run["pull_requests"]]
+
+    async def waiting(
+        self,
+        installation_id: int,
+        repository: str,
+        run_id: int,
+        queued_before: datetime,
+    ) -> list[ReviewJob]:
+        """The run's review jobs queued before *queued_before* that still wait."""
+        scope = ReviewJob("queued", 0, repository, installation_id, ())
+        headers = await self._headers(scope)
         waiting: list[ReviewJob] = []
-        for run in runs:
-            # GitHub lists a run's pull requests only while they are open.
-            if not run["pull_requests"]:
-                continue
-            for job in await self._pages(
-                f"{API}/repos/{repository}/actions/runs/{run['id']}/jobs",
-                "jobs",
-                headers,
+        # Review finding shown invalid: the pass reads every listed run's jobs, because
+        # only a job's labels mark it as a review job in an installed repository. At
+        # 11:10 on 2026-11-24 that was 6 runs, so 6 reads a pass.
+        for job in await self._pages(
+            f"{API}/repos/{repository}/actions/runs/{run_id}/jobs", "jobs", headers
+        ):
+            labels = tuple(str(label) for label in job["labels"])
+            # Review finding shown invalid: a `needs:` job can look overdue as soon
+            # as it queues, but a pass racing its delivery still leaves one runner
+            # (the second register gets 409, or a later pass clears the VM), and
+            # neither review workflow has a `needs:` job.
+            queued_at = datetime.fromisoformat(job["created_at"])
+            if (
+                job["status"] == "queued"
+                and set(labels) >= LABELS
+                and queued_at < queued_before
             ):
-                labels = tuple(str(label) for label in job["labels"])
-                # Review finding shown invalid: a `needs:` job can look overdue as soon
-                # as it queues, but a pass racing its delivery still leaves one runner
-                # (the second register gets 409, or a later pass clears the VM), and
-                # neither review workflow has a `needs:` job.
-                queued_at = datetime.fromisoformat(job["created_at"])
-                if (
-                    job["status"] == "queued"
-                    and set(labels) >= LABELS
-                    and queued_at < queued_before
-                ):
-                    waiting.append(
-                        ReviewJob(
-                            "queued",
-                            int(job["id"]),
-                            repository,
-                            installation_id,
-                            labels,
-                        )
+                waiting.append(
+                    ReviewJob(
+                        "queued", int(job["id"]), repository, installation_id, labels
                     )
+                )
         return waiting
 
     async def left_over(self, installation_id: int, repository: str) -> list[ReviewJob]:
@@ -318,6 +337,9 @@ class GithubRunners:
         scope = ReviewJob("completed", 0, repository, installation_id, ())
         headers = await self._headers(scope)
         ended: list[ReviewJob] = []
+        # Review finding shown invalid: once GitHub drops an ended job's runner, its
+        # VM has exited or met MAX_RUN_SECONDS, and Batch has deleted it. The finished
+        # job record holds no VM, and its id belongs to that one job.
         for runner in await self._pages(
             f"{API}/repos/{repository}/actions/runners", "runners", headers
         ):
@@ -380,18 +402,24 @@ class GithubRunners:
         )
         response.raise_for_status()
 
-    async def remove_unused(self, job: ReviewJob) -> bool:
-        """Remove the job's runner if GitHub still lists it; False when it is
-        running a job, as listed or as GitHub's refusal says."""
+    async def _named(self, job: ReviewJob) -> list[dict[str, Any]]:
+        """The runners GitHub lists under exactly the job's runner name."""
         listed = await self._client.get(
             f"{API}/repos/{job.repository}/actions/runners",
             headers=await self._headers(job),
             params={"name": job.runner},
         )
         listed.raise_for_status()
-        for runner in listed.json()["runners"]:
-            if runner["name"] != job.runner:
-                continue
+        return [r for r in listed.json()["runners"] if r["name"] == job.runner]
+
+    async def held(self, job: ReviewJob) -> bool:
+        """Whether GitHub lists a runner under the job's runner name."""
+        return bool(await self._named(job))
+
+    async def remove_unused(self, job: ReviewJob) -> bool:
+        """Remove the job's runner if GitHub still lists it; False when it is
+        running a job, as listed or as GitHub's refusal says."""
+        for runner in await self._named(job):
             if runner["busy"]:
                 return False
             response = await self._client.delete(
@@ -578,7 +606,7 @@ async def connected(
 
 
 async def relaunch(
-    job: ReviewJob, runners: Runners, jobs: Jobs, shape: RunnerShape
+    job: ReviewJob, runners: Installed, jobs: Jobs, shape: RunnerShape
 ) -> bool:
     """Launch a job whose queued delivery was lost, first removing a held runner name
     or Batch job that cannot serve it; while Batch holds the id, a later pass does."""
@@ -601,7 +629,8 @@ async def relaunch(
             # A late delivery took the name or id; the next pass relaunches if it waits.
             return False
     # Batch frees the id only when its delete ends, so a later pass launches the job.
-    if vm.state != DELETION_IN_PROGRESS:
+    # A runner that holds the name again is a late delivery's, which may own this VM.
+    if vm.state != DELETION_IN_PROGRESS and not await runners.held(job):
         await jobs.delete_job(name)
     return False
 
@@ -615,8 +644,8 @@ async def relaunch_waiting(
     failed: list[str] = []
 
     async def attempt[T](name: str, step: Awaitable[T]) -> T | None:
-        """Await one step of the pass; a failure is logged and added to `failed` under
-        *name*, and the pass goes on to the next installation, repository or job."""
+        """Await one step; a failure is logged and added to `failed` under *name*, and
+        the pass goes on to the next installation, repository, run or job."""
         try:
             return await step
         except Exception as exc:
@@ -628,15 +657,17 @@ async def relaunch_waiting(
         listed = github.repositories(installation)
         for repository in await attempt(f"installation {installation}", listed) or []:
             queued_before = now - RELAUNCH_AFTER
-            waiting = github.waiting(installation, repository, queued_before)
-            for job in await attempt(repository, waiting) or []:
-                launched += bool(
-                    await attempt(job.runner, relaunch(job, github, jobs, shape))
-                )
+            runs = github.runs(installation, repository)
+            for run in await attempt(repository, runs) or []:
+                waiting = github.waiting(installation, repository, run, queued_before)
+                for job in await attempt(f"{repository} run {run}", waiting) or []:
+                    launched += bool(
+                        await attempt(job.runner, relaunch(job, github, jobs, shape))
+                    )
             left = github.left_over(installation, repository)
             for job in await attempt(f"{repository} runners", left) or []:
                 await attempt(job.runner, retire(job, github, jobs, shape))
-    # The pass raises only after it has tried every installation, repository and job.
+    # The pass raises only once every installation, repository, run and job was tried.
     if failed:
         raise RuntimeError("review runner relaunch failed -- " + "; ".join(failed))
     return launched
