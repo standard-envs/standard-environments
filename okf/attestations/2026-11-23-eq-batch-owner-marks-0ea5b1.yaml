@@ -67,3 +67,17 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md for read_all, CountedBy, exists, 1,664 and its analyze-board link; it names analyze-board only as a resource and says nothing of the visibility select. The rest was not read."
   details: "No campaign behavior changes; analyze-board's visibility select now answers in rows."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-24T01:13:28.646410Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-drain marks paragraph (CountedBy.read_all bounds and the pause-only rounds reads) against analyze_parts.CountedBy._read_change and _on_family, analyze_stats._dataset_boards and _rounds_owners, and dataset_groups.create_dataset_group; the rest of the note was not re-read."
+  details: "Builder checks now pass each builder's family pairs as rows of one unnest of three arrays, so saved-group count meets neither the column nor the parameter limit; the per-builder clause binds are named as the remaining limit, and the pause-only rounds reads are described per idle benchmark."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-24T01:20:01.823449Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_groups.py changed. Searched the note for selected_families, task_families, family identity and UUID-only; it says only that a saved group's definition holds its task_families (line 1625), which still holds. The change makes selected_families test task ids against a set, with the same families returned. The rest of the note was not read."
+  details: "selected_families membership is a set; no note text changes."

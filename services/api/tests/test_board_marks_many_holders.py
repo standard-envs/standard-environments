@@ -372,6 +372,20 @@ async def test_one_ask_of_more_answers_than_a_select_has_columns(session, users)
     assert [await view(session, None) for view in views] == [True] * 1_700 + [False]
 
 
+async def test_one_ask_of_more_family_sets_than_a_statement_binds(session, users):
+    """A change asked for more family sets than asyncpg's 32,767 binds hold at two per
+    set, as any user's custom groups on a public dataset can ask, answers each one."""
+    benchmark, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    real, change = (tasks[0].org, tasks[0].name), CountedBy([job.job_id])
+    views = [change.on({real, (f"org-{i}", "t")}) for i in range(16_400)]
+    views.append(change.on({("org-none", "t")}))
+    await CountedBy.read_all(session, [(view, None) for view in views])
+    assert [await view(session, None) for view in views] == [True] * 16_400 + [False]
+
+
 @pytest.mark.parametrize("owner_only", [False, True])
 async def test_two_owners_setups_each_count_a_change_as_their_own_builder(
     session, users, owner_only

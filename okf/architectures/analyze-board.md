@@ -184,14 +184,19 @@ the commit (see "Marks and the rebuild"). The writers:
   reaches asyncpg's 32,767-parameter limit. Read one owner at a time, a family held by
   30 benchmarks ran 544 statements a drain (2026-11-23), which held `trial_outcomes` past
   a migration's 2 s lock wait. Whether each builder may count the change is batched too:
-  each reader hands `CountedBy.read_all` every (builder, families) pair it needs. That is one read of the builders' accounts (`identity.read_principals`,
-  the accounts `can_sign_in` admits) and one select returning a row per pair that
-  counts, a `UNION ALL` of one `exists` each, so no number of saved groups meets
-  PostgreSQL's 1,664-column limit; each pair binds its families as two arrays. A drain's
-  statements then grow with neither the holders nor how many users own them. Before
-  this, each of 30 owners added four statements. One read stays per owner: a pause's
-  /rounds check (`_rounds_owners` with `held_only`) reads each idle benchmark's owner
-  and stored page. `db_ms` measures elapsed time within the driver's cursor calls during
+  each reader hands `CountedBy.read_all` every (builder, families) pair it needs. That is
+  one read of the builders' accounts (`identity.read_principals`, the accounts
+  `can_sign_in` admits) and one select with one arm per builder, returning the index of
+  each pair that counts. A builder's pairs go in as rows of one `unnest` of three arrays
+  (pair index, org, name), so no number of saved groups meets PostgreSQL's 1,664-column
+  limit or asyncpg's 32,767 parameters; a custom dataset group is any user's to save,
+  and one select carries every holder's groups. Each distinct builder adds its own
+  `counted_trials` binds (about 11), so roughly 2,000 builders in one change would still
+  reach the parameter limit. A drain's statements then grow with neither the holders
+  nor how many users own them. Before this, each of 30 owners added four statements.
+  The pause-only /rounds check still issues reads per eligible idle benchmark
+  (`_rounds_owners` with `held_only` reads its owner's account and stored page).
+  `db_ms` measures elapsed time within the driver's cursor calls during
   the drain, including lock wait, network time and client scheduling around the call.
   The difference from `total_ms` is elapsed time outside cursor calls.
 

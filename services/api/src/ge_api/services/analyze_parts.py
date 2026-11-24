@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import in_arrays, text_array, uuid_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
 from ge_api.services.identity import read_principals
 from ge_api.services.lock_order import reach
@@ -389,60 +389,85 @@ class CountedBy:
         cache = view._cache
         # A change's views share its jobs, so one bind serves every key.
         jobs = Trial.job_id == sa.any_(uuid_array(view.jobs))
+        # Review (#2716, a tombstone committing after this read) kept: a mark only asks
+        # for a rebuild and carries no trial, and every rebuild reads its account again
+        # and stores nothing for a gone one (`_refresh_benchmark_group`,
+        # `_refresh_dataset_group`, the model-setup build).
         unread = {b for b, _ in missing if b is not None and b not in cache.principals}
         if unread:
             found = await read_principals(session, unread)
             cache.principals.update({b: found.get(b) for b in unread})
-        checks: dict[tuple[str | None, frozenset[tuple[str, str]] | None], Any] = {}
-        # Each builder's clause is built once and shared by all of its family sets.
-        clauses: dict[str | None, sa.ColumnElement[bool]] = {}
-        for (builder, families), view in missing.items():
-            principal = None if builder is None else cache.principals[builder]
-            if builder is not None and principal is None:
+        keys: list[tuple[str | None, frozenset[tuple[str, str]] | None]] = []
+        # Each builder's keys, by index: those holding every family, and the rows of
+        # (index, org, name) for those holding some.
+        every: dict[str | None, list[int]] = {}
+        some: dict[str | None, list[tuple[int, str, str]]] = {}
+        for builder, families in missing:
+            if builder is not None and cache.principals[builder] is None:
                 # A gone account counts nothing, since its board stores nothing.
                 cache.counts[builder, families] = False
                 continue
-            if builder not in clauses:
-                clauses[builder] = counted_trials(principal)
-            checks[builder, families] = sa.exists().where(
-                jobs, clauses[builder], view._on_families()
-            )
-        if not checks:
+            i = len(keys)
+            keys.append((builder, families))
+            if families is None:
+                every.setdefault(builder, []).append(i)
+            else:
+                some.setdefault(builder, []).extend((i, o, n) for o, n in families)
+        if not keys:
             return
-        # A row per key that counts, not a column per key: saved groups have no count
-        # limit and a select takes at most 1,664 columns.
-        keys = list(checks)
-        rows: sa.CompoundSelect[tuple[int]] = sa.union_all(
-            *(
-                sa.select(sa.literal_column(str(i))).where(check)
-                for i, check in enumerate(checks.values())
-            )
+        # One arm per builder: its keys go in as rows of three array binds however
+        # many saved groups ask, so no count of them meets a column or bind limit.
+        arms: list[sa.Select[tuple[int]]] = []
+        for builder in {*every, *some}:
+            principal = None if builder is None else cache.principals[builder]
+            counted = sa.and_(jobs, counted_trials(principal))
+            if builder in every:
+                listed = sa.func.unnest(
+                    sa.literal(every[builder], sa.ARRAY(sa.Integer))
+                )
+                arms.append(sa.select(listed).where(sa.exists().where(counted)))
+            if builder in some:
+                rows = some[builder]
+                keyed = (
+                    sa.func.unnest(
+                        sa.literal([i for i, _, _ in rows], sa.ARRAY(sa.Integer)),
+                        text_array(o for _, o, _ in rows),
+                        text_array(n for _, _, n in rows),
+                    )
+                    .table_valued(
+                        sa.column("i", sa.Integer),
+                        sa.column("org", sa.Text),
+                        sa.column("name", sa.Text),
+                    )
+                    .render_derived(name="keyed")
+                )
+                on = _on_family(keyed.c.org, keyed.c.name)
+                arms.append(
+                    sa.select(keyed.c.i)
+                    .distinct()
+                    .where(sa.exists().where(counted, on))
+                )
+        answered = set((await session.scalars(sa.union_all(*arms))).all())
+        cache.counts.update({key: i in answered for i, key in enumerate(keys)})
+
+
+def _on_family(org: Any, name: Any) -> sa.ColumnElement[bool]:
+    """A trial on the family *org*/*name* or on a returned fork of it, which a board
+    files under the fork while its parent's holder counts it."""
+    own = aliased(Task)
+    # Correlated past the trial's own select, so each row checks its own family.
+    return sa.or_(
+        sa.exists()
+        .where(own.task_id == Trial.task_id, own.org == org, own.name == name)
+        .correlate_except(own),
+        sa.exists()
+        .where(
+            TaskRunReturn.fork_task_id == Trial.task_id,
+            TaskRunReturn.parent_org == org,
+            TaskRunReturn.parent_name == name,
         )
-        counted = set((await session.scalars(rows)).all())
-        cache.counts.update({key: i in counted for i, key in enumerate(keys)})
-
-    def _on_families(self) -> sa.ColumnElement[bool]:
-        """A trial on one of the held families or on a returned fork of one, which a
-        board files under the fork while its parent's holder counts it."""
-        if self.families is None:
-            return sa.true()
-        held = sorted(self.families)
-        own = aliased(Task)
-
-        # Two array binds however many, as one select asks every holder's families.
-        orgs, names = text_array(o for o, _ in held), text_array(n for _, n in held)
-
-        def named(org: Any, name: Any) -> sa.ColumnElement[bool]:
-            """These columns name one of the held families."""
-            return in_arrays((org, name), orgs, names)
-
-        return sa.or_(
-            sa.exists().where(own.task_id == Trial.task_id, named(own.org, own.name)),
-            sa.exists().where(
-                TaskRunReturn.fork_task_id == Trial.task_id,
-                named(TaskRunReturn.parent_org, TaskRunReturn.parent_name),
-            ),
-        )
+        .correlate_except(TaskRunReturn),
+    )
 
 
 async def mark_boards(
