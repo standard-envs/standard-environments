@@ -4,10 +4,12 @@ a release waits for open dataset runs, then applies the newest commit."""
 from __future__ import annotations
 
 import ast
-import functools
 import os
 import re
+import shlex
+import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -20,27 +22,36 @@ OLD = "a" * 40
 NEW = "b" * 40
 
 
-@functools.cache
-def _capable() -> bool:
-    """Whether the unit's bash can run the script, which sets `inherit_errexit` (bash
-    4.4+): beast's does, the 3.2 macOS ships refuses it before the script's first step.
-    """
-    probe = subprocess.run(
-        ["bash", "-c", "shopt -s inherit_errexit"],
-        capture_output=True,
-        check=False,
-        env={"PATH": "/usr/bin:/bin"},
-    )
-    return not probe.returncode
+def _private_jq(bin_dir: Path) -> None:
+    """Expose this machine's jq on the unit's private PATH.
+    That PATH is only /usr/bin:/bin, which has no Homebrew jq."""
+    found = shutil.which("jq")
+    if found is None:
+        return
+    tool = bin_dir / "jq"
+    tool.write_text(f'#!/usr/bin/env bash\nexec {shlex.quote(found)} "$@"\n')
+    tool.chmod(0o755)
 
 
 def _bash() -> str:
-    """The shell that runs the script; a host whose bash cannot has nothing to judge."""
-    if not _capable():
-        pytest.skip(
-            "release.sh needs bash 4.4+ (inherit_errexit); this host's is older"
-        )
+    """The shell that runs the script.
+    Bash 3.2 runs it; each substitution checks its own status."""
+    # Review (PR 2718), shown invalid: run and _apply both call this, so the
+    # bash 3.2 choice stays one place. Inlining "bash" would let one site drift.
     return "bash"
+
+
+def _link_tools(tools: Path, directories: tuple[Path, ...]) -> None:
+    """Symlink every tool except jq, once.
+    A dangling link is present, so exists() would link the same name twice."""
+    for directory in directories:
+        for entry in directory.iterdir():
+            if entry.name == "jq":
+                continue
+            dest = tools / entry.name
+            if dest.is_symlink() or dest.exists():
+                continue
+            dest.symlink_to(entry)
 
 
 #: Every workflow the dataset worker registers, decided once: a restart either must
@@ -100,6 +111,8 @@ echo "TAILSCALE-OUT $1"
 echo "systemd-run $*" >>"$HOME/fake/calls"
 [[ ! -e "$HOME/fake/systemd-run-fails" ]]
 """,
+    # The script locks with flock. These tests take no second holder.
+    "flock": "#!/usr/bin/env bash\nexit 0\n",
     "systemctl": """#!/usr/bin/env bash
 echo "systemctl $*" >>"$HOME/fake/calls"
 case "$2" in
@@ -131,6 +144,7 @@ class Box:
         for name, body in STUBS.items():
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
+        _private_jq(bin_dir)
         env = self.home / ".config" / "ge" / "orchestrator.env"
         env.parent.mkdir(parents=True)
         env.write_text(
@@ -201,6 +215,36 @@ def test_an_idle_worker_is_released_at_once(box: Box) -> None:
     assert box.calls("systemctl --user restart ge-dataset-orchestrator")
     assert not box.calls("systemd-run")
     assert box.pending is None
+
+
+def test_an_idle_release_finds_jq_when_the_restricted_path_has_none(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing runs when the unit PATH has no jq.
+    The private bin holds the jq installed on this machine."""
+    tools = box.root / "no-jq"
+    tools.mkdir()
+    pair = box.root / "shared-dangling"
+    left, right = pair / "left", pair / "right"
+    left.mkdir(parents=True)
+    right.mkdir()
+    for directory in (left, right):
+        (directory / "missing-tool").symlink_to(pair / "absent")
+    _link_tools(tools, (left, right, Path("/bin"), Path("/usr/bin")))
+    original = _env
+
+    def hidden(found: Box) -> dict[str, str]:
+        """Point the unit at a PATH that has no jq.
+        The private bin still supplies this machine's jq."""
+        env = original(found)
+        env["PATH"] = str(tools)
+        return env
+
+    monkeypatch.setattr(sys.modules[__name__], "_env", hidden)
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert box.argv("workflow", "list"), result.stdout + result.stderr
 
 
 def test_a_release_waits_for_an_open_run_and_touches_nothing(box: Box) -> None:

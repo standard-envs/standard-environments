@@ -5,8 +5,8 @@
 # Open dataset runs defer the whole release to the unit ge-release-apply (`--apply`);
 # GE_RELEASE_FORCE=1 releases now (okf/runbooks/main-vm.md).
 set -euo pipefail
-# A failed listing inside $(...) must abort the caller, not read as "nothing open".
-shopt -s inherit_errexit
+# Each substitution below checks its own status. bash 3.2 has no inherit_errexit,
+# so a failed read inside $(...) would otherwise continue and look like nothing open.
 
 # The Actions runner is a system service with no login shell; temporal and uv live here.
 export PATH="${HOME}/.local/bin:${PATH}"
@@ -27,12 +27,12 @@ env_value() {
 # The TLS settings are optional, as in the worker's Settings; endpoint and namespace are not.
 temporal_cli() {
   local endpoint namespace ca cert key name
-  endpoint="$(env_value ENDPOINT)"
-  namespace="$(env_value NAMESPACE)"
-  ca="$(env_value TLS_CA_FILE)"
-  cert="$(env_value TLS_CERT_FILE)"
-  key="$(env_value TLS_KEY_FILE)"
-  name="$(env_value TLS_SERVER_NAME)"
+  endpoint="$(env_value ENDPOINT)" || return 1
+  namespace="$(env_value NAMESPACE)" || return 1
+  ca="$(env_value TLS_CA_FILE)" || return 1
+  cert="$(env_value TLS_CERT_FILE)" || return 1
+  key="$(env_value TLS_KEY_FILE)" || return 1
+  name="$(env_value TLS_SERVER_NAME)" || return 1
   temporal "$1" "$2" --address "${endpoint:?no GE_TEMPORAL__ENDPOINT in the worker env}" \
     --namespace "${namespace:?no GE_TEMPORAL__NAMESPACE in the worker env}" \
     ${ca:+--tls-ca-path "${ca}"} ${cert:+--tls-cert-path "${cert}"} \
@@ -88,7 +88,7 @@ if [[ "${1:-}" == "--apply" ]]; then
   # Each wait ends when a workflow closes; a `result` error on an open run exits 1, so
   # RestartSec is the backoff and the unit lists again (no sleep: polling is forbidden).
   while :; do
-    ids="$(in_flight)"
+    ids="$(in_flight)" || exit 1
     if [[ -n "${ids}" ]]; then
       while IFS=$'\t' read -r id run; do
         if ! temporal_cli workflow result --workflow-id "${id}" --run-id "${run}" >/dev/null; then
@@ -174,7 +174,7 @@ unit=ge-dataset-orchestrator
 systemctl --user restart "${unit}"
 # restart returns once the Type=simple process spawns; a startup crash shows only as
 # Restart=on-failure restarts, so the release waits and checks the unit stayed up.
-restarts="$(systemctl --user show -p NRestarts --value "${unit}")"
+restarts="$(systemctl --user show -p NRestarts --value "${unit}")" || exit 1
 sleep "${GE_RELEASE_SETTLE_SECONDS:-30}"
 if ! systemctl --user is-active --quiet "${unit}" \
   || [[ "$(systemctl --user show -p NRestarts --value "${unit}")" != "${restarts}" ]]; then

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/lane7-beast-bash"
+  at: "2026-11-23T23:34:54.022882Z"
+  kind: reread
+  status: pass
+  method: "Reread the Beast dataset worker listing paragraphs against infra/beast/release.sh. NOT reread: the rest of okf/runbooks/main-vm.md."
+  details: "A failed listing still aborts. Each substitution checks its own status, so bash 3.2 cannot treat a failed read as an empty queue. The unit still restarts after that failure."

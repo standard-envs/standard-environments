@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -249,6 +251,8 @@ def beast(tmp_path: Path) -> dict[str, object]:
         ("uv", FAKE_TOOL),
         ("systemctl", FAKE_SYSTEMCTL),
         ("temporal", "#!/usr/bin/env bash\necho '[]'\n"),
+        # The script locks with flock. These tests take no second holder.
+        ("flock", "#!/usr/bin/env bash\nexit 0\n"),
     ):
         (bin_dir / tool).write_text(script)
         (bin_dir / tool).chmod(0o755)
@@ -558,3 +562,108 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     assert not (
         root / "config" / "systemd" / "user" / "ge-release-healer.timer"
     ).exists()
+
+
+def _bash_version(bash: str) -> str | None:
+    """The major.minor of this bash, or None when it will not run."""
+    try:
+        version = subprocess.run(
+            [bash, "-c", 'printf "%s.%s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None
+    if version.returncode != 0:
+        return None
+    return version.stdout.strip()
+
+
+def _bash_32_candidates() -> tuple[str, ...]:
+    """Bash executables that might be 3.2.
+    /bin/bash is first; a copy elsewhere still counts."""
+    ordered = ["/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]
+    found = shutil.which("bash")
+    if found is not None and found not in ordered:
+        ordered.append(found)
+    return tuple(ordered)
+
+
+def _bash_32() -> str:
+    """A bash 3.2 for the listing regression.
+    No 3.2 skips that case; a newer bash must not run it."""
+    for bash in _bash_32_candidates():
+        if _bash_version(bash) == "3.2":
+            return bash
+    pytest.skip("bash 3.2 is not installed")
+
+
+def _fake_bash(path: Path, version: str) -> None:
+    """A bash stand-in that reports one version.
+    It ignores the script it was asked to run."""
+    path.write_text(f"#!/bin/sh\nprintf '%s' '{version}'\n")
+    path.chmod(0o755)
+
+
+def test_a_missing_bash_32_skips_the_listing_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No bash 3.2 skips this case instead of failing the file.
+    The other tests never call this helper."""
+    newer = tmp_path / "bash"
+    _fake_bash(newer, "5.2")
+    monkeypatch.setattr(
+        sys.modules[__name__], "_bash_32_candidates", lambda: (str(newer),)
+    )
+
+    with pytest.raises(pytest.skip.Exception, match="bash 3.2 is not installed"):
+        _bash_32()
+
+
+def test_bash_32_is_taken_from_wherever_it_is_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bash 3.2 later in the list runs the case.
+    The host /bin/bash is not the only place it can live."""
+    newer = tmp_path / "new"
+    older = tmp_path / "old"
+    _fake_bash(newer, "5.2")
+    _fake_bash(older, "3.2")
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_bash_32_candidates",
+        lambda: (str(newer), str(older)),
+    )
+
+    assert _bash_32() == str(older)
+
+
+def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
+    beast: dict[str, object],
+) -> None:
+    """A failed read inside the listing aborts on bash 3.2.
+    The TLS read must run, and a startup option error is not that abort."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    reached = root / "tls-ca-read"
+    sed = root / "bin" / "sed"
+    sed.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$*" == *TLS_CA_FILE* ]]; then\n'
+        '  printf reached >"$GE_TLS_READ"\n'
+        "  exit 2\n"
+        "fi\n"
+        'exec /usr/bin/sed "$@"\n'
+    )
+    sed.chmod(0o755)
+    env = dict(beast["env"])  # type: ignore[arg-type]
+    env["GE_TLS_READ"] = str(reached)
+    done = subprocess.run(
+        [_bash_32(), str(BEAST_RELEASE), "--apply"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert reached.is_file(), done.stdout + done.stderr
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert "inherit_errexit" not in done.stdout + done.stderr
