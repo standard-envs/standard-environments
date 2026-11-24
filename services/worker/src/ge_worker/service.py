@@ -6788,7 +6788,6 @@ class JobService:
         group: str,
         *,
         authorize: bool = False,
-        unarmed_now: bool = False,
     ) -> tuple[datetime, datetime] | None:
         """Register a held row and authorize its head only after its deadline."""
         async with self._sessionmaker() as session:
@@ -6840,9 +6839,7 @@ class JobService:
                     row.due_at = now
                     wake_dispatcher_on_commit(session.sync_session)
                 elif row.runner_image_retry_at is None:
-                    row.runner_image_retry_at = (
-                        now if unarmed_now else now + HELD_PREPARATION_RETRY
-                    )
+                    row.runner_image_retry_at = now + HELD_PREPARATION_RETRY
                     row.due_at = row.runner_image_retry_at
                     wake_dispatcher_on_commit(session.sync_session)
                 if row.runner_image_retry_at > now and row.due_at is None:
@@ -6909,30 +6906,6 @@ class JobService:
         for job_id, run_id, group in rows:
             assert run_id is not None
             await self._held_preparation_token(job_id, run_id, group)
-
-    async def recover_unarmed_held_heads(self) -> None:
-        """Let the retained sweep repair a successor until handoffs are deployed."""
-        heads = await self.held_preparation_heads()
-        if not heads:
-            return
-        async with self._sessionmaker() as session:
-            rows = (
-                await session.execute(
-                    sa.select(
-                        JobSubmission.job_id,
-                        JobSubmission.workflow_run_id,
-                        _held_image_group(),
-                    ).where(
-                        JobSubmission.job_id.in_(heads),
-                        JobSubmission.deployment == self.deployment,
-                        JobSubmission.workflow_run_id.is_not(None),
-                        JobSubmission.runner_image_retry_at.is_(None),
-                    )
-                )
-            ).all()
-        for job_id, run_id, group in rows:
-            assert run_id is not None
-            await self._held_preparation_token(job_id, run_id, group, unarmed_now=True)
 
     async def _lock_held_preparation_group(
         self, session: AsyncSession, group: str, *, try_only: bool = False
@@ -7178,9 +7151,8 @@ class JobService:
             await session.commit()
             return True
 
-    async def held_preparation_heads(self, *, due_only: bool = False) -> list[UUID]:
-        """The oldest held row per image identity and exact pinned digest, which the
-        awaiter pass retries since a registry coming back sends no event."""
+    async def held_preparation_heads(self) -> list[UUID]:
+        """The oldest held row per image identity and exact pinned digest."""
         group = _held_image_group()
         async with self._sessionmaker() as session:
             query = (
@@ -7198,12 +7170,6 @@ class JobService:
                     group, JobSubmission.runner_image_held_at, JobSubmission.job_id
                 )
             )
-            if due_only:
-                heads = query.subquery()
-                query = sa.select(heads.c.job_id).where(
-                    heads.c.runner_image_retry_at <= sa.func.now(),
-                    heads.c.due_at <= sa.func.now(),
-                )
             return list(await session.scalars(query))
 
     async def _release_held_group(

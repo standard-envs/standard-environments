@@ -12,7 +12,8 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from temporalio import activity, workflow
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowExecutionStatus
+from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -26,8 +27,8 @@ from ge_worker.schedules import HELD_PREPARATION_RETRY, housekeeping
 from ge_worker.service import _held_image_group_of
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
-from ge_worker.workflows.housekeeping import HousekeepingInput, HousekeepingWorkflow
-from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput
+from ge_worker.workflows.housekeeping import HousekeepingWorkflow
+from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, ReconcileRow
 from ge_worker.workflows.reconcile import ReconcileWorkflow
 
 pytest_plugins = ["test_preparation_awaiter"]
@@ -510,43 +511,63 @@ async def test_orphan_reconcile_hands_off_to_due_wake_without_sweep(
     assert len(lane.runner.inspections) == probes + 1
 
 
-async def test_removed_registry_accepts_old_inflight_housekeeping(
-    lane, sessions
-) -> None:
-    """An already-issued legacy request still executes after registry removal."""
-    assert "retry_held_preparation" not in {
-        row.method for row in housekeeping(WorkerSettings())
-    }
-    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
-    [job_id] = await _jobs(sessions, 1)
-    assert await lane.service.prepare_wait(job_id, "run-1") is True
-    async with sessions() as session:
-        await session.execute(
-            sa.update(JobSubmission)
-            .where(JobSubmission.job_id == job_id)
-            .values(
-                runner_image_retry_at=sa.func.clock_timestamp() - timedelta(seconds=1),
-                due_at=sa.func.clock_timestamp() - timedelta(seconds=1),
-                look_at=None,
-            )
-        )
-        await session.commit()
-    client = _SignalClient()
+async def test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing(lane) -> None:
+    """An old reconcile input still lists the removed row: its child fails each tick,
+    and the loop keeps running its other rows."""
+    removed, survivor = "retry_held_preparation", "recover_held_preparations"
+    assert removed not in {row.method for row in housekeeping(WorkerSettings())}
     activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
+        lane.service, _SignalClient(), TemporalSettings(), host_queue=None
     )
+    outcomes: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
+
+    @activity.defn(name="housekeeping")
+    async def housekeeping_activity(name: str) -> None:
+        """Run the real handler and record its method and the error that ended it."""
+        try:
+            await activities.housekeeping(name)
+        except ApplicationError as error:
+            outcomes.put_nowait((name, error.message))
+            raise
+        outcomes.put_nowait((name, None))
+
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        queue = f"held-legacy-{uuid4()}"
+        queue = f"held-stale-{uuid4()}"
         async with Worker(
             env.client,
             task_queue=queue,
-            workflows=[HousekeepingWorkflow],
-            activities=[activities.housekeeping],
+            workflows=[ReconcileWorkflow, HousekeepingWorkflow],
+            activities=[housekeeping_activity],
         ):
-            await env.client.execute_workflow(
-                HousekeepingWorkflow.run,
-                HousekeepingInput("retry_held_preparation"),
-                id=f"held-legacy-{uuid4()}",
+            handle = await env.client.start_workflow(
+                ReconcileWorkflow.run,
+                ReconcileInput(
+                    tick_seconds=1,
+                    deployment=lane.service.deployment,
+                    rows=[
+                        ReconcileRow("held-preparation-retry", 1, removed),
+                        ReconcileRow("held-recovery", 1, survivor),
+                    ],
+                ),
+                id=f"held-stale-reconcile-{uuid4()}",
                 task_queue=queue,
             )
-    assert client.woken == [job_workflow_id(job_id)]
+            seen: list[tuple[str, str | None]] = []
+            try:
+                with env.auto_time_skipping_disabled():
+                    while [name for name, _ in seen].count(survivor) < 3:
+                        seen.append(await asyncio.wait_for(outcomes.get(), timeout=20))
+                    status = (await handle.describe()).status
+            finally:
+                await handle.terminate()
+
+    stale = [i for i, (name, _) in enumerate(seen) if name == removed]
+    fired = [i for i, (name, _) in enumerate(seen) if name == survivor]
+    assert stale
+    for i in stale:
+        error = seen[i][1]
+        assert error is not None
+        assert "AttributeError" in error and removed in error
+    assert all(seen[i][1] is None for i in fired)
+    assert fired[-1] > stale[0]
+    assert status == WorkflowExecutionStatus.RUNNING

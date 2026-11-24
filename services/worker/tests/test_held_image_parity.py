@@ -82,7 +82,7 @@ async def test_held_event_parity(
                     )
                 )
                 await session.commit()
-            assert await activities.retry_held_preparation() == 1
+            await activities.wake_due()
             assert f"job-{head}" in client.woken
         elif event == "policy":
             reference = lane.runner.runner_image_reference + "-rotated"
@@ -166,7 +166,7 @@ async def test_held_event_parity(
                     )
                 )
                 await session.commit()
-        assert await activities.retry_held_preparation() == 1
+        await activities.wake_due()
         assert client.woken == [f"job-{remaining}"]
         return
 

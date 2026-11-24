@@ -11,9 +11,15 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
 from temporalio.service import RPCError, RPCStatusCode
-from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient
+from test_preparation_awaiter import (
+    DIGEST,
+    _deliver_looks,
+    _jobs,
+    _rows,
+    _SignalClient,
+)
 
-from ge_api.db.tables import JobSubmission, PreparationBuild
+from ge_api.db.tables import HeldImageHandoffAsk, JobSubmission, PreparationBuild
 from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
@@ -308,8 +314,8 @@ async def test_an_early_follower_wake_does_not_probe(lane, sessions) -> None:
     assert len(lane.runner.inspections) == attempts
 
 
-async def test_compatibility_sweep_does_not_wake_a_head_early(lane, sessions) -> None:
-    """The old 30-second row does not bypass a new head's deadline."""
+async def test_due_pass_does_not_wake_a_head_early(lane, sessions) -> None:
+    """The dispatcher's due pass does not bypass a new head's deadline."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     [job_id] = await _jobs(sessions, 1)
     assert await lane.service.prepare_wait(job_id, "run-1") is True
@@ -321,7 +327,9 @@ async def test_compatibility_sweep_does_not_wake_a_head_early(lane, sessions) ->
         TemporalSettings(),
         host_queue=None,  # type: ignore[arg-type]
     )
-    assert await activities.retry_held_preparation() == 0
+    await _deliver_looks(activities, client, [job_id])
+    wait = await activities.wake_due()
+    assert wait is not None and wait > 0
     assert client.woken == []
     async with sessions() as session:
         await session.execute(
@@ -333,7 +341,7 @@ async def test_compatibility_sweep_does_not_wake_a_head_early(lane, sessions) ->
             )
         )
         await session.commit()
-    assert await activities.retry_held_preparation() == 1
+    await activities.wake_due()
     assert len(client.woken) == 1
 
 
@@ -421,10 +429,11 @@ async def test_hold_commit_wakes_a_registration_interrupted_by_worker_loss(
     assert len(lane.runner.inspections) == attempts
 
 
-async def test_compatibility_sweep_recovers_a_departed_heads_follower(
+async def test_a_departed_heads_ask_arms_its_follower_for_the_due_pass(
     lane, sessions
 ) -> None:
-    """Until handoffs ship, the old sweep gives an unarmed successor its wake."""
+    """A departed head's committed ask arms its unarmed successor, and the due pass
+    wakes it."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 2)
     for job_id in ids:
@@ -432,13 +441,6 @@ async def test_compatibility_sweep_recovers_a_departed_heads_follower(
     rows = await _rows(sessions, ids)
     head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
     follower = next(row for row in rows if row.job_id != head.job_id)
-    async with sessions() as session:
-        await session.execute(
-            sa.update(JobSubmission)
-            .where(JobSubmission.job_id == head.job_id)
-            .values(workflow_run_id=None)
-        )
-        await session.commit()
     lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
     client = _SignalClient()
     activities = JobActivities(
@@ -447,7 +449,22 @@ async def test_compatibility_sweep_recovers_a_departed_heads_follower(
         TemporalSettings(),
         host_queue=None,  # type: ignore[arg-type]
     )
-    assert await activities.retry_held_preparation() == 1
+    await _deliver_looks(activities, client, ids)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(workflow_run_id=None)
+        )
+        session.add(
+            HeldImageHandoffAsk(
+                deployment=lane.service.deployment,
+                group_key=_held_image_group_of(head),
+            )
+        )
+        await session.commit()
+    assert await lane.service.drain_held_image_handoffs() == 1
+    await activities.wake_due()
     assert client.woken == [f"job-{follower.job_id}"]
 
 
@@ -638,8 +655,10 @@ async def test_cancel_requested_head_no_longer_blocks_authorization(
 
 
 @pytest.mark.parametrize("already_due", [False, True])
-async def test_sweep_skips_cancel_requested_head(lane, sessions, already_due) -> None:
-    """The sweep arms or wakes the live successor of a cancelled hold."""
+async def test_due_pass_skips_cancel_requested_head(
+    lane, sessions, already_due
+) -> None:
+    """The dispatcher arms or wakes the live successor of a cancelled hold."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 2)
     for job_id in ids:
@@ -647,13 +666,22 @@ async def test_sweep_skips_cancel_requested_head(lane, sessions, already_due) ->
     rows = await _rows(sessions, ids)
     head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
     successor = next(row for row in rows if row.job_id != head.job_id)
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
     async with sessions() as session:
         await session.execute(
             sa.update(JobSubmission)
             .where(JobSubmission.job_id == head.job_id)
             .values(cancel_requested_at=sa.func.clock_timestamp())
         )
-        if already_due:
+        await session.commit()
+    # The cancel marks the head's look; the dispatcher's first pass delivers it.
+    await _deliver_looks(activities, client, ids)
+    if already_due:
+        async with sessions() as session:
             await session.execute(
                 sa.update(JobSubmission)
                 .where(JobSubmission.job_id == successor.job_id)
@@ -662,17 +690,19 @@ async def test_sweep_skips_cancel_requested_head(lane, sessions, already_due) ->
                     due_at=sa.func.now() - timedelta(seconds=1),
                 )
             )
-        await session.commit()
-    if already_due:
-        assert await lane.service.held_preparation_heads(due_only=True) == [
-            successor.job_id
-        ]
-    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
-    client = _SignalClient()
-    activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
-    )
-    assert await activities.retry_held_preparation() == 1
+            await session.commit()
+        assert await lane.service.held_preparation_heads() == [successor.job_id]
+    else:
+        async with sessions() as session:
+            session.add(
+                HeldImageHandoffAsk(
+                    deployment=lane.service.deployment,
+                    group_key=_held_image_group_of(head),
+                )
+            )
+            await session.commit()
+        assert await lane.service.drain_held_image_handoffs() == 1
+    await activities.wake_due()
     assert client.woken == [f"job-{successor.job_id}"]
     probes = len(lane.runner.inspections)
     assert await lane.service.prepare_wait(successor.job_id, "run-1") is True
@@ -891,7 +921,7 @@ async def test_distinct_pinned_digest_does_not_wait_for_missing_head(
     activities = JobActivities(
         lane.service, client, TemporalSettings(), host_queue=None
     )
-    assert await activities.retry_held_preparation() == 2
+    await activities.wake_due()
     assert sorted(client.woken) == sorted([f"job-{head}", f"job-{follower}"])
     assert await lane.service.prepare_wait(head, "run-1") is True
     assert await lane.service.prepare_wait(follower, "run-1") is False
@@ -926,6 +956,12 @@ async def test_same_pinned_digest_shares_one_retry_head(lane, sessions) -> None:
     for job_id in ids:
         assert await lane.service.prepare_wait(job_id, "run-1") is True
     [head] = await lane.service.held_preparation_heads()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await _deliver_looks(activities, client, ids)
     async with sessions() as session:
         await session.execute(
             sa.update(JobSubmission)
@@ -936,12 +972,7 @@ async def test_same_pinned_digest_shares_one_retry_head(lane, sessions) -> None:
             )
         )
         await session.commit()
-    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
-    client = _SignalClient()
-    activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
-    )
-    assert await activities.retry_held_preparation() == 1
+    await activities.wake_due()
     assert client.woken == [f"job-{head}"]
 
 
@@ -1272,8 +1303,10 @@ async def test_relock_miss_after_delivery_does_not_strand_replacement(
     assert len(lane.runner.inspections) == attempts
 
 
-async def test_old_sweep_and_deadline_consume_only_one_probe(lane, sessions) -> None:
-    """Concurrent old and new wakes authorize only one inspection of a head."""
+async def test_concurrent_looks_of_a_woken_head_consume_one_probe(
+    lane, sessions
+) -> None:
+    """Concurrent looks of a woken head authorize only one inspection of it."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     [job_id] = await _jobs(sessions, 1)
     assert await lane.service.prepare_wait(job_id, "run-1") is True
@@ -1293,7 +1326,7 @@ async def test_old_sweep_and_deadline_consume_only_one_probe(lane, sessions) -> 
         lane.service, client, TemporalSettings(), host_queue=None
     )
     attempts = len(lane.runner.inspections)
-    await asyncio.gather(activities.wake_due(), activities.retry_held_preparation())
+    await activities.wake_due()
     assert client.woken
     take_token = lane.service._held_preparation_token
     checked = 0
@@ -1361,10 +1394,10 @@ async def test_deadline_and_release_wakes_are_logged(lane, sessions, caplog) -> 
     assert f"runner image wake delivered job-{follower}" in caplog.text
 
 
-async def test_deadline_log_distinguishes_dispatcher_from_old_sweep(
+async def test_deadline_log_distinguishes_a_due_wake_from_a_look_wake(
     lane, sessions, caplog
 ) -> None:
-    """Only a due pass labels a held wake as deadline delivery."""
+    """A due pass labels a held wake `deadline` once it is due, else `look`."""
     import logging
 
     caplog.set_level(logging.INFO, logger="ge_worker.activities")
@@ -1390,11 +1423,6 @@ async def test_deadline_log_distinguishes_dispatcher_from_old_sweep(
     activities = JobActivities(
         lane.service, _SignalClient(), TemporalSettings(), host_queue=None
     )
-    await make_due()
-    assert await activities.retry_held_preparation() == 1
-    assert "source=deadline" not in caplog.text
-    assert "source=compatibility_sweep" in caplog.text
-    caplog.clear()
     await make_due()
     await activities.wake_due()
     assert (

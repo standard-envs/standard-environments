@@ -1337,11 +1337,12 @@ Held runner-image heads, grouped by deployment, identity and exact pinned digest
 (or unpinned), carry `runner_image_retry_at`, a database-clock one-shot deadline.
 The dispatcher logs `held runner image wake delivered job-<id>
 source=deadline due=<time>` when its due pass signals a held head at that deadline;
-look-triggered wakes, including recovery looks, log `source=look`; an old in-flight
-housekeeping request can still log `source=compatibility_sweep`. A successful head logs `held runner image group released
+look-triggered wakes, including recovery looks, log `source=look`. A successful head logs `held runner image group released
 head=<id> followers=<count>` after commit; each signalled follower still waiting on
 an image logs `runner image wake delivered job-<id>`. The recurring
-`held-preparation-retry` row is removed; its handler remains for old in-flight requests.
+`held-preparation-retry` row and its handler are removed; a reconcile input that still
+lists the row fails that row's child with an `AttributeError` each tick until a control
+worker's start configures the loop. The loop's other rows keep running.
 Cancellation or a missing workflow transfers the earlier retry to the next head.
 An owned pending registration with a retry follows registered holds in that group and
 can inherit the departing head's deadline before its registration finishes.

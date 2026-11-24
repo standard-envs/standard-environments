@@ -1,0 +1,54 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T16:58:22.570674Z"
+  kind: reread
+  status: pass
+  method: "Read each note's held-preparation-retry sentences against _ACTIVITY_SWEEPS in activities.py, ensure_reconcile in schedules.py and ReconcileWorkflow.run in reconcile.py; the AttributeError-per-tick claim is from reading the code, and the new cutover test that exercises it has not run yet; did not reread the rest of each note."
+  details: "The held-preparation-retry handler is removed; a stale reconcile input that still lists its row fails that row's child each tick until a control worker's start hands the loop the current registry, and the other rows keep running."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T16:58:22.570674Z"
+  kind: reread
+  status: pass
+  method: "Read each note's held-preparation-retry sentences against _ACTIVITY_SWEEPS in activities.py, ensure_reconcile in schedules.py and ReconcileWorkflow.run in reconcile.py; the AttributeError-per-tick claim is from reading the code, and the new cutover test that exercises it has not run yet; did not reread the rest of each note."
+  details: "The held-preparation-retry handler is removed; a stale reconcile input that still lists its row fails that row's child each tick until a control worker's start hands the loop the current registry, and the other rows keep running."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T16:58:22.570674Z"
+  kind: reread
+  status: pass
+  method: "Read each note's held-preparation-retry sentences against _ACTIVITY_SWEEPS in activities.py, ensure_reconcile in schedules.py and ReconcileWorkflow.run in reconcile.py; the AttributeError-per-tick claim is from reading the code, and the new cutover test that exercises it has not run yet; did not reread the rest of each note."
+  details: "The held-preparation-retry handler is removed; a stale reconcile input that still lists its row fails that row's child each tick until a control worker's start hands the loop the current registry, and the other rows keep running."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T16:58:23.547390Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because live-events.md and temporal-orchestration.md changed; searched both notes for held-preparation, retry_held, held runner, runner_image_retry, compatib, housekeeping and HELD_PREPARATION (no match) and docs_seed for the retired handler's terms (no match); did not read the rest of either note."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T16:58:23.547390Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because live-events.md and temporal-orchestration.md changed; searched both notes for held-preparation, retry_held, held runner, runner_image_retry, compatib, housekeeping and HELD_PREPARATION (no match) and docs_seed for the retired handler's terms (no match); did not read the rest of either note."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T18:18:13.998652Z"
+  kind: reread
+  status: pass
+  method: "Reread after the noslop edits and the rebase onto origin/main 926d434d04: the three held-preparation-retry sentences against _ACTIVITY_SWEEPS in activities.py (the retry_held_preparation entry is gone; getattr(owner, name) raises AttributeError for an unknown method), housekeeping() and ensure_reconcile() in schedules.py as #2751 changed them (a review_runners parameter and one new row; ensure_reconcile still hands a running loop the current registry), and test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing, which asserts the AttributeError, the surviving row firing and the loop RUNNING. Not read: the other paragraphs of these notes that main changed."
+  details: "The held-preparation-retry handler is removed; a stale reconcile input that still lists its row fails that row's child each tick until a control worker's start hands the loop the current registry, and the loop's other rows keep running. Wording only changed since the first stamp: the sentence is split in the three notes and live-events.md says that row's child."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T18:18:13.998652Z"
+  kind: reread
+  status: pass
+  method: "Reread after the noslop edits and the rebase onto origin/main 926d434d04: the three held-preparation-retry sentences against _ACTIVITY_SWEEPS in activities.py (the retry_held_preparation entry is gone; getattr(owner, name) raises AttributeError for an unknown method), housekeeping() and ensure_reconcile() in schedules.py as #2751 changed them (a review_runners parameter and one new row; ensure_reconcile still hands a running loop the current registry), and test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing, which asserts the AttributeError, the surviving row firing and the loop RUNNING. Not read: the other paragraphs of these notes that main changed."
+  details: "The held-preparation-retry handler is removed; a stale reconcile input that still lists its row fails that row's child each tick until a control worker's start hands the loop the current registry, and the loop's other rows keep running. Wording only changed since the first stamp: the sentence is split in the three notes and live-events.md says that row's child."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35d-handler-cleanup"
+  at: "2026-11-24T18:18:13.998652Z"
+  kind: reread
+  status: pass
+  method: "Reread after the noslop edits and the rebase onto origin/main 926d434d04: the three held-preparation-retry sentences against _ACTIVITY_SWEEPS in activities.py (the retry_held_preparation entry is gone; getattr(owner, name) raises AttributeError for an unknown method), housekeeping() and ensure_reconcile() in schedules.py as #2751 changed them (a review_runners parameter and one new row; ensure_reconcile still hands a running loop the current registry), and test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing, which asserts the AttributeError, the surviving row firing and the loop RUNNING. Not read: the other paragraphs of these notes that main changed."
+  details: "The held-preparation-retry handler is removed; a stale reconcile input that still lists its row fails that row's child each tick until a control worker's start hands the loop the current registry, and the loop's other rows keep running. Wording only changed since the first stamp: the sentence is split in the three notes and live-events.md says that row's child."

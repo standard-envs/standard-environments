@@ -4,6 +4,8 @@ awaiter per build releases, fails or restarts every waiting row at once (U5)."""
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -656,11 +658,49 @@ class _SignalClient:
         """Accept an awaiter start."""
 
 
+class _WakeLog(logging.Handler):
+    """Keeps each record's message so a test can read what the worker logged."""
+
+    def __init__(self) -> None:
+        """Start with no records."""
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Keep the formatted message."""
+        self.lines.append(record.getMessage())
+
+
+async def _deliver_looks(
+    activities: Any, client: _SignalClient, held: list[UUID]
+) -> None:
+    """Deliver the holds' looks as the dispatcher's first pass does, then clear them;
+    a deadline wake, or a wake for any other job, fails here before they are cleared."""
+    log = logging.getLogger("ge_worker.activities")
+    seen, level = _WakeLog(), log.level
+    log.addHandler(seen)
+    log.setLevel(logging.INFO)
+    try:
+        await activities.wake_due()
+    finally:
+        log.removeHandler(seen)
+        log.setLevel(level)
+    wakes = re.findall(
+        r"held runner image wake delivered (\S+) source=(\w+)", "\n".join(seen.lines)
+    )
+    assert sorted(client.woken) == sorted(target for target, _ in wakes)
+    assert all(
+        kind == "look" and target in {f"job-{job}" for job in held}
+        for target, kind in wakes
+    )
+    client.woken.clear()
+
+
 async def test_held_runner_image_rows_are_not_retried_by_an_ordinary_dispatcher_pass(
     lane, sessions
 ) -> None:
-    """Every unrelated wake runs `start_awaiters`; a down registry is retried by its own
-    row, so a busy hour no longer probes it at pass rate."""
+    """Every unrelated wake runs `start_awaiters`; a down registry is retried by its
+    head's deadline, so a busy hour no longer probes it at pass rate."""
     from ge_core.config import TemporalSettings
     from ge_worker.activities import JobActivities, job_workflow_id
 
@@ -676,6 +716,7 @@ async def test_held_runner_image_rows_are_not_retried_by_an_ordinary_dispatcher_
         TemporalSettings(),
         host_queue=None,
     )
+    await _deliver_looks(activities, client, ids)
 
     for _ in range(3):
         await activities.start_awaiters()
@@ -689,7 +730,7 @@ async def test_held_runner_image_rows_are_not_retried_by_an_ordinary_dispatcher_
             .values(runner_image_retry_at=sa.func.now(), due_at=sa.func.now())
         )
         await session.commit()
-    assert await activities.retry_held_preparation() == 1
+    await activities.wake_due()
     assert client.woken == [job_workflow_id(head)]
 
 
