@@ -710,7 +710,7 @@ async def order_benchmark_tasks(
     dropped = set(body.expected_task_ids) - set(body.task_ids)
     # Review finding shown invalid: the other drops are no admin's removal; a repository
     # replace mirrors its source, a builder draft is private, a deleted fork has no row.
-    await return_removed_forks(session, principal, storage, dropped)
+    await return_removed_forks(session, principal, storage, benchmark_id, dropped)
     return read
 
 

@@ -13,12 +13,14 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    CustomBenchmark,
     ScoreRefreshQueue,
     Task,
     TaskEnvironmentImage,
     TaskRunReturn,
 )
 from ge_api.services.fork_lineage import unedited_forks
+from ge_api.services.task_access import public_benchmark
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -127,11 +129,23 @@ async def return_removed_forks(
     session: AsyncSession,
     principal: Principal,
     storage: ObjectStorage,
+    benchmark_id: UUID,
     task_ids: Iterable[UUID],
 ) -> None:
     """Return each fork an admin's committed member edit dropped, as the return route
     would; a refusal or failure is logged with where its runs are; the rest go on."""
     if not principal.is_admin:
+        return
+    # Review finding shown valid (security, 2026-11-24): a return publishes the fork row
+    # and its runs (`returned_fork()`), so an edit to an unpublished, archived or
+    # deleting benchmark keeps them for `POST /forks/{id}/return-runs`, where an admin
+    # names the fork and asks for the disclosure.
+    published = await session.scalar(
+        sa.select(CustomBenchmark.benchmark_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id, public_benchmark()
+        )
+    )
+    if published is None:
         return
     forks = list(
         await session.scalars(

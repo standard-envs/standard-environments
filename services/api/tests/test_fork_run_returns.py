@@ -147,15 +147,19 @@ async def test_a_returned_forks_run_counts_on_the_source_benchmark_until_undone(
     assert await _counted(session, library.dataset) == []
 
 
-async def _drop_members(client, session, owner: str, *members: Task) -> list[UUID]:
+async def _drop_members(
+    client, session, owner: str, *members: Task, published: bool = True
+) -> list[UUID]:
     """Save an empty member list over *owner*'s benchmark of *members*; the forks
-    returned afterwards."""
+    returned afterwards. A published benchmark is the one a return may happen on."""
     benchmark = CustomBenchmark(
         owner_id=owner,
         name="Holds forks",
         domain_keys=["software_computing"],
         capability_keys=["coding_software_maintenance"],
         taxonomy_version="v1",
+        visibility="public" if published else "private",
+        published_at=datetime.now(UTC) if published else None,
     )
     session.add(benchmark)
     await session.flush()
@@ -197,6 +201,20 @@ async def test_an_admin_dropping_an_unedited_fork_returns_its_runs(
 
     assert returned == [library.fork.task_id]
     assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+
+
+async def test_a_private_benchmarks_dropped_fork_keeps_its_runs(
+    client, session, library
+) -> None:
+    """A return publishes the fork and its runs, so an admin's edit on a private
+    benchmark returns nothing: that admin asks on the fork's own return route."""
+    returned = await _drop_members(
+        client, session, CURATOR, library.fork, published=False
+    )
+
+    assert returned == []
+    assert await session.get(TaskRunReturn, library.fork.task_id) is None
+    assert await _counted(session, library.dataset) == []
 
 
 async def test_a_dropped_fork_that_cannot_be_returned_keeps_its_runs(
@@ -260,13 +278,38 @@ async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
 
 
 async def test_a_contributor_dropping_their_fork_keeps_its_runs(
-    client, session, library
+    client, session, library, bundle_storage
 ) -> None:
-    """Returning runs is an admin's call, so a contributor's removal leaves them."""
+    """Returning runs is an admin's call, so a contributor's removal leaves them, and
+    the service refuses one even where the edit on its own would not."""
     library.fork.org = library.fork.contributor_id = READER
     await session.commit()
 
-    assert await _drop_members(client, session, READER, library.fork) == []
+    assert (
+        await _drop_members(client, session, READER, library.fork, published=False)
+        == []
+    )
+    published = CustomBenchmark(
+        owner_id=READER,
+        name="Published",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+        visibility="public",
+        published_at=datetime.now(UTC),
+    )
+    session.add(published)
+    await session.commit()
+    # The route refuses a contributor's edit of a published benchmark, so the admin
+    # guard is asked here on that benchmark instead.
+    await fork_run_returns.return_removed_forks(
+        session,
+        Principal(user_id=READER, role=Role.CONTRIBUTOR),
+        bundle_storage,
+        published.benchmark_id,
+        [library.fork.task_id],
+    )
+    assert await session.scalar(sa.select(TaskRunReturn.fork_task_id)) is None
 
 
 async def test_a_returned_forks_run_reaches_every_read_of_the_source_benchmark(
