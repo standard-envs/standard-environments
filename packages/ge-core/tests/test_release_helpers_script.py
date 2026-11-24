@@ -562,10 +562,25 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     ).exists()
 
 
+def _bash_32() -> str:
+    """Bash 3.2, not whichever `bash` is first on PATH.
+    A newer bash has inherit_errexit, so the old script would pass."""
+    bash = "/bin/bash"
+    version = subprocess.run(
+        [bash, "-c", 'printf "%s.%s\\n" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if version.stdout.strip() != "3.2":
+        raise AssertionError(f"{bash} is {version.stdout.strip()}, not 3.2")
+    return bash
+
+
 def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     beast: dict[str, object],
 ) -> None:
-    """A failed read inside the listing aborts on this Mac's bash.
+    """A failed read inside the listing aborts on bash 3.2.
     The TLS read must run, and a startup option error is not that abort."""
     root: Path = beast["root"]  # type: ignore[assignment]
     reached = root / "tls-ca-read"
@@ -582,7 +597,7 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     env = dict(beast["env"])  # type: ignore[arg-type]
     env["GE_TLS_READ"] = str(reached)
     done = subprocess.run(
-        ["bash", str(BEAST_RELEASE), "--apply"],
+        [_bash_32(), str(BEAST_RELEASE), "--apply"],
         env=env,
         capture_output=True,
         text=True,

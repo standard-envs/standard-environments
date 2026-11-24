@@ -36,7 +36,22 @@ def _private_jq(bin_dir: Path) -> None:
 def _bash() -> str:
     """The shell that runs the script.
     Bash 3.2 runs it; each substitution checks its own status."""
+    # Review (PR 2718), shown invalid: run and _apply both call this, so the
+    # bash 3.2 choice stays one place. Inlining "bash" would let one site drift.
     return "bash"
+
+
+def _link_tools(tools: Path, directories: tuple[Path, ...]) -> None:
+    """Symlink every tool except jq, once.
+    A dangling link is present, so exists() would link the same name twice."""
+    for directory in directories:
+        for entry in directory.iterdir():
+            if entry.name == "jq":
+                continue
+            dest = tools / entry.name
+            if dest.is_symlink() or dest.exists():
+                continue
+            dest.symlink_to(entry)
 
 
 #: Every workflow the dataset worker registers, decided once: a restart either must
@@ -209,16 +224,18 @@ def test_an_idle_release_finds_jq_when_the_restricted_path_has_none(
     The private bin holds the jq installed on this machine."""
     tools = box.root / "no-jq"
     tools.mkdir()
-    for directory in (Path("/bin"), Path("/usr/bin")):
-        for entry in directory.iterdir():
-            if entry.name == "jq":
-                continue
-            dest = tools / entry.name
-            if not dest.exists():
-                dest.symlink_to(entry)
+    pair = box.root / "shared-dangling"
+    left, right = pair / "left", pair / "right"
+    left.mkdir(parents=True)
+    right.mkdir()
+    for directory in (left, right):
+        (directory / "missing-tool").symlink_to(pair / "absent")
+    _link_tools(tools, (left, right, Path("/bin"), Path("/usr/bin")))
     original = _env
 
     def hidden(found: Box) -> dict[str, str]:
+        """Point the unit at a PATH that has no jq.
+        The private bin still supplies this machine's jq."""
         env = original(found)
         env["PATH"] = str(tools)
         return env
@@ -227,6 +244,7 @@ def test_an_idle_release_finds_jq_when_the_restricted_path_has_none(
     result = box.run(NEW)
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert box.argv("workflow", "list"), result.stdout + result.stderr
 
 
 def test_a_release_waits_for_an_open_run_and_touches_nothing(box: Box) -> None:
