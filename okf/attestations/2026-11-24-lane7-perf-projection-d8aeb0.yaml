@@ -38,3 +38,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched skill2env-authoring.md for compute_round_trials, family_round, score drain and score_projection. None are in the note. Not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-24T18:33:09.933469Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for the jobs read, the score drain log, planner and savepoint, and score_projection. Two sentences name score_projection.drain and follow_queued_jobs. Neither describes the jobs read's statements. The rest was not re-read."
