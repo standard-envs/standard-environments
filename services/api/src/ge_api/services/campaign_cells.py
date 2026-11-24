@@ -744,10 +744,10 @@ def _regraded_carry(select: sa.Select[Any], jobs: Any) -> sa.Select[Any]:
 
 
 async def recount_campaigns(
-    session: AsyncSession, campaign_ids: Collection[UUID]
+    session: AsyncSession, campaign_ids: Collection[UUID], *, settle: bool = True
 ) -> None:
-    """Recount *campaign_ids*: keep the first scored digest, fire a full filling
-    campaign, complete one with no task left; a racing miss is the sweep's to repair."""
+    """Recount *campaign_ids*: keep the first scored digest, fire or complete a campaign
+    only when *settle*; a racing miss is the sweep's to repair."""
     # Imported here because the projection imports this module's step.
     from ge_api.services.score_projection import project_before_locks
 
@@ -802,6 +802,8 @@ async def recount_campaigns(
     # failed, its cell can still reopen before the worker moves it.
     held = tally.c.finished + tally.c.running + tally.c.live
     fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total, ~done)
+    if not settle:
+        done = fire = sa.false()
     # The old API can write an open row with no fired_at between Migrate and Deploy.
     unstamped = sa.and_(Campaign.status == "open", Campaign.fired_at.is_(None))
     now = datetime.now(UTC)

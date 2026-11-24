@@ -12,3 +12,10 @@
   status: pass
   method: "Read the reconcile_campaigns paragraph against reconcile_campaigns, readopt_open_returned, adopt_scored and _carry_unheld on this branch; did not reread the other paragraphs"
   details: "The sweep commits its own-group restores and their recount before the rest of the pass (the 2026-11-24 deadlock with a join's claim insert), at the cost of a tile freed later in the pass being restored a pass later"
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-followup"
+  at: "2026-11-24T09:04:52.050575Z"
+  kind: reread
+  status: pass
+  method: "Read the outside-score bullet and the reconcile_campaigns paragraph against _carry, returned_finished_tiles, adopt_scored (the attempts == 1 gate), recount_campaigns' settle keyword and reconcile_campaigns on this branch; did not reread the other bullets or paragraphs"
+  details: "Every carry drops a tile its own group finished (returned_finished_tiles), one more read per carry; the sweep's first recount only counts, and a freed own-finished tile stays open until the next restore"
