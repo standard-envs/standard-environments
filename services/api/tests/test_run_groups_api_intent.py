@@ -56,7 +56,7 @@ from ge_api.services.run_group_retries import (
 from ge_api.services.run_groups import (
     RunGroupRefused,
 )
-from ge_api.testing import allow_only_lanes, as_user, view_of
+from ge_api.testing import allow_only_lanes, as_user, settle_workers, view_of
 from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
@@ -2031,6 +2031,9 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         assert warmed.status_code == 202, warmed.text
         request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
         request["run"]["sandbox"] = {"provider": "gcpbatch"}
+        # Production's workers drain the warm-up's queue after its commit. Draining it
+        # here keeps api_app from draining it at the start of the timed request.
+        await settle_workers(session)
 
         started = time.monotonic()
         response = await client.post("/run-groups", json=request, headers=as_user(USER))
