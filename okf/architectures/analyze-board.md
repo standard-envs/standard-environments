@@ -247,7 +247,7 @@ the commit (see "Marks and the rebuild"). The writers:
   A score mark's `changes` digests may name a job the board cannot count, which is harmless:
   `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
   cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
-  job-less task changes on families that hold no trial or job.
+  job-less task changes on families with no trial, job or counted returned-fork score.
   No stored row is compared: a corrected judge score, which no stored outcome holds, marks
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
@@ -257,9 +257,9 @@ the commit (see "Marks and the rebuild"). The writers:
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass) project queued families and mark the same way. Both first drop, in one
   pass over the whole queue, the rows of every family with only family-wide rows and no
-  trial, Harbor job or stored score row (`skip_unscored`, under each family's projection lock), so a new benchmark's tasks project no family
-  and their boards are marked once as a set; a commit that projects in place skips the same
-  way.
+  trial, Harbor job, stored score or counted returned-fork score. `skip_unscored` checks
+  under each family's projection lock. It marks a new benchmark's unscored tasks as a set.
+  A commit that projects in place skips the same way.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
   a group with no board gets a placeholder row (no document, only its mark) so the page has

@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:55.759249Z"
+  kind: reread
+  status: pass
+  method: "Read the outside score, version pinning and carry sections against the event candidate read, ordered tile writes and the score-first witness on main."
+  details: "Project outside scores in the score commit while preserving the existing version pin rule."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:56.660340Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign follow and wake sections against score_projection, finish_ask, the two-phase publication consumer and the family-only retry case."
+  details: "The same durable follow ask now replays eligible outside scores from jobs or task families."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:56.660340Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign follow and wake sections against score_projection, finish_ask, the two-phase publication consumer and the family-only retry case."
+  details: "The same durable follow ask now replays eligible outside scores from jobs or task families."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:57.558699Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain and unscored-family paragraphs against unscored_families and the fork return registration test."
+  details: "A parent with a scored returned fork stays in the drain when the return is registered."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:58.466588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Campaigns guide seed handling, the Campaigns rule summary and the live-events dependency. Other sections were not reread."
+  details: "The guide explains the existing finished-version rule. Documentation import, publishing and notification still use the existing paths."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:58.466588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Campaigns guide seed handling, the Campaigns rule summary and the live-events dependency. Other sections were not reread."
+  details: "The guide explains the existing finished-version rule. Documentation import, publishing and notification still use the existing paths."

@@ -30,6 +30,7 @@ from test_transaction_lock_order import _cross, _deadlocks, _waits_on_a_lock
 from ge_api.db import session as db_session
 from ge_api.db.tables import (
     Campaign,
+    CampaignFollowAsk,
     CampaignTask,
     CanonicalDatasetTask,
     Contributor,
@@ -647,6 +648,25 @@ async def test_a_join_restore_that_finishes_nothing_still_commits_before_its_pre
         assert finished.group_id == UUID(started["group_id"])
 
 
+async def _outside_score_owed_to_the_sweep(session, monkeypatch, job, **score):
+    """Commit the outside score and its ask after the follow fails."""
+    follow = campaign_cells.follow_jobs
+
+    async def fail_outside(session, job_ids, *args, **kwargs):
+        """Fail only this score's follow so its savepoint rolls back."""
+        if job.job_id in job_ids:
+            raise RuntimeError("outside-score follow failed")
+        return await follow(session, job_ids, *args, **kwargs)
+
+    with monkeypatch.context() as failed:
+        failed.setattr(campaign_cells, "follow_jobs", fail_outside)
+        trial = await _land(session, job, **score)
+    assert await session.scalar(
+        sa.select(sa.exists().where(CampaignFollowAsk.job_ids.contains([job.job_id])))
+    )
+    return trial
+
+
 async def _drain_against_a_paused_sweep(
     client, api_app, isolated_engine, fake_catalogs, monkeypatch, caplog, own_tile_0
 ):
@@ -663,10 +683,13 @@ async def _drain_against_a_paused_sweep(
         own = await _land(setup, own_job, reward=0.25)
         await _hand_back(setup, started, ordinal=1, last_failure="failed")
         outsider = await _plain_job(setup, first_task)
-        await _land(setup, outsider, reward=0.4, at=FINISHED - timedelta(hours=1))
+        await _outside_score_owed_to_the_sweep(
+            setup, monkeypatch, outsider, reward=0.4, at=FINISHED - timedelta(hours=1)
+        )
         await drain_score_queue(setup, rebuild=False)
         await setup.commit()
 
+    caplog.clear()
     reached, release = asyncio.Event(), asyncio.Event()
     original = campaign_reconcile.readopt_open_returned
 
@@ -834,7 +857,9 @@ async def test_a_sweep_carry_skips_a_held_tile_and_the_next_pass_carries_it(
     )
     async with sessions() as setup:
         outsider = await _plain_job(setup, first_task)
-        outside = await _land(setup, outsider, reward=0.4)
+        outside = await _outside_score_owed_to_the_sweep(
+            setup, monkeypatch, outsider, reward=0.4
+        )
         await drain_score_queue(setup, rebuild=False)
         await setup.commit()
     async with sessions() as holder:
@@ -904,8 +929,12 @@ async def test_a_sweep_carry_never_holds_a_later_tile_while_a_lower_one_is_inser
         )
         handed_back = (await _cells(setup, started["campaign_id"]))[1].task_id
         await _hand_back(setup, started, ordinal=2, last_failure="failed")
-        first = await _land(setup, await _plain_job(setup, unclaimed), reward=0.4)
-        last = await _land(setup, await _plain_job(setup, handed_back), reward=0.6)
+        first = await _outside_score_owed_to_the_sweep(
+            setup, monkeypatch, await _plain_job(setup, unclaimed), reward=0.4
+        )
+        last = await _outside_score_owed_to_the_sweep(
+            setup, monkeypatch, await _plain_job(setup, handed_back), reward=0.6
+        )
         await drain_score_queue(setup, rebuild=False)
         await setup.commit()
 

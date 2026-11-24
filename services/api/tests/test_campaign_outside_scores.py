@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, _children
+from run_groups_api_support import USER, _children, _listed_codex
 from test_campaign_cells import (
     OTHER_JUDGE,
     _finish,
@@ -19,7 +19,13 @@ from test_campaign_cells import (
 from test_campaigns_api import OWN_JUDGE, _bench, _cells, _other_run, _range
 from test_campaigns_api import _start as _start_library
 from test_campaigns_convert_api import LIBRARY_ROUND, _plan_run
-from test_campaigns_custom_api import _community, _fail_and_return, _push_fix, _start
+from test_campaigns_custom_api import (
+    _community,
+    _fail_and_return,
+    _publish,
+    _push_fix,
+    _start,
+)
 from test_dataset_reads_api import CURATOR
 from test_fork_run_returns import _fork
 from test_round_completion_api import (
@@ -32,15 +38,19 @@ from test_round_completion_api import (
 from ge_api.db.tables import (
     Campaign,
     CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
+    SkillOverlay,
     Task,
     Trial,
     TrialOutcome,
 )
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.testing import as_user
+from ge_core.ports.runner import RunStatus
 
 #: A judge record as a trial keeps one, other than the fixtures' task default.
 OPUS_JUDGE = {"backend": "claude-code", "model": "claude-opus-5-5", "effort": "medium"}
@@ -122,63 +132,47 @@ async def test_a_filling_campaign_completes_when_its_last_task_is_scored_outside
     )
 
 
-async def _another_judge(session, trial: Trial, _group: RunGroup) -> None:
-    """Graded by a judge the campaign did not lock."""
-    await _recorded(session, trial, judge=OPUS_JUDGE)
-
-
-async def _another_judge_level(session, trial: Trial, _group: RunGroup) -> None:
-    """Graded by the campaign's judge at another reasoning level."""
-    judge = {**trial.evaluation_config["judge"], "effort": "high"}
-    await _recorded(session, trial, judge=judge)
-
-
-async def _another_model(session, trial: Trial, _group: RunGroup) -> None:
-    """Run on another model."""
-    await _recorded(session, trial, model_name="gpt-5.5")
-
-
-async def _another_reasoning(session, trial: Trial, _group: RunGroup) -> None:
-    """Run at another reasoning level."""
-    await _recorded(
-        session,
-        trial,
-        reasoning_effort="low",
-        agent_options={"reasoning_effort": "low"},
+async def _other_benchmark(client, session, benchmark_id: str, task_id: UUID) -> str:
+    """Publish a second Community benchmark containing the same task."""
+    original = await session.get_one(CustomBenchmark, UUID(benchmark_id))
+    task = await session.get_one(Task, task_id)
+    another = CustomBenchmark(
+        owner_id=original.owner_id,
+        name="Outside score on another benchmark",
+        domain_keys=original.domain_keys,
+        capability_keys=original.capability_keys,
+        taxonomy_version=original.taxonomy_version,
     )
-
-
-async def _another_release(session, trial: Trial, _group: RunGroup) -> None:
-    """Run on another CLI release."""
-    await _recorded(session, trial, harness_version="0.155.0")
-
-
-async def _private_run(session, _trial: Trial, group: RunGroup) -> None:
-    """Run in a group only its owner may read."""
-    group.owner_only = True
-    await session.commit()
-
-
-async def _another_benchmark(session, trial: Trial, group: RunGroup) -> None:
-    """Run in a group launched over the task's dataset, not the benchmark."""
-    group.dataset_id = await session.scalar(
-        sa.select(CanonicalDatasetTask.dataset_id).where(
-            CanonicalDatasetTask.task_id == trial.task_id
+    session.add(another)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=another.benchmark_id,
+            ordinal=0,
+            task_id=task_id,
+            task_digest=task.digest,
         )
     )
-    group.custom_benchmark_id = None
-    group.benchmark_snapshot_digest = None
     await session.commit()
+    result = str(another.benchmark_id)
+    await _publish(client, result)
+    return result
 
 
-async def _unindexed_bytes(session, trial: Trial, _group: RunGroup) -> None:
-    """Run on bytes no task row names, as a run attached by name records."""
-    unnamed = {"task_digest": "sha256:" + "0" * 64}
-    for table in (Trial, TrialOutcome):
-        await session.execute(
-            sa.update(table).where(table.trial_id == trial.trial_id).values(**unnamed)
-        )
+async def _private_overlay(session) -> str:
+    """Store an owner-only overlay so the real launch freezes group privacy."""
+    overlay = SkillOverlay(
+        owner_id=USER,
+        manifest_digest="sha256:" + "d" * 64,
+        folders=["benchmark-skill"],
+        file_count=1,
+        unpacked_bytes=80,
+        label="Private benchmark skill",
+        owner_only=True,
+    )
+    session.add(overlay)
     await session.commit()
+    return str(overlay.overlay_id)
 
 
 async def test_a_returned_task_scored_outside_drops_its_failure_reason(
@@ -204,41 +198,96 @@ async def test_a_returned_task_scored_outside_drops_its_failure_reason(
 
 
 @pytest.mark.parametrize(
-    "spoil",
+    "mismatch",
     [
-        _another_judge,
-        _another_judge_level,
-        _another_model,
-        _another_reasoning,
-        _another_release,
-        _private_run,
-        _another_benchmark,
-        _unindexed_bytes,
+        "_another_judge",
+        "_another_judge_level",
+        "_another_model",
+        "_another_reasoning",
+        "_another_release",
+        "_private_run",
+        "_another_benchmark",
+        "_unindexed_bytes",
     ],
 )
 async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
-    client, session, users, fake_catalogs, spoil
+    client, session, users, fake_catalogs, mismatch
 ) -> None:
-    """Only a score on the campaign's own model, reasoning, release and judge, from a
-    shared run group of its benchmark, finishes its task; the next task's does."""
+    """Only a shared score on the campaign's own setup fills the open tile."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    own_judge = {
+        "backend": "claude-code",
+        "model": OWN_JUDGE["REWARDKIT_MODEL"],
+        "effort": "medium",
+    }
+    if mismatch == "_another_judge_level":
+        run = {**run, "env": OWN_JUDGE}
     started = await _start(client, benchmark_id, run)
     source = {"custom_benchmark_id": benchmark_id}
     [fitting] = await _outside(client, session, source, run, [tasks[3]], key="fits")
-    await _land(session, fitting, reward=0.5)
-    [job] = await _outside(client, session, source, run, [tasks[2]])
-    trial = await _land(session, job, reward=0.5)
-    group = await session.scalar(
-        sa.select(RunGroup)
-        .join(
-            RunGroupAttemptExecution,
-            RunGroupAttemptExecution.group_id == RunGroup.group_id,
-        )
-        .where(RunGroupAttemptExecution.job_id == job.job_id)
-    )
-    await spoil(session, trial, group)
+    good = await _trial(session, fitting, reward=0.5)
+    if mismatch == "_another_judge_level":
+        good.evaluation_config = {**good.evaluation_config, "judge": own_judge}
+    await _finish(session, fitting)
 
-    await reconcile_campaigns(session)
+    different = dict(run)
+    config: dict[str, object] = {}
+    if mismatch == "_another_judge":
+        different["env"] = OTHER_JUDGE["env"]
+        config["judge"] = OPUS_JUDGE
+    elif mismatch == "_another_judge_level":
+        different["env"] = {**OWN_JUDGE, "CLAUDE_CODE_MODEL_EFFORT": "high"}
+        config["judge"] = {**own_judge, "effort": "high"}
+    elif mismatch == "_another_model":
+        await _listed_codex(
+            session,
+            run["credential_id"],
+            slugs=[("gpt-5.4-mini", ["high"]), ("gpt-5.5", ["high"])],
+        )
+        await session.commit()
+        different["models"] = ["openai/gpt-5.5"]
+        config["model_name"] = "gpt-5.5"
+    elif mismatch == "_another_reasoning":
+        different["agent_options"] = {"reasoning_effort": "low"}
+        config.update(reasoning_effort="low", agent_options=different["agent_options"])
+    elif mismatch == "_another_release":
+        different["harness_versions"] = {"codex": "0.155.0"}
+        config["harness_version"] = "0.155.0"
+    elif mismatch == "_private_run":
+        different["skill_overlay_id"] = await _private_overlay(session)
+    elif mismatch == "_another_benchmark":
+        source = {
+            "custom_benchmark_id": await _other_benchmark(
+                client, session, benchmark_id, tasks[2]
+            )
+        }
+    [job] = await _outside(client, session, source, different, [tasks[2]])
+    trial = await _trial(session, job, reward=0.5)
+    if mismatch == "_private_run":
+        overlay = job.harbor_job_config["skill_overlay"]
+        config["agent_options"] = {
+            **trial.evaluation_config["agent_options"],
+            "skill_overlay": overlay["manifest_digest"],
+        }
+        trial.owner_only = True
+    trial.evaluation_config = {**trial.evaluation_config, **config}
+    if mismatch == "_unindexed_bytes":
+        trial.task_digest = "sha256:" + "0" * 64
+    await _finish(session, job)
+    outcome = await session.get_one(TrialOutcome, trial.trial_id)
+    assert outcome.authoritative and outcome.score_reward == 0.5
+    if mismatch == "_private_run":
+        group = (
+            await session.scalars(
+                sa.select(RunGroup)
+                .join(
+                    RunGroupAttemptExecution,
+                    RunGroupAttemptExecution.group_id == RunGroup.group_id,
+                )
+                .where(RunGroupAttemptExecution.job_id == job.job_id)
+            )
+        ).one()
+        assert group.owner_only
 
     tiles = await _cells(session, started["campaign_id"])
     assert (tiles[2].state, tiles[2].trial_id) == ("open", None)
@@ -306,10 +355,12 @@ async def test_a_score_on_the_version_a_fix_replaced_finishes_the_task(
     started = await _start(client, benchmark_id, run)
     source = {"custom_benchmark_id": benchmark_id}
     before, replaced = await _outside(client, session, source, run, tasks[2:4])
-    earlier = (await _land(session, before, reward=0.25)).trial_id
-    await _land(session, replaced, reward=0.0)
     fixes = [await _push_fix(client, session, tmp_path, task) for task in tasks[2:4]]
+    earlier = (await _land(session, before, reward=0.25)).trial_id
     [rerun] = await _outside(client, session, source, run, fixes[1:], key="rerun")
+    # Both versions of the second task score in one commit after the fix is pinned.
+    await _trial(session, replaced, reward=0.0)
+    replaced.status = replaced.terminal_status = RunStatus.SUCCEEDED
     fixed = (await _land(session, rerun, reward=1.0)).trial_id
 
     await reconcile_campaigns(session)
@@ -340,11 +391,12 @@ async def test_a_finished_tile_keeps_its_score_when_a_fix_replaces_its_version(
     scored = (await _land(session, job, reward=0.5)).trial_id
     await reconcile_campaigns(session)
 
-    await _push_fix(client, session, tmp_path, tasks[2])
+    fixed = await _push_fix(client, session, tmp_path, tasks[2])
+    assert fixed != tasks[2]
     await reconcile_campaigns(session)
 
     tile = (await _cells(session, started["campaign_id"]))[2]
-    assert (tile.state, tile.trial_id) == ("finished", scored)
+    assert (tile.task_id, tile.state, tile.trial_id) == (tasks[2], "finished", scored)
 
 
 async def test_a_library_task_nobody_holds_finishes_on_a_public_score(
@@ -389,23 +441,18 @@ async def test_a_library_task_finishes_on_a_returned_forks_score(
         )
     )
     parent_id = parent.task_id
-    [job] = await _outside(
-        client, session, {"dataset_id": dataset_id}, run, [parent_id]
-    )
-    scored = (await _land(session, job, reward=0.5)).trial_id
-    # A fork's run keeps the fork's own task on its trial and outcome (`trial_outcomes`
-    # is projected from the trial's task), which is what a return maps to the parent.
     fork = await _fork(session, parent)
-    fork_id, moved = fork.task_id, {"task_id": fork.task_id, "task_digest": fork.digest}
-    await session.execute(
-        sa.update(Trial).where(Trial.trial_id == scored).values(**moved)
-    )
-    await session.execute(
-        sa.update(TrialOutcome)
-        .where(TrialOutcome.trial_id == scored)
-        .values(**moved, task_org=fork.org, task_name=fork.name, task_version=1)
-    )
+    fork_id = fork.task_id
+    own_key = await _own_api_key(client, session, CURATOR)
     await session.commit()
+    launched = await client.post(
+        "/jobs",
+        json={**run, "task_id": str(fork_id), "credential_id": own_key},
+        headers=as_user(CURATOR),
+    )
+    assert launched.status_code == 202, launched.text
+    job = await session.get_one(JobSubmission, UUID(launched.json()["job_id"]))
+    scored = (await _land(session, job, reward=0.5)).trial_id
 
     await reconcile_campaigns(session)
     cells = await _cells(session, started["campaign_id"])

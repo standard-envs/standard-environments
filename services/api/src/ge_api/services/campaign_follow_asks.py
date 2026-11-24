@@ -10,9 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
 from ge_api.db.clock import database_now
-from ge_api.db.tables import Campaign, CampaignFollowAsk
+from ge_api.db.tables import Campaign, CampaignFollowAsk, TrialOutcome
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.campaign_cells import follow_jobs, recount_campaigns
+from ge_api.services.lock_order import lock_families
 from ge_api.services.score_projection import project_before_locks
 
 logger = logging.getLogger(__name__)
@@ -26,11 +27,25 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     ask = await session.get(CampaignFollowAsk, ask_id, with_for_update=True)
     if ask is None:
         return []
+    families = set(zip(ask.family_orgs, ask.family_names, strict=True))
+    job_families = (
+        (
+            await session.execute(
+                sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+                .where(TrialOutcome.job_id == sa.any_(uuid_array(ask.job_ids)))
+                .distinct()
+            )
+        ).all()
+        if ask.job_ids
+        else ()
+    )
+    # The drain already holds score-family locks. A replay must fence a newer grade
+    # before it reads eligibility and takes its campaign and tile locks.
+    await lock_families(session, families | {(org, name) for org, name in job_families})
     await project_before_locks(session)
     # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
     # caller's later lock in that same transaction (`custom_benchmarks`), and this
     # transaction has no such caller; its recount then takes the drain's own order.
-    families = set(zip(ask.family_orgs, ask.family_names, strict=True))
     moved = (
         await follow_jobs(session, ask.job_ids, families=families)
         if ask.job_ids or families

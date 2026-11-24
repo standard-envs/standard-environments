@@ -310,7 +310,9 @@ long. Nothing on the page subscribes to it.
 A campaign follow that fails after its score commits leaves an ask the same way (revision
 `c2f0a5b1d7e3`, 2026-11-24, `okf/architectures/campaigns.md`). The score's commit appends
 one row to `campaign_follow_asks`, naming its jobs, task families (revision `c3a9e4f1b726`)
-and moved campaigns, and the row's trigger sends `queue:campaign-follows`. A recount of a
+and moved campaigns, and the row's trigger sends `queue:campaign-follows`. The job and family
+inputs include outside scores that can fill open tiles. A fork return with an existing score
+names the parent family even when that family has never run. A recount of a
 complete unpublished campaign also writes an ask in its own transaction. The worker's control
 consumer `campaign_follows` first commits the follow and recount, retaining one publication ask
 per eligible campaign, then publishes in a fresh transaction and acknowledges the ask. A

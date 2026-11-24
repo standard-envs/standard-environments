@@ -1241,46 +1241,138 @@ def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
     return options
 
 
-async def adopt_scored(
-    session: AsyncSession,
-    campaign_ids: Collection[UUID] | None = None,
-    *,
-    starting: _Locked | None = None,
-    skip_locked: bool = False,
-    ordinals: Collection[int] | None = None,
-) -> set[UUID]:
-    """Carry counted scores matching the campaign setup and benchmark onto open tasks.
-    With *ordinals*, consider only those existing open tiles."""
-    # A task fix moves open tiles under the campaign's row lock, so each campaign is
-    # held before the tiles `_carry` writes are read.
-    scope = await hold_campaigns(session, campaign_ids)
-    open_tiles = (
-        sa.select(Campaign.campaign_id, CampaignTask.task_id)
-        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
-        .where(scope, CampaignTask.state == "open")
+def _followable_open(tile: Any) -> sa.ColumnElement[bool]:
+    """An open tile or unbound claim whose release may have its row locked."""
+    return sa.or_(
+        tile.state == "open",
+        sa.and_(tile.state == "claimed", tile.group_id.is_(None)),
     )
-    if ordinals is None:
-        # Library stores only held tasks, while Community has a row for each task.
-        held = aliased(CampaignTask, name="held_tile")
-        unmaterialized = (
-            sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
-            .join(
-                CanonicalDatasetTask,
-                CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
-            )
-            .where(
-                scope,
-                ~sa.exists().where(
-                    held.campaign_id == Campaign.campaign_id,
-                    held.task_id == CanonicalDatasetTask.task_id,
-                ),
+
+
+def _event_score_tiles(jobs: Any, families: Collection[tuple[str, str]]) -> sa.Subquery:
+    """Find open tiles through the jobs and families that made scores newly visible."""
+    scored = sa.select(
+        TrialOutcome.task_id,
+        TrialOutcome.task_digest,
+        TrialOutcome.task_org,
+        TrialOutcome.task_name,
+        TrialOutcome.task_version,
+        sa.func.coalesce(TrialOutcome.root_agent_job_id, TrialOutcome.job_id).label(
+            "agent_job_id"
+        ),
+    ).where(
+        TrialOutcome.authoritative,
+        TrialOutcome.eligible,
+        TrialOutcome.score_reward.is_not(None),
+    )
+    probes = [scored.where(TrialOutcome.job_id == sa.any_(jobs))]
+    if families:
+        orgs, names = zip(*sorted(families), strict=True)
+        texts = sa.ARRAY(sa.Text)
+        family_orgs = sa.literal(list(orgs), texts)
+        family_names = sa.literal(list(names), texts)
+        probes.append(
+            scored.where(
+                in_arrays(
+                    (TrialOutcome.task_org, TrialOutcome.task_name),
+                    family_orgs,
+                    family_names,
+                )
             )
         )
-        open_tasks = sa.union_all(open_tiles, unmaterialized).subquery("open_tasks")
-    else:
-        open_tasks = open_tiles.where(CampaignTask.ordinal.in_(ordinals)).subquery(
-            "open_tasks"
+    outcomes = sa.union_all(*probes).cte("event_outcomes").prefix_with("MATERIALIZED")
+    run_family = sa.select(
+        outcomes.c.task_org.label("org"),
+        outcomes.c.task_name.label("name"),
+        outcomes.c.task_version.label("version"),
+    )
+    returned = sa.select(
+        TaskRunReturn.parent_org,
+        TaskRunReturn.parent_name,
+        TaskRunReturn.parent_version,
+    ).join(
+        outcomes,
+        sa.and_(
+            outcomes.c.task_id == TaskRunReturn.fork_task_id,
+            outcomes.c.task_digest == TaskRunReturn.fork_digest,
+        ),
+    )
+    library_families = [run_family, returned]
+    if families:
+        library_families.append(
+            sa.select(
+                TaskRunReturn.parent_org,
+                TaskRunReturn.parent_name,
+                TaskRunReturn.parent_version,
+            ).where(
+                in_arrays(
+                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
+                    family_orgs,
+                    family_names,
+                )
+            )
         )
+    library = sa.union(*library_families).subquery("event_library_families")
+    member = aliased(Task)
+    materialized = aliased(CampaignTask)
+    library_tiles = (
+        sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+        .select_from(library)
+        .join(
+            member,
+            sa.and_(
+                member.org == library.c.org,
+                member.name == library.c.name,
+                member.version >= library.c.version,
+            ),
+        )
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == member.task_id)
+        .join(Campaign, Campaign.dataset_id == CanonicalDatasetTask.dataset_id)
+        .outerjoin(
+            materialized,
+            sa.and_(
+                materialized.campaign_id == Campaign.campaign_id,
+                materialized.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .where(
+            Campaign.status.in_(LIVE_STATUSES),
+            sa.or_(materialized.task_id.is_(None), _followable_open(materialized)),
+        )
+    )
+    community_tiles = (
+        sa.select(Campaign.campaign_id, CampaignTask.task_id)
+        .select_from(outcomes)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == outcomes.c.agent_job_id,
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
+        .join(Campaign, Campaign.custom_benchmark_id == RunGroup.custom_benchmark_id)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .join(
+            member,
+            sa.and_(
+                member.task_id == CampaignTask.task_id,
+                member.org == outcomes.c.task_org,
+                member.name == outcomes.c.task_name,
+                member.version >= outcomes.c.task_version,
+            ),
+        )
+        .where(
+            Campaign.status.in_(LIVE_STATUSES),
+            _followable_open(CampaignTask),
+            ~private_group(),
+            ~unapproved_group(),
+        )
+    )
+    return sa.union(library_tiles, community_tiles).subquery("event_open_tiles")
+
+
+def _outside_score_reads(
+    open_tasks: sa.Subquery,
+) -> tuple[sa.Select[Any], sa.Select[Any]]:
+    """Read the eligible direct and returned-fork scores for these exact tiles."""
     config = Trial.evaluation_config
     # Aliased, since the public-pool rule below reads `Task` as the trial's own task.
     tile, ran = aliased(Task, name="tile_task"), aliased(Task, name="ran_task")
@@ -1308,13 +1400,13 @@ async def adopt_scored(
         return (
             sa.select(
                 Campaign,
-                open_tasks.c.task_id,
+                open_tasks.c.task_id.label("tile_id"),
                 TrialOutcome.trial_id,
-                version,
-                TrialOutcome.finished_at,
-                config["model_name"].astext,
-                config["agent_options"],
-                config["judge"],
+                version.label("scored_version"),
+                TrialOutcome.finished_at.label("scored_at"),
+                config["model_name"].astext.label("scored_model"),
+                config["agent_options"].label("scored_options"),
+                config["judge"].label("scored_judge"),
             )
             .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
             .join(tile, tile.task_id == open_tasks.c.task_id)
@@ -1379,11 +1471,13 @@ async def adopt_scored(
             else_=public_task_trial_clause(),
         ),
     )
-    rows = [
-        row
-        for statement in (own, returned)
-        for row in await session.execute(statement.where(*kept))
-    ]
+    return own.where(*kept), returned.where(*kept)
+
+
+def _pick_outside_scores(
+    rows: list[Any], starting: _Locked | None = None
+) -> dict[UUID, tuple[Campaign, dict[UUID, UUID]]]:
+    """Keep the newest version's first score that fits each exact campaign setup."""
     # A fix's own score comes before an earlier version's, then the earliest.
     unfinished = datetime.max.replace(tzinfo=UTC)
     rows.sort(
@@ -1408,8 +1502,164 @@ async def adopt_scored(
             and _fits(campaign.harness, options, recorded)
         ):
             picked[task_id] = trial_id
+    return found
+
+
+async def follow_score_candidates(
+    session: AsyncSession,
+    touched: sa.Subquery,
+    setup_carries: sa.Select[Any],
+    jobs: Any,
+    families: Collection[tuple[str, str]],
+) -> tuple[set[tuple[UUID, UUID]], set[tuple[UUID, UUID]], set[UUID]]:
+    """Read ordinary, outside-score and setup-only follow keys in one statement."""
+    score_rows = sa.union_all(
+        *_outside_score_reads(_event_score_tiles(jobs, families))
+    ).subquery()
+    detail = (
+        score_rows.c.trial_id,
+        score_rows.c.scored_version,
+        score_rows.c.scored_at,
+        score_rows.c.scored_model,
+        score_rows.c.scored_options,
+        score_rows.c.scored_judge,
+    )
+    no_score = tuple(sa.cast(sa.null(), column.type) for column in detail)
+    merged = sa.union_all(
+        sa.select(
+            score_rows.c.campaign_id,
+            score_rows.c.tile_id,
+            *detail,
+            sa.literal("outside").label("kind"),
+        ),
+        sa.select(
+            touched.c.campaign_id,
+            touched.c.task_id,
+            *no_score,
+            sa.literal("ordinary"),
+        ),
+        setup_carries.add_columns(*no_score, sa.literal("setup")),
+    ).subquery()
+    rows = (
+        await session.execute(
+            sa.select(
+                Campaign,
+                merged.c.tile_id,
+                *(merged.c[column.key] for column in detail),
+                merged.c.kind,
+            ).join(merged, merged.c.campaign_id == Campaign.campaign_id)
+        )
+    ).all()
+    ordinary = {
+        (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
+    }
+    setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
+    winners = _pick_outside_scores([row[:8] for row in rows if row.kind == "outside"])
+    outside = {
+        (campaign_id, tile_id)
+        for campaign_id, (_, picked) in winners.items()
+        for tile_id in picked
+    }
+    return ordinary, outside, setup_campaigns
+
+
+async def adopt_follow_tiles(
+    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
+) -> set[UUID]:
+    """Re-read fitting scores for exact pairs under the follow's campaign holds."""
+    keys = (
+        sa.func.unnest(
+            uuid_array(campaign for campaign, _ in pairs),
+            uuid_array(task for _, task in pairs),
+        )
+        .table_valued("campaign_id", "task_id")
+        .render_derived()
+    )
+    open_tasks = (
+        sa.select(keys.c.campaign_id, keys.c.task_id)
+        .join(Campaign, Campaign.campaign_id == keys.c.campaign_id)
+        .outerjoin(
+            CampaignTask,
+            sa.and_(
+                CampaignTask.campaign_id == keys.c.campaign_id,
+                CampaignTask.task_id == keys.c.task_id,
+            ),
+        )
+        .where(
+            Campaign.status.in_(LIVE_STATUSES),
+            sa.or_(
+                CampaignTask.state == "open",
+                sa.and_(
+                    CampaignTask.task_id.is_(None), Campaign.dataset_id.is_not(None)
+                ),
+            ),
+        )
+        .subquery("follow_open_tiles")
+    )
+    return await _adopt_open_tasks(session, open_tasks)
+
+
+async def adopt_scored(
+    session: AsyncSession,
+    campaign_ids: Collection[UUID] | None = None,
+    *,
+    starting: _Locked | None = None,
+    skip_locked: bool = False,
+    ordinals: Collection[int] | None = None,
+) -> set[UUID]:
+    """Carry counted scores matching the campaign setup and benchmark onto open tasks.
+    With *ordinals*, consider only those existing open tiles."""
+    # A task fix moves open tiles under the campaign's row lock, so each campaign is
+    # held before the tiles `_carry` writes are read.
+    scope = await hold_campaigns(session, campaign_ids)
+    open_tiles = (
+        sa.select(Campaign.campaign_id, CampaignTask.task_id)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .where(scope, CampaignTask.state == "open")
+    )
+    if ordinals is None:
+        # Library stores only held tasks, while Community has a row for each task.
+        held = aliased(CampaignTask, name="held_tile")
+        unmaterialized = (
+            sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+            )
+            .where(
+                scope,
+                ~sa.exists().where(
+                    held.campaign_id == Campaign.campaign_id,
+                    held.task_id == CanonicalDatasetTask.task_id,
+                ),
+            )
+        )
+        open_tasks = sa.union_all(open_tiles, unmaterialized).subquery("open_tasks")
+    else:
+        open_tasks = open_tiles.where(CampaignTask.ordinal.in_(ordinals)).subquery(
+            "open_tasks"
+        )
+    return await _adopt_open_tasks(
+        session, open_tasks, starting=starting, skip_locked=skip_locked
+    )
+
+
+async def _adopt_open_tasks(
+    session: AsyncSession,
+    open_tasks: sa.Subquery,
+    *,
+    starting: _Locked | None = None,
+    skip_locked: bool = False,
+) -> set[UUID]:
+    """Pick and write the same scores for the sweep, admission and score events."""
+    rows = [
+        row
+        for statement in _outside_score_reads(open_tasks)
+        for row in await session.execute(statement)
+    ]
+    found = _pick_outside_scores(rows, starting)
     filled: set[UUID] = set()
-    for campaign, picked in found.values():
+    for _, (campaign, picked) in sorted(found.items()):
         options, judge, _ = starting or _locked(campaign.setup)
         if picked and await _carry(
             session,

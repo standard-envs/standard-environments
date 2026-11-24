@@ -8,6 +8,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import groupby
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from ge_api.db.tables import (
     Campaign,
     CampaignFollowAsk,
     CampaignTask,
+    CanonicalDatasetTask,
     CustomBenchmarkTask,
     JobSubmission,
     RunGroup,
@@ -668,6 +670,87 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
     return {cell.campaign_id for cell in cells}
 
 
+def _tile_keys(pairs: Collection[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
+    """These exact campaign/task pairs as the two arrays every tile read accepts."""
+    return in_arrays(
+        (CampaignTask.campaign_id, CampaignTask.task_id),
+        uuid_array(campaign for campaign, _ in pairs),
+        uuid_array(task for _, task in pairs),
+    )
+
+
+async def _lock_existing_tiles(
+    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
+) -> None:
+    """Lock only tiles here; a fresh statement reads the joins after a wait."""
+    await session.execute(
+        sa.select(CampaignTask.task_id)
+        .where(_tile_keys(pairs))
+        .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
+        .with_for_update()
+    )
+
+
+async def _lock_follow_tiles(
+    session: AsyncSession,
+    ordinary: set[tuple[UUID, UUID]],
+    outside: set[tuple[UUID, UUID]],
+) -> tuple[set[UUID], set[tuple[UUID, UUID]]]:
+    """Lock existing tiles and carry absent Library tiles in shared ordinal order."""
+    from ge_api.services.campaigns import adopt_follow_tiles
+
+    if not outside:
+        await _lock_existing_tiles(session, ordinary)
+        return set(), set()
+
+    candidates = ordinary | outside
+    existing = sa.select(
+        CampaignTask.campaign_id,
+        CampaignTask.task_id,
+        CampaignTask.ordinal,
+        sa.false().label("absent"),
+    ).where(_tile_keys(candidates))
+    absent = (
+        sa.select(
+            Campaign.campaign_id,
+            CanonicalDatasetTask.task_id,
+            CanonicalDatasetTask.ordinal,
+            sa.true(),
+        )
+        .join(
+            CanonicalDatasetTask,
+            CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+        )
+        .where(
+            in_arrays(
+                (Campaign.campaign_id, CanonicalDatasetTask.task_id),
+                uuid_array(campaign for campaign, _ in outside),
+                uuid_array(task for _, task in outside),
+            ),
+            ~sa.exists().where(
+                CampaignTask.campaign_id == Campaign.campaign_id,
+                CampaignTask.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+    )
+    positions = sa.union_all(existing, absent).subquery()
+    ordered = (
+        await session.execute(
+            sa.select(positions).order_by(positions.c.campaign_id, positions.c.ordinal)
+        )
+    ).all()
+    moved: set[UUID] = set()
+    remaining: set[tuple[UUID, UUID]] = set()
+    for missing, rows in groupby(ordered, key=lambda row: row.absent):
+        pairs = {(row.campaign_id, row.task_id) for row in rows}
+        if missing:
+            moved |= await adopt_follow_tiles(session, pairs)
+        else:
+            await _lock_existing_tiles(session, pairs)
+            remaining |= pairs & outside
+    return moved, remaining
+
+
 async def follow_jobs(
     session: AsyncSession,
     job_ids: Collection[UUID],
@@ -678,6 +761,9 @@ async def follow_jobs(
 ) -> set[UUID]:
     """Recompute the cells these jobs or task families touch, locking campaigns before
     tiles; *extra* campaigns and withdrawals take FOR UPDATE."""
+    # campaigns uses this module for recount and the returned-tile precedence read.
+    from ge_api.services.campaigns import adopt_follow_tiles, follow_score_candidates
+
     jobs = uuid_array(job_ids)
     # A carry whose own job or family changed without a new grade stops counting here.
     # Review finding shown invalid: this arm joins the one candidate statement below; a
@@ -777,27 +863,14 @@ async def follow_jobs(
             Campaign.status.in_(LIVE_STATUSES),
         ),
     ).subquery()
-    selected = (
-        await session.execute(
-            sa.union_all(
-                sa.select(
-                    touched.c.campaign_id,
-                    touched.c.task_id,
-                    sa.literal(False).label("setup_only"),
-                ),
-                setup_carries.add_columns(sa.literal(True).label("setup_only")),
-            )
-        )
-    ).all()
-    setup_campaigns = {row.campaign_id for row in selected if row.setup_only}
-    candidates = [
-        (row.campaign_id, row.task_id) for row in selected if not row.setup_only
-    ]
-    if not candidates:
+    ordinary, outside, setup_campaigns = await follow_score_candidates(
+        session, touched, setup_carries, jobs, families
+    )
+    if not (ordinary or outside):
         if withdrawing:
             await lock_campaigns(session, setup_campaigns | set(extra), ending=True)
         return setup_campaigns
-    touched_campaigns = {campaign_id for campaign_id, _ in candidates}
+    touched_campaigns = {campaign_id for campaign_id, _ in ordinary | outside}
     if extra or withdrawing:
         # A key share upgraded after the tile locks would deadlock with a join
         # holding its key share and waiting on a tile.
@@ -809,20 +882,14 @@ async def follow_jobs(
         # Key-share every campaign of any status before any tile, as a join does;
         # the recount upgrades it after the tiles, as the sweep's recount does.
         await hold_campaigns(session, touched_campaigns, any_status=True)
-    tiles = in_arrays(
-        (CampaignTask.campaign_id, CampaignTask.task_id),
-        uuid_array(campaign_id for campaign_id, _ in candidates),
-        uuid_array(task_id for _, task_id in candidates),
-    )
+    moved, outside = await _lock_follow_tiles(session, ordinary, outside)
+    moved |= setup_campaigns
+    if not ordinary:
+        return moved | (
+            await adopt_follow_tiles(session, outside) if outside else set()
+        )
+    tiles = _tile_keys(ordinary)
     in_order = (CampaignTask.campaign_id, CampaignTask.ordinal)
-    # A row locked after a wait keeps the outer joins it was first read with, so the
-    # tiles are locked alone and their joined rows read after (a restore sets group_id).
-    await session.execute(
-        sa.select(CampaignTask.task_id)
-        .where(tiles)
-        .order_by(*in_order)
-        .with_for_update()
-    )
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     rows = (
         await session.execute(
@@ -858,7 +925,8 @@ async def follow_jobs(
         )
     ).all()
     cells = [row for row in rows if row.group_id is not None]
-    moved = await recompute_cells(session, cells) if cells else set()
+    if cells:
+        moved |= await recompute_cells(session, cells)
     now = datetime.now(UTC)
     carried = [row for row in rows if row.group_id is None and row.graded_trial]
     seen = {(row.campaign_id, row.task_id) for row in carried}
@@ -888,7 +956,9 @@ async def follow_jobs(
     ]
     if returned:
         moved |= await adopt_returned_locked(session, returned, now)
-    return moved | setup_campaigns
+    if outside:
+        moved |= await adopt_follow_tiles(session, outside)
+    return moved
 
 
 async def follow_carried(
