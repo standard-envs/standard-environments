@@ -194,7 +194,8 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     """Record how the review rounds ended on the published pull request; `ready` needs one."""
     path = out / OUTCOME
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
-    if state == "ready" and last.pr_url is None:
+    url = last.pr_url
+    if state == "ready" and url is None:
         raise ValueError("ready needs a published pull request: run `finish publish` first")
     if state == "ready" and last.state == "needs_you":
         if last.marker_failed:
@@ -202,9 +203,7 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
     if state == "ready" and (marker := error_group_marker(out)) is not None:
         # Do not trust `outcome.json` alone: the PR must carry deploy's trailing marker.
-        url = last.pr_url
-        if url is None:
-            raise ValueError("ready needs a published pull request: run `finish publish` first")
+        assert url is not None
         current = _gh(Path.cwd(), "pr", "view", url, "--json", "body")
         if current.returncode != 0:
             raise ValueError(f"gh pr view body failed: {redact(current.stderr.strip())}")
