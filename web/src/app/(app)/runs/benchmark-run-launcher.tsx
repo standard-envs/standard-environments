@@ -125,6 +125,8 @@ function asPicked(target: RunTargetSelection, picked: RunTargetSelection | undef
   return next;
 }
 
+// Review finding shown invalid (PR 2725 r3): this is exported for its unit test of a pure mapping, and
+// the launcher-level IkB- test fails when the call site drops `keysChosen`, so the wiring stays covered.
 /** The selector's next cards as picked: an untouched card maps back to its pick, a card a switch moved
  *  keeps its key (PR 2707 IkB-), and an edit that kept a card's filled key on its route drops it (r4, r5). */
 export function asPickedCards(
