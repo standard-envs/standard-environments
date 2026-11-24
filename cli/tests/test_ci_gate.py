@@ -117,10 +117,13 @@ def test_every_workflow_timeout_has_a_dated_incident():
         for index, line in enumerate(lines):
             if not re.match(r"^\s+timeout-minutes: ", line):
                 continue
-            before = [
-                row.strip() for row in lines[max(0, index - 3) : index] if row.strip()
-            ]
-            assert any(re.search(r"20\d\d-\d\d-\d\d", row) for row in before), (
+            above: list[str] = []
+            for row in reversed(lines[:index]):
+                if not row.strip():
+                    break
+                above.append(row.strip())
+            assert above and above[0].startswith("#"), (path.name, line.strip())
+            assert any(re.search(r"20\d\d-\d\d-\d\d", row) for row in above), (
                 path.name,
                 line.strip(),
             )

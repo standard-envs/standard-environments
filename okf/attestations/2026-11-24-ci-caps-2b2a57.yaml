@@ -82,3 +82,9 @@
   kind: reread
   status: pass
   method: "Re-read the review step's timeout paragraph against the kept 60-minute job cap and its dated note."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T13:58:18.161364Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manual CI instructions at :427-428 against the removed job caps; the note's suite sentence stands and mentions no cap."
