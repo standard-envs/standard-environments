@@ -610,8 +610,8 @@ harness-version freeze pins the newest npm release, the trigger renewal
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
 7 days), the review-runner relaunch (`review-runner-relaunch`, every 5 minutes, only while the
 review-runner App's settings are set), which runs `relaunch_review_runners` to start a review job
-whose `queued` delivery GitHub lost and retire runners their ended jobs left
-(`okf/architectures/review-runners.md`), and the round registry
+whose `queued` delivery GitHub lost, retire runners their ended jobs left, and delete review VMs
+left with no runner (`okf/architectures/review-runners.md`), and the round registry
 (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md). The compute usage, display preparation and CLI listing

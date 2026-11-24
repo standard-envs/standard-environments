@@ -8,6 +8,7 @@ import hmac
 import json
 import subprocess
 import typing
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -156,13 +157,19 @@ class FakeRunners:
 class FakeBatch:
     """Batch's job API: records each request, or raises what it was told to."""
 
-    def __init__(self, error: Exception | None = None) -> None:
-        """*error* is raised by every create."""
+    def __init__(
+        self, error: Exception | None = None, *, refused_deletes: int = 0
+    ) -> None:
+        """*error* fails every create; the first *refused_deletes* deletes fail."""
         self.requests: list[BatchJobRequest] = []
         self.deleted: list[str] = []
         self.error = error
+        self.refused_deletes = refused_deletes
         #: A job id held in a state other than `RUNNING`, with no create behind it.
         self.states: dict[str, str] = {}
+        #: The runners' Batch jobs a list returns until they are deleted.
+        self.pool: list[BatchJobView] = []
+        self.lists: list[tuple[str, list[str]]] = []
 
     async def create_job(self, request: BatchJobRequest) -> Any:
         """Record *request* as a created job."""
@@ -181,8 +188,19 @@ class FakeBatch:
         return BatchJobView(name=name, uid=job_id, state=state)
 
     async def delete_job(self, name: str) -> None:
-        """Record the job deleted."""
+        """Record the job deleted, or fail while refused deletes remain."""
+        if self.refused_deletes:
+            self.refused_deletes -= 1
+            raise RuntimeError(f"Batch refused to delete {name}")
         self.deleted.append(name)
+
+    async def list_jobs(
+        self, label_filter: str, *, regions: Sequence[str]
+    ) -> list[BatchJobView]:
+        """Record the filter and regions asked for, and return the pool's jobs that are
+        not deleted."""
+        self.lists.append((label_filter, list(regions)))
+        return [vm for vm in self.pool if vm.name not in self.deleted]
 
 
 def wire(api_app, *, unset: str | None = None) -> tuple[FakeRunners, FakeBatch]:
@@ -263,6 +281,8 @@ async def test_a_queued_review_job_starts_one_runner_vm(client, api_app) -> None
     assert "--network host" not in CONTAINER_OPTIONS
     assert request.container_volumes == ()
     assert request.region == "us-east1"
+    # The relaunch pass matches each VM to the installation whose runners it reads.
+    assert request.labels == {"ge-purpose": "review-runner", "ge-installation": "77"}
     assert batch.deleted == []
 
 

@@ -1,0 +1,13 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T18:41:08.707131Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole note against review_runners.py on this branch: launch, retire, relaunch, relaunch_waiting, GithubRunners.listed, RunnerShape.request and the tests in test_review_runner_relaunch.py; did not read the worker schedule beyond the relaunch row."
+  details: "The relaunch row deletes review VMs left with no runner, scoped by a new ge-installation Batch label; flow step 6 points to it; one unverified GitHub assumption added."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T18:46:37.357600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md changed (one sentence on what the review-runner-relaunch row does). Searched capacity-model.md for review, relaunch and runner: no match; it cites temporal-orchestration.md as a source only. The rest of the note was not read."
