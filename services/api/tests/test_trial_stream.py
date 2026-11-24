@@ -46,6 +46,9 @@ CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
 OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+# A hang guard, not a speed bound: 2026-11-24 a request took 2-3 s to reach its
+# held read at load 85-150, so a 1 s deadline failed these tests without a code fault.
+STREAM_HANG_GUARD_SECONDS = 30
 
 
 @pytest.fixture
@@ -1001,9 +1004,10 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
     timed_out = False
 
     def blocking_discovery(*_args):
+        """Hold the discovery until /health was served, or the hang guard ends."""
         nonlocal timed_out
         entered.set()
-        if not release.wait(timeout=1):
+        if not release.wait(timeout=STREAM_HANG_GUARD_SECONDS):
             timed_out = True
         return []
 
@@ -1011,24 +1015,31 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
     request = asyncio.create_task(
         client.get(f"/jobs/{job.job_id}", headers=as_user("dev-contributor"))
     )
+    entry = asyncio.create_task(
+        asyncio.to_thread(entered.wait, STREAM_HANG_GUARD_SECONDS)
+    )
     try:
-        for _ in range(100):
-            if entered.is_set():
-                break
-            await asyncio.sleep(0.01)
+        await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
+        if request.done() and not entered.is_set():
+            request.result()  # a request that failed early raises its own error
         assert entered.is_set()
-        assert not timed_out
         health = await client.get("/health")
         assert health.status_code == 200
     finally:
         release.set()
+        if not entered.is_set():
+            request.cancel()  # a request stalled before the read ignores release
+        entered.set()
+        await asyncio.gather(entry, request, return_exceptions=True)
     response = await request
     assert response.status_code == 200
+    assert not timed_out
 
 
 async def test_stream_file_reads_do_not_block_unrelated_requests(
     client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:
+    """A held trial-file read leaves the event loop free, however slow the request."""
     import ge_api.routers.trials as trials_router
 
     job, trial = await _stream_job(session, stream_task, tmp_path)
@@ -1039,9 +1050,10 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     original_read_steps = trials_router.read_steps
 
     def blocking_read_steps(*args, **kwargs):
+        """Hold the read until /health was served, or the hang guard ends."""
         nonlocal timed_out
         entered.set()
-        if not release.wait(timeout=1):
+        if not release.wait(timeout=STREAM_HANG_GUARD_SECONDS):
             timed_out = True
         return original_read_steps(*args, **kwargs)
 
@@ -1049,19 +1061,27 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     request = asyncio.create_task(
         client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
     )
+    entry = asyncio.create_task(
+        asyncio.to_thread(entered.wait, STREAM_HANG_GUARD_SECONDS)
+    )
     try:
-        for _ in range(100):
-            if entered.is_set():
-                break
-            await asyncio.sleep(0.01)
+        await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
+        if request.done() and not entered.is_set():
+            request.result()  # a request that failed early raises its own error
         assert entered.is_set()
-        assert not timed_out
         health = await client.get("/health")
         assert health.status_code == 200
     finally:
         release.set()
+        if not entered.is_set():
+            request.cancel()  # a request stalled before the read ignores release
+        entered.set()
+        await asyncio.gather(entry, request, return_exceptions=True)
     response = await request
     assert response.status_code == 200
+    # A read run on the event loop fails here once the guard ends, without a hang;
+    # a fail-fast bound would be a speed deadline.
+    assert not timed_out
 
 
 async def test_degraded_stream_recovers_on_the_same_connection(
