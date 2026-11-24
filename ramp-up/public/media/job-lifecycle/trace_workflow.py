@@ -509,9 +509,11 @@ async def wait_row(job_id: UUID, pred, what: str, timeout=30.0):
     raise TimeoutError(what)
 
 
-async def finished(job_id: UUID) -> None:
+async def finished(job_id: UUID, timeout: float = 30.0) -> None:
     """Wait for the job's workflow to return, so its last steps are in the trace."""
-    await client.get_workflow_handle(f"job-{job_id}").result()
+    # Review: no test runs this demo; running it is the check.
+    handle = client.get_workflow_handle(f"job-{job_id}")
+    await asyncio.wait_for(handle.result(), timeout)
 
 
 def flush(title: str) -> None:
