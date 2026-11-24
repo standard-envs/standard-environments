@@ -7034,6 +7034,8 @@ class JobService:
                 return answered
             for group in groups:
                 async with self._sessionmaker.begin() as session:
+                    # Review: the group lock is the first operation in this transaction;
+                    # the drain holds no row lock while waiting for the group holder.
                     await self._lock_held_preparation_group(session, group)
                     asks = list(
                         await session.scalars(
