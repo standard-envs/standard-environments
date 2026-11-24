@@ -244,6 +244,92 @@ async def test_locked_head_defers_its_group_without_blocking_other_groups(
         assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
 
 
+async def test_busy_group_does_not_delay_other_handoffs(
+    lane, sessions, monkeypatch
+) -> None:
+    """A group lock waiting on a probing head leaves other groups free to drain."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, other = await _jobs(sessions, 2)
+    for job_id in (head, other):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    other_identity = preparation_identity(
+        lane.request.workflow_id, lane.runner.runner_image_reference + "-other"
+    )
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(
+                runner_image_retry_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+                due_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+            )
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == other)
+            .values(runner_image_workflow_id=other_identity)
+        )
+        await session.commit()
+    rows = {row.job_id: row for row in await _rows(sessions, [head, other])}
+    groups = {job_id: _held_image_group_of(row) for job_id, row in rows.items()}
+    async with sessions() as session:
+        session.add_all(
+            HeldImageHandoffAsk(deployment=lane.service.deployment, group_key=group)
+            for group in groups.values()
+        )
+        await session.commit()
+
+    entered, release, waiting = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    inspect_image = lane.runner.inspect_runner_image
+
+    async def blocked_inspection(reference=None):
+        """Hold the real job row across the runner inspection."""
+        entered.set()
+        await release.wait()
+        return await inspect_image(reference)
+
+    monkeypatch.setattr(lane.runner, "inspect_runner_image", blocked_inspection)
+    prepare = asyncio.create_task(lane.service.prepare_wait(head, "run-1"))
+    authorize = None
+    listening = False
+    engine = sessions.kw["bind"].sync_engine
+
+    def observe_authorization(_conn, _cursor, statement, _params, _context, _many):
+        """Mark the authorization's row read after its group lock was taken."""
+        if asyncio.current_task() is authorize and "FOR NO KEY UPDATE" in statement:
+            waiting.set()
+
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        sa.event.listen(engine, "before_cursor_execute", observe_authorization)
+        listening = True
+        authorize = asyncio.create_task(
+            lane.service._authorize_held_preparations([head])
+        )
+        await asyncio.wait_for(waiting.wait(), timeout=10)
+        assert (
+            await asyncio.wait_for(lane.service.drain_held_image_handoffs(), timeout=2)
+            == 1
+        )
+        async with sessions() as session:
+            remaining = list(
+                await session.scalars(sa.select(HeldImageHandoffAsk.group_key))
+            )
+        assert remaining == [groups[head]]
+        [advanced] = await _rows(sessions, [other])
+        assert advanced.runner_image_retry_at is not None
+    finally:
+        if listening:
+            sa.event.remove(engine, "before_cursor_execute", observe_authorization)
+        release.set()
+        tasks = [prepare] if authorize is None else [prepare, authorize]
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+
+    assert await lane.service.drain_held_image_handoffs() == 1
+    async with sessions() as session:
+        assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
+
+
 async def test_successful_head_release_wakes_dispatcher_on_commit(
     lane, sessions, monkeypatch
 ) -> None:

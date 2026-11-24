@@ -89,3 +89,24 @@
   status: pass
   method: "Read held-image handoff and dispatcher passages against the group reselect, skip-locked drain, and release wake paths."
   details: "Record deferred locked groups, continued processing and the post-commit release wake."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:57:50.056480Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and wake passages against the shared advisory-lock helper and nonblocking drain."
+  details: "Record that busy group locks retain asks without delaying other groups."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:57:50.056480Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and wake passages against the shared advisory-lock helper and nonblocking drain."
+  details: "Record that busy group locks retain asks without delaying other groups."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T04:57:50.056480Z"
+  kind: reread
+  status: pass
+  method: "Read held-image handoff and wake passages against the shared advisory-lock helper and nonblocking drain."
+  details: "Record that busy group locks retain asks without delaying other groups."

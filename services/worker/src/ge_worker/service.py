@@ -6912,15 +6912,23 @@ class JobService:
             await self._held_preparation_token(job_id, run_id, group, unarmed_now=True)
 
     async def _lock_held_preparation_group(
-        self, session: AsyncSession, group: str
-    ) -> None:
-        """Serialize one deployment's held-image transition before row locks."""
-        await session.execute(
-            sa.text(
-                "SELECT pg_advisory_xact_lock(hashtext(:deployment), hashtext(:group))"
-            ),
-            {"deployment": f"held-image:{self.deployment}", "group": group},
+        self, session: AsyncSession, group: str, *, try_only: bool = False
+    ) -> bool | None:
+        """Lock one deployment's held-image group, or try without waiting."""
+        lock = (
+            sa.func.pg_try_advisory_xact_lock
+            if try_only
+            else sa.func.pg_advisory_xact_lock
         )
+        result = await session.scalar(
+            sa.select(
+                lock(
+                    sa.func.hashtext(f"held-image:{self.deployment}"),
+                    sa.func.hashtext(group),
+                )
+            )
+        )
+        return bool(result) if try_only else None
 
     # Review: extract this coordinator after the cutover removes its compatibility
     # recovery path, as tracked in 35d-held-followup.
@@ -7034,9 +7042,12 @@ class JobService:
                 return answered
             for group in groups:
                 async with self._sessionmaker.begin() as session:
-                    # Review: the group lock is the first operation in this transaction;
-                    # the drain holds no row lock while waiting for the group holder.
-                    await self._lock_held_preparation_group(session, group)
+                    if not await self._lock_held_preparation_group(
+                        session, group, try_only=True
+                    ):
+                        # Rollback or crash relies on the 30 s reconcile wake.
+                        deferred.add(group)
+                        continue
                     asks = list(
                         await session.scalars(
                             sa.select(HeldImageHandoffAsk.ask_id).where(
