@@ -14,6 +14,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import starts  # noqa: F401  (a fixture)
 from test_analyze_board_public import FINISHED, _board, _dataset, _group, _round
+from test_board_marks_many_holders import _dataset_copy
 from test_dataset_reads_api import READER, _member, _publication
 from test_owned_run_deletion_feedback import stop_tasks
 from test_score_projection import _sessions
@@ -553,3 +554,36 @@ async def test_the_start_pass_starts_an_owner_whose_only_mark_is_the_header(
 
     assert await rebuild_owner(_sessions(session), "dataset", dataset) == RebuildPass()
     assert await ask_owed_rebuilds(worker_sessions(session)) == 0
+
+
+async def _header_statements(session, families, jobs) -> int:
+    """How many statements touching the header table one mark of *families* sends."""
+    await session.commit()
+    with statement_log(session) as statements:
+        await analyze_stats.mark_family_boards(session, families, jobs=jobs)
+    await session.commit()
+    return sum("stored_dataset_rounds" in s for s in statements)
+
+
+async def test_headerless_datasets_cost_two_statements_more_however_many_there_are(
+    session, users
+):
+    """Two datasets without headers, then five more at once, each add the one insert and
+    one read that make them, and a header lookup costs the same for two or seven."""
+    first, members, families = await _dataset(session)
+    group = await _group(session, first, members)
+    jobs = [job for _, job in await _round(session, members)]
+    held = [first, await _dataset_copy(session, first, group, "h1")]
+    assert [await _header(session, d) for d in held] == [None, None]
+
+    cold_two = await _header_statements(session, families, jobs)
+    steady_two = await _header_statements(session, families, jobs)
+
+    held += [await _dataset_copy(session, first, group, f"h{i}") for i in range(2, 7)]
+    assert [await _header(session, d) for d in held[2:]] == [None] * 5
+    cold_seven = await _header_statements(session, families, jobs)
+    steady_seven = await _header_statements(session, families, jobs)
+
+    assert all([await _marks(session, d, owed=True) for d in held])
+    assert (cold_two, cold_seven) == (steady_two + 2, steady_seven + 2)
+    assert steady_two == steady_seven
