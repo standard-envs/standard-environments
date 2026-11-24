@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_campaign_cells import (
+    FINISHED,
     _campaign,
     _cells,
     _fresh_campaign,
@@ -42,6 +43,7 @@ from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.deps import get_session
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.services import campaign_cells, campaigns, score_projection
+from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.lock_order import LockOrderError, reach
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.testing import as_user, drain_score_queue
@@ -477,6 +479,71 @@ async def test_a_score_after_a_bulk_joins_bind_fence_waits_for_its_bind(
         release.set()
     assert joined.status_code == 202, joined.text
     assert joined.json()["claimed"] == 2
+
+
+async def test_a_join_restore_and_a_sweep_carry_on_two_tiles_never_cycle(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A join restores its group's score on tile 1 while a sweep carries an outside
+    score onto tile 0 and waits on tile 1; the join's carry must not then wait on 0."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    started, (_, first_task), join_run = await _open_with_returned(
+        client, sessions, fake_catalogs
+    )
+    async with sessions() as setup:
+        [_, second] = await _cells(setup, started["campaign_id"])
+        own_job = await setup.get(JobSubmission, second.job_id)
+        assert own_job is not None
+        # Scored, then handed back: the join restores it onto its original group.
+        own = await _land(setup, own_job, reward=0.25)
+        await _hand_back(setup, started, ordinal=1, last_failure="failed")
+        # Scored outside the campaign before tile 1's score, so carried first.
+        outsider = await _plain_job(setup, first_task)
+        outside = await _land(
+            setup, outsider, reward=0.4, at=FINISHED - timedelta(hours=1)
+        )
+        await drain_score_queue(setup, rebuild=False)
+        await setup.commit()
+
+    reached, release = asyncio.Event(), asyncio.Event()
+    original = campaigns.readopt_open_returned
+
+    async def paused(session, *args):
+        """Hold the join right after its restore locked tile 1."""
+        restored = await original(session, *args)
+        reached.set()
+        await release.wait()
+        return restored
+
+    monkeypatch.setattr(campaigns, "readopt_open_returned", paused)
+    with _deadlocks(isolated_engine) as deadlocks:
+        joining = asyncio.create_task(
+            client.post(
+                f"/campaigns/{started['campaign_id']}/joins",
+                json=_range(join_run, 0, 2, "restore-then-carry"),
+                headers=as_user(OTHER),
+            )
+        )
+        try:
+            await asyncio.wait_for(reached.wait(), 30)
+            async with sessions() as sweeper, sessions() as observer:
+                # The sweep carries tile 0, then waits on the join's lock on tile 1.
+                sweeping = asyncio.create_task(reconcile_campaigns(sweeper))
+                try:
+                    await _waits_on_a_lock(observer, sweeping)
+                finally:
+                    release.set()
+                joined = await asyncio.wait_for(joining, 60)
+                await asyncio.wait_for(sweeping, 60)
+        finally:
+            release.set()
+    assert not deadlocks, deadlocks
+    assert joined.status_code == 202, joined.text
+    async with sessions() as check:
+        [carried, restored, _] = await _cells(check, started["campaign_id"])
+        assert (carried.state, carried.trial_id) == ("finished", outside.trial_id)
+        assert (restored.state, restored.trial_id) == ("finished", own.trial_id)
+        assert restored.group_id == UUID(started["group_id"])
 
 
 async def test_a_late_score_release_holds_its_campaign_as_the_bind_fence_does(

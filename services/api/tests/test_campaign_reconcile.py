@@ -825,6 +825,43 @@ async def test_a_join_restores_its_groups_returned_score_before_an_outside_carry
     )
 
 
+async def test_a_join_restore_projects_a_queued_family_before_its_campaign_hold(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A queued score whose projection fails is still owed; a join that restores a
+    returned tile projects it before each campaign hold and is not refused."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    jobs = [await session.get(JobSubmission, cell.job_id) for cell in cells]
+    trial = await _land(session, jobs[0], reward=0.25)
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+    join_run = await _other_run(client, session, run)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the projection, so the score stays queued."""
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(score_projection, "project_changes", broken)
+        await _land(session, jobs[1], reward=0.5)
+        response = await client.post(
+            f"/campaigns/{started['campaign_id']}/joins",
+            json=_range(join_run, 0, 2, "join-queued-family"),
+            headers=as_user(OTHER),
+        )
+    assert response.status_code == 202, response.text
+    [restored, _, _] = await _cells(session, started["campaign_id"])
+    assert (restored.state, restored.trial_id) == ("finished", trial.trial_id)
+    assert restored.group_id == UUID(started["group_id"])
+
+
 async def test_a_handed_back_task_someone_took_again_stays_theirs(
     client, session, users, fake_catalogs
 ) -> None:

@@ -1147,7 +1147,8 @@ async def _carry(
             "reward": reward,
             "finished_at": finished_at,
         }
-    rows = list(tiles.values())
+    # Upserted by ordinal, the order every tile lock takes, not in score order.
+    rows = sorted(tiles.values(), key=lambda tile: tile["ordinal"])
     filled = 0
     for start in range(0, len(rows), _CARRY_BATCH):
         statement = insert(CampaignTask).values(rows[start : start + _CARRY_BATCH])
@@ -1623,11 +1624,18 @@ async def join_campaign(
 
     if prime is not None:
         await prime(join.run, campaign.status == "filling", can_price)
-    # A task scored outside the campaign since the last sweep is not claimed again. As
-    # in the sweep, a returned task its own group scored is restored before that carry.
+    # Imported here because the projection reaches this module through the boards.
+    from ge_api.services.score_projection import project_before_locks
+
+    # Families project before each hold; own-group restores commit before an outside
+    # score is carried, so the carry holds no restored tile lock.
+    await project_before_locks(session)
     await hold_campaigns(session, {campaign_id})
-    restored = await readopt_open_returned(session, datetime.now(UTC), {campaign_id})
-    if await adopt_scored(session, {campaign_id}) | restored:
+    if await readopt_open_returned(session, datetime.now(UTC), {campaign_id}):
+        await recount_campaigns(session, {campaign_id})
+        await session.commit()
+        await project_before_locks(session)
+    if await adopt_scored(session, {campaign_id}):
         await recount_campaigns(session, {campaign_id})
         await session.commit()
     result, _ = await _claim_launch_bind(

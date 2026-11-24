@@ -358,8 +358,16 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         | await _free_abandoned(session, now)
         | await _refollow_carried(session, now)
         | await readopt_open_returned(session, now)
-        | await adopt_scored(session)
     )
+    # These steps commit before an outside score is carried, so the carry, which waits
+    # on tile locks, holds none of their tile locks; each is safe to repeat next pass.
+    if touched:
+        await recount_campaigns(session, touched)
+    await session.commit()
+    # A family that failed to project retries after that commit, so it projects again
+    # before `adopt_scored` holds the campaigns.
+    await project_before_locks(session)
+    adopted = await adopt_scored(session)
     await session.execute(
         sa.delete(Campaign).where(
             Campaign.status == "starting",
@@ -369,7 +377,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
     open_ids = await session.scalars(
         sa.select(Campaign.campaign_id).where(Campaign.status.in_(("filling", "open")))
     )
-    if ids := touched | set(open_ids):
+    if ids := adopted | set(open_ids):
         await recount_campaigns(session, ids)
     await session.commit()
     return await _publish(session, now)
