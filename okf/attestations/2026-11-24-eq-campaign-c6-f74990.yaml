@@ -32,3 +32,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for Campaigns and docs_seed, and read Starter guides. The change touches Campaigns guide text and a campaign wake subject. Import, rendering, permissions and publishing behavior not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T14:58:34.216403Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign event chain and control-worker expiry in these notes against campaign_expiry, adopt_scored and the committed sweep and join witnesses. Other sections were not reread."
+  details: "The expiry transaction follows newer pinned versions and carries eligible outside scores only onto the reopened ordinals of a live campaign before recount and commit. The worker and sweep use the same transition."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T14:58:34.216403Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign event chain and control-worker expiry in these notes against campaign_expiry, adopt_scored and the committed sweep and join witnesses. Other sections were not reread."
+  details: "The expiry transaction follows newer pinned versions and carries eligible outside scores only onto the reopened ordinals of a live campaign before recount and commit. The worker and sweep use the same transition."
