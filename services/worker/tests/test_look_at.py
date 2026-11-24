@@ -20,6 +20,8 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from test_plugin_run_workflow import FakeRun
 
+from ge_api.db.background import drain_beside
+from ge_api.db.session import set_dispatcher_waker
 from ge_api.db.tables import JobSubmission, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.jobs import request_job_cancellation
@@ -198,6 +200,57 @@ async def test_the_owning_step_sets_no_look_and_another_writer_does(
         await session.commit()
     looked = await _look(sessions, other)
     assert looked is not None and looked != before
+
+
+@asynccontextmanager
+async def _passes() -> AsyncIterator[list[str]]:
+    """The dispatcher passes asked for inside the block, drained before it ends."""
+    asked: list[str] = []
+
+    async def waker() -> None:
+        """Record one dispatcher pass."""
+        asked.append("pass")
+
+    set_dispatcher_waker(waker)
+    try:
+        yield asked
+        await drain_beside()
+    finally:
+        set_dispatcher_waker(None)
+
+
+async def test_mark_waiting_asks_for_a_dispatcher_pass(sessions) -> None:
+    """The commit that makes a bound row admissible asks for a dispatcher pass, as the
+    bind before it does, so a pass that ran in between cannot strand the row."""
+    service = _owner(sessions)
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment=DEPLOYMENT))
+    job_id = await _row(sessions, wait_reason=None, run_id=None)
+    async with _passes() as asked:
+        assert await service.bind(job_id, "run-1")
+        await drain_beside()
+        assert asked == ["pass"]
+        asked.clear()
+        await service.mark_waiting(job_id, "run-1")
+        await drain_beside()
+    async with sessions() as session:
+        row = await session.get(JobSubmission, job_id)
+        assert row is not None and row.wait_reason == "capacity"
+    assert asked == ["pass"]
+
+
+@pytest.mark.parametrize(
+    ("status", "wait_reason"),
+    [(RunStatus.PENDING, "capacity"), (RunStatus.RUNNING, None)],
+)
+async def test_mark_waiting_asks_for_no_pass_when_it_admits_nothing(
+    sessions, status, wait_reason
+) -> None:
+    """A row already admissible, or no longer pending, gains nothing from the step, so
+    its commit asks for no pass."""
+    job_id = await _row(sessions, status=status, wait_reason=wait_reason)
+    async with _passes() as asked:
+        await _owner(sessions).mark_waiting(job_id, "run-1")
+    assert asked == []
 
 
 async def test_a_cancel_request_sets_a_look_and_the_pass_wakes_it(sessions) -> None:
