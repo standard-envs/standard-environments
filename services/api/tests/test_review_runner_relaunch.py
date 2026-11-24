@@ -428,13 +428,13 @@ async def test_a_runner_only_named_like_ours_is_never_taken_for_one(app_key) -> 
 
 
 async def test_one_runners_refused_status_read_skips_no_other_runner(app_key) -> None:
-    """A runner whose job status GitHub refuses still lets an ended job's runner and
-    VM go, and the pass fails once every runner was read."""
+    """A runner whose job status GitHub refuses still lets a later, ended job's runner
+    and VM go, and the pass fails once every runner was read."""
     pem, _ = app_key
     estate = Estate(
         runners=[
-            {"id": 31, "name": "review-runner-4242", "busy": False},
             {"id": 32, "name": "review-runner-4243", "busy": False},
+            {"id": 31, "name": "review-runner-4242", "busy": False},
         ],
         states={4242: "completed"},
         failing=(4243,),
