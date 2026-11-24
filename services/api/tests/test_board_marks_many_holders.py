@@ -1,7 +1,6 @@
 """One change marks every owner holding its family in a fixed number of statements, and
 each owner's boards exactly as its own builder may count the change (issue 1830)."""
 
-import time
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -354,24 +353,30 @@ async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind
     assert held in await analyze_stats._benchmark_boards(session, holders, family)
 
 
-def test_each_saved_group_reads_only_its_own_task_rows():
-    """200 saved groups of 200 tasks each resolve their own families in time that grows
-    with the rows, as a drain hands every holder's task rows to one pass."""
+def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):
+    """Each of 30 saved groups gets only its own 10 task rows, as a drain hands every
+    holder's rows to one pass: the work grows with the rows, not groups times rows."""
     owner = uuid4()
     groups = [
-        [Task(task_id=uuid4(), org="org", name=f"g{g}-t{i}") for i in range(200)]
-        for g in range(200)
+        [Task(task_id=uuid4(), org="org", name=f"g{g}-t{i}") for i in range(10)]
+        for g in range(30)
     ]
     stored = {owner: [_saved(tasks) for tasks in groups]}
     saved = {owner: saved_groups(stored[owner])}
+    handed: list[int] = []
+    real = analyze_stats._saved_compared
+
+    def counted(stored, group, rows):
+        """The real comparison, noting how many task rows it was handed."""
+        handed.append(len(rows))
+        return real(stored, group, rows)
+
+    monkeypatch.setattr(analyze_stats, "_saved_compared", counted)
     rows = [(task,) for tasks in groups for task in tasks]
-    start = time.perf_counter()
     compared = analyze_stats._groups_compared(stored, saved, rows)
-    elapsed = time.perf_counter() - start
     expected = {frozenset((t.org, t.name) for t in tasks) for tasks in groups}
     assert {frozenset(families or ()) for families in compared.values()} == expected
-    # Every group scanning all 40,000 rows takes seconds; its own 200 take milliseconds.
-    assert elapsed < 1.0
+    assert sum(handed) == len(rows)
 
 
 async def test_one_setup_mark_takes_more_setups_than_one_statement_can_bind(
