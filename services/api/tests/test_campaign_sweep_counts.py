@@ -1,5 +1,5 @@
 """The campaign sweep logs one line per pass with how many campaigns each job touched,
-so a run of zeros shows the event paths left it nothing to repair."""
+so zeros in its repair counts show the event paths left it nothing to repair."""
 
 from __future__ import annotations
 

@@ -43,7 +43,7 @@ async def _shared_carry(
     factory, world, *, own_campaign: bool
 ) -> tuple[UUID, UUID | None]:
     """Make *world*'s tile a carry that only a new published benchmark's membership
-    keeps counting; returns it and its own live campaign when *own_campaign*."""
+    keeps counting; returns it and, with *own_campaign*, its own live campaign."""
     async with factory() as seed:
         # A carried tile as a convert writes it, on a trial that only a published
         # benchmark shares: its task is private and the campaign's benchmark is not.
@@ -126,8 +126,8 @@ def _lock_events(seen) -> list[tuple[str, str, list[UUID]]]:
 async def test_a_close_locks_its_campaigns_in_one_sorted_pass_before_any_tile(
     isolated_engine, own_campaign
 ):
-    """With a live campaign of its own the close takes it and the touched one in one
-    FOR UPDATE, else a key share; no campaign is first locked after a tile."""
+    """A close with a live campaign of its own locks it and the touched one in one
+    FOR UPDATE, else key-shares the touched one; no campaign is new after a tile."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
