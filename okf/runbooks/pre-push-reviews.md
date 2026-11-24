@@ -185,8 +185,8 @@ or array that opens a line and ends one, maybe across several lines or in inline
 mid-sentence is prose, a `[]` inside another array is part of it, even one opened
 mid-sentence or one that is not JSON (PR 2712 r5), though a lone `[` or `]` quoted
 on one line pairs with no bracket outside its code span (Devin, PR 2712 r5); a span
-is two whole backtick runs of one length, and a backtick inside a string opens
-none (PR 2726 r1), and a
+is two whole backtick runs of one length, and neither a backtick inside a string
+nor an escaped one opens a span (PR 2726 r1, r2), and a
 `{}` in prose is no report; a result that is all JSON but no report,
 `{}` included, is refused (PR 2712 r2). A session message that is all `{}` is that
 session's last report, so no older one counts (PR 2712 r4).

@@ -33,9 +33,9 @@ _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL 
 # array mid-sentence is prose.
 _ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
 _DECODER = json.JSONDecoder()
-# A code span sits on one line between two whole backtick runs of one length, so a
-# shorter run may sit inside it; one that wraps a line is prose, its brackets bare.
-_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
+# A span sits on one line between two whole backtick runs of one length, so a shorter
+# run may sit inside it; an escaped backtick opens none, and a wrapped span is prose.
+_CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 

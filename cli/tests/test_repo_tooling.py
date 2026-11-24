@@ -2691,6 +2691,15 @@ def test_review_receipt_reads_no_array_inside_a_quoted_backtick() -> None:
     assert _load_review_receipt()._findings_array('x = ["`", `b`,\n[]\n]') is None
 
 
+def test_review_receipt_reads_no_array_inside_escaped_backticks() -> None:
+    """An escaped backtick opens no code span, so the `]` between two of them closes
+    the outer array and the `[]` inside it is no report (PR 2726 r2)."""
+    assert (
+        _load_review_receipt()._findings_array("[draft\n[]\nthen \\`]\\` ends it")
+        is None
+    )
+
+
 def test_review_receipt_refuses_a_bare_empty_object_result() -> None:
     """A result that is exactly `{}` is JSON, not prose, so the session's own messages
     are not read for a report, as for any other non-report JSON (PR 2712 r2)."""
