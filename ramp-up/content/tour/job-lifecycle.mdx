@@ -237,7 +237,7 @@ Needs the workspace `.venv` and a local Postgres with a migrated `ge_test_rampup
 
 ```sh
 .venv/Scripts/python.exe trace_rows.py        # row-level walk, ~2 s
-.venv/Scripts/python.exe trace_workflow.py    # real workflows, ~60 s, 5 scenarios
+.venv/Scripts/python.exe trace_workflow.py    # real workflows, ~20 s, 5 scenarios
 ```
 
 Scripts: [trace_rows.py](/media/job-lifecycle/trace_rows.py), [trace_workflow.py](/media/job-lifecycle/trace_workflow.py); raw output: [trace_rows.out.txt](/media/job-lifecycle/trace_rows.out.txt), [trace_workflow.out.txt](/media/job-lifecycle/trace_workflow.out.txt). Their paths and database URL are specific to the build machine; adjust them.
