@@ -82,3 +82,17 @@
   status: pass
   method: "Read the updated default nudge cadence against WorkerSettings.poll_interval_seconds, schedules.tick and reconcile_input."
   details: "Record the default three 10-second ticks without changing the configuration."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T14:04:33.216340Z"
+  kind: reread
+  status: pass
+  method: "Read the changed held-image and reconcile cadence paragraphs against the handoff staging and drain, startup recovery, settings.py and schedules.py."
+  details: "Record successful pins as durable departures and describe the longer nudge when the shortest reconcile row exceeds the default."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T14:04:33.216340Z"
+  kind: reread
+  status: pass
+  method: "Read the changed held-image and reconcile cadence paragraphs against the handoff staging and drain, startup recovery, settings.py and schedules.py."
+  details: "Record successful pins as durable departures and describe the longer nudge when the shortest reconcile row exceeds the default."

@@ -883,13 +883,14 @@ authorization and durable evidence rules.
    The dispatcher delivers that wake without a recurring held-retry row. Cancellation and a lost
    workflow transfer the earlier retry in the departure transaction. An unarmed
    successor inherits any later delivery due; an armed one keeps its own delivery due.
-   A preparation failure or identity change records an owed handoff in the departure
+   A preparation failure, successful pin or identity change records an owed handoff in the departure
    transaction and asks for a dispatcher wake. A full pass at startup or on that wake
    drains the asks under each group's lock before due delivery; it arms an unarmed
    head now and leaves an armed head untouched. A busy group or row-locked head keeps
    its asks for a later pass while other groups proceed; a successful release wakes
    the dispatcher after commit. The existing reconcile wake recovers a lost signal;
-   under default settings it runs every 30 s (three 10 s ticks).
+   under default settings it runs every 30 s (three 10 s ticks); the interval follows
+   the reconcile tick and is 60 s when its shortest configured row is 60 s.
    Normal cancellation transfers the timer atomically and adds no probe here; after
    a crash the committed ask arms an unarmed successor on a dispatcher pass. A departure
    without an ask relies on startup recovery.

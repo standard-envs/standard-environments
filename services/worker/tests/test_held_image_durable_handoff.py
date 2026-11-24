@@ -12,18 +12,83 @@ from temporalio import activity
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from test_job_workflow import FakeDispatch
-from test_preparation_awaiter import _jobs, _rows, _SignalClient
+from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient
 
 from ge_api.db.tables import HeldImageHandoffAsk, JobSubmission
 from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
 from ge_worker.runner_policy import preparation_identity
+from ge_worker.schedules import housekeeping
 from ge_worker.service import _held_image_group_of
+from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
 
 pytest_plugins = ["test_preparation_awaiter"]
+
+
+@pytest.mark.parametrize("adoption", ["prepare", "ready_verdict"])
+async def test_interrupted_ready_pin_recovers_its_old_followers(
+    lane, sessions, monkeypatch, adoption
+) -> None:
+    """An interrupted pin releases the old group without restarting the worker."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await activities.wake_due()
+    client.woken.clear()
+    old_group = _held_image_group_of(head)
+    await lane.service._authorize_held_preparations([head.job_id])
+    lane.runner.reasons = []
+    if adoption == "ready_verdict":
+        async with sessions.begin() as session:
+            await lane.service._start_shared_runner_image(
+                session,
+                lane.request,
+                environment="gcpbatch",
+                exemplar=head.job_id,
+                inspection=([], DIGEST),
+            )
+
+    release = lane.service._release_held_group
+    monkeypatch.setattr(
+        lane.service, "_release_held_group", AsyncMock(side_effect=RuntimeError("lost"))
+    )
+    with pytest.raises(RuntimeError, match="lost"):
+        if adoption == "prepare":
+            await lane.service.prepare_wait(head.job_id, "run-1")
+        else:
+            await lane.service._consume_ready_held_verdict(
+                head.job_id, "run-1", old_group
+            )
+    monkeypatch.setattr(lane.service, "_release_held_group", release)
+    rows = {row.job_id: row for row in await _rows(sessions, ids)}
+    assert rows[head.job_id].runner_image_digest == DIGEST
+    assert _held_image_group_of(rows[head.job_id]) != old_group
+    assert rows[follower.job_id].runner_image_held_at is not None
+    assert rows[follower.job_id].runner_image_retry_at is None
+    assert rows[follower.job_id].due_at is None
+    assert rows[follower.job_id].look_at is None
+
+    assert await lane.service.prepare_wait(head.job_id, "run-1") is False
+    if "retry_held_preparation" in {
+        row.method for row in housekeeping(WorkerSettings())
+    }:
+        await activities.retry_held_preparation()
+    await activities.drain_held_image_handoffs()
+    await activities.wake_due()
+    assert f"job-{follower.job_id}" in client.woken
 
 
 async def test_dispatcher_recovers_handoff_after_departure_commit(

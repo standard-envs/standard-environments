@@ -1332,11 +1332,12 @@ Cancellation or a missing workflow transfers the earlier retry to the next head.
 An owned pending registration with a retry follows registered holds in that group and
 can inherit the departing head's deadline before its registration finishes.
 An unarmed successor inherits any later delivery deadline; an armed one keeps its
-own delivery deadline. A preparation failure or identity change commits an owed
+own delivery deadline. A preparation failure, successful pin or identity change commits an owed
 handoff; the dispatcher's start or wake pass drains it and arms an unarmed head
 before due delivery. A busy group or locked head keeps its asks while other groups
 proceed; a successful release wakes the dispatcher after commit. Its existing reconcile wake
 recovers a lost signal; under default settings it runs every 30 s (three 10 s ticks).
+Its interval follows the reconcile tick: with a 60 s shortest row, it runs every 60 s.
 An ordinary cancellation transfers the timer without an extra probe.
 After a crash the committed ask arms an unarmed successor on a dispatcher pass; a departure
 without an ask relies on startup recovery.

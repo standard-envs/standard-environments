@@ -6508,6 +6508,11 @@ class JobService:
         still waits, for a time or for its build's release."""
         return await self._prepare(job_id, run_id, arm=True) is not None
 
+    def _ask_held_image_handoff(self, session: AsyncSession, group: str) -> None:
+        """Stage a wakeable handoff with the departure from a held group."""
+        session.add(HeldImageHandoffAsk(deployment=self.deployment, group_key=group))
+        wake_dispatcher_on_commit(session.sync_session)
+
     async def _prepare(self, job_id: UUID, run_id: str, *, arm: bool) -> float | None:
         """Run the hold's step and arm its wait; a committed look recovers a worker
         lost between the failed hold and its group registration."""
@@ -6588,13 +6593,7 @@ class JobService:
                     row.runner_image_retry_at = None
                 if departed:
                     assert held_in is not None
-                    session.add(
-                        HeldImageHandoffAsk(
-                            deployment=self.deployment,
-                            group_key=held_in,
-                        )
-                    )
-                    wake_dispatcher_on_commit(session.sync_session)
+                    self._ask_held_image_handoff(session, held_in)
                     row.runner_image_held_at = None
                     if not held:
                         row.runner_image_retry_at = None
@@ -6603,6 +6602,8 @@ class JobService:
                 if held_in is not None and not held and not departed:
                     completed_identity = row.runner_image_workflow_id
                     completed_digest = row.runner_image_digest
+                    if _held_image_group_of(row) != held_in:
+                        self._ask_held_image_handoff(session, held_in)
                     await session.commit()
                     await self._lock_held_preparation_group(session, held_in)
                     row = await self._relock_owned(session, job_id, run_id)
@@ -6747,6 +6748,8 @@ class JobService:
                 build,
                 preserve_run=row.runner_image_digest is not None,
             )
+            if _held_image_group_of(row) != group:
+                self._ask_held_image_handoff(session, group)
             await session.commit()
 
             await self._lock_held_preparation_group(session, group)
