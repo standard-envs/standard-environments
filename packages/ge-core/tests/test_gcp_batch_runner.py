@@ -6244,10 +6244,10 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
         labels=image_labels(IMAGE_PIN),
     )
 
+    expected = tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
     with caplog.at_level("INFO"):
-        handle = await h.launch(h.spec())
-
-    assert handle.status is RunStatus.RUNNING
+        assert await h.runner._runner_image() == expected
+        assert await h.runner._runner_image() == expected
     info_lines = [
         r
         for r in caplog.records
@@ -6922,11 +6922,11 @@ async def test_the_gcp_runner_image_passes_the_provider_check(
     """The default fake image starts the gcpbatch target's runner and passes."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: None,
+        lambda: contract_for(SAME_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FreshFakeImages("sha256:" + "e" * 64)
+    h.images = FreshFakeImages("sha256:" + "e" * 64, labels=image_labels(SAME_PIN))
 
     reason, digest = await _inspect_reason(h.runner)
     assert reason is None and digest is not None
@@ -6945,7 +6945,8 @@ async def test_the_gcp_provider_guard_tracks_the_registered_runner_module(
 
     original_namespace = vars(runner_images).copy()
     monkeypatch.setattr(
-        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: contract_for(SAME_PIN),
     )
     with monkeypatch.context() as registry:
         registry.setitem(
@@ -6959,7 +6960,9 @@ async def test_the_gcp_provider_guard_tracks_the_registered_runner_module(
         importlib.reload(runner_images)
         try:
             h = Harness(tmp_path)
-            h.images = FreshFakeImages("sha256:" + "e" * 64)
+            h.images = FreshFakeImages(
+                "sha256:" + "e" * 64, labels=image_labels(SAME_PIN)
+            )
             h.images.entrypoint = [
                 "python",
                 "/opt/ge/runner_bootstrap.py",
@@ -8710,7 +8713,7 @@ async def test_unknown_worker_contract_refuses_inspection_but_keeps_launch_path(
     tmp_path, monkeypatch
 ):
     """A fresh inspection needs a known contract while the adapter can launch."""
-    h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    h, _, _, _, repository, old, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
     h.runner.publication_verifier = None
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
@@ -8721,7 +8724,7 @@ async def test_unknown_worker_contract_refuses_inspection_but_keeps_launch_path(
     assert digest is None
     handle = await h.launch(h.spec())
     assert handle.status is RunStatus.RUNNING
-    assert h.batch.requests[0].image.endswith("@" + "e" * 64)
+    assert h.batch.requests[0].image == f"{repository}@{old}"
 
 
 @pytest.mark.parametrize("failure", ["save", "checkpoint"])
@@ -9239,6 +9242,7 @@ async def test_inflight_inspection_uses_its_captured_publication_verifier(
     h, resolver, _, statuses, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
+    h.runner.publication_verifier = None
     statuses[f"toolchain-{contract_for(SAME_PIN)}-gcpbatch"] = 200
     statuses[new] = 200
     resolver.metadata_for = AsyncMock(
