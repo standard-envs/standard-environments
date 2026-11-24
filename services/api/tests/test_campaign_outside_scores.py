@@ -37,6 +37,7 @@ from test_round_completion_api import (
 
 from ge_api.db.tables import (
     Campaign,
+    CampaignTask,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -128,7 +129,16 @@ async def test_a_two_attempt_campaign_leaves_a_task_scored_outside_open(
     )
     campaign = await _fresh_campaign(session, started)
     assert campaign.setup["n_attempts"] == 2
-    tile = (await _cells(session, started["campaign_id"]))[2]
+    campaign_id = UUID(started["campaign_id"])
+    group_id = UUID(started["group_id"])
+    for task_id in tasks[:2]:
+        claimed = await session.get_one(
+            CampaignTask, (campaign_id, task_id), populate_existing=True
+        )
+        assert (claimed.state, claimed.group_id) == ("claimed", group_id)
+    tile = await session.get_one(
+        CampaignTask, (campaign_id, tasks[2]), populate_existing=True
+    )
     assert (tile.state, tile.trial_id) == ("open", None)
     assert campaign.finished_count == 0
 

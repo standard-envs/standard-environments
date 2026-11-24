@@ -13,6 +13,7 @@ from test_campaign_follow_asks import _committed
 from test_campaigns_api import ADMIN
 
 from ge_api.db.tables import Campaign, CampaignTask
+from ge_api.services import campaigns
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_core.ports.identity import Principal, Role
@@ -56,20 +57,18 @@ async def test_concurrent_withdrawals_reopen_the_last_shared_carry(
         await session.commit()
 
     async with factory() as left, factory() as right:
-        for index, session in enumerate((left, right)):
-            execute = session.execute
+        read_candidates = campaigns.follow_score_candidates
 
-            async def observe(
-                statement, *args, _index=index, _execute=execute, **kwargs
-            ):
-                """Pause after this close's real candidate SELECT has returned."""
-                result = await _execute(statement, *args, **kwargs)
-                if "setup_only" in str(statement):
-                    reached[_index].set()
-                    await proceed[_index].wait()
-                return result
+        async def observe(session, *args, **kwargs):
+            """Pause each withdrawal after its real candidate read has returned."""
+            result = await read_candidates(session, *args, **kwargs)
+            for index, withdrawing in enumerate((left, right)):
+                if session is withdrawing:
+                    reached[index].set()
+                    await proceed[index].wait()
+            return result
 
-            monkeypatch.setattr(session, "execute", observe)
+        monkeypatch.setattr(campaigns, "follow_score_candidates", observe)
 
         tasks = [asyncio.create_task(withdraw(left, 0, first))]
         try:
