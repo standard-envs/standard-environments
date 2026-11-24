@@ -45,15 +45,8 @@ __all__ = [
 ]
 
 
-#: Agents whose credential provider cannot be read off `MODEL_CONNECTION`.
-#:
-#: Discovery derives the provider from `MODEL_CONNECTION.default_provider`,
-#: which is the right default and covers every agent that declares one.
-#: `antigravity-cli` is the exception -- Harbor 0.25 declares `gemini` for it,
-#: but `agy` authenticates to exactly one place through an OAuth token file.
-#: Reading Harbor's default would offer it a Google API key it cannot use, so the fact
-#: Harbor states imperatively is stated here declaratively, and its provider
-#: row keeps it from being offered under a credential kind the CLI has no path for.
+#: Not read off `MODEL_CONNECTION`: Harbor 0.25 says `gemini` for `antigravity-cli`,
+#: but `agy` signs in only with an OAuth token file, so no Google API key is offered.
 _ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
     "antigravity-cli": CredentialProvider.ANTIGRAVITY,
     # grok-build declares no MODEL_CONNECTION: a native xAI slug signs in with a

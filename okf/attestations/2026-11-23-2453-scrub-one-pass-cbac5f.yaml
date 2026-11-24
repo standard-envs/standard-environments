@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: Searched for test_credentials and _MUSE_LOGIN: the ADR lists test_credentials.py as a source and no passage describes the Meta sign-in fixture; the change is a three-line comment above it. Did not read the rest of the ADR."
   details: "Named by the impact check because test_credentials.py changed; the change is a comment."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-24T10:30:24.422018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for antigravity, _ANNOTATED_PROVIDERS, MODEL_CONNECTION and harbor_roster and read its bullet 'Our annotation outranks Harbor's default provider' against _ANNOTATED_PROVIDERS and its lookup in harbor_roster.py; did not read the rest of the 987-line note."
+  details: "harbor_roster.py changed only in the comment above _ANNOTATED_PROVIDERS, cut from 8 lines to 2; the dict, the lookup and every behaviour are unchanged, so the note's text still matches the code."
