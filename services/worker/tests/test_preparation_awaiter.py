@@ -271,19 +271,21 @@ async def test_a_job_admitted_after_the_build_reads_the_row_and_never_waits(
     assert lane.builds.started == []
 
 
-@pytest.mark.parametrize(("before", "passes"), [(None, ["pass"]), ("capacity", [])])
 async def test_mark_waiting_asks_for_a_pass_only_for_a_row_it_admits(
-    lane, sessions, before, passes
+    lane, sessions
 ) -> None:
-    """The VM lane's step resets and re-derives the reason, but only a row that was not
-    queued gains admission, so only that commit asks for a dispatcher pass."""
+    """The VM lane's step re-derives the reason, but only the call that admits a row
+    asks for a dispatcher pass; a repeat call on the queued row asks for none."""
     lane.runner.reasons = []
     await lane.service.prepare_runner_images()
-    [job_id] = await _jobs(sessions, 1, wait_reason=before)
-    async with _passes() as asked:
+    [job_id] = await _jobs(sessions, 1, wait_reason=None)
+    async with _passes() as first:
+        await lane.service.mark_waiting(job_id, "run-1")
+    async with _passes() as repeat:
         await lane.service.mark_waiting(job_id, "run-1")
     [row] = await _rows(sessions, [job_id])
-    assert (row.wait_reason, asked) == ("capacity", passes)
+    assert (row.wait_reason, row.runner_image_digest) == ("capacity", DIGEST)
+    assert (first, repeat) == (["pass"], [])
 
 
 async def test_four_hundred_waiting_rows_are_released_by_one_update(
