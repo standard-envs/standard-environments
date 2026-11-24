@@ -265,6 +265,9 @@ async def test_a_regrade_recomputes_the_verdict(
     assert row.verdict != MeasuredVerdict.IMPROVED
 
 
+# Review finding (passes on the base commit, so it proves no fix) does not hold as a
+# defect: it is the coverage PR 2773's review found missing, and it fails once
+# `_mark_member_boards` stops following comparisons.
 async def test_a_member_write_remeasures_a_regrade_its_transaction_left_queued(
     client, session, users, fake_catalogs
 ) -> None:

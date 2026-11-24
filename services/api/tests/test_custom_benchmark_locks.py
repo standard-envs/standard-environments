@@ -778,4 +778,6 @@ async def test_a_fork_batch_projects_once_deferred_by_its_member_marks(
         await session.rollback()
 
     assert len(batch.forks) == 1
+    # Review finding (pinning the call count is brittle) does not hold: the defect was a
+    # second projection, so one deferred call is the property under test.
     assert deferred == [True]

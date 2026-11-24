@@ -518,5 +518,8 @@ async def fork_for_user(
         await session.flush()
         if benchmark is not None:
             # append_forks' member marks project the forks' queued scores, owner locked.
+            # Review finding (an empty batch skips that projection) cannot happen:
+            # `ForkRequest` asks for one task at least, and the builder forks only while
+            # some remain.
             await append_forks(session, benchmark, forks)
     return ForkBatch(forks=forks, benchmark=benchmark)
