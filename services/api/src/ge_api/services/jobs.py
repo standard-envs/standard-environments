@@ -4189,9 +4189,16 @@ def _incompatible_active_fields(
         stored_sandbox_kwargs(environment, environment_kwargs),
     ):
         fields.append("sandbox")
-    if not same_stored_estimate(active.estimated_usd, estimated_usd) and (
-        active.model_route is None or model_route is None
-    ):
+    own_key = (
+        active.gateway_route is not None
+        and active.gateway_route.credential_id is not None
+    )
+    estimate_changed = (
+        not same_stored_estimate(active.estimated_usd, estimated_usd)
+        if own_key
+        else active.estimated_usd != estimated_usd
+    )
+    if estimate_changed and (active.model_route is None or model_route is None):
         fields.append("estimated_usd")
     if active.max_attempts != max_attempts:
         fields.append("max_attempts")

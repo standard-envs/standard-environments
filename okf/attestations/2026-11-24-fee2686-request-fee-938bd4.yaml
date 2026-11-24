@@ -96,3 +96,24 @@
   status: unknown
   method: "Dependency-only: Searched both notes for route_price and request_cost. No hits. Did not read the note bodies."
   details: "plugin_runs.route_price gained a shown-invalid note. Neither note describes that dict."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:37:09.022981Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate comparison sentences against _incompatible_active_fields. Did not reread the rest of these notes."
+  details: "The 1e-8 comparison is the own-key resubmit and the multi-task pledge. An ordinary submission compares estimated_usd exactly."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:37:09.022981Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate comparison sentences against _incompatible_active_fields. Did not reread the rest of these notes."
+  details: "The 1e-8 comparison is the own-key resubmit and the multi-task pledge. An ordinary submission compares estimated_usd exactly."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:37:13.500892Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup who-pays sentence against docs_seed/run-setup.json. Did not reread the rest of the note."
+  details: "The Run setup guide says a gateway launch on a saved key includes one request fee for each trial."
