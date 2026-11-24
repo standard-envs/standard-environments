@@ -249,8 +249,8 @@ async def test_one_jobs_failure_skips_no_other_and_fails_the_pass() -> None:
 
 def _page(request: httpx.Request, items: list[dict]) -> list[dict]:
     """The slice of *items* GitHub returns for the request's `page` and `per_page`,
-    which defaults to 30."""
-    size = int(request.url.params.get("per_page", "30"))
+    which defaults to 30 and never exceeds 100."""
+    size = min(int(request.url.params.get("per_page", "30")), 100)
     page = int(request.url.params.get("page", "1"))
     return items[(page - 1) * size : page * size]
 
