@@ -355,7 +355,9 @@ deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). Rem
 (`set_member_order`) reopens, in that commit, every live campaign's carried tile whose trial
 counted only through this benchmark's publication of it, this benchmark's own campaign included
 (2026-11-24). A repository import's sync (`replace_owned_tasks`) runs as a contributor, which a
-published benchmark refuses, so it never drops such a member. The detail page shows a
+published benchmark refuses, so it never drops such a member. Unpublishing, archiving or deleting
+the benchmark does the same for every member, in that write's commit (`follow_closed`, run by
+`end_benchmark_campaigns`). The detail page shows a
 `community` chip and the owner; an admin's
 menu holds Publish to Community or Unpublish from Community. Neither the card nor the detail menu offers
 Share on a published benchmark, because every signed-in account already reads it; grants made before

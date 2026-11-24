@@ -1725,9 +1725,11 @@ async def _end(
     session: AsyncSession,
     campaigns: Sequence[Campaign],
     principal: Principal | None = None,
+    *,
+    closed: UUID | None = None,
 ) -> list[Campaign]:
     """Cancel these campaigns' groups, then lock their rows last, FOR UPDATE, and mark
-    the ones still live ended; with a *principal*, who may end is rechecked under it."""
+    the live ones ended; a *principal* is rechecked under it, *closed* follows first."""
     ids = [c.campaign_id for c in campaigns]
     groups = list(
         await session.scalars(
@@ -1744,6 +1746,12 @@ async def _end(
 
     # Every earlier lock stage is taken before the first campaign row.
     await project_before_locks(session)
+    if closed is not None:
+        # Local: custom_benchmarks imports this module. The follow locks these rows with
+        # the touched ones in one id-sorted FOR UPDATE; the lock below finds them held.
+        from ge_api.services.custom_benchmarks import follow_closed
+
+        await follow_closed(session, closed, ids)
     await lock_campaigns(session, ids, ending=True)
     live = []
     for campaign in campaigns:
@@ -1776,7 +1784,10 @@ async def _end(
 
 async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> None:
     """End every live campaign on a custom benchmark that an unpublish, archive or
-    delete closes; the caller commits with its own change."""
+    delete closes, and follow the carries its members held; the caller commits."""
+    # Local: custom_benchmarks imports this module.
+    from ge_api.services.custom_benchmarks import follow_closed
+
     campaigns = await session.scalars(
         sa.select(Campaign)
         .where(
@@ -1786,7 +1797,9 @@ async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> 
         .order_by(Campaign.campaign_id)
     )
     if live := list(campaigns):
-        await _end(session, live)
+        await _end(session, live, closed=benchmark_id)
+    else:
+        await follow_closed(session, benchmark_id)
 
 
 async def _may_end(

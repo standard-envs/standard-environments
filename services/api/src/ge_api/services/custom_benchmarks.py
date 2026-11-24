@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Campaign,
     CustomBenchmark,
@@ -677,7 +678,9 @@ async def set_member_order(
     return benchmark
 
 
-async def _follow_dropped(session: AsyncSession, dropped: Collection[UUID]) -> None:
+async def _follow_dropped(
+    session: AsyncSession, dropped: Collection[UUID], extra: Collection[UUID] = ()
+) -> None:
     """Follow the carries a dropped member's publication kept counting, as a task change
     does; no score row is queued, because the projection reads no member list."""
     # Local: the campaign and projection modules import this one.
@@ -690,7 +693,23 @@ async def _follow_dropped(session: AsyncSession, dropped: Collection[UUID]) -> N
         # same marks, so this adds no LockOrderError; it projects them before the follow
         # instead.
         await project_before_locks(session)
-        await follow_queued_jobs(session, (), families=families)
+        await follow_queued_jobs(session, (), extra, families=families)
+
+
+async def follow_closed(
+    session: AsyncSession, benchmark_id: UUID, extra: Collection[UUID] = ()
+) -> None:
+    """Follow the carries a closing benchmark's members held; its own live campaigns
+    (*extra*) lock FOR UPDATE with the touched ones in one id-sorted pass."""
+    await session.flush()
+    members = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        )
+    )
+    # Two closes of a task's last two publications that run together each see the
+    # other's and reopen nothing; the sweep reopens the tile, as before this follow.
+    await _follow_dropped(session, set(members), extra)
 
 
 async def append_forks(
@@ -782,7 +801,7 @@ async def _member_families(
             row.task_id: (row.org, row.name)
             for row in await session.execute(
                 sa.select(Task.task_id, Task.org, Task.name).where(
-                    Task.task_id.in_(ids)
+                    Task.task_id == sa.any_(uuid_array(ids))
                 )
             )
         }
