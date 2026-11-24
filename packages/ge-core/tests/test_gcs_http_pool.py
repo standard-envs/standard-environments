@@ -74,6 +74,13 @@ def test_configured_pool_size_reaches_storage_factories(monkeypatch, tmp_path, b
         assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
         assert adapter.poolmanager.connection_pool_kw["block"] is False
         assert adapter.max_retries.total == 0
+        if backend == "application":
+            from ge_core import storage_stream
+
+            # Recording the size must not start the process executor. A live
+            # pool at 1000 would reject the default store the later files build.
+            assert storage_stream._BLOCKING_POOL is None
+            assert storage_stream._BLOCKING_POOL_SIZE == 1000
     finally:
         store._client.close()
         if backend == "vault":

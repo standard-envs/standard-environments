@@ -76,11 +76,11 @@ authoring itself refuses to build.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Literal, TypeVar
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -136,6 +136,10 @@ from ge_core.taxonomy_evidence import (
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
 )
+
+_ClassifiedT = TypeVar("_ClassifiedT")
+# 2026-11-24: a stored digest that keeps moving is refetched twice, then refused.
+_MAX_STORED_MANIFEST_REFETCHES = 2
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -429,20 +433,46 @@ async def _resolve_app_locked(
 _LICENSE_FIELDS_NEUTRAL = {"license_expression": "UNKNOWN", "license_source": None}
 
 
-async def _classify_license_diff(
-    storage: ObjectStorage,
+class _StoredManifestStale(Exception):
+    """The locked publication digest is not the digest already fetched."""
+
+
+@dataclass(frozen=True, slots=True)
+class _PreloadedManifest:
+    """Bytes of one stored manifest, fetched while no publication session is open."""
+
+    digest: str
+    body: bytes | None
+
+
+def _publication_identity_select(
+    validated: ValidatedDatasetImport,
+) -> sa.Select[tuple[CanonicalDatasetPublication]]:
+    """The publication row for this manifest's four-part identity."""
+    dataset = validated.manifest.dataset
+    revision = dataset.source_revision
+    return sa.select(CanonicalDatasetPublication).where(
+        CanonicalDatasetPublication.name == dataset.name,
+        CanonicalDatasetPublication.version == dataset.version,
+        CanonicalDatasetPublication.source_revision_kind == revision.kind,
+        CanonicalDatasetPublication.source_revision_value == revision.value,
+    )
+
+
+def _classify_license_diff(
+    preloaded: _PreloadedManifest,
     publication: CanonicalDatasetPublication,
     incoming: HarborDatasetManifestV1,
 ) -> Literal["conflict", "duplicate", "backfill"]:
     """Classify a manifest whose digest differs from the stored one (ticket 134).
-    Reads the row's `license_expression`; backfill never rewrites `manifest_digest`."""
+
+    The bytes were loaded before this session. A missing or unreadable body is
+    a conflict. Backfill never rewrites `manifest_digest`.
+    """
     try:
-        stored_bytes = await storage.get_prefix(
-            publication.manifest_digest, MAX_LAYER_MANIFEST_BYTES + 1
-        )
-        if len(stored_bytes) > MAX_LAYER_MANIFEST_BYTES:
+        if preloaded.body is None or len(preloaded.body) > MAX_LAYER_MANIFEST_BYTES:
             return "conflict"
-        stored = HarborDatasetManifestV1.model_validate_json(stored_bytes)
+        stored = HarborDatasetManifestV1.model_validate_json(preloaded.body)
     except Exception:
         return "conflict"
     stored_neutral = stored.model_copy(
@@ -484,18 +514,12 @@ async def _classify_license_diff(
 
 
 async def _classify_locked(
-    session: AsyncSession, validated: ValidatedDatasetImport, storage: ObjectStorage
+    session: AsyncSession,
+    validated: ValidatedDatasetImport,
+    preloaded: _PreloadedManifest | None,
 ) -> PublicationPrecheck:
     dataset = validated.manifest.dataset
-    revision = dataset.source_revision
-    publication = await session.scalar(
-        sa.select(CanonicalDatasetPublication).where(
-            CanonicalDatasetPublication.name == dataset.name,
-            CanonicalDatasetPublication.version == dataset.version,
-            CanonicalDatasetPublication.source_revision_kind == revision.kind,
-            CanonicalDatasetPublication.source_revision_value == revision.value,
-        )
-    )
+    publication = await session.scalar(_publication_identity_select(validated))
     if publication is not None:
         if publication.manifest_digest == validated.manifest_digest:
             # Counted here rather than left at zero because the answer travels:
@@ -514,7 +538,9 @@ async def _classify_locked(
                 dataset_id=publication.dataset_id,
                 published_private_app_total=published_private or 0,
             )
-        outcome = await _classify_license_diff(storage, publication, validated.manifest)
+        if preloaded is None or preloaded.digest != publication.manifest_digest:
+            raise _StoredManifestStale()
+        outcome = _classify_license_diff(preloaded, publication, validated.manifest)
         if outcome == "conflict":
             raise PublicationRefused("identity_conflict")
         published_private = await session.scalar(
@@ -942,6 +968,53 @@ class PostgresDatasetPublisher:
         #: like a publication refusal, so the shape cannot answer it.
         self.publish_reached = False
 
+    async def _preload_stored_manifest(
+        self, validated: ValidatedDatasetImport
+    ) -> _PreloadedManifest | None:
+        """Fetch a differing stored manifest while no publication session is open.
+
+        No row, or a row whose digest already matches, fetches nothing. A
+        storage error becomes an empty body so the later session can refuse
+        without calling the store.
+        """
+        async with self._session_scope() as session:
+            publication = await session.scalar(_publication_identity_select(validated))
+            if (
+                publication is None
+                or publication.manifest_digest == validated.manifest_digest
+            ):
+                return None
+            digest = publication.manifest_digest
+        try:
+            body = await self._storage.get_prefix(digest, MAX_LAYER_MANIFEST_BYTES + 1)
+        except Exception:
+            return _PreloadedManifest(digest=digest, body=None)
+        return _PreloadedManifest(digest=digest, body=body)
+
+    async def _open_classified(
+        self,
+        validated: ValidatedDatasetImport,
+        use: Callable[[AsyncSession, PublicationPrecheck], Awaitable[_ClassifiedT]],
+    ) -> _ClassifiedT:
+        """Run *use* inside the locked publication session.
+
+        The stored manifest is loaded first. A locked digest that is not that
+        fetch rolls the session back and fetches again, then refuses.
+        """
+        refetches = 0
+        while True:
+            preloaded = await self._preload_stored_manifest(validated)
+            try:
+                async with self._session_scope() as session:
+                    await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+                    await _lock_publication_identities(session, validated)
+                    final = await _classify_locked(session, validated, preloaded)
+                    return await use(session, final)
+            except _StoredManifestStale as exc:
+                refetches += 1
+                if refetches > _MAX_STORED_MANIFEST_REFETCHES:
+                    raise PublicationRefused("stored_manifest_unstable") from exc
+
     async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
         """Classify this import under the publication's own locks, writing nothing.
 
@@ -965,10 +1038,13 @@ class PostgresDatasetPublisher:
                 raise PublicationRefused(
                     "taxonomy_report_invalid", kind="task"
                 ) from exc
-        async with self._session_scope() as session:
-            await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
-            await _lock_publication_identities(session, validated)
-            return await _classify_locked(session, validated, self._storage)
+
+        async def _classification(
+            _session: AsyncSession, final: PublicationPrecheck
+        ) -> PublicationPrecheck:
+            return final
+
+        return await self._open_classified(validated, _classification)
 
     async def upload(
         self,
@@ -1037,43 +1113,29 @@ class PostgresDatasetPublisher:
                     layer_manifest_digest=component_receipt.digest,
                 )
             )
-        # Standalone objects go up concurrently.
-        #
-        # What bounds them, stated correctly: `put_file` reaches
-        # `_upload_file` without ever acquiring the adapter's `_object_uploads`
-        # semaphore, so these are bounded by the adapter's API-call bound
-        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which
-        # governs `put_dir_layered` and the presence check, not `put_file`. The
-        # fan-out here is one coroutine per object with no cap of its own.
-        #
-        # `TaskGroup` rather than `gather`: `gather` hands the first exception
-        # to its awaiter and leaves every sibling *running*, so a publication
-        # that has already failed keeps putting objects in the bucket.
-        # `TaskGroup` cancels them. It does not make every failure visible --
-        # the first error cancels the rest, so a transient failure can cancel
-        # another object's conflict check before it runs -- but a stopped run
-        # that reports one real error beats a running one that discarded the
-        # others. See `put_dir_layered` for the measured before/after.
+        # Standalone objects share `upload_concurrency` with layered uploads.
+        # Each worker takes the next object before it awaits.
         ordered_objects = sorted(
             validated.objects, key=lambda value: value.record.digest
         )
         uploaded_objects: list[StoredObject] = []
         if ordered_objects:
+            pending = iter(enumerate(ordered_objects))
+            finished: list[tuple[int, StoredObject]] = []
+
+            async def _upload_next() -> None:
+                for index, item in pending:
+                    finished.append((index, await self._upload_one_object(item)))
+
             try:
                 async with asyncio.TaskGroup() as group:
-                    tasks = [
-                        group.create_task(self._upload_one_object(item))
-                        for item in ordered_objects
-                    ]
+                    for _ in range(self._storage.upload_concurrency):
+                        group.create_task(_upload_next())
             except BaseExceptionGroup as group_error:
-                # Unwrapped deliberately. `publish` catches `PublicationRefused`
-                # to turn a storage disagreement into a refused `ImportReport`;
-                # an `ExceptionGroup` walks straight past that handler and a
-                # fail-closed refusal becomes an unhandled error. Verified by
-                # `test_wrong_upload_receipt_refuses_before_relational_write`,
-                # which caught exactly that regression.
                 raise _first_publication_error(group_error) from group_error
-            uploaded_objects = [task.result() for task in tasks]
+            uploaded_objects = [
+                receipt for _, receipt in sorted(finished, key=lambda pair: pair[0])
+            ]
         return UploadedDataset(
             tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)
         )
@@ -1329,10 +1391,10 @@ class PostgresDatasetPublisher:
             validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
         )
         _require_receipt(manifest_receipt.digest, validated.manifest_digest)
-        async with self._session_scope() as session:
-            await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
-            await _lock_publication_identities(session, validated)
-            final = await _classify_locked(session, validated, self._storage)
+
+        async def _write(
+            session: AsyncSession, final: PublicationPrecheck
+        ) -> ImportReport:
             if final.duplicate:
                 dataset_id = final.dataset_id
                 status: Literal["accepted", "duplicate", "refused", "unsupported"] = (
@@ -1363,7 +1425,9 @@ class PostgresDatasetPublisher:
                 private_app_total=final.private_app_total,
             )
             _record_attempt(session, report, dataset_id, self._principal.user_id)
-        return report
+            return report
+
+        return await self._open_classified(validated, _write)
 
     def _report(
         self,
@@ -1466,10 +1530,10 @@ class PostgresDatasetPublisher:
                 return await self._publish_license_update(validated)
             uploaded = await self.upload(validated, initial)
             await self._require_declared_objects_present(validated)
-            async with self._session_scope() as session:
-                await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
-                await _lock_publication_identities(session, validated)
-                final = await _classify_locked(session, validated, self._storage)
+
+            async def _write(
+                session: AsyncSession, final: PublicationPrecheck
+            ) -> ImportReport:
                 diagnostic = None
                 if final.duplicate:
                     dataset_id = final.dataset_id
@@ -1505,7 +1569,9 @@ class PostgresDatasetPublisher:
                     private_app_total=final.private_app_total,
                 )
                 _record_attempt(session, report, dataset_id, self._principal.user_id)
-            return report
+                return report
+
+            return await self._open_classified(validated, _write)
         except asyncio.CancelledError:
             raise
         except PublicationRefused as exc:

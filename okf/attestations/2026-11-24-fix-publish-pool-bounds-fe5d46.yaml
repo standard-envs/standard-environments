@@ -1,0 +1,13 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "grok/publish-pool-bounds"
+  at: "2026-11-24T05:04:38.271011Z"
+  kind: reread
+  status: pass
+  method: "Read the pool paragraph against storage_stream.bind_blocking_pool_size, GcsStorage.__init__, and harbor_dataset_publish's upload and _preload_stored_manifest. The rest of the note was not re-read."
+  details: "The blocking pool follows GE_STORAGE__HTTP_POOL_SIZE after a store binds it. Standalone publish puts use upload_concurrency. A differing stored manifest is loaded before the write session."
+- note: "okf/architectures/security-threat-model.md"
+  by: "grok/publish-pool-bounds"
+  at: "2026-11-24T05:04:39.373697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for the blocking pool, upload fan-out, and a stored-manifest read inside a publication session. It names none of those. Not re-read otherwise."

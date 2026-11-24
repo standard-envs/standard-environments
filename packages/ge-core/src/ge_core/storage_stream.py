@@ -199,15 +199,40 @@ async def read_entry(storage: ObjectStorage, entry: LayerEntry, *, cap: int) -> 
 
 
 _BLOCKING_POOL: ThreadPoolExecutor | None = None
+_BLOCKING_POOL_SIZE: int | None = None
+
+
+def bind_blocking_pool_size(size: int) -> None:
+    """Record *size* as the process blocking pool's worker cap.
+
+    A live pool at another size is an error. Recording before the pool exists
+    replaces an earlier recording, until the first call creates it.
+    """
+    global _BLOCKING_POOL_SIZE
+    if size < 1:
+        raise ValueError("blocking pool size must be positive")
+    if _BLOCKING_POOL is not None and _BLOCKING_POOL._max_workers != size:
+        raise RuntimeError(
+            f"blocking pool already has {_BLOCKING_POOL._max_workers} workers"
+        )
+    _BLOCKING_POOL_SIZE = size
 
 
 def blocking_pool() -> ThreadPoolExecutor:
-    """The process's one pool for blocking GCS calls and stream reads, sized to the
-    connection pool; threads start only as calls arrive."""
+    """The process's one pool for blocking GCS calls and stream reads.
+
+    Sized to the last `bind_blocking_pool_size`, or to `DEFAULT_HTTP_POOL_SIZE`
+    when nothing has bound one. Threads start only as calls arrive.
+    """
     global _BLOCKING_POOL
     if _BLOCKING_POOL is None:
         _BLOCKING_POOL = ThreadPoolExecutor(
-            max_workers=DEFAULT_HTTP_POOL_SIZE, thread_name_prefix="storage"
+            max_workers=(
+                DEFAULT_HTTP_POOL_SIZE
+                if _BLOCKING_POOL_SIZE is None
+                else _BLOCKING_POOL_SIZE
+            ),
+            thread_name_prefix="storage",
         )
     return _BLOCKING_POOL
 

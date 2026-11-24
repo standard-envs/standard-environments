@@ -66,6 +66,7 @@ from ge_core.storage_stream import (
     CorruptObject,
     HashingReader,
     VerifyingReader,
+    bind_blocking_pool_size,
     read_exactly,
     run_blocking,
     validate_upload_chunk,
@@ -313,6 +314,7 @@ class GcsStorage:
             raise ValueError("max_concurrency must be positive")
         if upload_concurrency < 1:
             raise ValueError("upload_concurrency must be positive")
+        bind_blocking_pool_size(http_pool_size)
         self._upload_chunk = validate_upload_chunk(upload_chunk_bytes)
         native_client = client is None
         if native_client:

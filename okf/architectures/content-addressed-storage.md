@@ -113,17 +113,23 @@ held by no store; a remote lane's tree counts as held when its gcpbatch
 bucket has it. A target copy whose size differs from the source's is
 reported `mismatched` (a truncated object), also a nonzero exit. A clean run is what lets the laptop's legacy CAS go.
 
-GCS clients for CAS and named run objects retain up to 10,000 reusable HTTPS
-connections per host, and each CAS adapter runs up to that many provider calls at
-once. The principal set 10,000 on 2026-10-21, replacing a 16-call bound that queued
-prompt reads. Provider calls and `stored_chunks` reads run on one process-wide
-blocking pool of 10,000 threads (`storage_stream.run_blocking`), in every process;
-threads start only as calls arrive, and adapters made per manifest share it. Local
-disk work (hashing, staging, materialisation) stays on asyncio's default executor.
-`GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
-bound for control-plane clients; it must be positive. SDK retries, the 2-at-once
-directory materialisation bound and `upload_concurrency` are unchanged.
-`upload_concurrency` (default 32) also bounds how many declared objects a dataset publish checks with `exists` at once; like the pool size it must be positive, refused when settings load.
+GCS clients for CAS and named run objects retain up to `GE_STORAGE__HTTP_POOL_SIZE`
+reusable HTTPS connections per host (default 10,000), and each CAS adapter runs up
+to that many provider calls at once. The principal set 10,000 on 2026-10-21,
+replacing a 16-call bound that queued prompt reads. Provider calls and
+`stored_chunks` reads run on one process-wide blocking pool
+(`storage_stream.run_blocking`). A store binds that pool to the same configured
+size; until one binds, the pool stays 10,000. A pool that already exists at
+another size is an error. Threads start only as calls arrive, and adapters made
+per manifest share it. Local disk work (hashing, staging, materialisation) stays
+on asyncio's default executor. The setting must be positive. SDK retries, the
+2-at-once directory materialisation bound and `upload_concurrency` are unchanged.
+`upload_concurrency` (default 32) bounds layered uploads, how many standalone
+objects a dataset publish puts at once, and how many declared objects that publish
+checks with `exists` at once. Like the pool size it must be positive, refused
+when settings load. A publication loads a differing stored manifest before
+its write session, and refetches at most twice when the locked digest moved
+(2026-11-24).
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of

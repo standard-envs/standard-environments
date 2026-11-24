@@ -8,8 +8,8 @@ if TYPE_CHECKING:
     import google.cloud.storage as storage
     from google.auth.credentials import Credentials
 
-#: Retained HTTPS connections per GCS client; GcsStorage also bounds calls in flight
-#: by it, and the shared blocking pool is this size (principal, 2026-10-21: 10,000).
+#: Retained HTTPS connections per GCS client. The shared blocking pool uses the
+#: configured size once a store binds it, and this constant until then.
 DEFAULT_HTTP_POOL_SIZE = 10_000
 
 
