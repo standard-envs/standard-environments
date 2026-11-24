@@ -131,10 +131,16 @@ async def test_held_event_parity(
 
     if event == "cancel":
         async with sessions() as session:
+            values = {"cancel_requested_at": sa.func.clock_timestamp()}
+            if role == "head":
+                values.update(
+                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                    due_at=sa.func.now() - timedelta(seconds=1),
+                )
             await session.execute(
                 sa.update(JobSubmission)
                 .where(JobSubmission.job_id == target)
-                .values(cancel_requested_at=sa.func.clock_timestamp())
+                .values(**values)
             )
             await session.commit()
         lane.service._release_gateway_route = AsyncMock(return_value=True)

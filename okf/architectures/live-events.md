@@ -872,7 +872,14 @@ authorization and durable evidence rules.
    it keeps its exact run and digest. An authorized pinned head with an active
    inspection window probes.
    The dispatcher delivers that wake; the existing `held-preparation-retry` row
-   remains during rollout to recover an unarmed successor without an early retry.
+   remains during rollout to recover an unarmed successor. Cancellation and a lost
+   workflow transfer the earlier retry in the departure transaction. An unarmed
+   successor inherits any later delivery due; an armed one keeps its own delivery due.
+   A preparation failure or identity change arms the
+   old group's next head after the departure commits; a worker crash in that gap is
+   recovered by startup, a policy or build event, or the retained sweep.
+   A NOT_FOUND wake leaves its owner for orphan reconciliation to confirm and release;
+   the sweep can recover an unarmed successor only after that owner is released.
    A release after production evidence removes that polling row. The one numeric image wait left is the 10 s
    `PREPARATION_RETRY_SECONDS` backoff of a launch that met a pending image, batched by the
    dispatcher's due pass. Job status and cancellation reads are also repeated by other

@@ -1,0 +1,49 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-23T22:57:10.297006Z"
+  kind: reread
+  status: pass
+  method: "Read held-image deadline, dispatcher, cancellation, orphan and recovery passages against the handoff code and updated the affected passages."
+  details: "Document deadline transfer and the remaining post-commit recovery gap."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-23T22:57:10.297006Z"
+  kind: reread
+  status: pass
+  method: "Read held-image deadline, dispatcher, cancellation, orphan and recovery passages against the handoff code and updated the affected passages."
+  details: "Document deadline transfer and the remaining post-commit recovery gap."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5"
+  at: "2026-11-23T22:57:11.186327Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runner image, held preparation, held image, dispatcher and orphan; no matches. The rest of the note was not read."
+  details: "Dependency of live-events only; this worker handoff changes no guide."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-23T23:29:12.835093Z"
+  kind: reread
+  status: pass
+  method: "Re-read held-image and orphan recovery passages against the restored NOT_FOUND wake, orphan reconcile and retained sweep code."
+  details: "Clarify that only orphan reconciliation releases a vanished owned head and the sweep can recover a successor after release."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-23T23:29:12.835093Z"
+  kind: reread
+  status: pass
+  method: "Re-read held-image and orphan recovery passages against the restored NOT_FOUND wake, orphan reconcile and retained sweep code."
+  details: "Clarify that only orphan reconciliation releases a vanished owned head and the sweep can recover a successor after release."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:16:35.613647Z"
+  kind: reread
+  status: pass
+  method: "Read the held-image handoff and recovery passages against _transfer_held_head and _arm_held_group on fbe27ca22a."
+  details: "Clarify retry and delivery-due behavior for armed and unarmed successors."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:16:35.613647Z"
+  kind: reread
+  status: pass
+  method: "Read the held-image handoff and recovery passages against _transfer_held_head and _arm_held_group on fbe27ca22a."
+  details: "Clarify retry and delivery-due behavior for armed and unarmed successors."

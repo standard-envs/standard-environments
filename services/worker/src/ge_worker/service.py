@@ -822,13 +822,17 @@ def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
     )
 
 
-def _eligible_held_preparation(deployment: str) -> sa.ColumnElement[bool]:
-    """Select owned pending rows still eligible for an image retry."""
+def _eligible_held_preparation(
+    deployment: str, *, include_cancelling: bool = False
+) -> sa.ColumnElement[bool]:
+    """Select owned pending holds, including cancelling ones for a handoff."""
     return sa.and_(
         JobSubmission.deployment == deployment,
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.status == RunStatus.PENDING,
-        JobSubmission.cancel_requested_at.is_(None),
+        sa.true()
+        if include_cancelling
+        else JobSubmission.cancel_requested_at.is_(None),
     )
 
 
@@ -6276,6 +6280,8 @@ class JobService:
                 return False
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
+                # Review: main already clears the dead owner's hold on rebind;
+                # test_a_replacement_bind_does_not_inherit_a_stale_retry covers it.
                 if (
                     row.runner_image_held_at is not None
                     or row.runner_image_retry_at is not None
@@ -6490,6 +6496,8 @@ class JobService:
             delay = None
             held_in = None
             held_stamp = None
+            old_retry = old_due = None
+            departed = False
             released_count = None
             if row is not None and (
                 row.runner_image_held_at is not None
@@ -6499,10 +6507,14 @@ class JobService:
                 await session.commit()
                 token = await self._held_preparation_token(job_id, run_id, group)
                 if token is None:
+                    # Review: a follower without a token cannot run the step below or
+                    # depart here; an earlier cancelled head changes eligibility.
                     if await self._consume_ready_held_verdict(job_id, run_id, group):
                         return None
                     return HOLD_RETRY
                 row = await self._relock_owned(session, job_id, run_id)
+                # Review: a cancellation after the token releases the hold on main too;
+                # 35d-held-followup tracks the real-DB witness and fix.
                 if (
                     row is None
                     or _held_image_group_of(row) != group
@@ -6512,6 +6524,7 @@ class JobService:
             if row is not None and row.runner_image_held_at is not None:
                 held_in = _held_image_group_of(row)
                 held_stamp = row.runner_image_held_at
+                old_retry, old_due = row.runner_image_retry_at, row.due_at
             if (
                 row is not None
                 and row.status is RunStatus.PENDING
@@ -6527,6 +6540,13 @@ class JobService:
                     delay == HOLD_RETRY
                     and row.wait_reason == "runner_image"
                     and row.status is RunStatus.PENDING
+                )
+                departed = held_in is not None and (
+                    row.status is not RunStatus.PENDING
+                    or (
+                        _held_image_group_of(row) != held_in
+                        and row.wait_reason is not None
+                    )
                 )
                 if arm and delay is not None:
                     row.due_at = (
@@ -6546,7 +6566,13 @@ class JobService:
                 elif arm and held_in is None:
                     row.runner_image_held_at = None
                     row.runner_image_retry_at = None
-                if held_in is not None and not held:
+                if departed:
+                    row.runner_image_held_at = None
+                    if not held:
+                        row.runner_image_retry_at = None
+                    if row.status is not RunStatus.PENDING:
+                        row.due_at = None
+                if held_in is not None and not held and not departed:
                     completed_identity = row.runner_image_workflow_id
                     completed_digest = row.runner_image_digest
                     await session.commit()
@@ -6576,6 +6602,13 @@ class JobService:
                     row.look_at = sa.func.clock_timestamp()
                     wake_dispatcher_on_commit(session.sync_session)
             await session.commit()
+            if departed:
+                assert held_in is not None
+                # A crash here leaves recovery to startup, events or the retained sweep.
+                async with self._sessionmaker() as handoff:
+                    await self._lock_held_preparation_group(handoff, held_in)
+                    await self._arm_held_group(handoff, held_in, old_retry, old_due)
+                    await handoff.commit()
             if released_count is not None:
                 logger.info(
                     "held runner image group released head=%s followers=%d",
@@ -6880,18 +6913,148 @@ class JobService:
             {"deployment": f"held-image:{self.deployment}", "group": group},
         )
 
-    async def _held_group_head(self, session: AsyncSession, group: str) -> UUID | None:
-        """Return the oldest owned pending hold in one retry group."""
-        return await session.scalar(
-            sa.select(JobSubmission.job_id)
+    # Review: extract this coordinator after the cutover removes its compatibility
+    # recovery path, as tracked in 35d-held-followup.
+    def _held_group_query(
+        self, group: str, *, include_cancelling: bool = False
+    ) -> sa.Select[tuple[JobSubmission]]:
+        """Select the oldest hold under the requested cancellation rule."""
+        return (
+            sa.select(JobSubmission)
             .where(
-                _eligible_held_preparation(self.deployment),
+                _eligible_held_preparation(
+                    self.deployment, include_cancelling=include_cancelling
+                ),
                 _held_image_group() == group,
+                # Review: a not-yet-registered hold retains its retry on main too;
+                # the main/B witness and 35d-held-followup track that gap.
                 JobSubmission.runner_image_held_at.is_not(None),
             )
             .order_by(JobSubmission.runner_image_held_at, JobSubmission.job_id)
             .limit(1)
         )
+
+    async def _held_group_head(
+        self, session: AsyncSession, group: str, *, include_cancelling: bool = False
+    ) -> UUID | None:
+        """Return the oldest eligible hold's job id."""
+        return await session.scalar(
+            self._held_group_query(
+                group, include_cancelling=include_cancelling
+            ).with_only_columns(JobSubmission.job_id)
+        )
+
+    async def _transfer_held_head(
+        self, session: AsyncSession, row: JobSubmission, group: str
+    ) -> None:
+        """Transfer a departing hold's retry while its group lock is held."""
+        retry_at, due_at = row.runner_image_retry_at, row.due_at
+        was_head = retry_at is not None or (
+            await self._held_group_head(session, group) == row.job_id
+        )
+        if not was_head and row.cancel_requested_at is not None:
+            was_head = (
+                await self._held_group_head(session, group, include_cancelling=True)
+                == row.job_id
+            )
+        row.runner_image_held_at = None
+        row.runner_image_retry_at = None
+        row.due_at = None
+        await session.flush()
+        if not was_head:
+            return
+        await self._arm_held_group(session, group, retry_at, due_at)
+
+    async def _arm_held_group(
+        self,
+        session: AsyncSession,
+        group: str,
+        retry_at: datetime | None,
+        due_at: datetime | None,
+    ) -> None:
+        """Keep the earlier retry and armed successor's due; otherwise inherit.
+        An older due can delay newer authorization when its retry already passed."""
+        successor = await session.scalar(
+            self._held_group_query(group)
+            # Review: without read=True this is FOR NO KEY UPDATE, conflicting
+            # with the wake acknowledgment's same-strength SKIP LOCKED read.
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if successor is None:
+            return
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        assert now is not None
+        transferred_retry = retry_at or now
+        already_armed = successor.runner_image_retry_at is not None
+        if retry_at is None and already_armed:
+            wake_dispatcher_on_commit(session.sync_session)
+            return
+        if (
+            successor.runner_image_retry_at is not None
+            and successor.runner_image_retry_at <= transferred_retry
+        ):
+            wake_dispatcher_on_commit(session.sync_session)
+            return
+        successor.runner_image_retry_at = transferred_retry
+        if not already_armed or successor.due_at is None:
+            successor.due_at = max(
+                value
+                for value in (successor.due_at, due_at, successor.runner_image_retry_at)
+                if value is not None
+            )
+        wake_dispatcher_on_commit(session.sync_session)
+
+    async def release_orphaned_job(
+        self,
+        job_id: UUID,
+        run_id: str | None,
+    ) -> bool:
+        """Release an observed owner and transfer its held deadline atomically."""
+        async with self._sessionmaker() as session:
+            observed = await session.get(JobSubmission, job_id)
+            if (
+                observed is None
+                or observed.deployment != self.deployment
+                or observed.workflow_run_id != run_id
+            ):
+                return False
+            held = (
+                observed.runner_image_held_at is not None
+                or observed.runner_image_retry_at is not None
+            )
+            group = _held_image_group_of(observed)
+            generation = (
+                observed.status,
+                observed.runner_image_workflow_id,
+                observed.runner_image_digest,
+                observed.runner_image_held_at,
+                observed.runner_image_retry_at,
+                observed.due_at,
+            )
+            if held:
+                await self._lock_held_preparation_group(session, group)
+            row = await self._relock_owned(session, job_id, run_id)
+            if (
+                row is None
+                or row.deployment != self.deployment
+                or _held_image_group_of(row) != group
+                or (
+                    row.status,
+                    row.runner_image_workflow_id,
+                    row.runner_image_digest,
+                    row.runner_image_held_at,
+                    row.runner_image_retry_at,
+                    row.due_at,
+                )
+                != generation
+            ):
+                return False
+            if held:
+                await self._transfer_held_head(session, row, group)
+            row.workflow_run_id = None
+            await session.commit()
+            return True
 
     async def held_preparation_heads(self, *, due_only: bool = False) -> list[UUID]:
         """The oldest held row per image identity and exact pinned digest, which the
@@ -7390,20 +7553,58 @@ class JobService:
         """Prove shutdown and destroy credentials; a run that ended waits at its proof
         for `job_terminalize`, because this step runs beside the workflows."""
         async with self._owned_session(job_id, run_id) as session:
-            job = await self._relock_owned(session, job_id, run_id)
-            if (
-                job is None
-                or job.cancel_requested_at is None
-                or job.status not in (RunStatus.PENDING, RunStatus.RUNNING)
+            while True:
+                observed = await session.get(
+                    JobSubmission, job_id, populate_existing=True
+                )
+                if observed is None or observed.workflow_run_id != run_id:
+                    return
+                group = _held_image_group_of(observed)
+                generation = (
+                    observed.runner_image_held_at,
+                    observed.runner_image_retry_at,
+                    observed.due_at,
+                )
+                held = generation[0] is not None or generation[1] is not None
+                if held:
+                    await self._lock_held_preparation_group(session, group)
+                job = await self._relock_owned(session, job_id, run_id)
+                if job is None:
+                    return
+                if (
+                    _held_image_group_of(job) == group
+                    and (
+                        job.runner_image_held_at,
+                        job.runner_image_retry_at,
+                        job.due_at,
+                    )
+                    == generation
+                ):
+                    break
+                await session.rollback()
+            if job.cancel_requested_at is None or job.status not in (
+                RunStatus.PENDING,
+                RunStatus.RUNNING,
             ):
                 await session.commit()
                 return
+            if held:
+                await self._transfer_held_head(session, job, group)
             job.status = RunStatus.RUNNING
             if job.wait_reason not in PREPARE_WAIT_REASONS:
                 job.wait_reason = None
             job.cancellation_started_at = job.cancellation_started_at or datetime.now(
                 UTC
             )
+            if held:
+                await session.commit()
+                job = await self._relock_owned(session, job_id, run_id)
+                if (
+                    job is None
+                    or job.cancel_requested_at is None
+                    or job.status not in (RunStatus.PENDING, RunStatus.RUNNING)
+                ):
+                    return
             outcome = await self._finish_cancellation(session, job)
             self._retire_live_if_terminal(job, outcome)
             await session.commit()
