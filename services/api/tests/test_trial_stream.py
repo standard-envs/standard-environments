@@ -1043,12 +1043,6 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     release = threading.Event()
     timed_out = False
     original_read_steps = trials_router.read_steps
-    original_resolve = trials_router.resolve_trial_stream
-
-    async def slow_resolve(*args, **kwargs):
-        """Authorize late, as a loaded host does."""
-        await asyncio.sleep(1.5)
-        return await original_resolve(*args, **kwargs)
 
     def blocking_read_steps(*args, **kwargs):
         """Hold the read until /health was served, or the hang guard ends."""
@@ -1058,7 +1052,6 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
             timed_out = True
         return original_read_steps(*args, **kwargs)
 
-    monkeypatch.setattr(trials_router, "resolve_trial_stream", slow_resolve)
     monkeypatch.setattr(trials_router, "read_steps", blocking_read_steps)
     request = asyncio.create_task(
         client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
@@ -1074,9 +1067,11 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     finally:
         release.set()
         entered.set()
-        await entry
+        await asyncio.gather(entry, request, return_exceptions=True)
     response = await request
     assert response.status_code == 200
+    # A read run on the event loop fails here once the guard ends (checked
+    # 2026-11-24: 1 failed, no hang); a fail-fast bound would be a speed deadline.
     assert not timed_out
 
 
