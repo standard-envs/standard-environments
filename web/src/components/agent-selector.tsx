@@ -695,7 +695,9 @@ export function AgentSelector({
     keysChosen?: readonly number[],
   ) => {
     const carried = carryHarnessVersions(base, next);
-    emitTargets(carried, keysChosen);
+    // Only a switch passes `keysChosen`, so every other change emits the cards alone.
+    if (keysChosen) emitTargets(carried, keysChosen);
+    else emitTargets(carried);
     return carried;
   };
   const onTargetsChange = (next: readonly RunTargetSelection[]) =>
