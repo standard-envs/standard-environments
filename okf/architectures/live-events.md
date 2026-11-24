@@ -985,9 +985,12 @@ authorization and durable evidence rules.
     asks a dispatcher wake on commit, and `wake_due` signals each marked session. In
     `ge credentials import`, which has no dispatcher waker, the reconcile's dispatcher nudge
     runs that pass, within one nudge period. A secret replace (`replace_credential_secret`)
-    marks nothing: it stores `_row_expiry`, which is None for every sign-in that is never
-    refreshed, so it can only clear an expiry, and a deadline armed before that clear polls,
-    finds no expiry and keeps the conversation. The `_legacy_pause` branches and the
+    marks nothing: it stores `_row_expiry`, which is None for every sign-in a conversation
+    can run on that is never refreshed, so it can only clear an expiry, and a deadline armed
+    before that clear polls, finds no expiry and keeps the conversation. Since 2026-11-21
+    `_row_expiry` also reads `SIGN_IN_EXPIRY`, so replacing a Meta sign-in stores its file's
+    `expires_at`; no conversation runs on one, because `CONVERSATION_HARNESSES` holds only
+    codex, claude-code and agy. The `_legacy_pause` branches and the
     `job_poll`, `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
     predated those markers, and the dispatcher's three older patches are deprecated the
     same way. A history recorded before a marker no longer replays. The `deprecate_patch`

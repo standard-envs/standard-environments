@@ -606,7 +606,14 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 label="muse — Muse Code CLI",
                 access_mode=AccessMode.API_KEY,
                 credential_provider=CredentialProvider.META,
-                credential_kinds=(CredentialKind.API_KEY,),
+                credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                # Review (no Muse model input) does not hold: as for a key since #2430,
+                # both kinds get `runtime_default` with no choices; the launcher starts
+                # that card with no model (`run-setup.tsx`), submit admits the empty
+                # pick (`validate_models_for_selected_credential`), Muse runs its own.
                 catalog_source=CatalogSource.SHAPE_ADMITTED,
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,

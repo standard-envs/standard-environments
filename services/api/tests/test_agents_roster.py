@@ -3028,6 +3028,85 @@ async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
     )
 
 
+async def test_a_saved_meta_sign_in_makes_muse_code_available(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """muse-code takes a `muse login` file as well as a key, so a sign-in runs it."""
+    from ge_api.adapters import harbor_roster
+
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    assert by_name["muse-code"].credential_kinds == (
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        CredentialKind.API_KEY,
+    )
+    await _register(
+        client,
+        users,
+        provider="meta",
+        kind="oauth_subscription",
+        label="muse_sign_in",
+        secret=(
+            '{"providers":{"meta":{"mechanism":"oauth",'
+            '"access_token":"fake-sign-in-token","expires_at":4102444800}}}'
+        ),
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
+    assert muse["state"] == "available"
+    assert muse["model_catalog"]["state"] == "runtime_default"
+    assert muse["model_catalog"]["choices"] == []
+    assert muse["model_catalog"]["prefix"] == "meta"
+
+
+def test_every_harness_the_runner_hands_a_sign_in_file_offers_a_sign_in() -> None:
+    """A harness in AGENT_CREDENTIAL_FILES lists a sign-in in the roster; without it
+    the roster offers only a key and the file's credential is never picked."""
+    from ge_api.adapters import harbor_roster
+    from ge_core.models.credential import AGENT_CREDENTIAL_FILES
+
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    assert AGENT_CREDENTIAL_FILES
+    for row in AGENT_CREDENTIAL_FILES:
+        kinds = by_name[row.harness].credential_kinds
+        assert CredentialKind.OAUTH_SUBSCRIPTION in kinds, row.harness
+
+
+@pytest.mark.parametrize(
+    ("row_id", "harness", "kinds"),
+    [
+        ("muse", "muse-code", (CredentialKind.API_KEY,)),
+        (
+            "grok",
+            "grok-build",
+            (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY),
+        ),
+    ],
+)
+def test_a_harness_offers_the_kinds_its_provider_row_lists(
+    monkeypatch: pytest.MonkeyPatch,
+    row_id: str,
+    harness: str,
+    kinds: tuple[CredentialKind, ...],
+) -> None:
+    """The roster reads a harness's credential kinds off its provider row, so a row
+    that drops or adds a kind changes the roster with no second table to edit."""
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from ge_api.adapters import harbor_roster
+    from ge_core.models import model_providers
+
+    rows = dict(model_providers.MODEL_PROVIDERS)
+    rows[row_id] = replace(rows[row_id], credential_kinds=kinds)
+    monkeypatch.setattr(model_providers, "MODEL_PROVIDERS", MappingProxyType(rows))
+
+    provider = rows[row_id].credential_provider
+    assert harbor_roster._credential_kinds(harness, provider) == kinds
+
+
 async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:

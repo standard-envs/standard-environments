@@ -942,3 +942,47 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
   - `test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_request` sends 30 Binary
     criteria to the same refusing provider and expects one request. It fails on `64d7feea`, which
     is refused and halves the part, and passes on `ac78d9da`. The other cases pass on both pins.
+
+## 2026-11-21 pin move for the Muse Code and Cursor sign-ins
+
+The pin moved from `ac78d9da` to `326c62a9` on `patched/v0.25.0`, which adds four squash-merged
+commits: harbor-patches#106 (`a054db56`), #109 (`bab01ce6`), #107 (`51b98e05`) and #108.
+Upstream's base did not move. `git diff ac78d9da..326c62a9` touches `muse_code.py` and
+`cursor_cli.py` under `src/harbor/agents/installed/`, their unit tests,
+`examples/configs/agents/muse-code-job.yaml`, and, from #109 only, `src/harbor/trial/trial.py`
+with two tests. RewardKit and every other harness are unchanged.
+`packages/ge-core/pyproject.toml` and `packages/ge-criteria/pyproject.toml` both name the commit.
+
+- **#109.** A multi-step trial's mean reward divides by the task's configured step count, so a
+  step with no verifier result (a verifier failure, or a step never run because the chain stopped
+  on a fatal failure or `min_reward`) counts as 0 instead of leaving the denominator. A chain that
+  passes 2 of 8 steps and stops no longer records 1.0. A regrade shares the function. It rides
+  this pin move because it sits under #107 on the fork; it is not part of the Muse change.
+  `packages/ge-core/tests/test_harbor_pin_multistep.py` runs the installed Harbor's mean on a
+  chain stopped after 2 of 8 steps and on one step without a verifier result, so a later pin that
+  loses the change fails there.
+
+- **#106.** With no `META_API_KEY`, muse-code reads `MUSE_AUTH_JSON_PATH`, the host path of a
+  `muse login` auth.json. `check_model_credentials` accepts that path in place of a key. `run()`
+  uploads the file to `$XDG_CONFIG_HOME/muse/auth.json` in the sandbox and sets `MUSE_AUTH_PATH`
+  to it. A key wins: with one set, the file is not uploaded.
+- **#107.** muse-code now uploads its file just before the CLI runs. muse-code and cursor-cli
+  (whose seeded `~/.config/cursor/auth.json` it also covers) each remove the file in a `finally`
+  once the CLI ends, failed runs included. The verifier runs in the same sandbox, so before this a task's
+  tests could read the user's sign-in after the agent phase. The CLI still reads the file while
+  it runs, so a task's own code can reach it during the agent phase until the credential proxy
+  (TM-05, TM-30) lands. Devin's `credentials.toml` is not covered.
+- **#108.** cursor-cli's `check_model_credentials` accepts `CURSOR_AUTH_JSON_PATH` in place of
+  `CURSOR_API_KEY`. Before it, the job preflight refused a Cursor sign-in with no key, so a Cursor
+  sign-in launch was most likely refused at job creation (production runs not checked).
+- GE's side is in [oidc-byok-vaulting.md](oidc-byok-vaulting.md): a Meta or Cursor
+  `oauth_subscription` credential reaches the run as a file the runner writes owner-only and
+  names in `MUSE_AUTH_JSON_PATH` or `CURSOR_AUTH_JSON_PATH` (`AGENT_CREDENTIAL_FILES`).
+- `test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_removes_it` and
+  `test_pinned_harbor_cursor_cli_seeds_the_runner_s_login_file_and_removes_it` in
+  `packages/ge-core/tests/test_local_runner.py` run Harbor's job preflight and the pinned adapter's
+  `run()` on the env GE's channel produces, with no host key. Each expects the runner's file
+  uploaded and exactly one command after the CLI's, the one removing that file. On `a054db56`
+  the Muse test fails on the removal and the Cursor test on the preflight; both pass on `326c62a9`.
+- No real `muse login` file has run through Meta's CLI, so whether the CLI accepts one this way
+  is unverified.

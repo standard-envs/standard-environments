@@ -443,7 +443,7 @@ build does not constitute a cloud rollout.
 This section is dated by the first 0.25 pin; each later move is dated in
 [harbor-fork-chain.md](harbor-fork-chain.md).
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `ac78d9da` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `326c62a9` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
 (harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
@@ -461,9 +461,14 @@ sealing `thinking_tokens` as `final_metrics.extra["total_reasoning_tokens"]`
 (harbor-patches#102), grok-build's `context_window` option (harbor-patches#103), a regrade
 that plans the network of each shared step it replays (harbor-patches#104), and a RewardKit LLM
 judge whose individual requests for one rubric share one cached prefix (harbor-patches#105; GE
-never calls the RewardKit runner that groups rubric parts)). The first 0.25 pin
+never calls the RewardKit runner that groups rubric parts), and muse-code seeding a `muse login`
+auth.json when no `META_API_KEY` is set (harbor-patches#106), a multi-step trial's mean dividing by
+the configured step count so an unrun step counts as 0 (harbor-patches#109), muse-code and
+cursor-cli removing their sign-in file once the CLI ends (harbor-patches#107) and a Cursor login
+file passing the job preflight with no key (harbor-patches#108)). The first 0.25 pin
 was `9aa40e3f`, then `526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`, `5c21e3b6`,
-`efd01db7`, `d81a1977`, `01f41f181`, `5f779de2d`, `3aa7ede39`, `7f93db4f` and `64d7feea`. What moved in GE:
+`efd01db7`, `d81a1977`, `01f41f181`, `5f779de2d`, `3aa7ede39`, `7f93db4f`, `64d7feea` and
+`ac78d9da`. What moved in GE:
 <!-- Each pin keeps the spelling its harbor-fork-chain.md section uses, so three run 9 characters. -->
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
@@ -897,13 +902,22 @@ Not covered yet: an `XAI_API_KEY` credential kind, a grok judge, and a mid-run r
 
 ## Muse Code (2026-11-20)
 
-muse-code runs on a Meta API key through the `muse` provider row (`meta/` model
-prefix, credential provider `meta`, kind `api_key` only, run surface only).
-The vaulted credential is `META_API_KEY`; `env_for` unsets `MUSE_CODE_BASE_URL`, so
-the CLI reaches its native endpoint (no base-URL override) and no OAuth or login
-file is offered. The model is free text, admitted by shape (`is_muse_model_id`),
-with no catalog to list. The agent card shows the provider prefix and a text
-field: a typed name is sent once as `meta/<slug>`, an empty field omits the
+muse-code runs on a Meta API key or, since 2026-11-21, a `muse login` sign-in, through
+the `muse` provider row (`meta/` model prefix, credential provider `meta`, kinds
+`oauth_subscription` and `api_key`, run surface only). The row's `access_mode` stays
+`api_key`: its catalog is shape-admitted, so the catalog branches that read the mode
+skip it, and `_is_own_key_row` needs a row with no harness. The roster offers both
+kinds by reading them off this row: `_credential_kinds` in `harbor_roster.py` takes
+every harness's kinds from its provider row, and a harness with no row gets an API key
+only. A key reaches the run as
+`META_API_KEY`, a sign-in as the `MUSE_AUTH_JSON` file the runner names in
+`MUSE_AUTH_JSON_PATH`, and each kind's `env_for` unsets the other's variables and
+`MUSE_CODE_BASE_URL`, so the CLI reaches its native endpoint (no base-URL override).
+Harbor seeds the file only without a key (harbor-patches#106), just before the CLI runs,
+and removes it once the CLI ends, so the verifier cannot read it (harbor-patches#107,
+[harbor-fork-chain.md](harbor-fork-chain.md)). The model is free text, admitted by shape
+(`is_muse_model_id`), with no catalog to list. The agent card shows the provider prefix
+and a text field: a typed name is sent once as `meta/<slug>`, an empty field omits the
 model so Muse runs its own default, and the page shows a refusal from admission
 without checking the shape itself. Run setup, the benchmark launcher and
 Settings plugins share that card. Target selection and the launch refusal in
@@ -951,7 +965,10 @@ prefix, credential provider `cursor`, kinds `oauth_subscription` and `api_key`, 
 surface only). An API key is `CURSOR_API_KEY`. A login file is the JSON `agent login`
 writes (`accessToken`, and `refreshToken` when present); the Mac CLI keeps it at
 `~/.cursor/auth.json` when it writes a file, and a trial seeds it at
-`~/.config/cursor/auth.json`. Listing also sets `CURSOR_AUTH_TOKEN` from that
+`~/.config/cursor/auth.json` and, since 2026-11-21, removes it once cursor-agent ends
+(harbor-patches#107). Since then a login file also passes Harbor's job preflight with no
+key (harbor-patches#108); before, a signed-in launch with no key was most likely refused at
+job creation (production runs not checked). Listing also sets `CURSOR_AUTH_TOKEN` from that
 file's `accessToken`, because a fresh home does not read a Mac keychain
 (measured 2026-11-17). A key and a login file are not sent together. The
 gateway stays refused: there is no base-URL seam. The model list is one sign-in's

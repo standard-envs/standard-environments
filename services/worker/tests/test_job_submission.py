@@ -26,6 +26,7 @@ how a large on-disk corpus checkout will be run before it is ever ingested.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -7849,6 +7850,92 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         masked = scrub(f"agent printed {injected} then {replacement}")
         assert injected not in masked
         assert replacement not in masked
+
+
+# Shapeless on purpose: a prefixed key or a JWT is masked by shape anyway.
+_FILE_TOKEN = "M3taT0kenKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+
+
+@pytest.mark.parametrize(
+    ("provider", "agent", "sign_in"),
+    [
+        pytest.param(
+            CredentialProvider.META,
+            "muse-code",
+            json.dumps(
+                {
+                    "providers": {
+                        "meta": {"mechanism": "oauth", "access_token": _FILE_TOKEN}
+                    }
+                }
+            ),
+            id="muse",
+        ),
+        pytest.param(
+            CredentialProvider.CURSOR,
+            "cursor-cli",
+            json.dumps({"accessToken": _FILE_TOKEN}),
+            id="cursor",
+        ),
+    ],
+)
+async def test_every_scrubber_masks_a_bare_token_printed_from_a_file_credential(
+    session, users, bundle_storage, tmp_path, provider, agent, sign_in
+) -> None:
+    """A task that prints one opaque token from a sign-in file is masked in the live
+    preview and in the ingest that persists its artifacts, not only the whole file."""
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "sign-in-scrub-data",
+        storage=bundle_storage,
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=provider,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="file_sign_in",
+        secret=sign_in,
+        salt="sign-in-scrub-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": agent}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [sign_in],
+        credential_ids=(credential.credential_id,),
+    )
+
+    # Review finding shown invalid: ingest applying the scrubber to stored results is
+    # pinned by test_cheaperinference_admission_freezes_user_route_without_key, which
+    # fails when terminal ingest gets an empty Scrubber(); this test pins that the
+    # scrubber carries a sign-in file's nested token.
+    _, ingest_scrub, _ = await service._credential_provenance(session, job)
+    preview_scrub = await service._live_preview_scrubber(session, job)
+
+    assert preview_scrub is not None
+    for scrub in (ingest_scrub, preview_scrub):
+        assert _FILE_TOKEN not in scrub(f"agent printed {_FILE_TOKEN}")
 
 
 async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_ingest(

@@ -2399,6 +2399,9 @@ def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
     assert "packages/ge-core/tests/test_harbor_pin_artifacts.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_reasoning.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_refusals.py" in readers
+    assert "packages/ge-core/tests/test_harbor_pin_multistep.py" in readers
+    assert "packages/ge-core/tests/test_harbor_pin_regrade.py" in readers
+    assert "packages/ge-core/tests/test_harbor_pin_judge_cache.py" in readers
     # SE reads Harbor's error policy table at runtime, so a pin move can change it.
     assert "packages/ge-core/tests/test_error_policy.py" in readers
     # A renamed reader would drop out of the selection without a word.

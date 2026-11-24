@@ -189,7 +189,7 @@ async def test_credential_options_include_meta(
     assert meta == {
         "provider": "meta",
         "label": "Meta",
-        "kinds": ["api_key"],
+        "kinds": ["oauth_subscription", "api_key"],
         "delivery": "native",
         "task_secret_env": [],
     }
@@ -400,6 +400,35 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
 
     assert found["env:ANTHROPIC_API_KEY"] == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
     assert found["auth.json"] == blob.strip()
+
+
+@pytest.mark.parametrize("nested_in", ["file", "access_token"])
+def test_import_reads_a_codex_file_nested_too_deep_as_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_in: str
+) -> None:
+    """Import reads a Codex auth.json nested past the parser's limit, in the file or in
+    its access token's JWT, as unreadable instead of raising RecursionError."""
+    import base64
+
+    from ge_api.services import credential_import
+
+    too_deep = "[" * 100_000
+    payload = base64.urlsafe_b64encode(too_deep.encode()).decode().rstrip("=")
+    blob = {
+        "file": too_deep,
+        "access_token": json.dumps({"tokens": {"access_token": f"e30.{payload}.sig"}}),
+    }[nested_in]
+    auth = tmp_path / "auth.json"
+    auth.write_text(blob)
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", auth)
+
+    found = [(d.kind, d.expires_at) for d in credential_import._discover_codex()]
+
+    expected = {
+        "file": [],
+        "access_token": [(CredentialKind.OAUTH_SUBSCRIPTION, None)],
+    }[nested_in]
+    assert found == expected
 
 
 def test_cleaning_a_secret_costs_about_its_own_size() -> None:
@@ -4280,6 +4309,239 @@ async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
             await check(refused)
 
 
+#: The fields Muse's launcher reads from a `muse login` file (fake token, 2100 expiry).
+_MUSE_LOGIN = (
+    '{"providers":{"meta":{"mechanism":"oauth",'
+    '"access_token":"fake-sign-in-token","expires_at":4102444800}}}'
+)
+
+
+async def test_a_meta_sign_in_saves_its_file_expiry_and_runs_as_its_login_file(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+) -> None:
+    """A `muse login` auth.json is stored with the expiry its file states and reaches a
+    muse-code run as MUSE_AUTH_JSON, with no key or base URL beside it."""
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "oauth_subscription",
+            "label": "muse_sign_in",
+            "secret": _MUSE_LOGIN,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert registered.status_code == 201, registered.text
+    assert datetime.fromisoformat(registered.json()["expires_at"]) == datetime(
+        2100, 1, 1, tzinfo=UTC
+    )
+    material = await resolve_for_run(
+        session,
+        secret_store,
+        credential_id=UUID(registered.json()["credential_id"]),
+        user_id=users["contributor"],
+    )
+    assert material.apply(
+        {"META_API_KEY": "operator-key", "MUSE_CODE_BASE_URL": "https://x.invalid"}
+    ) == {"MUSE_AUTH_JSON": _MUSE_LOGIN}
+
+
+_MUSE_LOGIN_NO_EXPIRY = _MUSE_LOGIN.replace(',"expires_at":4102444800', "")
+
+
+@pytest.mark.parametrize(
+    ("secret", "stated", "saved"),
+    [
+        (_MUSE_LOGIN, "2030-01-01T00:00:00+00:00", datetime(2100, 1, 1, tzinfo=UTC)),
+        (_MUSE_LOGIN_NO_EXPIRY, None, None),
+        (
+            _MUSE_LOGIN_NO_EXPIRY,
+            "2030-01-01T00:00:00+00:00",
+            datetime(2030, 1, 1, tzinfo=UTC),
+        ),
+    ],
+)
+async def test_a_meta_sign_in_saves_its_file_s_expiry_over_a_stated_one(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    secret: str,
+    stated: str | None,
+    saved: datetime | None,
+) -> None:
+    """Save keeps the file's `expires_at` over a stated expiry, as secret replacement
+    does; a file without one (optional to the CLI) keeps the stated one or none."""
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "oauth_subscription",
+            "label": "muse_sign_in",
+            "secret": secret,
+            "expires_at": stated,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert registered.status_code == 201, registered.text
+    expires_at = registered.json()["expires_at"]
+    assert (datetime.fromisoformat(expires_at) if expires_at else None) == saved
+
+
+async def test_a_meta_sign_in_that_is_not_an_oauth_login_is_refused_at_save(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Save refuses a Meta sign-in whose file Muse would not read as one, with a 422."""
+    for secret, reason in (
+        ("meta_" + "Ab3" * 12, "not a Muse Code sign-in"),
+        (_MUSE_LOGIN.replace('"oauth"', '"api_key"'), "mechanism"),
+        (_MUSE_LOGIN.replace('"fake-sign-in-token"', '""'), "access_token"),
+    ):
+        refused = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "meta",
+                "kind": "oauth_subscription",
+                "label": "muse_sign_in",
+                "secret": secret,
+            },
+            headers=as_user(users["contributor"]),
+        )
+        assert refused.status_code == 422, refused.text
+        assert reason in refused.json()["detail"]
+
+
+async def test_an_expired_meta_sign_in_fails_the_run_by_name(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """The platform cannot refresh a Muse sign-in, so a file past expiry is refused."""
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.META,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="old_muse_sign_in",
+        secret=_MUSE_LOGIN.replace("4102444800", "946684800"),
+        salt=SALT,
+    )
+    assert credential.expires_at == datetime(2000, 1, 1, tzinfo=UTC)
+
+    with pytest.raises(CredentialUnusable, match="old_muse_sign_in.*expired"):
+        await resolve_for_run(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+        )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "saved"),
+    [
+        (_MUSE_LOGIN, datetime(2100, 1, 1, tzinfo=UTC)),
+        (_MUSE_LOGIN_NO_EXPIRY, None),
+    ],
+)
+async def test_replacing_a_meta_sign_in_rederives_its_expiry(
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+    replacement: str,
+    saved: datetime | None,
+) -> None:
+    """A fresh file replaces an expired one's expiry at once; a file with no
+    `expires_at` clears it, so the old file's expiry never outlives it."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.META,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="old_muse_sign_in",
+        secret=_MUSE_LOGIN.replace("4102444800", "946684800"),
+        salt=SALT,
+    )
+    assert credential.expires_at == datetime(2000, 1, 1, tzinfo=UTC)
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=replacement,
+        salt=SALT,
+    )
+
+    assert credential.expires_at == saved
+
+
+async def test_a_muse_code_launch_admits_a_meta_sign_in(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """A Meta sign-in launches muse-code with the `meta/<slug>` models a key does."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "oauth_subscription",
+            "label": "muse_sign_in",
+            "secret": _MUSE_LOGIN,
+        },
+        headers=headers,
+    )
+    assert registered.status_code == 201, registered.text
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 202, launch.text
+
+
+async def test_a_meta_key_and_sign_in_with_no_default_refuse_muse_code_by_name(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """With a Meta key and a sign-in saved and neither the default, a muse-code launch
+    that names no credential is refused with both labels."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    for kind, label, secret in (
+        ("api_key", "muse_key", "meta_" + "Ab3" * 12),
+        ("oauth_subscription", "muse_sign_in", _MUSE_LOGIN),
+    ):
+        saved = await client.post(
+            "/settings/credentials",
+            json={"provider": "meta", "kind": kind, "label": label, "secret": secret},
+            headers=headers,
+        )
+        assert saved.status_code == 201, saved.text
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 409, launch.text
+    detail = launch.json()["detail"]
+    assert "more than one stored credential" in detail
+    assert "'muse_key'" in detail and "'muse_sign_in'" in detail
+
+
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
@@ -5165,7 +5427,7 @@ def _token_endpoint(*, exp: int, status: int = 200) -> httpx.AsyncClient:
 
 
 async def _codex_credential(session, store, *, user_id: str, exp: int):
-    from ge_api.services.credential_import import jwt_expiry
+    from ge_core.credentials.oauth_refresh import jwt_expiry
 
     blob = _codex_auth_json(exp=exp)
     return await register_credential(
@@ -5196,6 +5458,26 @@ async def test_a_saved_sign_in_records_its_token_expiry_without_one_given(
         secret=_codex_auth_json(exp=exp),
         salt="codex-refresh-test",
         label="oai_main",
+    )
+    assert credential.expires_at == datetime.fromtimestamp(exp, UTC)
+
+
+async def test_a_saved_sign_in_keeps_its_token_expiry_over_a_stated_one(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A refreshable sign-in saved with a stated expiry records its token's own, as a
+    Meta file's does, so a wrong stated date cannot mark a fresh token due."""
+    exp = int(datetime.now(UTC).timestamp()) + 3_600
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=exp),
+        salt="codex-refresh-test",
+        label="oai_main",
+        expires_at=datetime(2001, 1, 1, tzinfo=UTC),
     )
     assert credential.expires_at == datetime.fromtimestamp(exp, UTC)
 
@@ -6158,8 +6440,8 @@ async def test_replacing_a_codex_auth_json_rederives_its_expiry(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
     """A fresh auth.json clears "expiring soon" at once, not on the next sweep."""
-    from ge_api.services.credential_import import jwt_expiry
     from ge_api.services.credentials import replace_credential_secret
+    from ge_core.credentials.oauth_refresh import jwt_expiry
 
     now = int(datetime.now(UTC).timestamp())
     credential = await _codex_credential(
@@ -7044,8 +7326,8 @@ async def test_a_rotated_sign_in_is_published_with_its_expiry(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
     """A CLI that rotated `auth.json` during a listing hands it back."""
-    from ge_api.services.credential_import import jwt_expiry
     from ge_api.services.credentials import publish_rotated_sign_in
+    from ge_core.credentials.oauth_refresh import jwt_expiry
 
     now = int(datetime.now(UTC).timestamp())
     credential = await _codex_credential(
@@ -7725,6 +8007,7 @@ _SIGN_INS = {
         '{"accessToken":"header.payload.signature","refreshToken":"refresh.payload.sig"}'
     ),
     (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): _grok_session(),
+    (CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION): _MUSE_LOGIN,
 }
 
 

@@ -1,0 +1,223 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Meta passage against env_for's META cases, reject_wrong_muse_login, muse_login_expiry and SIGN_IN_EXPIRY in credential.py, _row_expiry, _reject_inadmissible_secret and select_credentials_for_job in credentials.py, and the meta descriptor in web credential-catalog.ts. Did not re-read the OIDC sections."
+  details: "Meta takes a muse login sign-in (oauth_subscription) as well as an API key: MUSE_AUTH_JSON file, save-time shape check, expiry from the file, no refresh, ambiguity when both are saved, the upload field in the web catalog."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:41Z"
+  kind: reread
+  status: pass
+  method: "Read the 0.25 pin paragraph against both pyproject pins and gh compare ac78d9da...a054db56 (3 files, muse_code only), and the Muse Code section against the muse ModelProvider row, harbor_roster _OAUTH_AGENTS, and the AccessMode.API_KEY branches in services/model_catalogs.py, adapters/model_catalogs.py and _is_own_key_row. Did not re-read other harness sections."
+  details: "Pin is a054db56 (harbor-patches#106, ac78d9da added to the earlier pins); muse-code takes a muse login sign-in, access_mode stays api_key, roster kinds come from _OAUTH_AGENTS."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:43Z"
+  kind: reread
+  status: pass
+  method: "Wrote the 2026-11-21 section from gh compare ac78d9da...a054db56 and the pinned muse_code.py run(); ran test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file on a054db56 (pass) and on ac78d9da via the root venv with this worktree's ge_core (fails: META_API_KEY is required). Did not re-read earlier pin sections."
+  details: "New section for the ac78d9da -> a054db56 pin move: the sign-in file Harbor seeds, GE's side, the test red on the old pin and green on the new, and the native CLI path still unverified."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:44Z"
+  kind: reread
+  status: pass
+  method: "Searched for meta, muse, settings-credentials and sign-in and read lines 105-116: the note names the credentials guide only for its expiry-stops-conversations paragraph, which still holds (a Muse sign-in is never refreshed, so its expiry stops a conversation). Did not read the rest."
+  details: "No change: the credentials guide gains a Muse Code sign-in row and sentence, which this note does not describe."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/tests/test_local_runner.py changed (two muse sign-in tests). Searched both for muse, MUSE_AUTH and AGENT_CREDENTIAL_FILES: no hits. Did not read either note."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/tests/test_local_runner.py changed (two muse sign-in tests). Searched both for muse, MUSE_AUTH and AGENT_CREDENTIAL_FILES: no hits. Did not read either note."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:30:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Meta passage and the refresh passage against register_credential and _row_expiry in credentials.py (round 2 of 2578) and SIGN_IN_EXPIRY in credential.py."
+  details: "A save now keeps the file's own expiry (refresh row reader or SIGN_IN_EXPIRY) over an expires_at the request states, as a secret replace did; a Meta file without one keeps the stated expiry."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:30:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read item 14's secret-replace sentence against replace_credential_secret, _row_expiry, mark_expiring_sessions in task_qa_expiry.py and CONVERSATION_HARNESSES in ge_core/conversation.py; the rest of item 14 was not re-read."
+  details: "Item 14 now says _row_expiry also reads SIGN_IN_EXPIRY, so a Meta sign-in replace stores its file's expiry, and that no conversation runs on one (codex, claude-code and agy only)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:30:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against harbor-patches#107's muse_code.py and cursor_cli.py try/finally on the locally merged a054db56+#107+#108 tree; other rows not re-read."
+  details: "TM-05's controls now say Harbor removes a Muse or Cursor sign-in file once the CLI ends, so the verifier cannot read it, while the agent phase still can."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:33:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md (its source) changed item 14's secret-replace sentence about _row_expiry and Meta sign-ins. Searched in-app-docs.md for _row_expiry, SIGN_IN_EXPIRY, replace_credential_secret, expir, Task QA, credential and sign-in: only unrelated hits (bridge sign-in uploads, proposal credentials, decisions that do not expire). Did not read the note."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:18:17.036053Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-21 pin-move section against git log and git diff --stat ac78d9da..326c62a9 in the harbor-patches checkout (four commits #106, #109, #107, #108; nine files, trial.py from #109 only), both pyproject pins and the venv's direct_url.json (commit_id 326c62a9). Ran test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_removes_it and the cursor-cli twin: both red on a054db56 (Muse on the missing removal, Cursor on MissingModelCredentialError) and green on 326c62a9. Did not re-read earlier pin sections."
+  details: "TIPSHA placeholder filled with 326c62a9; section corrected from three commits to four (adds #109, the multi-step mean over configured steps, which touches src/harbor/trial/trial.py) and its file list fixed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:18:19.351494Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.25 pin paragraph against both pyproject pins and the fork's git log ac78d9da..326c62a9 (the four patches #106, #109, #107, #108 are all named); re-read the Muse Code section against the muse ModelProvider row, harbor_roster._credential_kinds and the launcher's free-text model field (agent-selector.tsx, run-setup.tsx). Did not re-read other harness sections."
+  details: "Pin is 326c62a9; paragraph now names #109; Muse section merges the sign-in wording with main's agent-card detail after the rebase."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:25:40.487070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed again; only the harbor and harbor-rewardkit rev lines moved (a054db56 -> 326c62a9, same versions). Searched pants-pilot.md for harbor-patches, 326c62a9, a054db56, ac78d9da, harbor-rewardkit and muse: no hits. The note records a past Pants experiment and a historical uv.lock hash. Did not read the whole note."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:25:42.703073Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Meta passage (lines 116-136) against env_for's META api_key and oauth_subscription cases, reject_wrong_muse_login, SIGN_IN_EXPIRY and the muse_login import in credential.py, _row_expiry and the CredentialSelectionAmbiguous refusal in services/credentials.py, and the meta descriptor in web credential-catalog.ts. Did not re-read the rest of the note."
+  details: "After the rebase onto main and the review round: the passage matches the code; expiry at save, the file's expires_at over a stated one, is the behavior it states."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:25:45.309736Z"
+  kind: reread
+  status: pass
+  method: "Wrote the harbor-patches#109 paragraph from git show bab01ce6 (trial.py _aggregate_step_rewards: count is max of the configured steps and the recorded step results) and checked GE's own reader, reward_dimensions.py, which takes each step's stored rewards and computes no mean. Ran no multi-step trial. Did not re-read the rest of the note."
+  details: "New paragraph: since pin 326c62a9 a step with no verifier result counts 0 against the configured step count, so a multi-step score with a fatal, refused-step or min_reward stop reads lower."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:30:08.237022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its source okf/architectures/run-outcome-classification.md gained a paragraph on harbor-patches#109 (a multi-step trial's mean over the configured step count). Searched the note for multi-step, step count, configured step, harbor-patches#109, min_reward and the word step: no hits. Did not read the rest of the note."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:49.535121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:51.225483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:53.435040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:56.738720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:58.527201Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:20:42.970732Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against scrub_materials and the new _sign_in_tokens in ge_core/scrubber.py, its caller gcp_batch/runner.py line 454 (Scrubber(scrub_materials(spec))), and test_scrub_materials.py (bare opaque token collected; nested-past-the-limit file read as one value). Did not re-read the rest of the note."
+  details: "TM-05 now says the live scrubber is given the whole sign-in file and each string under a token-named key, so a bare token printed by a task is masked."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:43:46.882827Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against nested_secrets in ge_core/scrubber.py, its three collectors (scrub_materials via gcp_batch/runner.py, _live_preview_scrubber in ge_worker/service.py, scrubber_for_materials in ge_api/services/job_logs.py), and the tests: test_scrub_materials.py, the worker preview test in test_job_submission.py and the existing scrubber_for_materials tests. Did not re-read the rest of the note."
+  details: "TM-05 names nested_secrets as the one walk the Batch VM publication, the worker preview and the API retained-log and file reads share, so a bare token printed from a sign-in file is masked on each path."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:04:43.554625Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against nested_secrets in ge_core/scrubber.py (a key is read when is_sensitive_key or its lowercase name holds token) and the parametrized test_nested_secrets_reads_every_token_named_key_of_a_sign_in_file in test_scrub_materials.py. Did not re-read the rest of the note."
+  details: "TM-05 says nested_secrets reads every string under a sensitive or token-named key, so a sign-in file's bare token field is masked on all three scrubber paths."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:18:35.546769Z"
+  kind: reread
+  status: pass
+  method: "Re-read the #109 entry against Trial._aggregate_step_rewards in the installed Harbor (harbor/trial/trial.py) and the new test_harbor_pin_multistep.py, which runs it on a 2-of-8 chain and a step without a verifier result. Did not re-read the rest of the note."
+  details: "The #109 entry names test_harbor_pin_multistep.py, which fails when the mean stops dividing by the configured steps."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:43:06.947390Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against _scrubber_over in ge_worker/service.py (used by _credential_provenance for ingest and _live_preview_scrubber), nested_secrets in ge_core/scrubber.py, and the parametrized test_every_scrubber_masks_a_bare_token_printed_from_a_file_credential (Muse and Cursor). Did not re-read the rest of the note."
+  details: "TM-05 names terminal ingest as the fourth scrubber that takes the nested-token walk, for every file credential kind, so a bare printed token is not persisted in harbor_payload."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:45:49.138343Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reader list and table against HARBOR_READERS in scripts/run_touched_tests.py (thirteen entries) and the docstrings of test_harbor_pin_judge_cache.py, test_harbor_pin_multistep.py and test_harbor_pin_regrade.py. Did not re-read the rest of the runbook."
+  details: "The runbook counts thirteen readers and lists the multistep, judge-cache and regrade pin tests with what a red result means."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:45:50.815385Z"
+  kind: reread
+  status: pass
+  method: "Re-read the HARBOR_READERS sentence against scripts/run_touched_tests.py, which now names thirteen readers. Did not re-read the rest of the note."
+  details: "The note says HARBOR_READERS names thirteen."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T17:15:55.960465Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against _scrubber_over in ge_worker/service.py and the reproduction run on 2026-11-23 of nested sign-in tokens through it, one holding / + = and one holding a quote and a backslash: the token as given and its JSON-encoded forms (once and twice) were masked, and the URL-encoded, base64, base64url, hex, split and reversed copies were not. Did not re-read the rest of the note."
+  details: "TM-05 says the literal scrubber masks a token as given and in its JSON-encoded forms, not a URL-encoded, base64, hex, split or reversed copy, and that TM-30's open item (a proxy so a sign-in never enters the sandbox) is what closes it."

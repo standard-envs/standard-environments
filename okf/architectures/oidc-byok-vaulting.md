@@ -113,11 +113,22 @@ Antigravity auth JSON and, since 2026-10-19, an xAI `grok login` session
 (`~/.grok/auth.json`, provider `xai`). Registration refuses a grok session without
 a refresh token; `env_for` hands grok-build a copy with `refresh_token` removed, so
 only the platform rotates it, and the runner writes it as `GROK_AUTH_JSON_PATH`.
-A Meta API key (provider `meta`, kind `api_key` only, since 2026-11-20) drives
-muse-code: `env_for` hands it as `META_API_KEY` and unsets `MUSE_CODE_BASE_URL`, so
-the CLI runs against its native endpoint and no base-URL override is offered. The
-web catalog labels it "Meta" on saved rows and in the edit form, and gives it one API-key
-paste field with a "Meta dashboard API key" hint and no OAuth descriptor. The add form's
+A Meta API key (provider `meta`, kind `api_key`, since 2026-11-20) or, since
+2026-11-21, a `muse login` sign-in (kind `oauth_subscription`, the auth.json a Linux
+sign-in writes to `~/.config/muse/auth.json`) drives muse-code. `env_for` hands a key
+as `META_API_KEY` and a sign-in as `MUSE_AUTH_JSON`, which the runner writes owner-only
+and names in `MUSE_AUTH_JSON_PATH` (`AGENT_CREDENTIAL_FILES`). Each kind unsets the
+other's variables and `MUSE_CODE_BASE_URL`, so the CLI runs against its native endpoint
+and no base-URL override is offered. Registration refuses a sign-in whose
+`providers.meta` has no `mechanism` of `oauth` or no `access_token`
+(`reject_wrong_muse_login`), and stores the file's Unix-seconds `expires_at` as the
+row's expiry (`SIGN_IN_EXPIRY`), over a stated one (see the refresh passage below); a
+file without one keeps the stated expiry, or none. The platform cannot refresh it, so
+once that passes
+the row's health is expired and a run on it is refused by name. With a key and a
+sign-in both saved and neither the default, auto-selection refuses as ambiguous. The
+web catalog labels it "Meta" on saved rows and in the edit form, and gives it an auth.json
+upload field and an API-key paste field with a "Meta dashboard API key" hint. The add form's
 dropdown already read "Meta", from the API's `credential_options`. Before 2026-11-21
 saved rows and the edit form showed the lower-case id and the hint was the generic
 "Paste the credential". A web test checks the client's known-provider list and
@@ -326,7 +337,9 @@ platform-owned refresh decision (Codex and, since 2026-10-19, Grok, each a
 requirement. An expired access token on a refreshable sign-in reports
 `expiring_soon` until use refreshes it; other expired credentials remain expired. Since 2026-10-23 a sign-in saved without an expiry records its access
 token's own (`register_credential` reads it with the row's `expiry`), so a fresh sign-in
-is not refreshed at once. Refresh transaction rollback and concurrent secret collection
+is not refreshed at once. Since 2026-11-21 the file's own expiry (`_row_expiry`, the
+refresh row's reader or `SIGN_IN_EXPIRY`) also wins over an `expires_at` the save states,
+as a secret replace already did; before, a stated expiry won over the file's. Refresh transaction rollback and concurrent secret collection
 remain explicit follow-up work in private Ticket 174; an accepted ADR does not
 prove those races are resolved.
 

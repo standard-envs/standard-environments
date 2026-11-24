@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from ge_core.models.credential import (
@@ -434,31 +436,156 @@ def test_a_cursor_login_that_is_not_the_cli_json_is_refused() -> None:
         reject_wrong_cursor_login('{"apiKey":"crsr_' + "Ab3" * 8 + '"}')
 
 
+#: The fields Muse's launcher reads from a `muse login` file (fake token, 2100 expiry).
+_MUSE_LOGIN = (
+    '{"providers":{"meta":{"mechanism":"oauth",'
+    '"access_token":"fake-sign-in-token","expires_at":4102444800}}}'
+)
+
+
 def test_meta_api_key_sets_the_key_and_unsets_the_base_url() -> None:
-    """Muse Code is API-key only; a native run removes an inherited base URL."""
+    """A key run unsets an inherited base URL and sign-in file."""
     secret = "meta_" + "Ab3" * 12
     material = env_for(CredentialProvider.META, CredentialKind.API_KEY, secret)
 
     assert material.env == {"META_API_KEY": secret}
-    assert material.unset == frozenset({"MUSE_CODE_BASE_URL"})
+    assert material.unset == frozenset(
+        {"MUSE_CODE_BASE_URL", "MUSE_AUTH_JSON", "MUSE_AUTH_JSON_PATH"}
+    )
     assert material.source is CredentialSource.BYO_API_KEY
     assert "META_API_KEY" in PROVIDER_CREDENTIAL_ENV_NAMES
     assert {"META_API_KEY", "MUSE_CODE_BASE_URL"} <= PROVIDER_ENV_SURFACE
     applied = material.apply(
-        {"MUSE_CODE_BASE_URL": "https://attacker.invalid", "PATH": "/usr/bin"}
+        {
+            "MUSE_CODE_BASE_URL": "https://attacker.invalid",
+            "MUSE_AUTH_JSON_PATH": "/operator/auth.json",
+            "PATH": "/usr/bin",
+        }
     )
     assert applied == {"META_API_KEY": secret, "PATH": "/usr/bin"}
 
 
-def test_meta_has_no_oauth_path() -> None:
-    """muse_code.py reads only META_API_KEY, so OAuth is refused at save and at run."""
+def test_a_meta_sign_in_hands_muse_its_login_file() -> None:
+    """A sign-in run gets the login file and must not also see a key or base URL."""
     from ge_core.models.credential import reject_kind_without_a_path
 
-    with pytest.raises(CredentialNotMaterialisable) as refused:
-        env_for(CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, "token")
-    assert refused.value.measured_absent
-    with pytest.raises(CredentialShapeRejected, match="api_key"):
-        reject_kind_without_a_path(
-            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION
-        )
-    reject_kind_without_a_path(CredentialProvider.META, CredentialKind.API_KEY)
+    material = env_for(
+        CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, _MUSE_LOGIN
+    )
+
+    assert material.env == {"MUSE_AUTH_JSON": _MUSE_LOGIN}
+    assert material.unset == frozenset(
+        {"META_API_KEY", "MUSE_AUTH_JSON_PATH", "MUSE_CODE_BASE_URL"}
+    )
+    assert material.source is CredentialSource.BYO_OAUTH
+    assert "MUSE_AUTH_JSON" in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert "MUSE_AUTH_JSON_PATH" in PROVIDER_ENV_SURFACE
+    assert "MUSE_AUTH_JSON_PATH" not in PROVIDER_CREDENTIAL_ENV_NAMES
+    applied = material.apply(
+        {
+            "META_API_KEY": "operator-key",
+            "MUSE_CODE_BASE_URL": "https://attacker.invalid",
+            "PATH": "/usr/bin",
+        }
+    )
+    assert applied == {"MUSE_AUTH_JSON": _MUSE_LOGIN, "PATH": "/usr/bin"}
+    reject_kind_without_a_path(
+        CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION
+    )
+
+
+def test_a_meta_sign_in_that_is_not_a_muse_login_is_refused() -> None:
+    """Save takes only an oauth sign-in with a token, which is what Muse reads."""
+    from ge_core.models.credential import reject_wrong_muse_login
+
+    reject_wrong_muse_login(_MUSE_LOGIN)
+    with pytest.raises(CredentialShapeRejected, match="not a Muse Code sign-in"):
+        reject_wrong_muse_login("meta_" + "Ab3" * 12)
+    with pytest.raises(CredentialShapeRejected, match="mechanism"):
+        reject_wrong_muse_login(_MUSE_LOGIN.replace('"oauth"', '"api_key"'))
+    with pytest.raises(CredentialShapeRejected, match="access_token"):
+        reject_wrong_muse_login(_MUSE_LOGIN.replace('"fake-sign-in-token"', '""'))
+    with pytest.raises(CredentialShapeRejected, match="mechanism"):
+        reject_wrong_muse_login('{"providers":{"openai":{"mechanism":"oauth"}}}')
+
+
+def test_a_meta_sign_in_expires_when_its_file_says() -> None:
+    """`expires_at` is Unix seconds; a file without a numeric one has no expiry."""
+    from datetime import UTC, datetime
+
+    from ge_core.credentials.muse_login import muse_login_expiry
+
+    assert muse_login_expiry(_MUSE_LOGIN) == datetime(2100, 1, 1, tzinfo=UTC)
+    assert (
+        muse_login_expiry(_MUSE_LOGIN.replace(',"expires_at":4102444800', "")) is None
+    )
+    assert muse_login_expiry(_MUSE_LOGIN.replace("4102444800", '"soon"')) is None
+    assert muse_login_expiry(_MUSE_LOGIN.replace("4102444800", "true")) is None
+    assert muse_login_expiry("not json") is None
+
+
+#: JSON nested past the parser's limit: `json.loads` raises RecursionError, which is
+#: not a ValueError, so a check that catches only ValueError lets it out as a 500.
+_TOO_DEEP = "[" * 100_000
+
+
+def _refusing_sign_in_checks() -> list[Callable[[str], None]]:
+    """The save-time checks that refuse a sign-in file they cannot read."""
+    from ge_core.models.credential import (
+        reject_wrong_cursor_login,
+        reject_wrong_grok_session,
+        reject_wrong_muse_login,
+    )
+
+    return [
+        reject_wrong_grok_session,
+        reject_wrong_cursor_login,
+        reject_wrong_muse_login,
+    ]
+
+
+@pytest.mark.parametrize(
+    "check", _refusing_sign_in_checks(), ids=lambda check: check.__name__
+)
+def test_a_sign_in_nested_too_deep_is_refused_as_a_bad_file(
+    check: Callable[[str], None],
+) -> None:
+    """Save answers JSON nested past the parser's limit with the check's 422 refusal."""
+    with pytest.raises(CredentialShapeRejected):
+        check(_TOO_DEEP)
+
+
+def test_json_nested_too_deep_reads_as_no_token_scope_and_no_expiry() -> None:
+    """The antigravity check passes what it cannot read, as it does any non-JSON
+    token, and every sign-in expiry reader returns None rather than raising."""
+    from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
+    from ge_core.models.credential import SIGN_IN_EXPIRY
+
+    reject_wrong_antigravity_token(_TOO_DEEP)
+    readers = [row.expiry for row in SUBSCRIPTION_REFRESH.values()]
+    readers += list(SIGN_IN_EXPIRY.values())
+    assert SUBSCRIPTION_REFRESH and SIGN_IN_EXPIRY
+    for reader in readers:
+        assert reader(_TOO_DEEP) is None, reader.__name__
+
+
+def test_a_codex_file_nested_too_deep_reads_as_no_refresh_token_or_client() -> None:
+    """The Codex refresh path reads JSON nested past the parser's limit, in the file
+    or in a token's JWT payload, as unreadable rather than raising."""
+    import base64
+
+    from ge_core.credentials.oauth_refresh import (
+        codex_client_id,
+        codex_refresh_token,
+        jwt_expiry,
+    )
+
+    payload = base64.urlsafe_b64encode(_TOO_DEEP.encode()).decode().rstrip("=")
+    deep_jwt = f"e30.{payload}.sig"
+    deep_tokens = (
+        f'{{"tokens": {{"access_token": "{deep_jwt}", "id_token": "{deep_jwt}"}}}}'
+    )
+    assert codex_refresh_token(_TOO_DEEP) is None
+    assert codex_client_id(_TOO_DEEP) is None
+    assert codex_client_id(deep_tokens) is None
+    assert jwt_expiry(deep_jwt) is None

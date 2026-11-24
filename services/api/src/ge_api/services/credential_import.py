@@ -37,8 +37,6 @@ ticket.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import os
 import shutil
@@ -54,6 +52,7 @@ from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import CredentialConflict, register_credential
 from ge_api.services.task_qa_expiry import mark_expiring_sessions
+from ge_core.credentials.oauth_refresh import codex_auth_expiry
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -68,7 +67,6 @@ from ge_core.scrubber import (
 
 __all__ = [
     "Discovered",
-    "jwt_expiry",
     "ImportOutcome",
     "ImportReport",
     "discover",
@@ -131,46 +129,6 @@ class ImportReport:
     @property
     def refused(self) -> int:
         return sum(1 for o in self.outcomes if o.status == "refused")
-
-
-def jwt_expiry(token: str) -> datetime | None:
-    """The `exp` claim of a JWT, or None if there isn't a readable one.
-
-    **This is what makes a Codex credential's expiry detectable instead of
-    silent.** Claude Code's keychain bundle states `expiresAt` outright, so its
-    expiry was already recorded; `~/.codex/auth.json` states nothing -- but its
-    `access_token` is a JWT, and the `exp` claim inside it is the same fact in a
-    less convenient place. Without reading it, a Codex credential imported today
-    reads as `unknown` health forever and the first sign of trouble is a run
-    dying mid-flight with a vendor authentication error, which looks exactly
-    like a task defect.
-
-    The signature is deliberately **not** verified: we are not authenticating
-    the token, we are reading a self-declared timestamp to decide what to show a
-    user and when to refuse a run. A forged `exp` costs its owner a premature
-    refusal on their own credential, which is not an attack anyone runs.
-
-    Everything about the parse is best-effort. A token that is not a JWT, has no
-    `exp`, or carries a nonsense one yields None, which means "we do not know" --
-    the credential still works and still runs.
-    """
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    payload = parts[1]
-    # base64url without padding, which is what JWT uses.
-    payload += "=" * (-len(payload) % 4)
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(payload))
-    except (ValueError, TypeError, binascii.Error):
-        return None
-    exp = claims.get("exp") if isinstance(claims, dict) else None
-    if not isinstance(exp, int | float):
-        return None
-    try:
-        return datetime.fromtimestamp(exp, tz=UTC)
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 def _keychain_blob() -> str | None:
@@ -248,23 +206,25 @@ def _discover_claude() -> list[Discovered]:
 
 
 def _discover_codex() -> list[Discovered]:
+    """The sign-in and key in `~/.codex/auth.json`; none when the file is unreadable,
+    including JSON nested past the parser's limit."""
     if not CODEX_AUTH_FILE.exists():
         return []
     blob = CODEX_AUTH_FILE.read_text()
     try:
         parsed = json.loads(blob)
-    except ValueError:
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(parsed, dict):
         return []
 
     discovered: list[Discovered] = []
     mode = parsed.get("auth_mode")
     tokens = parsed.get("tokens")
     if isinstance(tokens, dict):
-        # The file states no expiry, but its access token is a JWT that does.
-        # Reading it is the difference between a settings page that can warn and
-        # one that reports the failure afterwards.
-        access_token = tokens.get("access_token")
-        expires_at = jwt_expiry(access_token) if isinstance(access_token, str) else None
+        # The file states no expiry, but its access token's JWT does; the refresh
+        # path's reader takes it, so a settings page can warn before a run fails.
+        expires_at = codex_auth_expiry(blob)
         discovered.append(
             Discovered(
                 provider=CredentialProvider.OPENAI,

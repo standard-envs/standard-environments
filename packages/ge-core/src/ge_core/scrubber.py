@@ -54,6 +54,7 @@ __all__ = [
     "hint",
     "hint_tail",
     "is_sensitive_key",
+    "nested_secrets",
     "scrub_keyed_value",
     "scrub_structure",
     "scrub",
@@ -632,7 +633,7 @@ def _json_container_text(secret: str) -> bool:
         return False
     try:
         return isinstance(json.loads(secret), (dict, list))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return False
 
 
@@ -781,6 +782,31 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
+def nested_secrets(material: str) -> list[str]:
+    """The credential-shaped strings under a sensitive or token-named key in JSON
+    *material*, so one a task prints bare is masked; none for unreadable JSON."""
+    try:
+        parsed = json.loads(material)
+    except (ValueError, RecursionError):
+        return []
+    found: list[str] = []
+    pending: list[tuple[str | None, object]] = [(None, parsed)]
+    while pending:
+        key, value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.items())
+        elif isinstance(value, list):
+            pending.extend((key, item) for item in value)
+        elif (
+            isinstance(value, str)
+            and key
+            and (is_sensitive_key(key) or "token" in key.lower())
+            and has_credential_shape(value)
+        ):
+            found.append(value)
+    return found
+
+
 def scrub_materials(spec: Any) -> list[str]:
     """Every credential-shaped value a job spec or VM secret payload carries.
 
@@ -794,7 +820,10 @@ def scrub_materials(spec: Any) -> list[str]:
     ):
         env = getattr(credential, "env", None)
         if isinstance(env, dict):
-            materials.extend(v for v in env.values() if has_credential_shape(v))
+            for value in env.values():
+                if has_credential_shape(value):
+                    materials.append(value)
+                    materials.extend(nested_secrets(value))
     for runtime in (
         getattr(spec, "gateway_runtime", None),
         getattr(spec, "judge_gateway_runtime", None),
@@ -820,7 +849,7 @@ class Scrubber:
     __slots__ = ("_composites", "_form_bounds", "_forms", "_json_texts", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
-        self._secrets: list[str] = []
+        self._secrets: dict[str, None] = {}
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
@@ -837,20 +866,20 @@ class Scrubber:
         """Add a secret, refusing anything unsafe to mask."""
         require_credential_shape(secret)
         if secret not in self._secrets:
-            self._secrets.append(secret)
+            self._secrets[secret] = None
             self._forms.pop(secret, None)
             self._form_bounds.pop(secret, None)
             if _json_container_text(secret):
                 self._json_texts.add(secret)
             try:
                 parsed = json.loads(secret)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 return
             if not isinstance(parsed, (dict, list)):
                 return
             try:
                 canonical = _canonical_json(parsed)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 # `json.loads` accepts `NaN`/`Infinity`, which have no
                 # canonical form. Registration still masks the secret by its
                 # exact text; only the parsed-object match is unavailable.

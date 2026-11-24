@@ -3721,8 +3721,8 @@ class UserCredentialCreate(BaseModel):
     #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
     secret: CredentialSecret
-    #: When the provider says it stops working, if known. Stored, surfaced, and
-    #: enforced at run time; refresh is unspecified and not built.
+    #: When the provider says it stops working, if known (a sign-in's own expiry wins).
+    #: Stored, surfaced, and enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
     #: The owner's admin key this API key reads its spend through, if any.
     admin_credential_id: UUID | None = None

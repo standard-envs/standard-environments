@@ -504,6 +504,14 @@ regrades, and ingest labels it `score_reason = refusal` (`refusal_scored_zero`).
 exceptions, cancellation, and incomplete evidence keep their existing handling. The
 transcript and run list use the effective exception column; operators can still inspect the
 raw Harbor record.
+Since harbor-patches#109 (Harbor pin `326c62a9`, 2026-11-23) a multi-step trial's mean reward
+divides by the task's configured step count, and a step with no verifier result counts 0: its
+verifier failed, or it never ran because the chain stopped on a fatal failure, a refused step or
+`min_reward`. A chain that passes 2 of 8 steps and stops used to record 1.0 and now records 0.25,
+so a multi-step score with such a stop reads lower than before. Harbor's regrade uses the same
+function. GE reads Harbor's trial and step rewards as written (`reward_dimensions.py`) and
+computes no multi-step mean, so a trial stored under an earlier pin keeps the reward it was
+graded with until it is regraded ([harbor-fork-chain.md](harbor-fork-chain.md)).
 A timed-out attempt the verifier left with no reward at all (`ungraded_agent_error`, every
 recorded exception an `AgentTimeoutError`) is a finished attempt that scores 0: ingestion
 reads `zero_reward_view`, which adds `reward: 0.0`, and stores Harbor's payload unchanged

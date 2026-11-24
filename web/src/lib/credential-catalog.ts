@@ -156,8 +156,15 @@ export const PROVIDER_DESCRIPTORS: Record<
   meta: {
     label: "Meta",
     glyph: "ME",
-    // Muse Code reads only META_API_KEY, not a login file, so it has no OAuth descriptor.
-    secrets: { api_key: { hint: "Meta dashboard API key", entry: "paste" } },
+    secrets: {
+      // The auth.json a Linux `muse login` writes; a macOS sign-in stays in the Keychain.
+      oauth_subscription: {
+        hint: "Upload ~/.config/muse/auth.json from a Linux muse login",
+        entry: "file",
+        accept: "application/json,.json",
+      },
+      api_key: { hint: "Meta dashboard API key", entry: "paste" },
+    },
   },
 };
 
