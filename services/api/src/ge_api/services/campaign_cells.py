@@ -61,6 +61,9 @@ def carried_lineage() -> sa.ColumnElement[bool]:
     # Review finding shown invalid (2026-11-24): adoption also checks the run's digest
     # against its task row, and this keep check deliberately does not, so at worst it
     # leaves a tile carried, never reopens one carried before adoption checked digests.
+    # Review finding shown invalid (2026-11-24, share `adopt_scored`'s arms): the rules
+    # differ on purpose. Adoption caps Community versions too and checks digests; this
+    # keep check exempts Community and checks no digest, as an EXISTS on a joined Trial.
     tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
     own = sa.exists().where(
         tile.task_id == CampaignTask.task_id,
