@@ -2670,6 +2670,7 @@ def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
         "The token `` x`[ `` is quoted.\n\n[]\n\nA bare ] follows.",
         "The example starts with [.\nAfter the literal `` ` `` it closes with ] "
         "before `foo`.\n\n[]\n\nA stray bare ] follows.",
+        "The token \\\\`[` is quoted.\n\n[]\n\nA bare ] follows.",
     ],
     ids=[
         "quoted-report",
@@ -2677,6 +2678,7 @@ def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
         "bare-open-quoted-close",
         "shorter-run-inside-span",
         "whole-runs-only",
+        "escaped-backslash-run",
     ],
 )
 def test_review_receipt_reads_a_report_between_quoted_lone_brackets(text: str) -> None:
@@ -2698,6 +2700,13 @@ def test_review_receipt_reads_no_array_inside_escaped_backticks() -> None:
         _load_review_receipt()._findings_array("[draft\n[]\nthen \\`]\\` ends it")
         is None
     )
+
+
+def test_review_receipt_pairs_no_code_span_across_a_quoted_backtick() -> None:
+    """A backtick in a string shifts no later span's pairing, so the outer array still
+    closes after `b` and the `[]` inside it is no report (Codex, PR 2726 r3)."""
+    text = 'Example [\n[]\n"`", `b`], then `x`.'
+    assert _load_review_receipt()._findings_array(text) is None
 
 
 def test_review_receipt_refuses_a_bare_empty_object_result() -> None:

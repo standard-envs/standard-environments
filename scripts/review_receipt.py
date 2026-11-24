@@ -33,9 +33,8 @@ _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL 
 # array mid-sentence is prose.
 _ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
 _DECODER = json.JSONDecoder()
-# A span sits on one line between two whole backtick runs of one length, so a shorter
-# run may sit inside it; an escaped backtick opens none, and a wrapped span is prose.
-_CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
+_TICK_OR_SLASH = re.compile(r"[`\\]")
+_TICKS = re.compile(r"`+")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -297,26 +296,67 @@ def _completed(report: dict) -> bool:
     return status == "complete" or (status == "ok" and report.get("findings") == [])
 
 
+def _escape_end(text: str, index: int) -> int:
+    """Past the backslash run at *index*, and past the backtick it escapes when the run
+    is odd, since two backslashes escape each other (PR 2726 r3)."""
+    end = index
+    while text[end : end + 1] == "\\":
+        end += 1
+    return end + ((end - index) % 2 == 1 and text[end : end + 1] == "`")
+
+
+def _tick_end(text: str, index: int) -> tuple[int, int | None]:
+    """Where the backtick run at *index* ends, and where its code span ends: at the next
+    whole run of its length on its line, so a shorter run sits inside; None for none."""
+    run = _TICKS.match(text, index)
+    assert run is not None
+    line_end = text.find("\n", run.end())
+    close = re.compile(rf"(?<!`)`{{{len(run[0])}}}(?!`)").search(
+        text, run.end(), len(text) if line_end < 0 else line_end
+    )
+    return run.end(), close and close.end()
+
+
+def _code_spans(text: str) -> list[tuple[int, int]]:
+    """Each inline code span in text, in order, as (start, end); an escaped backtick or
+    a run its line never closes opens none."""
+    spans: list[tuple[int, int]] = []
+    mark = _TICK_OR_SLASH.search(text)
+    while mark:
+        if mark[0] == "\\":
+            index = _escape_end(text, mark.start())
+        else:
+            run_end, span_end = _tick_end(text, mark.start())
+            if span_end is not None:
+                spans.append((mark.start(), span_end))
+            index = span_end or run_end
+        mark = _TICK_OR_SLASH.search(text, index)
+    return spans
+
+
 def _span_end(text: str, start: int, codes: list[tuple[int, int]]) -> int | None:
     """Where the `[` at *start* closes, counting brackets only in its own span of
     *codes*, skipping strings; None when nothing closes it, so it hides nothing."""
     at = bisect.bisect_right(codes, (start, len(text))) - 1
     home = at >= 0 and start < codes[at][1]
-    # A quoted `[` closes inside its own code span; a bare one skips every code span.
-    stop, skip = (codes[at][1], len(codes)) if home else (len(text), at + 1)
+    # A quoted `[` closes inside its own code span; a bare one finds and skips each code
+    # span outside strings as it walks, so a backtick in a string pairs with none.
+    stop = codes[at][1] if home else len(text)
     depth, quoted, index = 0, False, start
     while index < stop:
-        if skip < len(codes) and index >= codes[skip][0]:
-            if not quoted:
-                index, skip = codes[skip][1], skip + 1
-                continue
-            skip += 1  # a backtick inside a string opens no code span
         char = text[index]
         if quoted:
             index += char == "\\"  # an escaped character never closes the string
             quoted = char != '"'
         elif char == '"':
             quoted = True
+        elif not home and char == "\\":
+            index = _escape_end(text, index)
+            continue
+        elif not home and char == "`":
+            run_end, span_end = _tick_end(text, index)
+            index = span_end or run_end
+            continue
         elif char in "[]":
             depth += 1 if char == "[" else -1
             if depth == 0:
@@ -342,7 +382,7 @@ def _findings_array(text: str) -> list | None:
     # a report, since Git rule 6 allows prose around one and text cannot tell the two
     # apart; the newest array wins, so a real report after an example is the one read.
     starts = {start.end() - 1: start[1] for start in _ARRAY_START.finditer(text)}
-    codes = [code.span() for code in _CODE_SPAN.finditer(text)]
+    codes = _code_spans(text)
     read_to = 0
     for bracket in re.finditer(r"\[", text):  # each that decodes marks its span read
         if bracket.start() < read_to:  # inside an array already read, so part of it
