@@ -159,3 +159,10 @@
   status: pass
   method: "Reread the Pinned tasks on Community bullet against sandbox_stage._halting_before_running: only the agent phase, and only before it ran, counts as stopped; a grader phase means the agent finished and the replacement grader must run."
   details: "Limited the halting rule to an agent that had not run."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-24T05:38:15.251706Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against started_jobs: a running Batch job is classified from its durable handle whenever one is stored, even ahead of a started projection, and job_started spares a grader and an unstoppered running agent while stopping a halting agent."
+  details: "Named the durable handle's precedence and the stopped-agent exception."

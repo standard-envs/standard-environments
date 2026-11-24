@@ -137,27 +137,31 @@ def started_job(job: JobSubmission) -> bool:
 async def started_jobs(
     session: AsyncSession, jobs: Sequence[JobSubmission]
 ) -> set[UUID]:
-    """The ids of *jobs* whose work has started, a Batch job whose durable handle is
-    ahead of its projection counting as started, its agent's or its grader's."""
-    started = {job.job_id for job in jobs if started_job(job)}
+    """The ids of *jobs* whose work has started; a running Batch job's durable handle
+    decides when one is stored, even ahead of its projected reference."""
     running_batch = [
         job.job_id
         for job in jobs
-        if job.job_id not in started
-        and job.status is RunStatus.RUNNING
+        if job.status is RunStatus.RUNNING
         and job.environment == RunnerEnvironment.GCPBATCH.value
     ]
+    durable: dict[UUID, str] = {}
     if running_batch:
-        durable = await session.execute(
+        rows = await session.execute(
             sa.select(
                 JobSubmission.job_id,
                 sa.cast(durable_batch_handle(), sa.Text),
             ).where(JobSubmission.job_id.in_(running_batch))
         )
-        started.update(
-            job_id
-            for job_id, handle in durable
+        durable = {job_id: handle for job_id, handle in rows.all()}
+    started: set[UUID] = set()
+    for job in jobs:
+        handle = durable.get(job.job_id)
+        running = (
+            job_started(RunnerEnvironment.GCPBATCH.value, RunStatus.RUNNING, handle)
             if handle is not None
-            and job_started(RunnerEnvironment.GCPBATCH.value, RunStatus.RUNNING, handle)
+            else started_job(job)
         )
+        if running:
+            started.add(job.job_id)
     return started

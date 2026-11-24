@@ -672,6 +672,34 @@ async def test_removing_a_task_stops_a_placement_batch_cancelled(
     assert await _stamped(session, {job_id}) == {job_id}
 
 
+async def test_removing_a_task_reads_the_durable_handle_over_a_started_projection(
+    client, session, users, fake_catalogs
+) -> None:
+    """A projected RUNNING agent can be stale while the durable handle shows the
+    placement cancelled and to be replaced, so the handle decides and the job stops."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status, job.environment = RunStatus.RUNNING, "gcpbatch"
+    job.external_ref = _batch_handle("RUNNING")
+    session.add(
+        RunnerHandle(
+            job_id=job_id,
+            provider="gcpbatch",
+            handle=_batch_handle(
+                "CANCELLATION_IN_PROGRESS", datetime(2026, 1, 1, tzinfo=UTC)
+            ),
+        )
+    )
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {job_id}) == {job_id}
+
+
 async def test_removing_a_task_cancels_a_retry_an_earlier_group_queued(
     client, session, users, fake_catalogs
 ) -> None:
