@@ -1427,7 +1427,13 @@ that plans owners (`PLAN_OWNERS`, a task removal's) has them locked even when no
 holds its families. A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
-their first mark, so those marks land there and not at commit. Deleting a draft removes
+their first mark, so those marks land there and not at commit. Every member mark
+(`_mark_member_boards`: a create, an append of owned tasks or forks, a reorder, a
+replace) does the same with its benchmark as a planned owner (2026-11-24), so a
+transaction that queued scores before its member write never asks a family after it. Like
+the repoint, it defers the projection's campaign and comparison steps (`defer=True`) and
+runs them after its marks, with a reorder's dropped families in the same campaign step.
+Deleting a draft removes
 every version first and then projects and marks once (`mark_removed`), since a second
 version's removal would queue a family after the first one's marks began. A drain only try-locks a
 family while it skips the unscored ones and blocks on the families it projects after that.

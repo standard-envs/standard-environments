@@ -354,7 +354,7 @@ A campaign on a published benchmark pins its members at start, and unpublishing,
 deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). Removing a member
 (`set_member_order`) reopens, in that commit, every live campaign's carried tile whose trial
 counted only through this benchmark's publication of it, this benchmark's own campaign included
-(2026-11-24). A repository import's sync (`replace_owned_tasks`) runs as a contributor, which a
+(2026-11-24), in the same campaign step as the queued scores its member mark projected. A repository import's sync (`replace_owned_tasks`) runs as a contributor, which a
 published benchmark refuses, so it never drops such a member. Unpublishing, archiving or deleting
 the benchmark does the same for every member, in that write's commit (`follow_closed`, run by
 `end_benchmark_campaigns`). The detail page shows a
@@ -806,7 +806,9 @@ takes the identity lock before its base task, and a fork draft's parent before
 the identity, as resuming that fork draft does), and the save's repoint locks the
 owner's benchmarks sorted by id whatever the query plan, after projecting the transaction's
 queued scores so no score-family lock is asked once a board is marked (stage order in
-analyze-board.md). The save locks the task
+analyze-board.md). Every member write that marks (a create, an append of owned tasks or
+forks, a reorder, a replace) projects them the same way first (`_mark_member_boards`,
+2026-11-24), and follows their campaigns and comparisons after its marks. The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is

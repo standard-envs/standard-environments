@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-c3-member-mark-projects-first"
+  at: "2026-11-24T19:59:16.453252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for project_before_locks, _mark_member_boards, mark_member_boards, lock order, LockOrderError and _follow_dropped: no hit, so no campaigns text depends on the member-mark projection. The rest of the note was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-c3-member-mark-projects-first"
+  at: "2026-11-24T19:59:17.387592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its listed source test_skill2env_683_feedback.py gained a lock-order test. Searched the note for 683, member limit, MEMBER_LIMIT and capacity: only the sources list (line 333) names the file; no prose describes the member-mark lock order. The rest of the note was not re-read."
