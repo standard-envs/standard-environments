@@ -129,6 +129,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
             )
             assert any(
                 re.search(r"incident|measured|trial|failure|failed", row, re.I)
+                and not re.search(r"no\s+incident|not\s+recorded", row, re.I)
                 for row in above
             ), (path.name, line.strip())
     python = workflow()["jobs"]["python-tests"]
