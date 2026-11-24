@@ -1004,7 +1004,7 @@ def _release_zero_first(
             **poll,
         },
         capture_output=True,
-        cwd=tmp_path,
+        cwd=ROOT,
         text=True,
     )
 
