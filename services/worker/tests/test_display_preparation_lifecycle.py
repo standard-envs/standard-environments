@@ -1010,10 +1010,18 @@ async def test_run_list_rows_consumer_exit_stops_worker(lifecycle, monkeypatch):
 
 
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
-async def test_campaign_follow_asks_are_served_by_the_control_worker(
-    lifecycle, monkeypatch, scope, starts
+@pytest.mark.parametrize(
+    "consumer_path",
+    [
+        "ge_api.services.campaign_follow_asks.campaign_follows",
+        "ge_api.services.campaign_expiry.campaign_expiries",
+    ],
+    ids=["follow", "expiry"],
+)
+async def test_campaign_consumers_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts, consumer_path
 ):
-    """Only a control worker answers the asks a failed campaign follow leaves."""
+    """Only a control worker serves campaign follow asks and expiry deadlines."""
     lifecycle.settings.serves = [scope]
     started = asyncio.Event()
     startup_complete = asyncio.Event()
@@ -1028,9 +1036,7 @@ async def test_campaign_follow_asks_are_served_by_the_control_worker(
         await stop.wait()
 
     consumer = AsyncMock(side_effect=consume)
-    monkeypatch.setattr(
-        "ge_api.services.campaign_follow_asks.campaign_follows", consumer
-    )
+    monkeypatch.setattr(consumer_path, consumer)
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
@@ -1088,12 +1094,19 @@ async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch)
         await asyncio.wait_for(main.run(), 2)
 
 
-async def test_campaign_follow_consumer_exit_stops_worker(lifecycle, monkeypatch):
-    """A dead campaign follow consumer cannot leave a healthy-looking control worker."""
-    monkeypatch.setattr(
-        "ge_api.services.campaign_follow_asks.campaign_follows", AsyncMock()
-    )
-    with pytest.raises(WorkerFailFast, match="campaign follow consumer stopped"):
+@pytest.mark.parametrize(
+    ("consumer_path", "name"),
+    [
+        ("ge_api.services.campaign_follow_asks.campaign_follows", "campaign follow"),
+        ("ge_api.services.campaign_expiry.campaign_expiries", "campaign expiry"),
+    ],
+)
+async def test_campaign_consumer_exit_stops_worker(
+    lifecycle, monkeypatch, consumer_path, name
+):
+    """A dead campaign consumer fails the control worker."""
+    monkeypatch.setattr(consumer_path, AsyncMock())
+    with pytest.raises(WorkerFailFast, match=f"{name} consumer stopped"):
         await asyncio.wait_for(main.run(), 2)
 
 

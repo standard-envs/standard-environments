@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.base import in_arrays, uuid_array
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -627,7 +628,7 @@ async def _claim(
     display_name = await session.scalar(
         sa.select(User.display_name).where(User.user_id == principal.user_id)
     )
-    now = datetime.now(UTC)
+    now = await database_now(session)
     members = join.source.members(join.campaign_id)
     fields = {
         "campaign_id": sa.literal(join.campaign_id, sa.Uuid),
@@ -735,21 +736,29 @@ async def _empty_range(session: AsyncSession, join: _Join) -> CampaignRefused:
     )
 
 
-async def _release(session: AsyncSession, join: _Join, principal: Principal) -> None:
-    """Give a refused join's unbound claims back, in a transaction of their own."""
-    await session.rollback()
+async def _release(
+    session: AsyncSession,
+    join: _Join,
+    principal: Principal,
+    generations: Mapping[UUID, tuple[datetime, int]],
+    now: datetime,
+) -> None:
+    """Give back only this launch's still-unbound claim generations."""
+    stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
+    if not stamps:
+        return
     freed = await session.scalars(
         sa.update(CampaignTask)
         .where(
             *_this_join(join, principal.user_id),
             CampaignTask.state == "claimed",
             CampaignTask.group_id.is_(None),
+            _matching_claim_stamps(stamps),
         )
-        .values(**open_cell(datetime.now(UTC)))
+        .values(**open_cell(now))
         .returning(CampaignTask.task_id)
     )
     await follow_new_versions(session, [(join.campaign_id, task) for task in freed])
-    await session.commit()
 
 
 async def _release_after_late_score(
@@ -783,24 +792,7 @@ async def _release_after_late_score(
             if return_count > 0
         ]
         restored = await adopt_returned_locked(session, returned_tiles, now)
-    stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
-    if stamps:
-        freed = list(
-            await session.scalars(
-                sa.update(CampaignTask)
-                .where(
-                    *_this_join(join, principal.user_id),
-                    CampaignTask.state == "claimed",
-                    CampaignTask.group_id.is_(None),
-                    _matching_claim_stamps(stamps),
-                )
-                .values(**open_cell(now))
-                .returning(CampaignTask.task_id)
-            )
-        )
-        await follow_new_versions(
-            session, [(join.campaign_id, task_id) for task_id in freed]
-        )
+    await _release(session, join, principal, generations, now)
     if restored:
         await recount_campaigns(session, restored)
     await session.commit()
@@ -955,7 +947,9 @@ async def _claim_launch_bind(
         await _release_after_late_score(session, join, principal, generations)
         raise
     except Exception:
-        await _release(session, join, principal)
+        await session.rollback()
+        await _release(session, join, principal, generations, datetime.now(UTC))
+        await session.commit()
         raise
     result = CampaignJoinRead(
         campaign_id=join.campaign_id,

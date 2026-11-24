@@ -1,0 +1,34 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:44.705719Z"
+  kind: reread
+  status: pass
+  method: "Partial reread of campaign state and event chain, committed queue notices, and control consumer lifecycle against campaign_expiry, campaign_reconcile, the wake triggers and worker registration. Other sections not reread."
+  details: "Existing start and claim rows own their deadlines. The control worker waits on the committed subject or nearest deadline, shares guarded transitions with the compatibility sweep, and fences refusal cleanup by claim generation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:44.705719Z"
+  kind: reread
+  status: pass
+  method: "Partial reread of campaign state and event chain, committed queue notices, and control consumer lifecycle against campaign_expiry, campaign_reconcile, the wake triggers and worker registration. Other sections not reread."
+  details: "Existing start and claim rows own their deadlines. The control worker waits on the committed subject or nearest deadline, shares guarded transitions with the compatibility sweep, and fences refusal cleanup by claim generation."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:44.705719Z"
+  kind: reread
+  status: pass
+  method: "Partial reread of campaign state and event chain, committed queue notices, and control consumer lifecycle against campaign_expiry, campaign_reconcile, the wake triggers and worker registration. Other sections not reread."
+  details: "Existing start and claim rows own their deadlines. The control worker waits on the committed subject or nearest deadline, shares guarded transitions with the compatibility sweep, and fences refusal cleanup by claim generation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:45.561863Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides against the changed Start or join block in docs_seed/campaigns.json and 15-minute campaign expiry constant. Other authoring sections not reread."
+  details: "The Campaigns guide gives the recovery window for interrupted starts and unbound claims."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:46.421598Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Campaigns and docs_seed, and read Starter guides. The change touches Campaigns guide text and a campaign wake subject. Import, rendering, permissions and publishing behavior not reread."
