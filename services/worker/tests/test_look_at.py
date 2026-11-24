@@ -564,7 +564,7 @@ async def test_the_pass_returns_seconds_to_the_next_future_look(sessions) -> Non
     before = await _db_now(sessions)
     wait = await activities.wake_due()
     after = await _db_now(sessions)
-    assert wait is not None
+    assert wait is not None and wait > 0
     assert (
         (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
     )
@@ -623,7 +623,7 @@ async def test_a_future_due_time_is_not_woken_and_is_reported(sessions) -> None:
     wait = await _activities(sessions, client).wake_due()
     after = await _db_now(sessions)
     assert client.signals == []
-    assert wait is not None
+    assert wait is not None and wait > 0
     assert (
         (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
     )
