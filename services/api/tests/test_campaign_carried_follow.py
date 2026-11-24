@@ -21,6 +21,7 @@ from test_campaigns_convert_api import (
 from test_campaigns_custom_api import _publish
 from test_dataset_reads_api import CURATOR
 from test_fork_origin import _fork_into_benchmark
+from test_private_round_completion_api import _newer_version
 from test_round_completion_api import _declares
 
 from ge_api.db.tables import (
@@ -33,8 +34,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services import score_projection
 from ge_api.services.campaign_reconcile import reconcile_campaigns
+from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.fork_run_returns import undo_return
 from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_core.ports.identity import Principal, Role
 
 
 async def _finished(session, campaign_id) -> int:
@@ -97,6 +100,54 @@ async def test_a_carried_tile_reopens_when_its_older_version_turns_private(
     assert await _finished(session, campaign_id) == finished - 1
     other = await _carried(session, campaign_id, other_task)
     assert (other.state, other.trial_id, other.updated_at) == kept
+
+
+async def test_a_repoint_reopens_a_carried_tile_its_own_transaction_hid(
+    client, session, users, fake_catalogs
+) -> None:
+    """A version hidden earlier in a save's transaction projects inside its repoint, and
+    the repoint follows that family's carried tile with no drain after it."""
+    campaign_id, older, newer, _ = await _convert_older_version(
+        client, session, fake_catalogs
+    )
+    [other] = [t for t in await _cells(session, campaign_id) if t.task_id != newer]
+    moving = await session.get(Task, other.task_id)
+    owner = moving.contributor_id
+    draft = CustomBenchmark(
+        owner_id=owner,
+        name=f"draft-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(draft)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=draft.benchmark_id,
+            ordinal=0,
+            task_id=moving.task_id,
+            task_digest=moving.digest,
+        )
+    )
+    await _hide(client, older)
+    # The hide's route only flushes, so its family row waits in this transaction.
+    tile = await _carried(session, campaign_id, newer)
+    assert tile.state == "finished"
+
+    # The route's opening commit expired the row; the save reads it again.
+    await session.refresh(moving)
+    fixed = _newer_version(moving)
+    fixed.version = moving.version + 1
+    fixed.digest = "sha256:" + uuid4().hex * 2
+    fixed.archive_digest = "sha256:" + uuid4().hex * 2
+    session.add(fixed)
+    await repoint_members(
+        session, Principal(user_id=owner, role=Role.CONTRIBUTOR), moving, fixed
+    )
+
+    tile = await _carried(session, campaign_id, newer)
+    assert (tile.state, tile.trial_id) == ("open", None)
 
 
 async def test_a_carried_tile_reopens_when_its_private_member_leaves_the_benchmark(
@@ -227,7 +278,6 @@ async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
             f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
         )
         assert undone.status_code == 204, undone.text
-        await drain_score_queue(session, rebuild=False)
     else:
         # Left uncommitted, the row waits for the worker, as a bulk commit's rows do.
         await undo_return(session, UUID(fork_id))
