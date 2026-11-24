@@ -2787,6 +2787,7 @@ async def _dataset_boards(
             kept.setdefault(g.dataset_id, []).append(g)
     # The rounds are the community pool's over every member, so a held family the pool
     # counts marks them whether or not a group compares it; a private run marks none.
+
     # Review (gitar, narrow this check to the held families) does not hold: the caller
     # passes `change.on(held)`, so `counted` is narrowed already; see the test named
     # `test_a_family_the_dataset_does_not_hold_does_not_mark_its_header`.
