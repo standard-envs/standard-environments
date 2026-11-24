@@ -10,12 +10,15 @@ import logging
 import re
 import shutil
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 from temporalio import workflow
 from temporalio.client import (
     Client,
@@ -861,8 +864,8 @@ def test_the_review_runner_relaunch_is_a_row_only_while_the_app_is_set(
     nothing either; with all set it runs every five minutes."""
     api = ApiSettings(
         review_runners_app_id=5772031,
-        review_runners_private_key="key",
-        review_runners_webhook_secret="whsec",
+        review_runners_private_key=SecretStr("key"),
+        review_runners_webhook_secret=SecretStr("whsec"),
         review_runners_image="image",
         review_runners_service_account="runner@proj.iam.gserviceaccount.com",
     )
@@ -880,6 +883,55 @@ def test_the_review_runner_relaunch_is_a_row_only_while_the_app_is_set(
     if on:
         assert rows["review-runner-relaunch"].every == timedelta(minutes=5)
         assert rows["review-runner-relaunch"].method == "relaunch_review_runners"
+
+
+@pytest.mark.parametrize(("project", "started"), [("proj", 2), (None, 0)])
+async def test_the_relaunch_row_runs_one_pass_on_the_clients_it_opens(
+    monkeypatch: pytest.MonkeyPatch, project: str | None, started: int
+) -> None:
+    """The row's method opens the App's GitHub and Batch clients and hands them to one
+    pass, returning its count; with the Batch project unset it opens nothing."""
+    api = ApiSettings(
+        review_runners_app_id=5772031,
+        review_runners_private_key=SecretStr("key"),
+        review_runners_webhook_secret=SecretStr("whsec"),
+        review_runners_image="image",
+        review_runners_service_account="runner@proj.iam.gserviceaccount.com",
+    )
+    core = SimpleNamespace(
+        gcpbatch=GcpBatchSettings(project=project, region="us-east1")
+    )
+    clients = (object(), object())
+    opened: list[tuple[Any, ...]] = []
+    passes: list[tuple[Any, ...]] = []
+
+    @asynccontextmanager
+    async def connected(app_id, key, shape, settings):  # noqa: ANN001, ANN202
+        """Record what the clients were opened with, and yield two stand-ins."""
+        opened.append((app_id, key, shape.project, settings))
+        yield clients
+
+    async def relaunch_waiting(github, batch, shape, now):  # noqa: ANN001, ANN202
+        """Record what the pass was given; it started two runners."""
+        passes.append(((github, batch), shape.project, now))
+        return 2
+
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: api)
+    monkeypatch.setattr("ge_worker.service.connected", connected)
+    monkeypatch.setattr("ge_worker.service.relaunch_waiting", relaunch_waiting)
+    service: Any = JobService.__new__(JobService)
+    service._services = SimpleNamespace(settings=core)
+    before = datetime.now(UTC)
+
+    assert await service.relaunch_review_runners() == started
+
+    if project is None:
+        assert opened == [] and passes == []
+        return
+    assert opened == [(5772031, "key", "proj", core)]
+    [(given, shape_project, now)] = passes
+    assert given == clients and shape_project == "proj"
+    assert before <= now <= datetime.now(UTC)
 
 
 async def _identity_sync_service(session, isolated_engine, monkeypatch, events):

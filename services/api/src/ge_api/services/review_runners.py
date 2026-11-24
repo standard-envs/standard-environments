@@ -186,8 +186,12 @@ class Installed(Runners, Protocol):
         """The run's review jobs queued before *queued_before* that still wait."""
         ...
 
-    async def left_over(self, installation_id: int, repository: str) -> list[ReviewJob]:
-        """The ended jobs whose idle review runner GitHub still lists."""
+    async def idle(self, installation_id: int, repository: str) -> list[ReviewJob]:
+        """The job each idle review runner GitHub lists is named for."""
+        ...
+
+    async def finished(self, job: ReviewJob) -> bool:
+        """Whether the job completed; a number naming no job here has not."""
         ...
 
     async def held(self, job: ReviewJob) -> bool:
@@ -331,12 +335,12 @@ class GithubRunners:
                 )
         return waiting
 
-    async def left_over(self, installation_id: int, repository: str) -> list[ReviewJob]:
-        """The ended jobs whose idle review runner GitHub still lists, so `retire`
-        can remove the runner and its VM."""
+    async def idle(self, installation_id: int, repository: str) -> list[ReviewJob]:
+        """The job each idle review runner GitHub lists is named for; `finished` says
+        which ended, so `retire` can remove that runner and its VM."""
         scope = ReviewJob("completed", 0, repository, installation_id, ())
         headers = await self._headers(scope)
-        ended: list[ReviewJob] = []
+        named: list[ReviewJob] = []
         # Review finding shown invalid: once GitHub drops an ended job's runner, its
         # VM has exited or met MAX_RUN_SECONDS, and Batch has deleted it. The finished
         # job record holds no VM, and its id belongs to that one job.
@@ -349,15 +353,19 @@ class GithubRunners:
             if runner["busy"] or not re.fullmatch(r"[1-9][0-9]*", number):
                 continue
             job = ReviewJob("completed", int(number), repository, installation_id, ())
-            if str(runner["name"]) != job.runner:
-                continue
-            try:
-                if await self.ended(job):
-                    ended.append(job)
-            except httpx.HTTPStatusError as error:
-                if error.response.status_code != 404:
-                    raise  # A 404 is a runner whose number names no job here.
-        return ended
+            if str(runner["name"]) == job.runner:
+                named.append(job)
+        return named
+
+    async def finished(self, job: ReviewJob) -> bool:
+        """Whether the job completed; GitHub's 404 means the runner's number names no
+        job in this repository, so that runner is not ours to retire."""
+        try:
+            return await self.ended(job)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                return False
+            raise
 
     async def _status(self, job: ReviewJob) -> str:
         """GitHub's status for the job: `queued`, `in_progress` or `completed`."""
@@ -645,7 +653,7 @@ async def relaunch_waiting(
 
     async def attempt[T](name: str, step: Awaitable[T]) -> T | None:
         """Await one step; a failure is logged and added to `failed` under *name*, and
-        the pass goes on to the next installation, repository, run or job."""
+        the pass goes on to the next installation, repository, run, job or runner."""
         try:
             return await step
         except Exception as exc:
@@ -664,10 +672,11 @@ async def relaunch_waiting(
                     launched += bool(
                         await attempt(job.runner, relaunch(job, github, jobs, shape))
                     )
-            left = github.left_over(installation, repository)
-            for job in await attempt(f"{repository} runners", left) or []:
-                await attempt(job.runner, retire(job, github, jobs, shape))
-    # The pass raises only once every installation, repository, run and job was tried.
+            idle = github.idle(installation, repository)
+            for job in await attempt(f"{repository} runners", idle) or []:
+                if await attempt(job.runner, github.finished(job)):
+                    await attempt(job.runner, retire(job, github, jobs, shape))
+    # The pass raises only once every repository, run, job and runner was tried.
     if failed:
         raise RuntimeError("review runner relaunch failed -- " + "; ".join(failed))
     return launched

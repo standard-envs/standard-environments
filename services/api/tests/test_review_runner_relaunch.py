@@ -111,9 +111,13 @@ class FakeInstalled(FakeRunners):
         self.asked_before.append(queued_before)
         return self.jobs_waiting
 
-    async def left_over(self, installation_id: int, repository: str) -> list[ReviewJob]:
-        """The ended jobs whose runner is still listed."""
+    async def idle(self, installation_id: int, repository: str) -> list[ReviewJob]:
+        """The jobs the listed idle runners are named for."""
         return self.jobs_left
+
+    async def finished(self, job: ReviewJob) -> bool:
+        """Every job an idle runner here is named for has ended."""
+        return True
 
     async def remove(self, job: ReviewJob, runner_id: int) -> None:
         """Take the runner back by id and free its name, as GitHub does."""
@@ -266,11 +270,13 @@ class Estate:
         jobs: dict[int, list[dict]] | None = None,
         runners: list[dict] | None = None,
         states: dict[int, str] | None = None,
+        failing: tuple[int, ...] = (),
     ) -> None:
         """Each argument is what GitHub lists or reports for this repository; a run
-        with no entry in *jobs* answers its job list with a 502."""
+        with no entry in *jobs*, and a job in *failing*, are answered with a 502."""
         self.runs, self.jobs = runs or {}, jobs or {}
         self.runners, self.states = runners or [], states or {}
+        self.failing = failing
         self.seen: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -301,6 +307,8 @@ class Estate:
             return httpx.Response(201, json=registered)
         if path.startswith("/repos/acme/widgets/actions/jobs/"):
             job_id = int(path.rsplit("/", 1)[1])
+            if job_id in self.failing:
+                return httpx.Response(502, json={"message": "Server Error"})
             if job_id not in self.states:
                 return httpx.Response(404, json={"message": "Not Found"})
             return httpx.Response(200, json={"status": self.states[job_id]})
@@ -387,11 +395,13 @@ async def test_a_left_over_runner_is_an_idle_review_runner_whose_job_ended(
         ],
         states={4242: "completed", 4243: "queued", 4244: "completed"},
     )
+    batch = FakeBatch()
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
-        left = await GithubRunners(5772031, pem, client).left_over(77, REPOSITORY)
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
-    assert left == [LEFT]
+    assert batch.deleted == [VM]
 
 
 async def test_a_runner_only_named_like_ours_is_never_taken_for_one(app_key) -> None:
@@ -408,11 +418,35 @@ async def test_a_runner_only_named_like_ours_is_never_taken_for_one(app_key) -> 
         ],
         states={4242: "completed"},
     )
+    batch = FakeBatch()
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
-        left = await GithubRunners(5772031, pem, client).left_over(77, REPOSITORY)
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
-    assert left == [LEFT]
+    assert batch.deleted == [VM]
+
+
+async def test_one_runners_refused_status_read_skips_no_other_runner(app_key) -> None:
+    """A runner whose job status GitHub refuses still lets an ended job's runner and
+    VM go, and the pass fails once every runner was read."""
+    pem, _ = app_key
+    estate = Estate(
+        runners=[
+            {"id": 31, "name": "review-runner-4242", "busy": False},
+            {"id": 32, "name": "review-runner-4243", "busy": False},
+        ],
+        states={4242: "completed"},
+        failing=(4243,),
+    )
+    batch = FakeBatch()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        github = GithubRunners(5772031, pem, client)
+        with pytest.raises(RuntimeError, match="review-runner-4243: HTTPStatusError"):
+            await relaunch_waiting(github, batch, SHAPE, NOW)
+
+    assert batch.deleted == [VM]
 
 
 async def test_one_repositorys_failure_skips_no_other_repository() -> None:
@@ -498,9 +532,7 @@ async def test_a_failed_runner_listing_still_starts_the_waiting_jobs() -> None:
     class RunnersRefused(FakeInstalled):
         """GitHub refuses the repository's runner list."""
 
-        async def left_over(
-            self, installation_id: int, repository: str
-        ) -> list[ReviewJob]:
+        async def idle(self, installation_id: int, repository: str) -> list[ReviewJob]:
             """Refuse, as a 403 on the runner list would."""
             raise RuntimeError("runners refused")
 

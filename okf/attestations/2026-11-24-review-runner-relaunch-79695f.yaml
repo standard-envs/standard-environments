@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (runs, waiting, left_over, held, relaunch, relaunch_waiting) after review round 1; the other sections were not re-read again."
   details: "A lost delivery now states the open pull request filter exactly (a job is relaunched when its run's head branch or SHA has an open pull request, a closed one sharing that head included), the held-name check before deleting a found Batch job, and a refused run read as its own failure."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-relaunch"
+  at: "2026-11-24T12:28:04.857694Z"
+  kind: reread
+  status: pass
+  method: "Re-read A lost delivery against services/api/src/ge_api/services/review_runners.py (idle, finished, relaunch_waiting) after splitting left_over into idle and a per-runner finished check; the other sections were not re-read again."
+  details: "The failure paragraph now names a runner whose job status GitHub will not report as one more failure that stops none of the others."
