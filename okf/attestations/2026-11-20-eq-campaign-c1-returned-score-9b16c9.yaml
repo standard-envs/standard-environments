@@ -19,3 +19,10 @@
   status: pass
   method: "Read the changed sections of okf/architectures/campaigns.md (claim, bind fence, event chain, reconcile) against campaigns.py (_hold_open, _preclaim_returned, _claim_launch_bind, _release_after_late_score, _bind), campaign_cells.py (hold_campaigns, follow_jobs, returned_finished_tiles, adopt_returned_tiles_locked, readopt_open_returned, finished_cells) and campaign_reconcile.py (_readopt_returned); did not re-read the unchanged sections."
   details: "Split the C1 paragraphs into plain sentences with every identifier kept; follow_jobs holds campaigns before tile locks, and the re-adopt predicate equals finished_cells' rule since eligible trials are always class scored."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:31:24.071074Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the event-chain paragraph against follow_jobs and follow_queued_jobs after the task-fix lock change (extra campaigns locked FOR UPDATE once via lock_campaigns(ending=True))."
