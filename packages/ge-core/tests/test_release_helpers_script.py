@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -562,19 +564,78 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     ).exists()
 
 
+def _bash_version(bash: str) -> str | None:
+    """The major.minor of this bash, or None when it will not run."""
+    try:
+        version = subprocess.run(
+            [bash, "-c", 'printf "%s.%s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None
+    if version.returncode != 0:
+        return None
+    return version.stdout.strip()
+
+
+def _bash_32_candidates() -> tuple[str, ...]:
+    """Bash executables that might be 3.2.
+    /bin/bash is first; a copy elsewhere still counts."""
+    ordered = ["/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]
+    found = shutil.which("bash")
+    if found is not None and found not in ordered:
+        ordered.append(found)
+    return tuple(ordered)
+
+
 def _bash_32() -> str:
-    """Bash 3.2, not whichever `bash` is first on PATH.
-    A newer bash has inherit_errexit, so the old script would pass."""
-    bash = "/bin/bash"
-    version = subprocess.run(
-        [bash, "-c", 'printf "%s.%s\\n" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
-        check=True,
-        capture_output=True,
-        text=True,
+    """A bash 3.2 for the listing regression.
+    No 3.2 skips that case; a newer bash must not run it."""
+    for bash in _bash_32_candidates():
+        if _bash_version(bash) == "3.2":
+            return bash
+    pytest.skip("bash 3.2 is not installed")
+
+
+def _fake_bash(path: Path, version: str) -> None:
+    """A bash stand-in that reports one version.
+    It ignores the script it was asked to run."""
+    path.write_text(f"#!/bin/sh\nprintf '%s' '{version}'\n")
+    path.chmod(0o755)
+
+
+def test_a_missing_bash_32_skips_the_listing_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No bash 3.2 skips this case instead of failing the file.
+    The other tests never call this helper."""
+    newer = tmp_path / "bash"
+    _fake_bash(newer, "5.2")
+    monkeypatch.setattr(
+        sys.modules[__name__], "_bash_32_candidates", lambda: (str(newer),)
     )
-    if version.stdout.strip() != "3.2":
-        raise AssertionError(f"{bash} is {version.stdout.strip()}, not 3.2")
-    return bash
+
+    with pytest.raises(pytest.skip.Exception, match="bash 3.2 is not installed"):
+        _bash_32()
+
+
+def test_bash_32_is_taken_from_wherever_it_is_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bash 3.2 later in the list runs the case.
+    The host /bin/bash is not the only place it can live."""
+    newer = tmp_path / "new"
+    older = tmp_path / "old"
+    _fake_bash(newer, "5.2")
+    _fake_bash(older, "3.2")
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_bash_32_candidates",
+        lambda: (str(newer), str(older)),
+    )
+
+    assert _bash_32() == str(older)
 
 
 def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
