@@ -330,7 +330,8 @@ compute and the write shared one transaction, 90 to 175 s a step on production, 
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
 migration `5e7a1c9d2b4f`) from ever getting its lock. The judge pairing, the stored rounds
 (`_read_stored_rounds`, then `_write_stored_rounds`; one workflow runs an owner's passes
-one at a time, so they need no lock or mark check) and a model setup split the same way.
+one at a time, so they need no lock or mark check), a dataset's rounds header (below) and a
+model setup split the same way.
 Deleting a task version needs no rebuild of its own: both
 delete paths remove its runs first in their own commit, which marks the boards while
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
@@ -421,15 +422,17 @@ the same for two datasets or four, because main marked nothing for it (13 statem
 and no write on `f46c0b6237`, 17 and 19 here). A scored trial marks a
 published dataset's header before any group exists, so a rolled-back campaign publish
 leaves that one mark and none of a group board's.
-`rebuild_dataset` writes the rows first, before the group boards, in one commit under the
-dataset's advisory lock (`_rebuild_rounds_header`, the `rounds` lap of the timing line).
-`build_dataset_rounds` takes the header row, scores, replaces the rows and `clear_mark`
-settles the mark by its digest, so a mark made while the build runs outlives the pass and
-the pass asks another. A failed build keeps the old rows and the mark and reports the
-pass failed. A family event marks without the dataset lock and without locking an existing
+`rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
+the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no
+transaction open, then one short commit under the dataset's advisory lock
+(`write_dataset_rounds`) takes the header row and replaces the rows, and `clear_mark` settles
+the mark by its digest, so a mark made while the rows score outlives the pass and the pass
+asks another. That commit writes nothing when a mark the step saw is gone or a `definition`
+mark moved (`_rebuild_step`), or when the dataset is no longer published. A failed build keeps
+the old rows and the mark and reports the pass failed. A family event marks without the dataset lock and without locking an existing
 header row, so it never waits for a build, which a two-connection test shows with a lock
 timeout. A publish or group save takes the dataset lock as before, so it waits behind a
-header build as it waits behind a group board's step. A NaN cost never gets this far: the
+header write as it waits behind a group board's store. A NaN cost never gets this far: the
 family's projection fails first, for every board, and the queue row stays.
 The start-up pass (`backfill_dataset_headers`) inserts an unbuilt, unmarked header
 (`stored_at` null, no rows) for every published dataset without one, in one statement,

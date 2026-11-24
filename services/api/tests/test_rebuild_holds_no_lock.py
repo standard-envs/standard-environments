@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardGroup,
     StoredBenchmarkRounds,
+    StoredDatasetRounds,
     User,
 )
 from ge_api.services import analyze_cells, analyze_parts, analyze_stats
@@ -135,9 +136,9 @@ async def _benchmark_case(engine, monkeypatch, compute="group_statistics") -> Ca
     )
 
 
-async def _dataset_case(engine, monkeypatch) -> Case:
+async def _dataset_case(engine, monkeypatch, rounds: bool = False) -> Case:
     """A published dataset with a saved group and no board; the pass pauses in the
-    group's compute."""
+    group's compute, or as it scores the marked rounds header when *rounds*."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as seed:
         await _users(seed)
@@ -146,9 +147,15 @@ async def _dataset_case(engine, monkeypatch) -> Case:
         await _round(seed, members)
         # No app component is seeded, so no member may name an app at commit.
         await seed.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+        if rounds:
+            await analyze_stats.backfill_dataset_headers(factory)
         await drain_score_queue(seed, rebuild=False)
         await seed.commit()
-    pause = _pause_at(monkeypatch, analyze_stats, "group_statistics")
+    pause = (
+        _pause_async(monkeypatch, analyze_stats, "dataset_rounds_for_store")
+        if rounds
+        else _pause_at(monkeypatch, analyze_stats, "group_statistics")
+    )
 
     async def boards() -> list:
         """The dataset's group boards."""
@@ -594,3 +601,16 @@ async def test_a_benchmark_computing_its_rounds_holds_no_transaction(
     async with case.factory() as session:
         stored = await session.get(StoredBenchmarkRounds, case.owner[1])
     assert stored is not None
+
+
+async def test_a_dataset_computing_its_rounds_holds_no_transaction(
+    isolated_engine, monkeypatch
+):
+    """A pass paused as it scores the rounds header leaves no session idle in a
+    transaction and no table locked, and the write then stores the rounds."""
+    case = await _dataset_case(isolated_engine, monkeypatch, rounds=True)
+    found, _ = await _meanwhile(case, lambda: _held(isolated_engine))
+    assert found == {"idle in transaction": 0, "tables a migration would wait on": []}
+    async with case.factory() as session:
+        header = await session.get(StoredDatasetRounds, case.owner[1])
+    assert header is not None and header.stored_at is not None

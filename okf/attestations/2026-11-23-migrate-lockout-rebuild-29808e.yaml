@@ -60,3 +60,17 @@
   status: pass
   method: "Re-read the one sentence round 3 rewords (a saved setup holding no groups keeps no stored row) against build_model_setup's docstring and the store it returns, which drops the row and its parts when no page is built; the rest of the note was not re-read."
   details: "The note says the store function build_model_setup returns drops the row of a setup holding no groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T06:12:14.695359Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rounds header paragraph (what rebuild_dataset writes first and how the write is skipped) and the sentence listing the split steps against _rebuild_rounds_header, dataset_rounds_for_store, write_dataset_rounds and _rebuild_step after the restack onto main's #2710. Did not re-read the rest of the note."
+  details: "The note says the rounds header is scored with no transaction open and written in one short commit under the dataset lock, which writes nothing when a mark the step saw is gone, a definition mark moved or the dataset is unpublished."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T06:19:54.786374Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored dataset rounds paragraph (the build's row lock and how the rebuild scores and writes) against build_dataset_rounds, write_dataset_rounds, _lock_header and _rebuild_rounds_header. Did not re-read the rest of the note."
+  details: "The note says build_dataset_rounds locks the header row before it scores, and the rebuild scores with no transaction open and writes under the lock, refusing an older score by its mark check."

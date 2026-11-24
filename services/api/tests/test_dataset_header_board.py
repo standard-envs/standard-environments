@@ -294,8 +294,8 @@ async def test_a_failed_header_build_keeps_the_rows_and_the_mark(
         """Fail as a database error would."""
         raise RuntimeError("rounds failed")
 
-    real = analyze_stats.build_dataset_rounds
-    monkeypatch.setattr(analyze_stats, "build_dataset_rounds", broken)
+    real = analyze_stats.dataset_rounds_for_store
+    monkeypatch.setattr(analyze_stats, "dataset_rounds_for_store", broken)
     with caplog.at_level(logging.WARNING):
         failed = await rebuild_owner(_sessions(session), "dataset", dataset)
 
@@ -308,7 +308,7 @@ async def test_a_failed_header_build_keeps_the_rows_and_the_mark(
     ) == kept
     assert await _marks(session, dataset, owed=True)
     assert "rounds failed" in caplog.text
-    monkeypatch.setattr(analyze_stats, "build_dataset_rounds", real)
+    monkeypatch.setattr(analyze_stats, "dataset_rounds_for_store", real)
     assert await rebuild_owner(_sessions(session), "dataset", dataset) == RebuildPass()
     assert await _marks(session, dataset) == {}
     assert len((await _header(session, dataset)).trial_ids) > len(kept[1])
@@ -340,7 +340,7 @@ async def test_a_mark_made_while_the_rows_build_waits_for_nobody_and_survives(
         await seeding.commit()
     entered, release = asyncio.Event(), asyncio.Event()
     calls: list[UUID] = []
-    original = stored_dataset_rounds.dataset_rounds_for_store
+    original = analyze_stats.dataset_rounds_for_store
 
     async def paused_after_scoring(session, dataset_id):
         """Hold the first build between its scoring and its writes."""
@@ -352,9 +352,7 @@ async def test_a_mark_made_while_the_rows_build_waits_for_nobody_and_survives(
             await release.wait()
         return built
 
-    monkeypatch.setattr(
-        stored_dataset_rounds, "dataset_rounds_for_store", paused_after_scoring
-    )
+    monkeypatch.setattr(analyze_stats, "dataset_rounds_for_store", paused_after_scoring)
     if seeded:
         async with factory() as marking:
             await _round(marking, members, start=5)

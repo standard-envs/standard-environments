@@ -164,8 +164,9 @@ from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import counted_trials, job_visible_to
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_dataset_rounds import (
-    build_dataset_rounds,
     create_dataset_headers,
+    dataset_rounds_for_store,
+    write_dataset_rounds,
 )
 from ge_api.services.stored_leaderboard import (
     group_entry,
@@ -2775,8 +2776,8 @@ async def _refresh_dataset_group_saved(
 async def _rebuild_rounds_header(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> RebuildPass:
-    """Write the dataset's stored rounds when its header is marked, in one commit under
-    the dataset lock; a failure keeps the previous rows and the mark."""
+    """Score the dataset's rounds when its header is marked, no transaction open, then
+    write them in one commit; a failure keeps the previous rows and the mark."""
     header = sa.select(
         StoredDatasetRounds.dataset_id, StoredDatasetRounds.board_id
     ).where(StoredDatasetRounds.dataset_id == dataset_id)
@@ -2786,20 +2787,40 @@ async def _rebuild_rounds_header(
     if not marks:
         return RebuildPass()
 
-    async def refresh(session: AsyncSession) -> None:
-        """Build the rows from the dataset as it stands under the lock, if published."""
-        await _lock_dataset(session, dataset_id)
-        if await session.get(CanonicalDatasetPublication, dataset_id) is not None:
-            await build_dataset_rounds(session, dataset_id)
+    async def refresh(session: AsyncSession) -> Computed:
+        """Score the rounds of the dataset as it stands, if published."""
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
+        built = (
+            None
+            if publication is None
+            else await dataset_rounds_for_store(session, dataset_id)
+        )
+
+        async def store(writer: AsyncSession) -> None:
+            """Write the rounds, none if the dataset is unpublished once locked."""
+            if (
+                built is not None
+                and await writer.get(CanonicalDatasetPublication, dataset_id)
+                is not None
+            ):
+                await write_dataset_rounds(writer, dataset_id, built)
+
+        return Computed(partial(_lock_dataset, dataset_id=dataset_id), store)
 
     boards = [row.board_id for row in rows]
     with pass_lap("rounds"):
-        failed = await _rebuild_step(
-            sessions, ("dataset", dataset_id), "rounds", refresh, boards, marks
+        done = await _rebuild_step(
+            sessions,
+            ("dataset", dataset_id),
+            "rounds",
+            refresh,
+            boards,
+            marks,
+            sa.select(header.subquery().c.board_id),
         )
     async with sessions() as session:
         again = await _remarked(session, header, marks)
-    return RebuildPass(again, failed)
+    return done | RebuildPass(again)
 
 
 async def rebuild_dataset(
