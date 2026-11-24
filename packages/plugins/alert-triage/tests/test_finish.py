@@ -30,6 +30,8 @@ class FakeGh:
         self.signed_in = True
         self.open_url = ""
         self.open_body = ""
+        #: Bodies by the URL a `pr view` asks for; `open_body` answers any other URL.
+        self.bodies: dict[str, str] = {}
         self.body_fail = ""
         self.edit_fail = ""
 
@@ -42,10 +44,12 @@ class FakeGh:
             if "--json" in args and "body" in args:
                 asked = args[args.index("--json") + 1]
                 plain = asked == "body" and "-q" in args
+                url = next((arg for arg in args if arg.startswith("https://")), "")
+                body = self.bodies.get(url, self.open_body)
                 return subprocess.CompletedProcess(
                     args,
                     0 if not self.body_fail else 1,
-                    self.open_body + "\n" if plain else json.dumps({"body": self.open_body}),
+                    body + "\n" if plain else json.dumps({"body": body}),
                     self.body_fail,
                 )
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
@@ -528,7 +532,7 @@ def test_ready_accepts_the_marker_the_pr_carries(repo, run_dir, target, signed_i
     group = "projects/p/groups/abc123"
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
-    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    (evidence / "error-groups.json").write_text(json.dumps({group: {"group": {"id": "abc123"}}}))
     gh.open_body = f"## Existing\n\nError-Group: {group}\n"
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     outcome = report(run_dir / "out", state="ready", rounds=1, note="")
@@ -542,7 +546,7 @@ def test_ready_accepts_deploy_spacing_and_refuses_a_missing_blank_line(repo, run
     group = "projects/p/groups/abc123"
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
-    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    (evidence / "error-groups.json").write_text(json.dumps({group: {"group": {"id": "abc123"}}}))
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     gh.open_body = f"## Existing\n\nError-Group:  {group}\n"
     assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
@@ -598,7 +602,7 @@ def test_ready_reports_a_body_read_failure_not_a_missing_marker(repo, run_dir, t
     group = "projects/p/groups/abc123"
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
-    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    (evidence / "error-groups.json").write_text(json.dumps({group: {"group": {"id": "abc123"}}}))
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     gh.body_fail = "HTTP 502"
     with pytest.raises(ValueError, match="gh pr view body failed: HTTP 502"):
@@ -625,8 +629,43 @@ def test_ready_refuses_a_crlf_body_deploy_cannot_read(repo, run_dir, target, sig
     group = "projects/p/groups/abc123"
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
-    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    (evidence / "error-groups.json").write_text(json.dumps({group: {"group": {"id": "abc123"}}}))
     gh.open_body = f"## x\r\n\r\nError-Group: {group}\r\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
+def test_ready_reads_that_runs_published_pr(repo, run_dir, target, signed_in, gh):
+    """The ready check asks for the stored PR URL, not any pull request's body."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    other = "https://github.com/davidbzyk/general-environments/pull/8"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {"group": {"id": "abc123"}}}))
+    gh.bodies = {
+        URL: f"## Existing\n\nError-Group: {group}\n",
+        other: "## Other\n\nError-Group: projects/p/groups/elsewhere\n",
+    }
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    assert report(run_dir / "out", state="ready", rounds=1, note="").state == "ready"
+    asked = [args for args, _ in gh.calls if args[:2] == ("pr", "view") and "--json" in args]
+    assert asked and all(URL in args for args in asked), asked
+
+
+def test_ready_refuses_when_only_another_pr_carries_the_marker(repo, run_dir, target, signed_in, gh):
+    """A marker on another pull request cannot satisfy this run's ready check."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {"group": {"id": "abc123"}}}))
+    # Only a read of the wrong PR can pass: this run's PR has no marker, any other does.
+    gh.bodies = {URL: "## Mine\n\n"}
+    gh.open_body = f"## Other\n\nError-Group: {group}\n"
     _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
     with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
         report(run_dir / "out", state="ready", rounds=1, note="")
