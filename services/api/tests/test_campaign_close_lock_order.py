@@ -8,10 +8,10 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_campaign_closed_benchmark_follow import _close, _held_by
-from test_live_run_group_retry_writes import _campaign_row
+from test_campaign_closed_benchmark_follow import _close, _held_by, _publish_holding
+from test_live_run_group_retry_writes import _campaign_row, _tile
 
-from ge_api.db.tables import Campaign, CustomBenchmark
+from ge_api.db.tables import Campaign, CampaignTask, CustomBenchmark, Task
 
 CAMPAIGN_LOCK = re.compile(
     r"^SELECT campaigns\.campaign_id FROM campaigns WHERE .* "
@@ -52,12 +52,14 @@ def _lock_events(seen) -> list[tuple[str, str, list[UUID]]]:
 
 
 @pytest.mark.parametrize("own_campaign", [True, False])
+@pytest.mark.parametrize("holders", [1, 2], ids=["last", "still-readable"])
 async def test_a_close_locks_its_campaigns_in_one_sorted_pass_before_any_tile(
-    own_campaign, client, session, users, fake_catalogs
+    own_campaign, holders, client, session, users, fake_catalogs
 ) -> None:
-    """A close with a live campaign of its own locks it and the carrying one in one
-    FOR UPDATE, else key-shares the carrying one; no campaign is new after a tile."""
-    campaign_id, _, [holder] = await _held_by(client, session, fake_catalogs, 1)
+    """A close locks its own and the carrying campaigns in one FOR UPDATE before any
+    tile, even if another benchmark still shares it or this one has no live campaign."""
+    campaign_id, _, held = await _held_by(client, session, fake_catalogs, holders)
+    holder = held[0]
     touched, own_id = UUID(str(campaign_id)), None
     if own_campaign:
         own = Campaign(**_campaign_row(await session.get(CustomBenchmark, holder)))
@@ -74,7 +76,49 @@ async def test_a_close_locks_its_campaigns_in_one_sorted_pass_before_any_tile(
     first_tile = kinds.index("tile")
     before, after = events[:first_tile], events[first_tile:]
     ids = [touched] if own_id is None else [touched, own_id]
-    mode = "FOR KEY SHARE" if own_id is None else "FOR UPDATE"
-    assert before == [("campaign", mode, sorted(ids))]
+    assert before == [("campaign", "FOR UPDATE", sorted(ids))]
     held = {i for _, _, locked in before for i in locked}
     assert all(set(locked) <= held for kind, _, locked in after if kind == "campaign")
+
+
+async def test_a_close_does_not_lock_an_unrelated_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """A withdrawal locks the matching carry, not an unrelated task's campaign."""
+    touched, member, [holder] = await _held_by(client, session, fake_catalogs, 1)
+    other_task_id = await session.scalar(
+        sa.select(CampaignTask.task_id).where(
+            CampaignTask.campaign_id == UUID(str(touched)),
+            CampaignTask.task_id != member,
+        )
+    )
+    assert other_task_id is not None
+    task, other_task = (
+        await session.get_one(Task, member),
+        await session.get_one(Task, other_task_id),
+    )
+    assert (task.org, task.name) != (other_task.org, other_task.name)
+    other_benchmark = await _publish_holding(client, session, holder, other_task_id)
+    campaign = Campaign(
+        **_campaign_row(await session.get_one(CustomBenchmark, other_benchmark))
+    )
+    session.add(campaign)
+    await session.flush()
+    session.add(_tile(campaign, await session.get_one(Task, other_task_id), 0))
+    other = campaign.campaign_id
+    await session.commit()
+    session.expire_all()
+    before = await session.get_one(Campaign, other)
+    state = (before.status, before.finished_count, before.updated_at)
+
+    with _statements(session) as seen:
+        await _close(client, holder, "unpublish")
+
+    locks = _lock_events(seen)
+    assert any(
+        UUID(str(touched)) in ids for kind, _, ids in locks if kind == "campaign"
+    )
+    assert all(other not in ids for kind, _, ids in locks if kind == "campaign")
+    session.expire_all()
+    after = await session.get_one(Campaign, other)
+    assert (after.status, after.finished_count, after.updated_at) == state

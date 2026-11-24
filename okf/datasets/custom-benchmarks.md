@@ -357,7 +357,9 @@ counted only through this benchmark's publication of it, this benchmark's own ca
 (2026-11-24), in the same campaign step as the queued scores its member mark projected. A repository import's sync (`replace_owned_tasks`) runs as a contributor, which a
 published benchmark refuses, so it never drops such a member. Unpublishing, archiving or deleting
 the benchmark does the same for every member, in that write's commit (`follow_closed`, run by
-`end_benchmark_campaigns`). The detail page shows a
+`end_benchmark_campaigns`). Simultaneous withdrawals lock affected campaigns in id order and
+recheck each carry under its tile lock, so the last withdrawal reopens it in its commit.
+The detail page shows a
 `community` chip and the owner; an admin's
 menu holds Publish to Community or Unpublish from Community. Neither the card nor the detail menu offers
 Share on a published benchmark, because every signed-in account already reads it; grants made before

@@ -550,9 +550,11 @@ async def follow_jobs(
     job_ids: Collection[UUID],
     extra: Collection[UUID] = (),
     families: Collection[tuple[str, str]] = (),
+    *,
+    withdrawing: bool = False,
 ) -> set[UUID]:
-    """Recompute the bound cells, carries and open returned tiles these jobs or task
-    *families* touch, locking campaigns (*extra* FOR UPDATE) before tiles in order."""
+    """Recompute the cells these jobs or task families touch, locking campaigns before
+    tiles; *extra* campaigns and withdrawals take FOR UPDATE."""
     jobs = uuid_array(job_ids)
     # A carry whose own job or family changed without a new grade stops counting here.
     # Review finding shown invalid: this arm joins the one candidate statement below; a
@@ -569,6 +571,14 @@ async def follow_jobs(
         lost.append(
             _lost_keys(CampaignTask.task_id.in_(sa.select(Task.task_id).where(named)))
         )
+        if withdrawing:
+            # Both withdrawals must lock a possibly affected carry before either
+            # decides that the other publication still keeps its trial readable.
+            lost.append(
+                sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
+                .join(Task, Task.task_id == CampaignTask.task_id)
+                .where(carried_tile(), named)
+            )
     # The unchanged-carried-tile witness drives a setup change to publication;
     # dropping the setup-only campaign result leaves its ask absent.
     setup_changed = [Trial.job_id == sa.any_(jobs)]
@@ -661,12 +671,17 @@ async def follow_jobs(
         (row.campaign_id, row.task_id) for row in selected if not row.setup_only
     ]
     if not candidates:
+        if withdrawing:
+            await lock_campaigns(session, setup_campaigns | set(extra), ending=True)
         return setup_campaigns
     touched_campaigns = {campaign_id for campaign_id, _ in candidates}
-    if extra:
-        # The caller ends FOR UPDATE on these; a key share upgraded after the tile locks
-        # would deadlock with a join holding its key share and waiting on a tile.
-        await lock_campaigns(session, touched_campaigns | set(extra), ending=True)
+    if extra or withdrawing:
+        # A key share upgraded after the tile locks would deadlock with a join
+        # holding its key share and waiting on a tile.
+        locked_campaigns = touched_campaigns | set(extra)
+        if withdrawing:
+            locked_campaigns |= setup_campaigns
+        await lock_campaigns(session, locked_campaigns, ending=True)
     else:
         # Key-share every campaign of any status before any tile, as a join does;
         # the recount upgrades it after the tiles, as the sweep's recount does.
@@ -1011,22 +1026,26 @@ async def follow_queued_jobs(
     job_ids: Collection[UUID],
     extra: Collection[UUID] = (),
     families: Collection[tuple[str, str]] = (),
+    *,
+    withdrawing: bool = False,
 ) -> None:
-    """The step `drain` runs after its loop, each half in its own savepoint. A failure
-    writes an ask into the scores' commit, and *extra* campaigns lock FOR UPDATE."""
+    """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
+    and withdrawals lock FOR UPDATE."""
     if not job_ids and not extra and not families:
         return
     campaigns: set[UUID] = set()
     try:
         if job_ids or families:
             async with session.begin_nested():
-                campaigns = await follow_jobs(session, job_ids, extra, families)
+                campaigns = await follow_jobs(
+                    session, job_ids, extra, families, withdrawing=withdrawing
+                )
         if campaigns or extra:
             async with session.begin_nested():
                 # An *extra* campaign upgraded from a weaker lock later would deadlock
                 # with a sweep's key share, so it is taken FOR UPDATE at once.
                 await lock_campaigns(
-                    session, campaigns | set(extra), ending=bool(extra)
+                    session, campaigns | set(extra), ending=bool(extra) or withdrawing
                 )
                 if campaigns:
                     await recount_campaigns(session, campaigns)

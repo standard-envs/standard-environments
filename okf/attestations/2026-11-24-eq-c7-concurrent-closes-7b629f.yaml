@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:28:27.782607Z"
+  kind: reread
+  status: pass
+  method: "Read the carried-tile, campaign-follow and benchmark membership passages against follow_jobs, follow_closed, set_member_order and the race and lock tests; the rest of each note was not re-read."
+  details: "Concurrent benchmark withdrawals lock affected existing carries before rechecking readability."
+- note: "okf/architectures/live-events.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:28:27.782607Z"
+  kind: reread
+  status: pass
+  method: "Read the carried-tile, campaign-follow and benchmark membership passages against follow_jobs, follow_closed, set_member_order and the race and lock tests; the rest of each note was not re-read."
+  details: "Concurrent benchmark withdrawals lock affected existing carries before rechecking readability."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:28:27.782607Z"
+  kind: reread
+  status: pass
+  method: "Read the carried-tile, campaign-follow and benchmark membership passages against follow_jobs, follow_closed, set_member_order and the race and lock tests; the rest of each note was not re-read."
+  details: "Concurrent benchmark withdrawals lock affected existing carries before rechecking readability."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:28:35.671484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for set_member_order, follow_closed, _follow_dropped, repoint_members, campaign, unpublish, archive and member; these notes describe skill authoring and documentation pages, not concurrent campaign carry withdrawal. The notes were not otherwise re-read."
+  details: "Dependency-only: no skill authoring or in-app documentation behavior changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:28:35.671484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for set_member_order, follow_closed, _follow_dropped, repoint_members, campaign, unpublish, archive and member; these notes describe skill authoring and documentation pages, not concurrent campaign carry withdrawal. The notes were not otherwise re-read."
+  details: "Dependency-only: no skill authoring or in-app documentation behavior changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:31:33.445136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for follow_closed, _follow_dropped, set_member_order, concurrent withdrawals and carried tiles; read the builder and score-projection lock-order passages, but did not re-read these notes in full."
+  details: "Dependency-only: no Analyze board, builder or RandomBench research contract was changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:31:33.445136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for follow_closed, _follow_dropped, set_member_order, concurrent withdrawals and carried tiles; read the builder and score-projection lock-order passages, but did not re-read these notes in full."
+  details: "Dependency-only: no Analyze board, builder or RandomBench research contract was changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/c7-concurrent-closes"
+  at: "2026-11-24T20:31:33.445136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for follow_closed, _follow_dropped, set_member_order, concurrent withdrawals and carried tiles; read the builder and score-projection lock-order passages, but did not re-read these notes in full."
+  details: "Dependency-only: no Analyze board, builder or RandomBench research contract was changed."

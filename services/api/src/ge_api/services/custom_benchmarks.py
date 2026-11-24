@@ -678,21 +678,33 @@ async def set_member_order(
 
 
 async def _follow_dropped(
-    session: AsyncSession, dropped: Collection[UUID], extra: Collection[UUID] = ()
+    session: AsyncSession,
+    dropped: Collection[UUID],
+    extra: Collection[UUID] = (),
+    *,
+    deferred: tuple[set[UUID], set[tuple[str, str]]] | None = None,
 ) -> None:
     """Follow the carries a dropped member's publication kept counting, as a task change
     does; no score row is queued, because the projection reads no member list."""
     # Local: the campaign and projection modules import this one.
     from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.score_projection import project_before_locks
 
-    if families := set((await _member_families(session, dropped)).values()):
-        await project_before_locks(session)
-        await follow_queued_jobs(session, (), extra, families=families)
+    projected, changed = deferred or await project_before_locks(session, defer=True)
+    families = changed | set((await _member_families(session, dropped)).values())
+    await follow_queued_jobs(
+        session, projected, extra, families=families, withdrawing=True
+    )
+    await follow_comparisons(session, projected)
 
 
 async def follow_closed(
-    session: AsyncSession, benchmark_id: UUID, extra: Collection[UUID] = ()
+    session: AsyncSession,
+    benchmark_id: UUID,
+    extra: Collection[UUID] = (),
+    *,
+    deferred: tuple[set[UUID], set[tuple[str, str]]] | None = None,
 ) -> None:
     """Follow the carries a closing benchmark's members held; its own live campaigns
     (*extra*) lock FOR UPDATE with the touched ones in one id-sorted pass."""
@@ -702,9 +714,7 @@ async def follow_closed(
             CustomBenchmarkTask.benchmark_id == benchmark_id
         )
     )
-    # Two closes of a task's last two publications that run together each see the
-    # other's and reopen nothing; the sweep reopens the tile, as before this follow.
-    await _follow_dropped(session, set(members), extra)
+    await _follow_dropped(session, set(members), extra, deferred=deferred)
 
 
 async def append_forks(
@@ -784,7 +794,9 @@ async def _mark_member_boards(
     await mark_member_boards(session, benchmark, members)
     if follow:
         families |= set(members.values())
-    await follow_queued_jobs(session, projected, (), families=families)
+    await follow_queued_jobs(
+        session, projected, (), families=families, withdrawing=follow
+    )
     await follow_comparisons(session, projected)
 
 
