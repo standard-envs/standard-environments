@@ -39,6 +39,7 @@ __all__ = [
     "KeyResolution",
     "harness_accepts_provider",
     "credentialless_harnesses",
+    "direct_route_records_no_provider",
     "compaction_lands",
     "compaction_setting_for",
     "gateway_channel_for",
@@ -219,6 +220,16 @@ def harness_accepts_provider(harness: str, provider: str) -> bool:
         # The gate exists but no `provider/model` route name reaches it.
         return False
     return not harbor_provider_names(provider).isdisjoint(row.accepted_providers)
+
+
+def direct_route_records_no_provider(harness: str) -> bool:
+    """Is this an installed CLI the direct OpenRouter route runs? No GE port counts
+    its calls into ``served_by_calls``, so only the gateway records its provider."""
+    return (
+        harness_accepts_provider(harness, "openrouter")
+        and harness_key_path_is_reachable(harness)
+        and custom_agent_binding(harness) is None
+    )
 
 
 #: Pinned Harbor's `provider_aliases()`, kept here so the roster needs no Harbor to read

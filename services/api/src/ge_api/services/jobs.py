@@ -166,11 +166,13 @@ from ge_core.harbor.launch_options import (
     Scalar,
     admit_launch_options,
     catalog_choices_for,
+    spelled_scalar,
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
     compaction_lands,
     compaction_setting_for,
+    direct_route_records_no_provider,
 )
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
@@ -533,6 +535,8 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
+    #: The per-request charge a fresh quote carried; the route's budget omits it.
+    request_usd: float | None = None
     #: The user key this route was admitted on; an in-place edit swaps it.
     credential_secret_ref: str | None = None
 
@@ -667,6 +671,48 @@ def _with_user_gateway_budget(
         intent,
         estimated_tokens=estimated_tokens_per_trial * trial_count,
     )
+
+
+def _launch_estimate_usd(
+    intent: PlatformGatewayIntent | None,
+    *,
+    agents: list[str],
+    models: list[str] | None,
+    caller_estimated_usd: float | None,
+    n_attempts: int,
+    tokens_per_trial: int,
+    blended_usd_per_million_tokens: float,
+    trial_count: int,
+    judge_selector: str | None,
+) -> tuple[float, float, float]:
+    """The base, budgeted total and judge share the spend check prices a launch at."""
+    server_estimate = estimate_task_job_usd(
+        agents=agents,
+        models=[intent.plan.gateway_model] if intent is not None else models,
+        n_attempts=n_attempts,
+        tokens_per_trial=tokens_per_trial,
+        usd_per_million_tokens=blended_usd_per_million_tokens,
+    )
+    # A caller may claim a task costs more, never less than the platform derives
+    # from the requested fan-out, whatever entrypoint reached this function.
+    base = max(server_estimate, caller_estimated_usd or 0.0)
+    total = _with_user_gateway_budget(
+        base,
+        intent,
+        estimated_tokens_per_trial=tokens_per_trial,
+        trial_count=trial_count,
+    )
+    judge = 0.0
+    if intent is not None and _billed_gateway_judge(judge_selector):
+        # The judge spends on the same key: budget one more trial's worth each.
+        judge = estimate_task_job_usd(
+            agents=["judge"],
+            models=None,
+            n_attempts=trial_count,
+            tokens_per_trial=tokens_per_trial,
+            usd_per_million_tokens=blended_usd_per_million_tokens,
+        )
+    return base, total + judge, judge
 
 
 def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
@@ -1131,6 +1177,9 @@ async def _litellm_byok_intent(
         cache_creation_input_token_cost=price.cache_creation_input_token_cost,
         catalog_endpoint=price.catalog_endpoint,
         catalog_observed_at=price.catalog_observed_at,
+        request_usd=float(price.model.price.request_usd or 0)
+        if price.model.price is not None
+        else None,
         model_supports_reasoning=catalog_reasoning(price.model)[0],
         model_default_reasoning_effort=catalog_reasoning(price.model)[1],
     )
@@ -1270,6 +1319,79 @@ def _byok_launch_row(
         # A gateway-only key has no other use, so its own row judges the target.
         return litellm_byok_provider(provider)
     return None
+
+
+def _own_key_gateway_model(
+    targets: Sequence[ModelTarget],
+    credential: UserCredential | None,
+    registry: HarnessRegistryView,
+    *,
+    submitted_by: str,
+    model_effort: str | None = None,
+    agent_options: Mapping[str, Any] | None = None,
+) -> str | None:
+    """The gateway model exact targets that are installed CLIs on the submitter's
+    OpenRouter key would route to (one model, one plan, options it names); else None."""
+    row = litellm_byok_provider(CredentialProvider.OPENROUTER)
+    if (
+        row is None
+        or not targets
+        or credential is None
+        or credential.user_id != submitted_by
+        or credential.provider is not CredentialProvider.OPENROUTER
+        or not all(direct_route_records_no_provider(t.harness) for t in targets)
+    ):
+        return None
+    model_names = {own_key_model(row, target.provider_model_id) for target in targets}
+    model = model_names.pop() if len(model_names) == 1 else None
+    if model is None:
+        return None
+    try:
+        registry.platform_litellm_plan(
+            tuple(dict.fromkeys(target.harness for target in targets)), model
+        )
+    except ValueError:
+        return None
+    if model_effort is not None:
+        return None
+    try:
+        carried = [
+            {
+                option.name
+                for option in user_facing_launch_options(harness)
+                if CredentialProvider.OPENROUTER.value in option.gateway_providers
+            }
+            for harness in {target.harness for target in targets}
+        ]
+    except (LaunchOptionRefused, ImportError, ValueError):
+        return None
+    option_names = set(agent_options or ())
+    return model if all(option_names <= names for names in carried) else None
+
+
+async def _gateway_lists_the_options(
+    session: AsyncSession,
+    catalogs: ModelCatalogService,
+    harnesses: Collection[str],
+    gateway_model: str,
+    agent_options: Mapping[str, Any] | None,
+    admission: ModelAdmission | None,
+) -> bool:
+    """Whether the gateway's fresh catalog offers the model every named launch option
+    value, which direct never checked; a miss leaves the order on the direct route."""
+    if not agent_options:
+        return True
+    for harness in harnesses:
+        try:
+            served = await gateway_option_models(
+                catalogs, harness, gateway_model, session=session, admission=admission
+            )
+        except JobSubmissionRefused:
+            return False
+        efforts = catalog_choices_for(served)[CATALOG_EFFORTS]
+        if any(spelled_scalar(v) not in efforts for v in agent_options.values()):
+            return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -4282,6 +4404,7 @@ async def submit_task_job(
     max_attempts: int = 3,
     litellm_key: str | None = None,
     platform_gateway: GatewayRouteLifecycle | None = None,
+    gateway_lifecycle: GatewayRouteLifecycle | None = None,
     harness_registry: HarnessRegistryView | None = None,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
@@ -4372,6 +4495,36 @@ async def submit_task_job(
         else None
     )
     key_provider = selected_key.provider if selected_key is not None else None
+    redirected = False
+    if (
+        platform_gateway is None
+        and gateway_lifecycle is not None
+        and cheaperinference_byok_enabled
+        and harness_registry is not None
+        and catalogs is not None
+        and submitted_by is not None
+        and (
+            redirect_model := _own_key_gateway_model(
+                normalized_targets,
+                selected_key,
+                harness_registry,
+                submitted_by=submitted_by,
+                model_effort=model_effort,
+                agent_options=agent_options,
+            )
+        )
+        and await _gateway_lists_the_options(
+            session,
+            catalogs,
+            {target.harness for target in normalized_targets},
+            redirect_model,
+            agent_options,
+            model_admission,
+        )
+    ):
+        # 1610: only the gateway records which provider served a CLI's calls.
+        platform_gateway = gateway_lifecycle
+        redirected = True
     byok_row = _byok_launch_row(
         normalized_targets, key_provider, via_gateway=platform_gateway is not None
     )
@@ -4405,25 +4558,62 @@ async def submit_task_job(
         and submitted_by is not None
         and credential_id is not None
     ):
-        gateway_intent = await _litellm_byok_intent(
-            session,
-            platform_gateway,
-            harness_registry,
-            catalogs,
-            job_id=job_id,
-            submitted_by=submitted_by,
-            credential_id=credential_id,
-            targets=normalized_targets,
-            agents=agents,
+        try:
+            gateway_intent = await _litellm_byok_intent(
+                session,
+                platform_gateway,
+                harness_registry,
+                catalogs,
+                job_id=job_id,
+                submitted_by=submitted_by,
+                credential_id=credential_id,
+                targets=normalized_targets,
+                agents=agents,
+                models=models,
+                self_hosted=self_hosted_facts,
+                judge_selector=judge_selector,
+                judge_credential_id=judge_credential_id,
+                admission=model_admission,
+                replay_route=(
+                    replay_active.gateway_route if replay_active is not None else None
+                ),
+            )
+        except JobSubmissionRefused:
+            if not redirected:
+                raise
+    if redirected and gateway_intent is not None and submitted_by is not None:
+        redirect_agents = list(dict.fromkeys(t.harness for t in normalized_targets))
+        redirect_usd = _launch_estimate_usd(
+            gateway_intent,
+            agents=redirect_agents,
             models=models,
-            self_hosted=self_hosted_facts,
+            caller_estimated_usd=estimated_usd,
+            n_attempts=n_attempts,
+            tokens_per_trial=estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=blended_usd_per_million_tokens,
+            trial_count=n_attempts * len(normalized_targets),
             judge_selector=judge_selector,
-            judge_credential_id=judge_credential_id,
-            admission=model_admission,
-            replay_route=(
-                replay_active.gateway_route if replay_active is not None else None
-            ),
+        )[1]
+        direct_replay = (
+            replay_active is not None and replay_active.gateway_route is None
         )
+        if (
+            direct_replay
+            or (gateway_intent.request_usd or 0.0) > 0
+            or not (
+                await meter.check_ceiling(
+                    user_id=submitted_by, estimated_usd=redirect_usd
+                )
+            ).allowed
+        ):
+            # Direct replays as it started, prices a per-request charge the route's
+            # budget omits, and may fit where the higher own-key quote does not.
+            gateway_intent = None
+    if redirected and gateway_intent is None:
+        # The redirect adds no refusal: what the own-key route would refuse runs direct.
+        platform_gateway = None
+        byok_row = _byok_launch_row(normalized_targets, key_provider, via_gateway=False)
+        byok_selected = credential_id is not None and byok_row is not None
     if gateway_intent is None:
         gateway_intent = _platform_gateway_intent(
             platform_gateway,
@@ -4477,35 +4667,18 @@ async def submit_task_job(
             f"task {task.task_id} has no archive_digest; there is no bundle to run"
         )
 
-    server_estimate = estimate_task_job_usd(
+    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
+    base_estimated_usd, estimated_usd, additional_estimated_usd = _launch_estimate_usd(
+        gateway_intent,
         agents=effective_agents,
-        models=[gateway_model] if gateway_model is not None else models,
+        models=models,
+        caller_estimated_usd=estimated_usd,
         n_attempts=n_attempts,
         tokens_per_trial=estimated_tokens_per_trial,
-        usd_per_million_tokens=blended_usd_per_million_tokens,
-    )
-    # A caller may know that a particular task costs more. It may never claim
-    # less than the platform can derive from the requested fan-out, whatever
-    # API/CLI/service entrypoint reached this function.
-    base_estimated_usd = max(server_estimate, estimated_usd or 0.0)
-    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
-    estimated_usd = _with_user_gateway_budget(
-        base_estimated_usd,
-        gateway_intent,
-        estimated_tokens_per_trial=estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=blended_usd_per_million_tokens,
         trial_count=trial_count,
+        judge_selector=judge_selector,
     )
-    additional_estimated_usd = 0.0
-    if gateway_intent is not None and _billed_gateway_judge(judge_selector):
-        # The judge spends on the same key: budget one more trial's worth each.
-        additional_estimated_usd = estimate_task_job_usd(
-            agents=["judge"],
-            models=None,
-            n_attempts=trial_count,
-            tokens_per_trial=estimated_tokens_per_trial,
-            usd_per_million_tokens=blended_usd_per_million_tokens,
-        )
-        estimated_usd += additional_estimated_usd
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):

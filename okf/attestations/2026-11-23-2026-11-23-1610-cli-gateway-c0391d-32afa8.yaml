@@ -1,0 +1,14 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T15:16:46.907896Z"
+  kind: reread
+  status: pass
+  method: "Reread the Serving provider passage of platform-gateway.md and the redirect passage of run-submission.md against _launch_estimate_usd, the redirect ceiling pre-check in submit_task_job and gateway_when_reachable (gcpbatch-only) after review round 1. Did not re-read the rest of each note."
+  details: "Redirect now falls back to direct when the own-key budget fails the spend ceiling; the VM reach check covers cloud VMs only; the run-group aggregate ceiling gap is named."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T15:16:46.907896Z"
+  kind: reread
+  status: pass
+  method: "Reread the Serving provider passage of platform-gateway.md and the redirect passage of run-submission.md against _launch_estimate_usd, the redirect ceiling pre-check in submit_task_job and gateway_when_reachable (gcpbatch-only) after review round 1. Did not re-read the rest of each note."
+  details: "Redirect now falls back to direct when the own-key budget fails the spend ceiling; the VM reach check covers cloud VMs only; the run-group aggregate ceiling gap is named."

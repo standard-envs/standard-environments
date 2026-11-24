@@ -1352,9 +1352,32 @@ bypass: the pinned provider table accepts only `openai` for them, through an exp
 endpoint that GE sets to its gateway, so the direct OpenRouter route cannot run them
 (`harness_accepts_provider`, `direct_openrouter_gateway.py`) and the gateway's spend log
 records their provider. The bypass is the direct OpenRouter route's nine CLI agents
-(cline-cli, deerflow, goose, grok-build, hermes, junie, kimi-cli, openclaw, trae-agent):
-each makes its own calls with the user's key, the job has a `JobModelRoute` and no
-gateway route, and none records a provider yet (#1610).
+(cline-cli, deerflow, goose, grok-build, hermes, junie, kimi-cli, openclaw, trae-agent;
+`direct_route_records_no_provider`): each makes its own calls with the user's key and the
+direct job has a `JobModelRoute` and no gateway route. Since #1610 an order of such CLIs on
+the submitter's OpenRouter key that names no gateway takes the own-key gateway route anyway
+(`_own_key_gateway_model` in `submit_task_job`), so its calls log a provider. It stays direct,
+as before and with no new refusal, when own-key routing is off, the order names several
+models or the CLIs' registry plans differ, no smoke-proven registry plan fits, a named
+launch option is not carried by every CLI of the order or not listed for the model in the
+gateway catalog, the key is not the submitter's OpenRouter key, the launch names no
+`credential_id`, the model's price carries a per-request charge (the route's own-key
+budget prices tokens only, and the stored route keeps no such charge to replay), a cloud
+lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
+mirrors the worker's launch check, so local Docker is never held back), the own-key budget
+(`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
+ceiling, an active direct job of the same order is still running (it is replayed as it
+started, never refused as a changed gateway intent; if that job ends before the
+submission lock the order runs direct as before, and a gateway job another request
+started in that window makes a retriable 409), or `_litellm_byok_intent` refuses it
+(no fresh price, a platform-billed judge, an unrunnable key): `submit_task_job` then drops
+the redirect and runs the order direct. A run
+group's aggregate ceiling check still sums each job's stored estimate, so several redirected
+jobs can pass one by one and fail together where direct jobs would pass; that case is left
+open.
+junie has no base-URL seam, so it has no plan and stays direct; the `ge-ingest` job-submit
+command has no gateway lifecycle and stays direct. A multi-model web order is one job, so it
+stays direct too.
 
 Whether a model caches, and whether marking helps, is measured with the
 [prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command

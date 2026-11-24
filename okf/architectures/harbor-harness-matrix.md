@@ -489,6 +489,7 @@ was `9aa40e3f`, then `526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`,
   `PINNED_PROVIDER_ALIASES`, a pinned copy of Harbor's `provider_aliases()`, so the roster's
   no-Harbor fallback still translates; a registry test fails a pin move that changes the map. Rows for gemini-cli,
   antigravity-sdk and code-puppy now list `gemini`, which is what the source says.
+- **Which CLIs the direct OpenRouter route runs unrecorded (#1610).** `provider_support.direct_route_records_no_provider(harness)` is true for a harness that accepts `openrouter`, whose key path is reachable and that has no custom-agent binding (a binding's port tallies its own `served_by_calls`). It reads the pinned rows and `custom_agent_binding`, so a new CLI row joins with no edit; today it holds the nine named in platform-gateway, "Serving provider". `submit_task_job` sends an order of them on the submitter's OpenRouter key through the own-key gateway route (run-submission, "own-key intent").
 - **Our annotation outranks Harbor's default provider.** Harbor 0.25 declares
   `default_provider="gemini"` for antigravity-cli. agy signs in as its own provider here, so
   `_ANNOTATED_PROVIDERS` is read before `MODEL_CONNECTION.default_provider`.

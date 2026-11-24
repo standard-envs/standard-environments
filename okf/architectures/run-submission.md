@@ -2822,7 +2822,8 @@ an agent when the trial has steps. They never
 replace a row with token counts (platform-gateway, "Serving provider"). Past
 calls are not backfilled. A run that never reached the gateway has no row if
 its client named no provider, or if it is one of the direct OpenRouter route's nine
-CLI agents, which make their own calls (platform-gateway, "Serving provider", #1610).
+CLI agents that stayed on that route, which make their own calls (platform-gateway,
+"Serving provider", #1610).
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
@@ -3562,7 +3563,14 @@ roster also reads). The own-key intent runs only when that selection says so
 (`byok_selected`), so a native key sent with `gateway: "litellm"` (a run group's shared
 choice) is refused as on main, never frozen onto the gateway. A key never takes another
 provider's row: OpenRouter lists `openai/`, `anthropic/` and `deepseek/` ids too, so such an
-id with an OpenRouter key and no gateway stays on the direct OpenRouter route. On a gateway
+id with an OpenRouter key and no gateway stays on the direct OpenRouter route. The nine CLIs on the direct OpenRouter route are the one exception (#1610): `submit_task_job`
+receives `gateway_lifecycle` from the routers (the jobs router, and run groups per child)
+unless a cloud lane cannot dial it (the worker's launch rule; local Docker is not checked), and an order of exact targets that are all of those CLIs
+on the submitter's own OpenRouter key, one model, one registry plan, no `model_effort` and
+only launch options every CLI carries and the gateway catalog lists for the model, takes the
+own-key route with no `gateway` field. Anything else stays on the direct route, and so does
+an order `_litellm_byok_intent` refuses or whose own-key budget fails the spend ceiling
+(checked before the redirect is kept): the redirect never adds a refusal. On a gateway
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
