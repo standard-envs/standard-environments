@@ -370,7 +370,7 @@ def _failing_for(benchmark):
         """Refresh `target`, or fail when it is `benchmark`."""
         if target.benchmark_id == benchmark.benchmark_id:
             raise RuntimeError("statistics failed")
-        await real(session, target, *args, **kwargs)
+        return await real(session, target, *args, **kwargs)
 
     return refresh
 
@@ -1624,7 +1624,7 @@ async def test_a_group_save_marks_the_judge_pairing(session, users):
             trial_ids=[uuid4()],
             run_group_ids=[uuid4()],
         )
-    await analyze_stats._refresh_judge(session, benchmark)
+    await (await analyze_stats._refresh_judge(session, benchmark)).run(session)
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     assert judge is not None
     await analyze_stats.mark_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
@@ -2684,8 +2684,9 @@ async def test_re_adding_a_dropped_member_restores_it_to_the_saved_group(
     assert await _compares(client, benchmark, group_id, unrun)
 
 
-async def _nothing() -> None:
-    """A step a test leaves out."""
+async def _nothing(*_args) -> analyze_stats.Computed:
+    """A step a test leaves out: nothing to lock and nothing to store."""
+    return analyze_stats.Computed(analyze_stats._nothing, analyze_stats._nothing)
 
 
 async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
@@ -2719,12 +2720,13 @@ async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
         """Record each benchmark row read from the database."""
         loaded.append(target.benchmark_id)
 
-    async def record(_session, benchmark, *_args) -> None:
+    async def record(_session, benchmark, *_args) -> analyze_stats.Computed:
         """Record the build instead of making it."""
         loaded.append(benchmark.benchmark_id)
+        return await _nothing()
 
     monkeypatch.setattr(analyze_stats, "_refresh_group", record)
-    monkeypatch.setattr(analyze_stats, "_refresh_judge", lambda *_a: _nothing())
+    monkeypatch.setattr(analyze_stats, "_refresh_judge", _nothing)
     for target in (first, other):
         await analyze_stats.mark_boards(
             session,
@@ -2784,7 +2786,7 @@ async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, 
             trial_ids=trials[name],
             run_group_ids=runs[name],
         )
-    await analyze_stats._refresh_judge(session, benchmark)
+    await (await analyze_stats._refresh_judge(session, benchmark)).run(session)
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     assert set(judge.trial_ids) == {*trials["key"], *trials["judge"]}
     assert set(judge.run_group_ids) == {*runs["key"], *runs["judge"]}
@@ -2825,7 +2827,7 @@ async def test_two_boards_tying_on_a_judge_cell_resolve_it_the_same_way(session,
             trial_ids=trials[name],
             run_group_ids=[uuid4()],
         )
-    await analyze_stats._refresh_judge(session, benchmark)
+    await (await analyze_stats._refresh_judge(session, benchmark)).run(session)
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     assert set(judge.trial_ids) == {*trials["key-a"], *trials["judge"]}
 
@@ -2914,11 +2916,11 @@ async def test_two_refreshes_of_one_benchmarks_judge_pairing_take_turns(
     monkeypatch.setattr(analyze_stats, "_judge_values", lambda _: ([1], set()))
     monkeypatch.setattr(analyze_stats, "judge_agreement", lambda *_: {"n": 1})
     async with factory() as first, factory() as second:
-        await analyze_stats._refresh_judge(first, benchmark)
+        await (await analyze_stats._refresh_judge(first, benchmark)).run(first)
 
         async def refresh_second():
             """The other group's commit re-pairing the same benchmark."""
-            await analyze_stats._refresh_judge(second, benchmark)
+            await (await analyze_stats._refresh_judge(second, benchmark)).run(second)
             await second.commit()
 
         racing = asyncio.create_task(refresh_second())

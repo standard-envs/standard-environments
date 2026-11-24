@@ -1,0 +1,76 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T20:59:11.529245Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four passages this diff rewrites (the benchmark and dataset group rebuild, the judge pairing, the stored rounds, the model setup build) against _rebuild_step, _moved, Computed, _read_stored_rounds, _write_stored_rounds, build_model_setup and rebuild_model_group_settings, and searched the whole note for transaction, session, STORED, lock, lap and read_cells. The lap labels and timing sections need no change (the group, judge and setup laps are unchanged; the dataset lock lap moved into _lock_dataset_group). Did not re-read the rest of the note."
+  details: "The note says every rebuild read is its own statement outside a transaction, only the write is a transaction under the group lock, and the write stores only if no owed mark moved; the judge pairing, rounds and setup build split the same way."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T20:59:13.132132Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md changed. Searched the note for rebuild, transaction, lock and mark and found that it reaches a rebuild only through the boards a publish marks; this diff changes no marking. Did not read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T21:13:09.086089Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs this diff rewrites (group rebuild, dataset rebuild, judge pairing, rounds, setup build) against _rebuild_step, _moved (a cleared mark or a definition mark that is new or moved refuses; a moved data mark stores and stays), Computed, _read_stored_rounds, _write_stored_rounds and rebuild_model_group_settings, and searched the note for transaction, session, STORED, lock and read_cells. Did not re-read the rest of the note."
+  details: "The note says every rebuild read is its own statement outside a transaction, only the write is a transaction under the group lock, and it skips the store when a seen mark is gone or a definition mark moved but stores over a moved data mark."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T21:35:02.637326Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four sentences this round changed (the judge lock taken by _renumber_groups beside the group lock, and the setup build named build_model_setup in place of store_model_setup three times plus the complete-group rule) against _renumber_groups, _lock_judge, build_model_setup, its returned store (lock_and_verify_setup, completed_rounds) and _refresh_dataset_group; grepped the note and okf/ for store_model_setup (0 left). Did not re-read the rest of the note."
+  details: "A save's renumbering still takes the benchmark's judge lock, and the setup build is named build_model_setup."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T00:20:49.451067Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three passages round 1 rewrites (group rebuild: read_cells names each counted trial's task and the write reads no trial_outcomes; the judge freshness sentence; the STORED exception in the shared-query paragraph) against read_cells, _TASKS, _store_members, Computed.fresh, _refresh_judge, the dataset refresh_judge and _rebuild_step, and searched the note for read_cells, fresh, trial_outcomes and STORED. Did not re-read the rest of the note, including the text main changed since the rebase."
+  details: "The note says the write reads no trial_outcomes, a judge pairing built over boards that are no longer the saved groups' is dropped and the pass asks again, and STORED is the one shared query that no longer reads as before."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T00:56:09.255612Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages round 2 changes (the judge freshness sentence now also names the digest of the tasks, cells and board-wide rest parts it judged, and the save's build-store name) against _judged_boards, _judged_now, read_documents_digested, read_digests, both Computed.fresh closures and build_model_setup's store."
+  details: "The note says a judge pairing stores nothing and the pass asks again when the boards it read are not the saved groups' boards or a judged part's digest moved once the lock is held, and a save never waits out a build's store (build_model_setup)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T00:56:11.289099Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one sentence round 2 changes (a saved setup holding no groups keeps no stored row) against build_model_setup's docstring and its store, which drop the row and its parts when no page is built; the rest of the note was not re-read."
+  details: "The note names the store build_model_setup returns, in place of the renamed store_model_setup, as what drops a setup's row when it holds no groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T04:09:50.263610Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages round 3 changes (the judge freshness sentence now names the boards' trial and run lists beside their ids and the judged parts' digests; the sentence on what build_model_setup returns and its store checks under lock_setup) against _judged_boards, _judged_now, both Computed.fresh closures, _saved_boards, _public_boards and build_model_setup's store. Did not re-read the rest of the note."
+  details: "The note says a judge pairing stores nothing and the pass asks again when the boards it read, their trial and run lists, or a judged part's digest differ once the lock is held, and that the store function build_model_setup returns checks the snapshot under lock_setup."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T04:09:52.428245Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one sentence round 3 rewords (a saved setup holding no groups keeps no stored row) against build_model_setup's docstring and the store it returns, which drops the row and its parts when no page is built; the rest of the note was not re-read."
+  details: "The note says the store function build_model_setup returns drops the row of a setup holding no groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T06:12:14.695359Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rounds header paragraph (what rebuild_dataset writes first and how the write is skipped) and the sentence listing the split steps against _rebuild_rounds_header, dataset_rounds_for_store, write_dataset_rounds and _rebuild_step after the restack onto main's #2710. Did not re-read the rest of the note."
+  details: "The note says the rounds header is scored with no transaction open and written in one short commit under the dataset lock, which writes nothing when a mark the step saw is gone, a definition mark moved or the dataset is unpublished."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T06:19:54.786374Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored dataset rounds paragraph (the build's row lock and how the rebuild scores and writes) against build_dataset_rounds, write_dataset_rounds, _lock_header and _rebuild_rounds_header. Did not re-read the rest of the note."
+  details: "The note says build_dataset_rounds locks the header row before it scores, and the rebuild scores with no transaction open and writes under the lock, refusing an older score by its mark check."

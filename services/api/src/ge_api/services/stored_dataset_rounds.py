@@ -211,12 +211,8 @@ async def dataset_rounds_for_store(
     )
 
 
-async def build_dataset_rounds(
-    session: AsyncSession, dataset_id: UUID
-) -> StoredDatasetBuild:
-    """Replace the dataset's stored rows with a fresh build, keeping its board id."""
-    # Lock the header first: a later build waits here, then scores what the earlier
-    # one committed, so it never overwrites newer rows with older ones.
+async def _lock_header(session: AsyncSession, dataset_id: UUID) -> None:
+    """Take the dataset's header row, an empty one if it has none, until the commit."""
     await session.execute(
         insert(StoredDatasetRounds)
         .values(dataset_id=dataset_id, task_ids=[], trial_ids=[])
@@ -224,7 +220,33 @@ async def build_dataset_rounds(
             index_elements=["dataset_id"], set_={"computed_at": sa.func.now()}
         )
     )
+
+
+async def build_dataset_rounds(
+    session: AsyncSession, dataset_id: UUID
+) -> StoredDatasetBuild:
+    """Replace the dataset's stored rows with a fresh build on one session, keeping its
+    board id."""
+    # Lock the header first: a later build waits here, then scores what the earlier
+    # one committed, so it never overwrites newer rows with older ones.
+    await _lock_header(session, dataset_id)
     built = await dataset_rounds_for_store(session, dataset_id)
+    await _replace_rows(session, dataset_id, built)
+    return built
+
+
+async def write_dataset_rounds(
+    session: AsyncSession, dataset_id: UUID, built: StoredDatasetBuild
+) -> None:
+    """Replace the dataset's stored rows with *built*, scored on another session."""
+    await _lock_header(session, dataset_id)
+    await _replace_rows(session, dataset_id, built)
+
+
+async def _replace_rows(
+    session: AsyncSession, dataset_id: UUID, built: StoredDatasetBuild
+) -> None:
+    """Write *built* over the dataset's header and rows; its header row is locked."""
     now = sa.func.now()
     await session.execute(
         sa.update(StoredDatasetRounds)
@@ -258,7 +280,6 @@ async def build_dataset_rounds(
         for stored in built.rounds
     )
     await session.flush()
-    return built
 
 
 async def create_dataset_headers(

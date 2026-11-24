@@ -460,7 +460,7 @@ async def test_a_going_run_builds_no_setup_until_it_ends(session, users, monkeyp
     )
     await drain_score_queue(session)
     built: list = []
-    real = leaderboard_model_refresh.store_model_group_settings
+    real = leaderboard_model_refresh.build_model_group_settings
 
     async def counted(session, settings, *args, **kwargs):
         """Count each setup a pass rebuilds."""
@@ -468,7 +468,7 @@ async def test_a_going_run_builds_no_setup_until_it_ends(session, users, monkeyp
         return await real(session, settings, *args, **kwargs)
 
     monkeypatch.setattr(
-        leaderboard_model_refresh, "store_model_group_settings", counted
+        leaderboard_model_refresh, "build_model_group_settings", counted
     )
     await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
     await _pass(session, "benchmark", benchmark.benchmark_id)

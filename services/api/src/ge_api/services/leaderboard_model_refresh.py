@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.background import retry_beside
 from ge_api.db.base import uuid_array
+from ge_api.db.read_each import reading
 from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardModelGroup,
@@ -37,7 +38,7 @@ from ge_api.services.analyze_parts import (
 # module already imported analyze_rebuild (`request_rebuilds`), analyze_stats imports it
 # at load too, and it loads only leaf modules, so no import order cycles.
 from ge_api.services.analyze_rebuild import RebuildPass
-from ge_api.services.leaderboard_model_groups import store_model_group_settings
+from ge_api.services.leaderboard_model_groups import build_model_group_settings
 from ge_api.services.lock_order import reach
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
@@ -423,10 +424,12 @@ async def rebuild_model_group_settings(
     discarded: set[UUID] = set()
     for settings_id in sorted(seen):
         try:
-            async with sessions() as session, session.begin():
+            # Reads and compute hold no transaction, so a migration's lock never waits
+            # on them; the short write below verifies the snapshot as it always did.
+            async with reading(sessions)() as read:
                 # A build's page and board both come from `model_group_context`'s one
                 # read (populate_existing), and `stamp` below is that read's updated_at.
-                settings = await session.scalar(
+                settings = await read.scalar(
                     sa.select(LeaderboardModelSettings).where(
                         LeaderboardModelSettings.id == settings_id, owned
                     )
@@ -435,21 +438,21 @@ async def rebuild_model_group_settings(
                     continue
                 pass_count("setups")
                 held = table.settings_id == settings_id
-                boards = list(
-                    await session.scalars(sa.select(table.board_id).where(held))
-                )
+                boards = list(await read.scalars(sa.select(table.board_id).where(held)))
                 # Read before the build: a mark set while it runs moves the digest.
-                marks = await marks_of(session, boards)
+                marks = await marks_of(read, boards)
                 pass_marks(marks)
-                token = SCORED.set(await scored_changes(session, boards))
+                token = SCORED.set(await scored_changes(read, boards))
                 kept: set[UUID] = set()
                 holding = HELD.set(kept)
                 try:
-                    stored = await store_model_group_settings(session, settings)
+                    store = await build_model_group_settings(read, settings)
                 finally:
                     HELD.reset(holding)
                     SCORED.reset(token)
-                if stored is False:
+                stamp = settings.updated_at
+            async with sessions() as session, session.begin():
+                if await store(session) is False:
                     discarded.add(settings_id)
                     continue
                 # A held board keeps its mark and is not left over: its setup is built.
@@ -461,7 +464,6 @@ async def rebuild_model_group_settings(
                 ]
                 for board in kept & marks.keys():
                     await hold_mark(session, board, marks[board][0])
-                stamp = settings.updated_at
             await _stamp_built(sessions, settings_id, stamp, bool(left))
         except Exception as exc:
             logger.warning(

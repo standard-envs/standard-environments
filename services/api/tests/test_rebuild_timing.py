@@ -522,7 +522,7 @@ async def test_a_setup_whose_build_fails_still_counts_with_the_time_it_took(
     builds = _slow(
         monkeypatch,
         leaderboard_model_refresh,
-        "store_model_group_settings",
+        "build_model_group_settings",
         now,
         3,
         fail=True,

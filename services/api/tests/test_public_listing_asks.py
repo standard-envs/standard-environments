@@ -74,9 +74,10 @@ async def test_a_blocked_group_step_leaves_the_listing_asked(
     started, asked = _recorded_starts(monkeypatch)
     release = asyncio.Event()
 
-    async def blocked(*_args) -> None:
+    async def blocked(*_args) -> analyze_stats.Computed:
         """Hang until the test lets go, as a stuck statistics read does."""
         await release.wait()
+        return analyze_stats.Computed(analyze_stats._nothing, analyze_stats._nothing)
 
     monkeypatch.setattr(analyze_stats, "_refresh_benchmark_group", blocked)
     owner = benchmark.benchmark_id

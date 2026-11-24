@@ -641,18 +641,106 @@ async def test_a_failed_step_marks_its_boards_that_held_no_mark(isolated_engine)
         await session.commit()
         marks = await analyze_parts.marks_of(session, [marked])
 
-    async def broken(_session) -> None:
+    async def broken(_session) -> analyze_stats.Computed:
         """Fail as the pairing's statistics would."""
         raise RuntimeError("pairing failed")
 
     owner = ("benchmark", uuid4())
     held = [marked, unmarked]
-    failed = await analyze_stats._rebuild_step(
-        factory, owner, "judge", broken, held, marks
+    current = sa.select(AnalyzeBoardPart.board_id).where(
+        AnalyzeBoardPart.board_id.in_(held)
+    )
+    ran = await analyze_stats._rebuild_step(
+        factory, owner, "judge", broken, held, marks, current
     )
     async with factory() as session:
         after = await analyze_parts.marks_of(session, held)
-    assert (failed, set(after), after[marked]) == (True, set(held), marks[marked])
+    assert (ran.failed, set(after), after[marked]) == (True, set(held), marks[marked])
+
+
+async def test_a_store_that_fails_after_writing_leaves_no_write_and_the_mark(
+    isolated_engine,
+):
+    """A store that writes a row and then raises rolls the write back and keeps the
+    board's mark, so the rerun builds the board."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    board, other = uuid4(), uuid4()
+    async with factory() as session:
+        await analyze_parts.mark_boards(session, [board])
+        await session.commit()
+        marks = await analyze_parts.marks_of(session, [board])
+
+    async def refresh(_session) -> analyze_stats.Computed:
+        """Compute nothing, and store a row for another board before failing."""
+
+        async def store(writer) -> None:
+            """Write a mark, then fail as a later statement would."""
+            await analyze_parts.mark_boards(writer, [other])
+            await writer.flush()
+            raise RuntimeError("the store failed")
+
+        return analyze_stats.Computed(analyze_stats._nothing, store)
+
+    current = sa.select(AnalyzeBoardPart.board_id).where(
+        AnalyzeBoardPart.board_id == board
+    )
+    ran = await analyze_stats._rebuild_step(
+        factory, ("benchmark", uuid4()), "group", refresh, [board], marks, current
+    )
+    async with factory() as session:
+        left = await analyze_parts.marks_of(session, [board, other])
+    assert (ran.failed, left) == (True, marks)
+
+
+async def test_a_step_judges_the_marks_as_it_begins_not_as_the_pass_began(
+    isolated_engine,
+):
+    """A save committed after the pass read the marks and before the step began is in
+    the step's reads, so the step stores and clears its mark, not discards it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    board = uuid4()
+    async with factory() as session:
+        await analyze_parts.mark_boards(session, [board], analyze_parts.DEFINITION)
+        await session.commit()
+        passed = await analyze_parts.marks_of(session, [board])
+        await analyze_parts.mark_boards(session, [board], analyze_parts.DEFINITION)
+        await session.commit()
+    stored: list[bool] = []
+
+    async def refresh(_session) -> analyze_stats.Computed:
+        """Compute nothing, and store a note that the store ran."""
+
+        async def store(_writer) -> None:
+            """Note the store."""
+            stored.append(True)
+
+        return analyze_stats.Computed(analyze_stats._nothing, store)
+
+    current = sa.select(AnalyzeBoardPart.board_id).where(
+        AnalyzeBoardPart.board_id == board
+    )
+    ran = await analyze_stats._rebuild_step(
+        factory, ("benchmark", uuid4()), "group", refresh, [board], passed, current
+    )
+    async with factory() as session:
+        left = await analyze_parts.marks_of(session, [board])
+    assert (ran.failed, stored, left) == (False, [True], {})
+
+
+async def test_a_group_step_reads_a_stored_page_once(session, users):
+    """The compute needs a stored row's board id only, so a page's columns are read
+    once per step, by the store that compares them."""
+    _, stored = await _board(session)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.flush()
+    with _statements(session) as seen:
+        await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    pages = [
+        s
+        for s in seen
+        if s.lstrip().startswith("SELECT") and "analyze_group_stats.page_orders" in s
+    ]
+    assert len(pages) == 1
 
 
 async def test_a_pass_over_an_unchanged_board_writes_nothing(session, users):

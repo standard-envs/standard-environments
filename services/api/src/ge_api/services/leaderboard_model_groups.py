@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -916,10 +916,16 @@ async def model_group_page(
 async def store_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> bool:
-    """Store a setup's page and board: a benchmark's as its current owner, a public
-    dataset setup's over the community output, a personal one's as its creator; a setup
-    with no viewer or no available revision keeps no row."""
-    from ge_api.services.analyze_stats import store_model_setup
+    """Build and store a setup's page and board on one session, outside a rebuild."""
+    return await (await build_model_group_settings(session, settings_row))(session)
+
+
+async def build_model_group_settings(
+    session: AsyncSession, settings_row: LeaderboardModelSettings
+) -> Callable[[AsyncSession], Awaitable[bool]]:
+    """Build a setup's page and board as its viewer sees them; the result stores them,
+    and a setup with no viewer or revision keeps no row."""
+    from ge_api.services.analyze_stats import build_model_setup
     from ge_api.services.leaderboard_model_refresh import (
         read_setup_build_snapshot,
         setup_definition_digest,
@@ -985,7 +991,7 @@ async def store_model_group_settings(
             snapshot,
             definition_digest=await setup_definition_digest(session, settings_row.id),
         )
-    return await store_model_setup(
+    return await build_model_setup(
         session,
         settings_row,
         principal,

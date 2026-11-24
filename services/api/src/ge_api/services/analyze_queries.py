@@ -54,11 +54,6 @@ raw AS (
 MEMBERS_FROM_ARRAYS = """m(config, trial_id) AS (
   SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[])))"""
 
-#: The counted trials of a stored board's configurations.
-MEMBERS_FROM_TABLE = """m(config, trial_id) AS (
-  SELECT config_key, trial_id FROM analyze_board_trials
-   WHERE board_id = :board AND config_key = ANY(CAST(:config_keys AS text[])))"""
-
 
 #: Each `RAW` branch's limit to the keys bound as `:keys`; a judge branch runs only when
 #: a `judge:` key is bound, and an unkeyed read fills each with nothing.
