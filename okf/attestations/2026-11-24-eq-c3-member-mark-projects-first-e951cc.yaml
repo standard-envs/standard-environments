@@ -10,21 +10,3 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because its listed source test_skill2env_683_feedback.py gained a lock-order test. Searched the note for 683, member limit, MEMBER_LIMIT and capacity: only the sources list (line 333) names the file; no prose describes the member-mark lock order. The rest of the note was not re-read."
-- note: "okf/architectures/benchmark-builder-evals.md"
-  by: "claude/eq-c3-member-mark-projects-first"
-  at: "2026-11-24T20:04:33.095205Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because benchmark-builder.md changed (its fork and build projection sentence). Searched this note for project_before_locks, fork_for_user, _finish and set_member_order: no hit. The rest of the note was not re-read."
-- note: "okf/architectures/catalog-search-index.md"
-  by: "claude/eq-c3-member-mark-projects-first"
-  at: "2026-11-24T20:04:34.017503Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because benchmark-builder.md changed (its fork and build projection sentence). Searched this note for project_before_locks, fork_for_user, _finish and set_member_order: no hit. The rest of the note was not re-read."
-- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
-  by: "claude/eq-c3-member-mark-projects-first"
-  at: "2026-11-24T20:04:34.959264Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because benchmark-builder.md changed (its fork and build projection sentence). Searched this note for project_before_locks, fork_for_user, _finish and set_member_order: no hit. The rest of the note was not re-read."

@@ -49,6 +49,7 @@ from ge_api.services.dataset_filters import PublicationFilters
 from ge_api.services.dataset_reads import list_publications
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.forks import ForkRefused, fork_for_user
+from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
@@ -704,6 +705,8 @@ class BuilderTools:
             await self.db.rollback()
             return _refused("nothing_left", picks=statuses)
         details = await self._revised(lists, listing, benchmark_id)
+        # This call's forks queued scores, which project before its marks take locks.
+        await project_before_locks(self.db, [benchmark_id])
         try:
             await set_member_order(
                 self.db, self.principal, benchmark_id, order, list(live)
