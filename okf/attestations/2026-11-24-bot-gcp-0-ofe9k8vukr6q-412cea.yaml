@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.ofe9k8vukr6q"
+  at: "2026-11-24T17:00:22.608358Z"
+  kind: reread
+  status: pass
+  method: "Re-read the agent_environment_error paragraph in the GE failed jobs bullet against packages/ge-core/src/ge_core/harbor/attempt_outcome.py (classify_agent_record, TRANSIENT_AGENT_EXCEPTIONS), retry_policy.py (no automatic row for agent_environment_error) and alerting.tf's user_caused_failure_reasons. The 2026-11-24 times and causes come from the alert triage's log search and were not verified here; the rest of main-vm.md was not re-read."
+  details: "agent_environment_error paragraph: records the 2026-11-24 cause, a dropped userinfo call in the agent CLI's startup check, retryable and not retried automatically."
