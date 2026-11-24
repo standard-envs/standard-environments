@@ -302,6 +302,9 @@ def _escape_end(text: str, index: int) -> int:
     end = index
     while text[end : end + 1] == "\\":
         end += 1
+    # Review finding shown invalid (Devin, PR 2726 r4): the rest of a run after an
+    # escaped backtick opens a span closing at a run of its own length, as CommonMark
+    # does; markdown-it renders "\``x` y" as `<code>x</code> y.
     return end + ((end - index) % 2 == 1 and text[end : end + 1] == "`")
 
 
