@@ -732,13 +732,8 @@ async def seed_dev_users(session: AsyncSession) -> None:
 
 @pytest.fixture
 async def users(session: AsyncSession) -> dict[str, str]:
-    """The four dev principals, as rows.
-
-    `ge_core.adapters.DEFAULT_FIXTURES` provides these as principals; foreign
-    keys need them as users too. The ids match exactly, because a test that
-    authenticates as `dev-contributor` and writes rows owned by someone else
-    would pass while proving nothing.
-    """
+    """The dev principals as user rows for foreign keys, under the exact ids of
+    `ge_core.adapters.DEFAULT_FIXTURES`, so no test passes on rows another owns."""
     await seed_dev_users(session)
     return {
         "contributor": "dev-contributor",

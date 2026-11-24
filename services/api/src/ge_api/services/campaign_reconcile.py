@@ -399,8 +399,8 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
             continue
         error = _next_error(state, failed=False, current=campaign.publish_error)
         if error != campaign.publish_error:
-            # The write waits only for a publisher's commit; `published_at IS NULL` then
-            # skips a campaign stamped since the sort, so none keeps this error.
+            # The write waits on a publisher's commit or a score drain's campaign lock;
+            # `published_at IS NULL` then skips a campaign stamped since the sort.
             await session.execute(
                 sa.update(Campaign)
                 .where(

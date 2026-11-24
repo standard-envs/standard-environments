@@ -357,6 +357,8 @@ async def publish_campaign_group(
 ) -> UUID | None:
     """Make the dataset's Community group count a finished campaign's (harness, version,
     provider, model), seeding a new one from complete rounds; returns it if changed."""
+    # Every group writer takes the lock itself; one the caller already holds is
+    # re-taken as a no-op, so a caller that does not hold it is still serialized.
     await lock_dataset_groups(session, dataset_id)
     row = await _community_row(session, dataset_id)
     if row is not None:
