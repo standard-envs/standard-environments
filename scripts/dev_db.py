@@ -106,6 +106,9 @@ async def seed_task(session: AsyncSession) -> None:
         .values(
             **SEED_TASK,
             digest=digest,
+            # Review note (2026-11-24): the digest stays set, since a null one makes
+            # the launcher drop the task as not admitted (`admitted_by_columns`); the
+            # runbook says this stack covers run setup, not a run that fetches a bundle.
             archive_digest=digest,
             state=ReviewState.ACCEPTED,
             provenance=TaskProvenance.BENCHMARK_REFERENCE,

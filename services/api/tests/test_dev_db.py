@@ -13,7 +13,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
-from ge_api.db.tables import GatewayPlatformCatalog, User, UserCapability
+from ge_api.db.tables import GatewayPlatformCatalog, Task, User, UserCapability
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.testing import as_user
@@ -224,6 +224,42 @@ async def test_seeding_a_list_tells_open_pickers_once(
 
     await dev_db.seed_gateway_models(session, GATEWAY)
     assert sent == ["platform_models"]
+
+
+async def test_a_seed_run_writes_the_identities_task_and_gateway_lists(
+    isolated_engine, stack_gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding (2026-11-24): `_seed` writes the identities and task on any
+    stack, and the gateway lists only once the stack names a gateway."""
+    dev_db = _load_dev_db()
+
+    async def counts() -> list[int]:
+        """Dev identities, seeded tasks and seeded gateway lists now in the database."""
+        async with isolated_engine.connect() as connection:
+            return [
+                (await connection.execute(query)).scalar_one()
+                for query in (
+                    sa.select(sa.func.count())
+                    .select_from(User)
+                    .where(User.user_id.in_([p.user_id for p in DEFAULT_FIXTURES])),
+                    sa.select(sa.func.count())
+                    .select_from(Task)
+                    .where(Task.org == "dev-seed"),
+                    sa.select(sa.func.count())
+                    .select_from(GatewayPlatformCatalog)
+                    .where(GatewayPlatformCatalog.gateway_id == GATEWAY),
+                )
+            ]
+
+    monkeypatch.setenv("GE_METER__LITELLM_MASTER_KEY", "")
+    get_settings.cache_clear()
+    assert await dev_db._seed(isolated_engine.url) is None
+    assert await counts() == [len(DEFAULT_FIXTURES), 1, 0]
+
+    monkeypatch.setenv("GE_METER__LITELLM_MASTER_KEY", "sk-master")
+    get_settings.cache_clear()
+    assert await dev_db._seed(isolated_engine.url) == GATEWAY
+    assert await counts() == [len(DEFAULT_FIXTURES), 1, len(gateway_providers())]
 
 
 async def test_a_reseed_keeps_a_gateway_list_the_sync_already_stored(session) -> None:
