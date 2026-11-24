@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T19:39:32.324951Z"
+  kind: reread
+  status: pass
+  method: "Read the local-lane stream paragraph (the folder watch, the 503 refusal and the new opening sentences, about lines 575-600) against resolve_trial_stream, unleased_events and the two new tests in test_trial_stream.py. Did not re-read the rest of the note (migrations, listener, batching, heartbeat and Zero sections)."
+  details: "Added: opening a stream loads the job row without its collections (raiseload) and reads meta.json on a thread; six statements for a running local job opened by trial id; no meta.json read on the event loop."
+- note: "okf/architectures/in-app-docs.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T19:39:35.324185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed. Searched in-app-docs.md for live-events, trial stream, trial_stream, resolve_trial, meta.json, raiseload, selectin, read_meta and statement; the only hit is the live-events.md entry in its frontmatter sources. Did not read the rest of the note."
+  details: "No note text changes: live-events.md gained a sentence on how a stream is opened; no in-app guide is user-visible-affected."

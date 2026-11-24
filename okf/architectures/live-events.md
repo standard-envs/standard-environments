@@ -583,8 +583,13 @@ or an editor demotion reaches an open stream. A source with no trigger (campaign
 security approval) is caught by the check before the next delivery: an idle stream may outlive such
 a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
-is refused with 503 before any read. The local-lane stream waits on the native file watcher and
-`job:<id>`. The watcher is one flat (`recursive=False`) watch over the trial's live folder
+is refused with 503 before any read. Opening a stream loads the job row without its collections
+(`raiseload("*")`), because the resolve reads none and each one costs a statement. It reads
+`meta.json` on a thread. A running local job opened by trial id takes six statements from
+`resolve_trial_stream` to the first `read_steps`, and no `meta.json` read runs on the event loop
+(`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
+`test_opening_a_local_stream_reads_meta_json_off_the_event_loop`). The local-lane stream waits on
+the native file watcher and `job:<id>`. The watcher is one flat (`recursive=False`) watch over the trial's live folder
 (`.ge-live`, which holds `meta.json` and `steps.jsonl`) and over the run folder's parent, filtered
 to the run folder itself (`local_run_folder`). The worker removes the run folder after the ship and
 commits nothing after that, and on macOS a watch of the trial folder never reports an ancestor's
