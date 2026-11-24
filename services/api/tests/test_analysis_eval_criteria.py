@@ -87,7 +87,7 @@ async def test_workspace_reads_actual_analysis_rubric(
     assert response.status_code == 200, response.text
     criteria = response.json()["criteria"]
     assert criteria["aggregation"] == "reported"
-    hazard = next(c for c in criteria["criteria"] if c["id"] == "answer-leak")
+    hazard = next(c for c in criteria["criteria"] if c["id"] == "weaken-grader")
     assert hazard["weight"] == 1.0 and hazard["rubric"]["negated"] is True
     assert hazard["editable"] is True
     assert not any(d["path"] == hazard["path"] for d in criteria["rubric_documents"])
