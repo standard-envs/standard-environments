@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Re-read the reworded TM-05 token-key sentence against nested_secrets and has_credential_shape in scrubber.py (a token-named key not in _SAFE_KEYS is read whatever URL its value holds; the value is collected only at 8 or more characters with 5 or more distinct ones, MIN_CREDENTIAL_LENGTH and MIN_DISTINCT_CHARACTERS). Did not re-read the rest of the note."
-  details: "The TM-05 sentence no longer says a token_uri, token_url or token_endpoint value is masked whatever its shape; it says the value is read whatever URL it holds and collected once it passes the length and distinct-character check. Wording only; no behaviour changed."
+  details: "The TM-05 sentence no longer says a token_uri, token_url or token_endpoint value is masked whatever its shape; it says the value is read whatever URL it holds and collected once it passes the length and distinct-character check. This corrects the 2026-11-23T22:06:45Z reread of this note in 2026-11-23-2453-scrub-one-pass-cbac5f.yaml, whose method and details repeated the old wording and stand as stamped. Wording only; no behaviour changed."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/2453-tm05-wording"
   at: "2026-11-24T11:02:55.977481Z"
