@@ -553,11 +553,20 @@ async def test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing(lane) -
                 task_queue=queue,
             )
             seen: list[tuple[str, str | None]] = []
+
+            def runs(name: str) -> int:
+                """Outcomes recorded so far for the row that runs *name*."""
+                return sum(1 for ran, _ in seen if ran == name)
+
             try:
                 # Real time on purpose, as in this file's other loop tests;
                 # each wait is bounded by its own 20 s timeout.
                 with env.auto_time_skipping_disabled():
-                    while [name for name, _ in seen].count(survivor) < 3:
+                    # A stale child still running skips a tick, so wait for its
+                    # second failure, within six survivor runs.
+                    while runs(survivor) < 6 and (
+                        runs(survivor) < 3 or runs(removed) < 2
+                    ):
                         seen.append(await asyncio.wait_for(outcomes.get(), timeout=20))
                     status = (await handle.describe()).status
             finally:
@@ -565,7 +574,7 @@ async def test_stale_retry_row_fails_its_child_and_the_loop_keeps_firing(lane) -
 
     stale = [i for i, (name, _) in enumerate(seen) if name == removed]
     fired = [i for i, (name, _) in enumerate(seen) if name == survivor]
-    # Both rows are due every tick: three survivor runs leave two stale failures.
+    # Reconcile starts the removed row again after its first failure.
     assert len(stale) >= 2
     for i in stale:
         error = seen[i][1]
