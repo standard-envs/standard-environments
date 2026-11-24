@@ -365,8 +365,8 @@ def _returned_scored_exists() -> sa.Exists:
 async def returned_finished_tiles(
     session: AsyncSession, tiles: Sequence[tuple[UUID, UUID]]
 ) -> dict[tuple[UUID, UUID], dict[str, Any]]:
-    """Fresh post-lock read of finished columns and original provenance for each locked
-    `(campaign_id, task_id)` tile whose campaign already scored its task."""
+    """Fresh post-lock read of each locked `(campaign_id, task_id)` tile its campaign
+    already scored: its finished columns and its original group and contributor."""
     if not tiles:
         return {}
     scored = (

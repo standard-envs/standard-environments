@@ -929,7 +929,8 @@ async def test_custom_campaign_returned_scores_respect_exact_and_moved_versions(
     [_, c1_moved, _] = await _cells(session, started["campaign_id"])
     assert (c1_moved.state, c1_moved.task_id) == ("open", pushed_1)
 
-    # 3. OTHER runs pushed_1, hands it back, and scores; Use latest restores & 409s.
+    # 3. OTHER runs pushed_1, hands it back and scores it; Use latest version then
+    # restores the tile and answers 409.
     took_fix = await client.post(
         f"/campaigns/{started['campaign_id']}/joins",
         json=_range(join_run, 1, 1, "take-fix"),

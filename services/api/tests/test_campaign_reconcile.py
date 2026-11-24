@@ -719,8 +719,8 @@ async def test_a_handed_back_task_its_group_scored_is_finished_by_the_sweep(
 async def test_a_join_reuses_its_campaigns_returned_score_before_launch(
     client, session, users, fake_catalogs
 ) -> None:
-    """Both late score commit and preclaim join restore returned tiles without the
-    sweep, charging only the still-open task and updating campaign read counts."""
+    """A late score's commit and a preclaim join both restore returned tiles without the
+    sweep, charging only the still-open task and updating the campaign's read counts."""
     dataset_id, run = await _bench(client, session, fake_catalogs, count=4)
     started = await _start(client, dataset_id, run, last=2)
     await session.execute(

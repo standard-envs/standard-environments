@@ -509,8 +509,8 @@ async def _hold_open(session: AsyncSession, join: _Join) -> str:
 async def _preclaim_returned(
     session: AsyncSession, join: _Join, principal: Principal, *, live: bool
 ) -> tuple[set[UUID], set[UUID]]:
-    """Lock returned candidates in range/`only` or this join's unbound claims and
-    restore any whose campaign score has landed; caller holds `_hold_open`."""
+    """Lock returned candidates in the range or `only` set, or this join's unbound
+    claims, and restore any whose campaign score landed; caller holds `_hold_open`."""
     if not live:
         return set(), set()
     in_scope = (
@@ -541,7 +541,7 @@ async def _preclaim_returned(
     restored = await adopt_returned_locked(session, pairs, datetime.now(UTC))
     if restored:
         # The claim writes only campaign_tasks and campaigns, which queue no score, so
-        # this recount's projection after the key share asks for no families.
+        # the recount's projection, run after the key share, locks no families.
         await recount_campaigns(session, restored)
     return restored, {tid for _, tid in pairs}
 
@@ -756,8 +756,8 @@ async def _release_after_late_score(
     principal: Principal,
     generations: Mapping[UUID, tuple[datetime, int]],
 ) -> None:
-    """Roll back a late-scored join's launch, restore still-live matching returned
-    claims, release only its remaining unbound claims, and commit."""
+    """Roll back a late-scored join's launch, restore its matching returned claims while
+    the campaign is live, release only its remaining unbound claims, and commit."""
     await session.rollback()
     live = await session.scalar(
         sa.select(Campaign.campaign_id)
@@ -838,7 +838,7 @@ async def _bind(
         .where(
             *_this_join(join, principal.user_id),
             CampaignTask.state == "claimed",
-            # A repeat of the same key re-binds the rows its twin already bound here.
+            # A repeat of the same key re-binds the rows its first call bound here.
             sa.or_(CampaignTask.group_id.is_(None), CampaignTask.group_id == group_id),
             _matching_claim_stamps(stamps),
             CampaignTask.task_id == RunGroupJob.task_id,

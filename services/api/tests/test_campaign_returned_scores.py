@@ -151,8 +151,8 @@ async def test_join_waits_on_returned_tile_lock_and_reads_fresh_committed_score(
         )
         job_row = await writer.get(JobSubmission, first_job_id)
         assert job_row is not None
-        # Bypass follow_jobs so tile 0 stays open in writer; _preclaim_returned must
-        # wait on writer's row lock and read the committed score in a fresh statement.
+        # Bypass follow_jobs so the writer leaves tile 0 open; _preclaim_returned
+        # waits on the writer's row lock, then reads the committed score afresh.
         with monkeypatch.context() as patch:
             patch.setattr(
                 campaign_cells,
@@ -508,7 +508,8 @@ async def test_two_attempt_returned_tiles_finish_on_the_mean_and_cancel_blocks_r
 ) -> None:
     """A returned tile owing two attempts finishes only on both, at their mean, and a
     hand-back cancel stamps its job and blocks the automatic retry."""
-    # 4. n_attempts=2: 1 of 2 stays open on score & join; 2 of 2 finishes with mean.
+    # 4. With n_attempts=2, one score leaves the tile open on the score and the join;
+    # the second score finishes it at the mean of both.
     multi, multi_jobs = await _campaign(
         client, session, fake_catalogs, tasks=2, total=2, attempts=2
     )
