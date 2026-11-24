@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     CampaignTask,
     JobSubmission,
     LeaderboardGroup,
+    StoredDatasetRounds,
     Task,
     Trial,
 )
@@ -151,6 +152,18 @@ async def _mark_campaign(race_sessions, campaign_id: UUID, **values) -> None:
             .values(**values)
         )
         await writer.commit()
+
+
+async def _only_the_header_is_marked(session, dataset_id: UUID) -> None:
+    """The one mark left is the dataset's rounds header, committed by the scored trials;
+    no group or judge board kept a mark through the rolled-back save."""
+    header = await session.scalar(
+        sa.select(StoredDatasetRounds.board_id).where(
+            StoredDatasetRounds.dataset_id == dataset_id
+        )
+    )
+    marked = list(await session.scalars(sa.select(AnalyzeBoardPart.board_id)))
+    assert marked == [header], (marked, header)
 
 
 async def _set_digest(race_sessions, campaign_id: UUID, digest: str) -> None:
@@ -312,10 +325,7 @@ async def test_a_failed_dataset_save_rolls_back_group_marks_and_ask_then_retries
             assert campaign.published_at is None
             assert campaign.publish_error == campaign_reconcile._PUBLISH_FAILED
             assert await _community(verify, dataset_id) is None
-            marks = await verify.scalar(
-                sa.select(sa.func.count()).select_from(AnalyzeBoardPart)
-            )
-            assert marks == 0
+            await _only_the_header_is_marked(verify, dataset_id)
         assert starts == []
         async with race_sessions() as s2:
             assert await _publish(s2, second_at) == 1
@@ -473,10 +483,7 @@ async def test_staged_library_publish_rolls_back_when_marked_before_campaign_loc
         campaign = await _fresh_campaign(verify, started)
         assert (campaign.published_at, campaign.publish_error) == (None, None)
         assert await _community(verify, dataset_id) is None
-        marks = await verify.scalar(
-            sa.select(sa.func.count()).select_from(AnalyzeBoardPart)
-        )
-        assert marks == 0
+        await _only_the_header_is_marked(verify, dataset_id)
     await _mark_task(race_sessions, campaign_id, last_failure=None)
     async with race_sessions() as s2:
         assert await _publish(s2, second_at) == 1
@@ -510,10 +517,7 @@ async def test_a_setup_changed_after_staging_rolls_back_and_the_next_sweep_publi
         campaign = await _fresh_campaign(verify, started)
         assert (campaign.published_at, campaign.publish_error) == (None, None)
         assert await _community(verify, dataset_id) is None
-        marks = await verify.scalar(
-            sa.select(sa.func.count()).select_from(AnalyzeBoardPart)
-        )
-        assert marks == 0
+        await _only_the_header_is_marked(verify, dataset_id)
     async with race_sessions() as s2:
         assert await _publish(s2, second_at) == 1
     async with race_sessions() as verify:
