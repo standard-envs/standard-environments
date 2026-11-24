@@ -6950,6 +6950,8 @@ class JobService:
             )
             .order_by(
                 JobSubmission.runner_image_held_at.asc().nulls_last(),
+                # Review: a different pending row can register first, losing the
+                # inherited retry; main also falls back to its 30 s retry interval.
                 JobSubmission.job_id,
             )
             .limit(1)
