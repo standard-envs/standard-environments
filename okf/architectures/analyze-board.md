@@ -322,8 +322,9 @@ definition mark keeps its `why` and moves the digest, so it refuses too. A score
 held mark is not owed and does not refuse. A board that takes data marks faster than
 its build runs is stored each pass, and one that takes definition marks that fast is not. The judge
 pairing, of a benchmark and of a dataset alike, also stores nothing, and the pass is `again`,
-when the boards it read are not the boards of the saved groups once the lock is held
-(`Computed.fresh`): a group removed meanwhile leaves no mark on a judge row not yet built. Until
+when the boards it read are not the boards of the saved groups, or the digest of a part it
+judged (tasks, cells, the board-wide rest) has moved, once the lock is held (`Computed.fresh`):
+a group removed or rebuilt meanwhile leaves no mark on a judge row not yet built. Until
 2026-11-23 the lock came first and the reads, the
 compute and the write shared one transaction, 90 to 175 s a step on production, so its
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
@@ -1258,7 +1259,7 @@ against one bound `jsonb_to_recordset` relation (`model_group_definitions`,
 from `score_samples`'s kept rows without a second `SELECT DISTINCT` over
 `model_group_samples`. A save takes no setup lock (2026-11-16): it takes its owner's
 save lock and the row (`routers/leaderboard_model_groups.py`), writes the definition, marks
-the setup and returns, so it never waits out a build's `store_model_group_settings`. Its
+the setup and returns, so it never waits out a build's store (`build_model_setup`). Its
 board marks can wait on a build only between that build's `clear_mark` and its commit, a few
 statements later. The save holds the setup row meanwhile, so a commit that marks it
 waits that same window. A build reads the setup and its groups in one statement

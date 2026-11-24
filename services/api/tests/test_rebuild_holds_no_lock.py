@@ -509,6 +509,38 @@ async def test_a_group_removed_during_a_first_judge_build_is_not_paired(
     assert await judged() == 1
 
 
+async def _move_group_boards(case: Case) -> None:
+    """Rewrite what each group board stores, as its group's rebuild meanwhile does."""
+    kind, owner = case.owner
+    table, key = (
+        (AnalyzeGroupStats, AnalyzeGroupStats.benchmark_id)
+        if kind == "benchmark"
+        else (AnalyzeDatasetStats, AnalyzeDatasetStats.dataset_id)
+    )
+    async with case.factory() as session:
+        for board in await session.scalars(
+            sa.select(table.board_id).where(key == owner)
+        ):
+            document = await analyze_parts.read_document(session, board)
+            await analyze_parts.store_parts(session, board, {**document, "moved": 1})
+        await session.commit()
+
+
+@pytest.mark.parametrize("build", [_removal_benchmark, _removal_dataset])
+async def test_a_group_rebuilt_during_a_first_judge_build_is_not_paired_stale(
+    isolated_engine, monkeypatch, build
+):
+    """A group rebuilt meanwhile keeps its board and leaves no judge mark: the store
+    refuses the pairing built on the old parts, and the next pass pairs the new."""
+    case, _, judged = await build(isolated_engine, monkeypatch)
+    _, first = await _meanwhile(case, lambda: _move_group_boards(case))
+    assert first.again
+    assert await judged() is None
+    second = await case.run()
+    assert not second.again
+    assert await judged() == 2
+
+
 def _pause_async(monkeypatch, module, name) -> tuple[threading.Event, threading.Event]:
     """Make the coroutine function *module.name* wait for the test where it is called;
     returns the event that says it began and the one that lets it go on."""
@@ -532,10 +564,11 @@ async def test_the_store_reads_nothing_a_migration_would_wait_on(
     """A pass paused inside a board's store, after its members are written, holds no
     lock on `trial_outcomes`, so a migration's lock request gets in at once."""
     case = await _case(step, isolated_engine, monkeypatch)
+    boards = set(await case.boards())
     case.pause[1].set()
     case.pause = _pause_async(monkeypatch, analyze_cells, "write_cells")
-    found, _ = await _meanwhile(case, lambda: _locked(isolated_engine, MIGRATED))
-    assert found is False
+    found, passed = await _meanwhile(case, lambda: _locked(isolated_engine, MIGRATED))
+    assert (found, passed.failed, await _state(case)) == (False, False, (set(), boards))
 
 
 async def test_a_benchmark_computing_its_rounds_holds_no_transaction(

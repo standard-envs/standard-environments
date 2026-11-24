@@ -82,7 +82,9 @@ from ge_api.services.analyze_parts import (
     hold_mark,
     mark_boards,
     marks_of,
+    read_digests,
     read_documents,
+    read_documents_digested,
     read_groups,
     scored_changes,
     store_parts,
@@ -1490,9 +1492,9 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
     paired = await _judge_pairing(rows)
 
     async def fresh(writer: AsyncSession) -> bool:
-        """Whether the saved groups' boards are those the pairing read, none removed."""
-        boards = (await _saved_boards(writer, benchmark)).subquery()
-        return read == set(await writer.scalars(sa.select(boards.c.board_id)))
+        """Whether the saved groups' boards and their judged parts are those the pairing
+        read, none removed or rebuilt."""
+        return read == await _judged_now(writer, await _saved_boards(writer, benchmark))
 
     async def store(writer: AsyncSession) -> None:
         """Renumber the saved groups and store the pairing."""
@@ -1512,18 +1514,26 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
 #: The parts the judge pairing reads from each board: its task list and cells, of which
 #: it keeps the reward rows (cells split by run group and task, not by measure).
 _JUDGED_PARTS = (("tasks",), ("cells",))
+#: What a pairing read: the boards it listed and the digest of each part it judged.
+_JudgedRead = tuple[set[UUID], dict[tuple[UUID, str], str]]
 
 
 async def _judged_boards(
     session: AsyncSession, query: sa.Select[Any]
-) -> tuple[list[tuple[dict[str, Any], list[UUID], list[UUID]]], set[UUID]]:
+) -> tuple[list[tuple[dict[str, Any], list[UUID], list[UUID]]], _JudgedRead]:
     """Each (board id, trials, runs) row as the (document, trials, runs) the pairing
-    reads, its document holding only the parts it needs, and the boards read."""
+    reads, its document holding only the parts it needs, and what was read."""
     listed = list(await session.execute(query))
     boards = [board for board, *_ in listed]
-    documents = await read_documents(session, boards, _JUDGED_PARTS)
+    documents, digests = await read_documents_digested(session, boards, _JUDGED_PARTS)
     rows = [(documents.get(board, {}), trials, runs) for board, trials, runs in listed]
-    return rows, set(boards)
+    return rows, (set(boards), digests)
+
+
+async def _judged_now(session: AsyncSession, query: sa.Select[Any]) -> _JudgedRead:
+    """The boards *query* lists now and the digest of each part the pairing judges."""
+    boards = set(await session.scalars(sa.select(query.subquery().c.board_id)))
+    return boards, await read_digests(session, sorted(boards), _JUDGED_PARTS)
 
 
 async def _store_judge(
@@ -1838,9 +1848,9 @@ def _public_boards(
 
 async def _pair_dataset_judge(
     session: AsyncSession, dataset_id: UUID, groups: Sequence[LeaderboardGroup]
-) -> tuple[Callable[[AsyncSession], Awaitable[None]], set[UUID]]:
+) -> tuple[Callable[[AsyncSession], Awaitable[None]], _JudgedRead]:
     """Pair a dataset's public group boards' graders: the write that stores them into
-    its judge row, and the boards read."""
+    its judge row, and what was read."""
     rows, read = await _judged_boards(session, _public_boards(dataset_id, groups))
     paired = await _judge_pairing(rows)
 
@@ -2803,16 +2813,16 @@ async def rebuild_dataset(
         saved = await read_saved(session)
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
         pair, read = (
-            (None, set())
+            (None, (set(), {}))
             if publication is None
             else await _pair_dataset_judge(session, dataset_id, saved)
         )
 
         async def fresh(writer: AsyncSession) -> bool:
-            """Whether the public groups' boards are those the pairing read."""
+            """Whether the public groups' boards and their judged parts are those the
+            pairing read."""
             now = await read_saved(writer)
-            boards = _public_boards(dataset_id, now).subquery()
-            return read == set(await writer.scalars(sa.select(boards.c.board_id)))
+            return read == await _judged_now(writer, _public_boards(dataset_id, now))
 
         async def store(writer: AsyncSession) -> None:
             """Drop the boards of groups unsaved as the lock leaves them, so one saved

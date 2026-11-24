@@ -32,3 +32,17 @@
   status: pass
   method: "Re-read the three passages round 1 rewrites (group rebuild: read_cells names each counted trial's task and the write reads no trial_outcomes; the judge freshness sentence; the STORED exception in the shared-query paragraph) against read_cells, _TASKS, _store_members, Computed.fresh, _refresh_judge, the dataset refresh_judge and _rebuild_step, and searched the note for read_cells, fresh, trial_outcomes and STORED. Did not re-read the rest of the note, including the text main changed since the rebase."
   details: "The note says the write reads no trial_outcomes, a judge pairing built over boards that are no longer the saved groups' is dropped and the pass asks again, and STORED is the one shared query that no longer reads as before."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T00:56:09.255612Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages round 2 changes (the judge freshness sentence now also names the digest of the tasks, cells and board-wide rest parts it judged, and the save's build-store name) against _judged_boards, _judged_now, read_documents_digested, read_digests, both Computed.fresh closures and build_model_setup's store."
+  details: "The note says a judge pairing stores nothing and the pass asks again when the boards it read are not the saved groups' boards or a judged part's digest moved once the lock is held, and a save never waits out a build's store (build_model_setup)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-24T00:56:11.289099Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one sentence round 2 changes (a saved setup holding no groups keeps no stored row) against build_model_setup's docstring and its store, which drop the row and its parts when no page is built; the rest of the note was not re-read."
+  details: "The note names the store build_model_setup returns, in place of the renamed store_model_setup, as what drops a setup's row when it holds no groups."

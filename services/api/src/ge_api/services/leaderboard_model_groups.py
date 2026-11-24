@@ -916,10 +916,8 @@ async def model_group_page(
 async def store_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> bool:
-    """Build and store a setup's page and board on one session, for a caller outside a
-    rebuild pass, which reads on one session and stores on another."""
-    store = await build_model_group_settings(session, settings_row)
-    return await store(session)
+    """Build and store a setup's page and board on one session, outside a rebuild."""
+    return await (await build_model_group_settings(session, settings_row))(session)
 
 
 async def build_model_group_settings(
