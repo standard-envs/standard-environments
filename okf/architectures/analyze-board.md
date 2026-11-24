@@ -185,7 +185,9 @@ the commit (see "Marks and the rebuild"). The writers:
   30 benchmarks ran 544 statements a drain (2026-11-23), which held `trial_outcomes` past
   a migration's 2 s lock wait. Whether each builder may count the change is batched too:
   each reader hands `CountedBy.read_all` every (builder, families) pair it needs. That is one read of the builders' accounts (`identity.read_principals`,
-  the accounts `can_sign_in` admits) and one select with an `exists` per pair. A drain's
+  the accounts `can_sign_in` admits) and one select returning a row per pair that
+  counts, a `UNION ALL` of one `exists` each, so no number of saved groups meets
+  PostgreSQL's 1,664-column limit; each pair binds its families as two arrays. A drain's
   statements then grow with neither the holders nor how many users own them. Before
   this, each of 30 owners added four statements. One read stays per owner: a pause's
   /rounds check (`_rounds_owners` with `held_only`) reads each idle benchmark's owner

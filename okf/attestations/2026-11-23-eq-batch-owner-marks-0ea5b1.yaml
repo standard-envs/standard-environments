@@ -53,3 +53,17 @@
   status: pass
   method: "Re-read the score-drain bullet against mark_boards (insert from unnest), marks_of, mark_setups, setup_boards, CountedBy.read_all per change and _rounds_owners' held_only branch; the rest of the note was not re-read."
   details: "The mark upsert and setup reads bind one array; the pause path's per-owner read is named."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-24T00:20:43.232669Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-drain bullet against CountedBy._read_change (UNION ALL of one exists per key, one jobs bind per change) and _on_families (two array binds per key); the rest of the note was not re-read."
+  details: "The batched visibility select returns a row per counting pair, so saved-group count no longer meets the 1,664-column limit."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-24T00:20:44.173082Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for read_all, CountedBy, exists, 1,664 and its analyze-board link; it names analyze-board only as a resource and says nothing of the visibility select. The rest was not read."
+  details: "No campaign behavior changes; analyze-board's visibility select now answers in rows."
