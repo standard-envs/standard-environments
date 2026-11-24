@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
+    CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     LeaderboardGroup,
@@ -333,8 +334,8 @@ async def test_one_ask_on_more_families_than_one_statement_can_bind(session, use
 
 
 async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, users):
-    """A group id is unique only within its dataset, so two datasets saving one id over
-    a scored family each get a board to mark."""
+    """A group id is unique only within its dataset, so two datasets holding a scored
+    family and saving one id over it each get a board to mark."""
     first, members, families = await _dataset(session)
     group = await _group(session, first, members)
     definition = await session.scalar(
@@ -343,11 +344,17 @@ async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, u
         )
     )
     second = await _publication(session, name="copy", seed="q", task_count=2)
+    pinned = await session.scalars(
+        sa.select(CanonicalDatasetTask).where(CanonicalDatasetTask.dataset_id == first)
+    )
+    columns = CanonicalDatasetTask.__table__.columns.keys()
+    for row in pinned.all():
+        values = {c: getattr(row, c) for c in columns}
+        session.add(CanonicalDatasetTask(**{**values, "dataset_id": second}))
     session.add(dataset_owner(second, "public", None).row(group, 0, definition))
     await session.flush()
-    boards = await analyze_stats._dataset_boards(
-        session, {first: None, second: None}, families
-    )
+    held = await analyze_stats._dataset_holdings(session, families)
+    boards = await analyze_stats._dataset_boards(session, dict.fromkeys(held), families)
     assert {first, second} <= set(boards)
 
 
