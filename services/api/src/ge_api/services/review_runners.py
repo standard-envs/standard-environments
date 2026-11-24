@@ -725,6 +725,8 @@ async def relaunch_waiting(
                 )
                 for repository in repositories or []
             ]
+            # Review finding kept as is: a repository removed from the installation
+            # mid-review is not read here, so that review's VM is deleted (OKF note).
             if all(read is not None and runner not in read for read in reads):
                 await attempt(runner, jobs.delete_job(vm.name))
         for repository in repositories or []:

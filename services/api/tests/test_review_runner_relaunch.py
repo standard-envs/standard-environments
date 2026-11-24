@@ -513,8 +513,8 @@ async def test_one_repositorys_failure_skips_no_other_repository() -> None:
 
 
 async def test_one_installations_failure_skips_no_other_installation() -> None:
-    """An installation whose repositories cannot be listed still lets the next
-    installation's jobs start, and the pass fails once every one was read."""
+    """An installation whose repositories cannot be listed keeps its VMs and lets the
+    next installation's jobs start, and the pass fails once every one was read."""
     other = ReviewJob("queued", 5151, "acme/gadgets", 78, LABELS)
 
     class TwoInstallations(FakeInstalled):
@@ -541,11 +541,13 @@ async def test_one_installations_failure_skips_no_other_installation() -> None:
             return [other]
 
     github, batch = TwoInstallations(), FakeBatch()
+    batch.pool = [_vm(JOB.job_id)]
 
     with pytest.raises(RuntimeError, match="installation 77: RuntimeError"):
         await relaunch_waiting(github, batch, SHAPE, NOW)
 
     assert [request.job_id for request in batch.requests] == [other.runner]
+    assert batch.deleted == []
 
 
 async def test_a_failed_runner_listing_still_starts_the_waiting_jobs() -> None:
@@ -940,3 +942,46 @@ async def test_a_failed_read_by_name_keeps_the_vm_and_fails_the_pass(app_key) ->
             await relaunch_waiting(github, batch, SHAPE, NOW)
 
     assert batch.deleted == []
+
+
+class SharedInstallation(Estate):
+    """Installation 77 covers widgets, which lists runner 5006 as busy, and then
+    gadgets, which lists no runner and has no run."""
+
+    def __init__(self) -> None:
+        """Widgets' one runner."""
+        super().__init__(
+            runners=[{"id": 36, "name": "review-runner-5006", "busy": True}]
+        )
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer gadgets' reads and the repository list; the rest as GitHub does."""
+        path = request.url.path
+        if path == "/installation/repositories":
+            self.seen.append(request)
+            listed = [{"full_name": REPOSITORY}, {"full_name": "acme/gadgets"}]
+            return httpx.Response(200, json={"repositories": listed})
+        if path.startswith("/repos/acme/gadgets/actions/"):
+            self.seen.append(request)
+            key = "runners" if path.endswith("/runners") else "workflow_runs"
+            return httpx.Response(200, json={key: []})
+        return super().__call__(request)
+
+
+async def test_a_runner_one_repository_lists_keeps_its_vm_with_no_name_read(
+    app_key,
+) -> None:
+    """A VM's label names its installation, so a runner any of its repositories
+    listed keeps the VM, and that runner is never read by name."""
+    pem, _ = app_key
+    estate = SharedInstallation()
+    batch = FakeBatch()
+    batch.pool = [_vm(5006)]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == []
+    assert [r for r in estate.seen if "name" in r.url.params] == []
+    assert any(r.url.path == "/repos/acme/gadgets/actions/runners" for r in estate.seen)
