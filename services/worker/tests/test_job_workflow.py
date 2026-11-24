@@ -22,7 +22,13 @@ from temporalio.worker import Worker
 
 from ge_core.scrubber import scrub
 from ge_worker.activities import boundary
-from ge_worker.workflows.dispatcher import PASS_ACTIVITIES, JobDispatcherWorkflow
+from ge_worker.workflows.dispatcher import (
+    _RETRY as _DISPATCH_RETRY,
+)
+from ge_worker.workflows.dispatcher import (
+    PASS_ACTIVITIES,
+    JobDispatcherWorkflow,
+)
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import (
     DispatcherInput,
@@ -686,6 +692,7 @@ class FakeDispatch:
         # binds that loop on first use, so creating it here is safe.
         #: Notified after each admit pass, so a test can wait on the pass count.
         self.admitted = asyncio.Condition()
+        self.finished_due = asyncio.Event()
 
     @activity.defn(name="dispatch_wake_due")
     async def wake_due(self) -> float | None:
@@ -694,6 +701,7 @@ class FakeDispatch:
         due, at = _scheduled_clock()
         self.due_at.append(due)
         self.real_at.append(at)
+        self.finished_due.set()
         return self.next_looks.pop(0) if self.next_looks else None
 
     @activity.defn(name="dispatch_start_workflows")
@@ -732,6 +740,12 @@ class FakeDispatch:
         self.passes.append("awaiters")
         return 0
 
+    @activity.defn(name="dispatch_held_image_handoffs")
+    async def held_image_handoffs(self) -> int:
+        """Record the pass that drains committed held-image handoffs."""
+        self.passes.append("handoffs")
+        return 0
+
 
 def _dispatch_activities(fake: FakeDispatch) -> list[object]:
     """The pass activities the dispatcher runs, from *fake*."""
@@ -742,6 +756,7 @@ def _dispatch_activities(fake: FakeDispatch) -> list[object]:
         fake.plugin_runs,
         fake.task_qa,
         fake.start_awaiters,
+        fake.held_image_handoffs,
         fake.wake_due,
     ]
 
@@ -771,7 +786,7 @@ async def test_the_dispatcher_runs_start_admit_and_due_looks_in_order_each_pass(
                 await handle.signal(JobDispatcherWorkflow.wake)
                 await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    each = ["start", "admit", "plugins", "task-qa", "awaiters", "due"]
+    each = ["start", "admit", "plugins", "task-qa", "awaiters", "handoffs", "due"]
     assert fake.passes == each * 3
 
 
@@ -802,7 +817,7 @@ async def test_the_patched_dispatcher_runs_no_pass_without_a_wake_or_a_stored_de
             woken = len(fake.passes)
             await handle.terminate()
     timers = [e for e in history.events if e.HasField("timer_started_event_attributes")]
-    assert (idle, woken, timers) == (6, 12, [])
+    assert (idle, woken, timers) == (7, 14, [])
 
 
 async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
@@ -827,7 +842,7 @@ async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
             await env.sleep(timedelta(seconds=35))
             await handle.terminate()
     assert fake.passes == [
-        "start", "admit", "plugins", "task-qa", "awaiters", "due", "due"
+        "start", "admit", "plugins", "task-qa", "awaiters", "handoffs", "due", "due"
     ]  # fmt: skip
     first, alone = fake.due_at[:2]
     # A skipped clock also counts real time: the pass may trail by the real time
@@ -930,6 +945,78 @@ class _DispatcherBeforeWake:
                     lambda: self._woken,
                     timeout=timedelta(seconds=request.pass_seconds),
                 )
+
+
+@workflow.defn(name="JobDispatcherWorkflow", sandboxed=False)
+class _DispatcherBeforeHandoffs:
+    """Wake-only dispatcher before the held-image handoff pass was added."""
+
+    def __init__(self) -> None:
+        self._woken = False
+
+    @workflow.signal
+    def wake(self) -> None:
+        """Request another full pass."""
+        self._woken = True
+
+    @workflow.run
+    async def run(self, request: DispatcherInput) -> None:
+        """Run the original full pass at startup and on each wake."""
+        for patch in ("plugin-run-pass", "task-qa-pass", "due-look-pass"):
+            workflow.deprecate_patch(patch)
+        while True:
+            self._woken = False
+            assert workflow.patched("reconcile-wake-v1")
+            for name in (
+                "dispatch_start_workflows",
+                "dispatch_admit",
+                "dispatch_start_plugin_runs",
+                "dispatch_task_qa",
+                "dispatch_start_awaiters",
+                "dispatch_wake_due",
+            ):
+                await workflow.execute_activity(
+                    name,
+                    start_to_close_timeout=timedelta(minutes=10),
+                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                    retry_policy=_DISPATCH_RETRY,
+                )
+            await workflow.wait_condition(lambda: self._woken)
+
+
+async def test_live_wake_only_dispatcher_adds_handoff_pass_after_upgrade() -> None:
+    """A live pre-handoff execution replays and drains on its next wake."""
+    fake = FakeDispatch()
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"dispatch-handoff-upgrade-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[_DispatcherBeforeHandoffs],
+            activities=_dispatch_activities(fake),
+        ):
+            handle = await env.client.start_workflow(
+                "JobDispatcherWorkflow",
+                DispatcherInput(pass_seconds=30),
+                id=f"job-dispatcher-{uuid4()}",
+                task_queue=queue,
+            )
+            await asyncio.wait_for(fake.finished_due.wait(), timeout=60)
+            fake.finished_due.clear()
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=_dispatch_activities(fake),
+            max_cached_workflows=0,
+        ):
+            await handle.signal(JobDispatcherWorkflow.wake)
+            await asyncio.wait_for(fake.finished_due.wait(), timeout=60)
+            await handle.terminate()
+    assert fake.passes == [
+        "start", "admit", "plugins", "task-qa", "awaiters", "due",
+        "start", "admit", "plugins", "task-qa", "awaiters", "handoffs", "due",
+    ]  # fmt: skip
 
 
 # Review finding shown invalid: Temporal writes a workflow task's command events in the

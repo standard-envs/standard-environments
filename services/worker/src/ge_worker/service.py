@@ -64,6 +64,7 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
+    HeldImageHandoffAsk,
     Job,
     JobCredential,
     JobGatewayRoute,
@@ -6567,6 +6568,14 @@ class JobService:
                     row.runner_image_held_at = None
                     row.runner_image_retry_at = None
                 if departed:
+                    assert held_in is not None
+                    session.add(
+                        HeldImageHandoffAsk(
+                            deployment=self.deployment,
+                            group_key=held_in,
+                        )
+                    )
+                    wake_dispatcher_on_commit(session.sync_session)
                     row.runner_image_held_at = None
                     if not held:
                         row.runner_image_retry_at = None
@@ -7004,6 +7013,66 @@ class JobService:
                 if value is not None
             )
         wake_dispatcher_on_commit(session.sync_session)
+
+    async def drain_held_image_handoffs(self) -> int:
+        """Arm unowned retry heads and remove the handoffs this pass answered."""
+        answered = 0
+        while True:
+            async with self._sessionmaker() as session:
+                groups = list(
+                    await session.scalars(
+                        sa.select(HeldImageHandoffAsk.group_key)
+                        .where(HeldImageHandoffAsk.deployment == self.deployment)
+                        .distinct()
+                        .order_by(HeldImageHandoffAsk.group_key)
+                    )
+                )
+            if not groups:
+                return answered
+            for group in groups:
+                async with self._sessionmaker.begin() as session:
+                    await self._lock_held_preparation_group(session, group)
+                    asks = list(
+                        await session.scalars(
+                            sa.select(HeldImageHandoffAsk.ask_id).where(
+                                HeldImageHandoffAsk.deployment == self.deployment,
+                                HeldImageHandoffAsk.group_key == group,
+                            )
+                        )
+                    )
+                    if not asks:
+                        continue
+                    head_id = await self._held_group_head(session, group)
+                    if head_id is not None:
+                        head = await session.scalar(
+                            sa.select(JobSubmission)
+                            .where(
+                                JobSubmission.job_id == head_id,
+                                _eligible_held_preparation(self.deployment),
+                                _held_image_group() == group,
+                                JobSubmission.runner_image_held_at.is_not(None),
+                            )
+                            .with_for_update(key_share=True)
+                            .execution_options(populate_existing=True)
+                        )
+                        if head is None:
+                            raise RuntimeError("held-image head changed during handoff")
+                        if await self._held_group_head(session, group) != head_id:
+                            raise RuntimeError("held-image head changed during handoff")
+                        if head.runner_image_retry_at is None:
+                            now = await session.scalar(
+                                sa.select(sa.func.clock_timestamp())
+                            )
+                            assert now is not None
+                            head.runner_image_retry_at = now
+                            head.due_at = now
+                    await session.execute(
+                        sa.delete(HeldImageHandoffAsk).where(
+                            HeldImageHandoffAsk.ask_id
+                            == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
+                        )
+                    )
+                    answered += len(asks)
 
     async def release_orphaned_job(
         self,

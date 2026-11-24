@@ -9,6 +9,23 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base
 
 
+class HeldImageHandoffAsk(Base):
+    """One committed departure whose old held group still needs a handoff."""
+
+    __tablename__ = "held_image_handoff_asks"
+    __table_args__ = (
+        sa.Index(
+            "ix_held_image_handoff_asks_deployment_group", "deployment", "group_key"
+        ),
+    )
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    deployment: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    group_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
 class RunnerPreparationPolicy(Base):
     """Shared selection fences worker-local contracts and configured image rotations."""
 

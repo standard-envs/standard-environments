@@ -496,6 +496,12 @@ class JobActivities:
                 return woken
             after = job_ids[-1]
 
+    @activity.defn(name="dispatch_held_image_handoffs")
+    @boundary
+    async def drain_held_image_handoffs(self) -> int:
+        """Answer committed held-image handoffs before waking due jobs."""
+        return await self._service.drain_held_image_handoffs()
+
     @activity.defn(name="dispatch_wake_due")
     @boundary
     async def wake_due(self) -> float | None:
@@ -937,6 +943,7 @@ class JobActivities:
             self.start_workflows,
             self.deliver_cancellations,
             self.admit,
+            self.drain_held_image_handoffs,
             self.wake_due,
             self.start_awaiters,
             self.preparation_await,

@@ -1,0 +1,265 @@
+"""Durable recovery when a held image head leaves before its successor is armed."""
+
+import asyncio
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from temporalio import activity
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+from test_job_workflow import FakeDispatch
+from test_preparation_awaiter import _jobs, _rows, _SignalClient
+
+from ge_api.db.tables import HeldImageHandoffAsk, JobSubmission
+from ge_core.config import TemporalSettings
+from ge_core.ports.runner import RunStatus
+from ge_worker.activities import JobActivities
+from ge_worker.service import _held_image_group_of
+from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
+from ge_worker.workflows.payloads import DispatcherInput
+
+pytest_plugins = ["test_preparation_awaiter"]
+
+
+async def test_dispatcher_recovers_handoff_after_departure_commit(
+    lane, sessions, monkeypatch
+) -> None:
+    """A committed departure survives a crash before its successor is armed."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
+    follower = next(row for row in rows if row.job_id != head.job_id)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(
+                runner_image_error="publication failed",
+                runner_image_retry_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+                due_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+
+    arm = lane.service._arm_held_group
+    monkeypatch.setattr(
+        lane.service, "_arm_held_group", AsyncMock(side_effect=RuntimeError("stopped"))
+    )
+    with pytest.raises(RuntimeError, match="stopped"):
+        await lane.service.prepare_wait(head.job_id, "run-1")
+    monkeypatch.setattr(lane.service, "_arm_held_group", arm)
+    rows = {row.job_id: row for row in await _rows(sessions, ids)}
+    assert rows[head.job_id].status is RunStatus.FAILED
+    assert rows[follower.job_id].runner_image_retry_at is None
+
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    fake = FakeDispatch()
+    completed = asyncio.Event()
+
+    @activity.defn(name="dispatch_held_image_handoffs")
+    async def drain_handoffs() -> None:
+        """Run the real handoff drain in the dispatcher pass."""
+        await activities.drain_held_image_handoffs()
+
+    @activity.defn(name="dispatch_wake_due")
+    async def wake_due() -> float | None:
+        """Deliver the pass's due rows and report that it completed."""
+        result = await activities.wake_due()
+        completed.set()
+        return result
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"handoff-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=[
+                fake.start_workflows,
+                fake.admit,
+                fake.plugin_runs,
+                fake.task_qa,
+                fake.start_awaiters,
+                drain_handoffs,
+                wake_due,
+            ],
+        ):
+            handle = await env.client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(pass_seconds=30),
+                id=f"job-dispatcher-{uuid4()}",
+                task_queue=queue,
+            )
+            try:
+                await asyncio.wait_for(completed.wait(), timeout=60)
+            finally:
+                await handle.terminate()
+    [recovered] = await _rows(sessions, [follower.job_id])
+    assert recovered.runner_image_retry_at is not None
+    assert f"job-{follower.job_id}" in client.woken
+    probes = len(lane.runner.inspections)
+    assert await lane.service.prepare_wait(follower.job_id, "run-1") is True
+    assert len(lane.runner.inspections) == probes + 1
+
+
+async def test_drain_arms_only_unarmed_head_and_keeps_other_deployments(
+    lane, sessions
+) -> None:
+    """A committed ask arms its group once and leaves another deployment alone."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    group = _held_image_group_of(head)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(runner_image_retry_at=None, due_at=None)
+        )
+        session.add_all(
+            [
+                HeldImageHandoffAsk(
+                    deployment=lane.service.deployment, group_key=group
+                ),
+                HeldImageHandoffAsk(deployment="another-deployment", group_key=group),
+            ]
+        )
+        await session.commit()
+    assert await lane.service.drain_held_image_handoffs() == 1
+    rows = {row.job_id: row for row in await _rows(sessions, ids)}
+    assert rows[head.job_id].runner_image_retry_at is not None
+    assert rows[head.job_id].due_at == rows[head.job_id].runner_image_retry_at
+    assert rows[follower.job_id].runner_image_retry_at is None
+    async with sessions() as session:
+        remaining = list(
+            await session.scalars(sa.select(HeldImageHandoffAsk.deployment))
+        )
+    assert remaining == ["another-deployment"]
+
+
+async def test_drain_preserves_armed_head_deadlines(lane, sessions) -> None:
+    """A late ask cannot advance an already armed probe or its delivery retry."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [head] = await _rows(sessions, [job_id])
+    group = _held_image_group_of(head)
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        retry_at = now + timedelta(seconds=30)
+        due_at = retry_at + timedelta(seconds=15)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(runner_image_retry_at=retry_at, due_at=due_at)
+        )
+        session.add(
+            HeldImageHandoffAsk(deployment=lane.service.deployment, group_key=group)
+        )
+        await session.commit()
+    assert await lane.service.drain_held_image_handoffs() == 1
+    [after] = await _rows(sessions, [job_id])
+    assert (after.runner_image_retry_at, after.due_at) == (retry_at, due_at)
+
+
+async def test_drain_does_not_delete_an_ask_committed_after_its_snapshot(
+    lane, sessions, monkeypatch
+) -> None:
+    """A concurrent departure gets its own later pass through the group lock."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [head] = await _rows(sessions, [job_id])
+    group = _held_image_group_of(head)
+    async with sessions() as session:
+        session.add(
+            HeldImageHandoffAsk(deployment=lane.service.deployment, group_key=group)
+        )
+        await session.commit()
+    original = lane.service._held_group_head
+    inserted = False
+
+    async def add_later_ask(session, group_key, **kwargs):
+        """Commit a second ask after the first pass has read its ids."""
+        nonlocal inserted
+        if not inserted:
+            inserted = True
+            async with sessions() as other:
+                other.add(
+                    HeldImageHandoffAsk(
+                        deployment=lane.service.deployment, group_key=group
+                    )
+                )
+                await other.commit()
+        return await original(session, group_key, **kwargs)
+
+    monkeypatch.setattr(lane.service, "_held_group_head", add_later_ask)
+    assert await lane.service.drain_held_image_handoffs() == 2
+    async with sessions() as session:
+        assert list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id))) == []
+
+
+async def test_changed_head_rolls_back_the_ask_before_retry(
+    lane, sessions, monkeypatch
+) -> None:
+    """A head cancelled after election is not acknowledged without a handoff."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    head, follower = sorted(
+        await _rows(sessions, ids),
+        key=lambda row: (row.runner_image_held_at, row.job_id),
+    )
+    group = _held_image_group_of(head)
+    async with sessions() as session:
+        session.add(
+            HeldImageHandoffAsk(deployment=lane.service.deployment, group_key=group)
+        )
+        await session.commit()
+    original = lane.service._held_group_head
+    cancelled = False
+
+    async def cancel_after_read(session, group_key, **kwargs):
+        """Commit the head's cancellation between election and its row lock."""
+        nonlocal cancelled
+        result = await original(session, group_key, **kwargs)
+        if not cancelled:
+            cancelled = True
+            async with sessions() as other:
+                await other.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == head.job_id)
+                    .values(cancel_requested_at=sa.func.now())
+                )
+                await other.commit()
+        return result
+
+    monkeypatch.setattr(lane.service, "_held_group_head", cancel_after_read)
+    with pytest.raises(RuntimeError, match="head changed"):
+        await lane.service.drain_held_image_handoffs()
+    async with sessions() as session:
+        assert (
+            len(list(await session.scalars(sa.select(HeldImageHandoffAsk.ask_id)))) == 1
+        )
+    [before] = await _rows(sessions, [follower.job_id])
+    assert before.runner_image_retry_at is None
+    assert await lane.service.drain_held_image_handoffs() == 1
+    [after] = await _rows(sessions, [follower.job_id])
+    assert after.runner_image_retry_at is not None
