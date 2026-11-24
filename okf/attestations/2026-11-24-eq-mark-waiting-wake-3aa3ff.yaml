@@ -1,0 +1,13 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-mark-waiting-wake"
+  at: "2026-11-24T04:56:45.664090Z"
+  kind: reread
+  status: pass
+  method: "Read lines 340-409 (Admission and launch, Waking and timers) against service.py bind and mark_waiting, ge_api/db/session.py dispatch_wakes and the after_commit hook, and the dispatcher's wake-only pass; the rest of the note was not read."
+  details: "Admission paragraph now says the mark_waiting commit that makes a row admissible asks for a dispatcher pass."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-mark-waiting-wake"
+  at: "2026-11-24T04:56:46.540397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists temporal-orchestration.md as a source. Searched it for mark_waiting, wake, admissible, wait_reason, reconcile and dispatcher pass: no match. Its other lines were not read."

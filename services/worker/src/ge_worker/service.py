@@ -6396,6 +6396,8 @@ class JobService:
                     await self._check_runner_image(session, row)
                 if row.status is RunStatus.PENDING and row.wait_reason is None:
                     row.wait_reason = "capacity"
+                    # Admissible now, and no wake column changed: ask for the pass.
+                    wake_dispatcher_on_commit(session.sync_session)
                 # Nothing is due while it queues: only a claim, or a change, moves it.
                 row.due_at = None
             await session.commit()

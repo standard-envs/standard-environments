@@ -349,8 +349,11 @@ local lanes against `max_running_jobs`, and every `uses_vm` lane in
 `ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100), counted across every job kind, minus
 quota-waiting rows, with Studio lanes and run-group concurrency allocated
 jointly. Only a row whose workflow
-marked it waiting (`wait_reason` capacity) is admissible. The dispatcher then
-signals `wake` to each admitted job. A workflow launches only a reservation it
+marked it waiting (`wait_reason` capacity) is admissible. The `mark_waiting`
+commit that makes it admissible asks for a dispatcher pass itself
+(`wake_dispatcher_on_commit`), since `wait_reason` is not a column the commit hook
+watches; without it a pass that ran before the mark left the row to the 30 s
+reconcile nudge. The dispatcher then signals `wake` to each admitted job. A workflow launches only a reservation it
 just saw admitted; `job_launch` has one attempt, and any other RUNNING row
 without a handle goes through `job_recover_launch`, which adopts a handle, waits
 while the runtime may be live, fails an exhausted row, or requeues it.
