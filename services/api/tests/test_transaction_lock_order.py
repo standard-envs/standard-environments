@@ -188,6 +188,19 @@ async def _settled(observer, world) -> None:
     assert outcome is not None and outcome.score_reward == 0.5
 
 
+async def _row_free(probe, query) -> bool:
+    """Whether a second connection takes this row's lock at once, then lets go."""
+    try:
+        (await probe.execute(query.with_for_update(nowait=True))).one()
+    except sa.exc.DBAPIError as error:
+        if "could not obtain lock" not in str(error):
+            raise
+        return False
+    finally:
+        await probe.rollback()
+    return True
+
+
 async def test_extra_campaigns_are_locked_for_update_at_once(isolated_engine):
     """A weaker lock upgraded later deadlocks with a sweep's key share, so a caller's
     pinned campaigns are taken FOR UPDATE: a key share cannot start beside them."""
@@ -204,6 +217,49 @@ async def test_extra_campaigns_are_locked_for_update_at_once(isolated_engine):
                 .where(Campaign.campaign_id == campaign_id)
                 .with_for_update(read=True, key_share=True, nowait=True)
             )
+
+
+@pytest.mark.parametrize("extra", [False, True], ids=["hold", "extra"])
+async def test_follow_jobs_takes_its_campaign_lock_before_it_locks_a_tile(
+    isolated_engine, monkeypatch, extra
+):
+    """A campaign lock taken after a tile lock can deadlock with a path that locks the
+    campaign first, so the tile must be free when the campaign lock begins."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _claimed_world(factory)
+    campaign_id, task_id = world.campaign.campaign_id, world.t1.task_id
+    tile = sa.select(CampaignTask.task_id).where(
+        CampaignTask.campaign_id == campaign_id, CampaignTask.task_id == task_id
+    )
+    campaign = sa.select(Campaign.campaign_id).where(
+        Campaign.campaign_id == campaign_id
+    )
+    name = "lock_campaigns" if extra else "hold_campaigns"
+    original = getattr(campaign_cells, name)
+    free_at_lock: list[bool] = []
+    async with factory() as holder, isolated_engine.connect() as probe:
+
+        async def at_the_lock(session, *args, **kwargs):
+            """Record whether the tile is free as the campaign lock begins."""
+            free_at_lock.append(await _row_free(probe, tile))
+            return await original(session, *args, **kwargs)
+
+        monkeypatch.setattr(campaign_cells, name, at_the_lock)
+        await campaign_cells.follow_jobs(
+            holder, [world.j1.job_id], [campaign_id] if extra else ()
+        )
+        assert len(free_at_lock) == 1, f"follow_jobs never asked for {name}"
+        assert free_at_lock == [True], (
+            "the tile was locked before its campaign lock began"
+        )
+        assert not await _row_free(probe, tile), (
+            "follow_jobs returned without locking the tile"
+        )
+        assert not await _row_free(probe, campaign), (
+            "follow_jobs returned without holding its campaign"
+        )
 
 
 async def test_a_grades_drain_and_a_campaign_end_finish_without_deadlock(
