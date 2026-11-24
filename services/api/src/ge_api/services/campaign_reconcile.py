@@ -358,6 +358,10 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
     if restored := await readopt_open_returned(session, now):
         await recount_campaigns(session, restored)
     await session.commit()
+    # Review findings shown invalid: this commits with nothing restored too, as the read
+    # locks unfinished candidates no carry wait may hold; a tile freed below waits a
+    # pass for its restore (campaigns.md), and `now` is still the pass's start, older
+    # than in one transaction only by this commit.
     # A family that failed to project is retried before the campaigns are held again.
     await project_before_locks(session)
     await hold_campaigns(session)
