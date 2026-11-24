@@ -872,13 +872,17 @@ async def follow_queued_jobs(
     except LockOrderError:
         raise
     except Exception as exc:
+        # With no jobs and nothing moved only *extra*'s lock failed, and its caller
+        # takes those campaigns FOR UPDATE again, so no ask is left to retry.
+        asked = bool(job_ids or campaigns)
         logger.warning(
-            "campaign cells failed for %d jobs type=%s; an ask retries them",
+            "campaign cells failed for %d jobs type=%s asked=%s",
             len(job_ids),
             type(exc).__name__,
+            asked,
         )
         # Written outside the savepoints, so a failed insert fails the score's commit.
-        if job_ids or campaigns:
+        if asked:
             await session.execute(
                 sa.insert(CampaignFollowAsk).values(
                     job_ids=uuid_array(job_ids), campaign_ids=uuid_array(campaigns)

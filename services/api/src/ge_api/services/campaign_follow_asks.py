@@ -27,6 +27,9 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> None:
     if ask is None:
         return
     await project_before_locks(session)
+    # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
+    # caller's later lock in that same transaction (`custom_benchmarks`), and this
+    # transaction has no such caller; its recount then takes the drain's own order.
     moved = await follow_jobs(session, ask.job_ids) if ask.job_ids else set()
     campaigns = moved | set(ask.campaign_ids)
     if campaigns:
@@ -48,6 +51,9 @@ async def drain_follow_asks(
             )
         )
     failed = False
+    # Review finding answered: an ask that keeps failing stays and its pass rests the
+    # shared `serve_asks` backoff (at most 30 s), so a later ask can wait that long but
+    # is never dropped; that rest belongs to every consumer of the loop, not this queue.
     for ask_id in ask_ids:
         try:
             async with factory() as session, session.begin():

@@ -2,6 +2,7 @@
 fails after its score commits is finished later from the ask that commit kept."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -276,6 +277,40 @@ async def _stored_score(factory, world) -> tuple[float | None, int]:
             sa.select(sa.func.count()).where(TrialReward.trial_id == world.tr.trial_id)
         )
     return reward, rewards
+
+
+async def test_a_failed_extra_lock_alone_writes_no_ask_and_says_so(
+    isolated_engine, monkeypatch, caplog
+):
+    """A failed lock of pinned campaigns with no jobs leaves nothing to retry, and its
+    warning says no ask was written."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _claimed_world(factory)
+
+    async def failing(*_args, **_kwargs) -> None:
+        """Fail as a lock statement would."""
+        raise RuntimeError("lock failed")
+
+    monkeypatch.setattr(campaign_cells, "lock_campaigns", failing)
+    with caplog.at_level(logging.WARNING, logger=campaign_cells.__name__):
+        async with factory() as session:
+            await campaign_cells.follow_queued_jobs(
+                session, [], [world.campaign.campaign_id]
+            )
+            await session.commit()
+    async with factory() as check:
+        asks = await check.scalar(sa.select(sa.func.count(CampaignFollowAsk.ask_id)))
+    [warning] = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("campaign cells failed")
+    ]
+    assert (asks, warning) == (
+        0,
+        "campaign cells failed for 0 jobs type=RuntimeError asked=False",
+    )
 
 
 async def test_a_failed_ask_write_keeps_no_score(isolated_engine, monkeypatch):
