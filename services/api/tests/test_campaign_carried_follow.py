@@ -198,19 +198,24 @@ async def test_a_reorder_follows_its_dropped_member_once(
     task = await session.get(Task, member)
     family = (task.org, task.name)
     follows: list[set[tuple[str, str]]] = []
+    withdrawals: list[bool] = []
     real = campaign_cells.follow_queued_jobs
 
-    async def counted(session, job_ids, extra=(), families=()) -> None:
+    async def counted(
+        session, job_ids, extra=(), families=(), *, withdrawing=False
+    ) -> None:
         """Record each follow that names families, then run it."""
         if families:
             follows.append(set(families))
-        await real(session, job_ids, extra, families=families)
+            withdrawals.append(withdrawing)
+        await real(session, job_ids, extra, families=families, withdrawing=withdrawing)
 
     monkeypatch.setattr(campaign_cells, "follow_queued_jobs", counted)
 
     await _drop_member(client, benchmark_id, members, member)
 
     assert follows == [{family}]
+    assert withdrawals == [True]
     tile = await _carried(session, campaign_id, member)
     assert (tile.state, tile.trial_id) == ("open", None)
 
