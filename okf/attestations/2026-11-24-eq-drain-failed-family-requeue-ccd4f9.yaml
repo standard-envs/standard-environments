@@ -1,0 +1,19 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-drain-failed-family-requeue"
+  at: "2026-11-24T20:43:06.715541Z"
+  kind: reread
+  status: pass
+  method: "Reread the drain-failure paragraph (lines 1433-1439) against score_projection.py _fail, _drain, _mark_skipped and project_pending and db/session.py _forget_failed_locks on this branch."
+  details: "The commit now leaves every row a drain fails (family lock, one family's projection, skipped marks) under FAILED_KEY set in _fail, not only lock failures."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-drain-failed-family-requeue"
+  at: "2026-11-24T20:43:07.654987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through analyze-board.md and db/session.py; searched both for LOCK_FAILED, score_lock, _forget_failed and commit-leaves wording and found none. Not reread in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-drain-failed-family-requeue"
+  at: "2026-11-24T20:43:07.654987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through analyze-board.md and db/session.py; searched both for LOCK_FAILED, score_lock, _forget_failed and commit-leaves wording and found none. Not reread in full."
