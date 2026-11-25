@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the leftover-VM bullet against relaunch_waiting in services/api/src/ge_api/services/review_runners.py, which lists Batch (line 699) before its first GitHub read (line 701); not reread: the route, launch, relaunch and retire sections, which this change does not touch."
   details: "The read-order sentence now says a VM created during the pass is missing from its Batch list even while GitHub has not yet listed its runner, instead of claiming it is either listed with its runner or missing."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T20:14:07.377139Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against relaunch_waiting (Batch listed in full before the first GitHub read), GcpBatchClient.list_jobs in packages/ge-core/src/ge_core/gcp_batch/client.py (pages through ListJobs), and relaunch in review_runners.py (RunnerWithoutVm, remove_unused, then launch when the Batch job is missing); not reread: the route and retire sections."
+  details: "The read-order sentence now says only a VM created after the Batch list returns is safe from a lagging GitHub listing; one created before can be deleted, and its still-waiting job is relaunched by a later pass."
