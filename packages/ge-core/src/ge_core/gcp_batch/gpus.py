@@ -1,8 +1,5 @@
-"""GPU shapes for the GCP Batch lane: one registry row per GPU type.
-
-A GPU shape is the machine-type string placement already keys everything on,
-with an attached accelerator spelled `+<accelerator>:<count>` (N1). G2 and A2
-types imply their GPUs, so their shape is the plain machine type.
+"""GPU shapes: one registry row per type. Attached is `+accelerator:count`.
+G2 and A2 shapes are the plain machine type.
 """
 
 from __future__ import annotations
