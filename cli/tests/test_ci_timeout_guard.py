@@ -65,6 +65,7 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
     if not isinstance(root, yaml.MappingNode):
         return keys
     seen: set[int] = set()
+    recorded: set[int] = set()
     anchors = _anchor_lines(text)
 
     def walk(
@@ -78,9 +79,11 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
         top: bool,
     ) -> None:
         """Collect the keys under one node, never a job or event-input identifier."""
-        if id(node) in seen:
+        eligible = in_job or in_step or anchored
+        if id(node) in seen and eligible:
             return
-        seen.add(id(node))
+        if eligible:
+            seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
             anchored = anchored or node.start_mark.line + 1 in anchors
             for key, value in _pairs(node):
@@ -88,7 +91,9 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
                     key.value == "timeout-minutes"
                     and not in_events
                     and (in_job or in_step or anchored)
+                    and id(key) not in recorded
                 ):
+                    recorded.add(id(key))
                     keys.append((job, key.start_mark.line + 1))
                 walk(
                     value,
@@ -97,9 +102,7 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
                     naming_jobs,
                     in_job and key.value == "steps",
                     in_events or (top and key.value == "on"),
-                    anchored
-                    or key.start_mark.line + 1 in anchors
-                    or node.start_mark.line + 1 in anchors,
+                    False,
                     False,
                 )
         elif isinstance(node, yaml.SequenceNode):
@@ -422,6 +425,11 @@ jobs:
         "case x in x) echo case in && timeout 5m pytest ;; esac",
         "echo !(timeout 5m pytest)",
         'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',
+        'cat <<"E\\$OF"\ntext\nE$OF\ntimeout 5m pytest',
+        "(( $(timeout 5m pytest) ))",
+        '> "$(mktemp)" timeout 5m pytest',
+        'echo "$( # )\n timeout 5m pytest\n)"',
+        'echo "$(case x in x) timeout 5m pytest ;; esac)"',
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -463,6 +471,11 @@ jobs:
         "echo ${RESULT:-'$(timeout 5m pytest)'}",
         "case $s in\n ok|timeout) echo hi ;;\nesac",
         "echo @(a|b) timeout",
+        "(( timeout + 1 ))",
+        "[[ x == x && timeout == timeout ]]",
+        "bash -c '' timeout",
+        "case x in x) echo esac ;; timeout) echo ok ;; esac",
+        "cat <<''\ntimeout 5m pytest\n\necho ok",
         'echo "$((timeout + 1))"',
         "bash -nc 'timeout 5m pytest'",
         "printf '%s\\n' @(timeout|foo)",
@@ -602,7 +615,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
                 assert job["timeout-minutes"] < bound_minutes, review
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
-    assert "--timeout=60" in step["run"]
+    assert re.search(r"--timeout=60(?:\s|$)", step["run"]), step["run"]
     for path in _workflow_files():
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             for step in job.get("steps") or ():

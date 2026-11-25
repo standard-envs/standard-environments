@@ -215,7 +215,7 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
             continue
         word.append(char)
         offset += 1
-    return ("".join(word), quoted) if word else None
+    return ("".join(word), quoted) if word or quoted else None
 
 
 def heredoc_expansions(source: str) -> str:
@@ -225,6 +225,8 @@ def heredoc_expansions(source: str) -> str:
     while offset < len(source):
         if source[offset] == "\\":
             offset += 2
+        elif source.startswith("$((", offset):
+            offset = arithmetic_end(source[offset:]) + offset
         elif source.startswith("$(", offset):
             masked = mask_shell(source[offset:])
             end = shell_closing(masked, 1, "(", ")")
@@ -528,10 +530,25 @@ def _closing(script: str, opener: int, close: str) -> int:
     """The index of the `close` that ends the group opened at `opener`."""
     depth = 1
     quote = ""
+    text: list[str] = []
+    in_case = False
+    in_pattern = False
     index = opener + 1
+
+    def end_word(word: str) -> None:
+        """Read a closing word for the case state."""
+        nonlocal in_case, in_pattern
+        if word == "case":
+            in_case = True
+        elif word == "in" and in_case:
+            in_pattern = True
+        elif word == "esac":
+            in_case = False
+
     while index < len(script):
         char = script[index]
         if char == "\\":
+            text.append(script[index + 1 : index + 2])
             index += 2
             continue
         if quote:
@@ -541,12 +558,35 @@ def _closing(script: str, opener: int, close: str) -> int:
             continue
         if char in "'\"":
             quote = char
-        elif char == script[opener]:
-            depth += 1
-        elif char == close:
+            index += 1
+            continue
+        if char == "#" and not text:
+            newline = script.find("\n", index)
+            index = len(script) if newline < 0 else newline
+            continue
+        if char.isspace() or char in ";&|":
+            end_word("".join(text))
+            text = []
+            index += 1
+            continue
+        if char == ")":
+            if in_pattern:
+                in_pattern = False
+                text = []
+                index += 1
+                continue
             depth -= 1
             if depth == 0:
                 return index
+            text = []
+            index += 1
+            continue
+        if char == script[opener]:
+            depth += 1
+            text = []
+            index += 1
+            continue
+        text.append(char)
         index += 1
     return len(script)
 
@@ -596,6 +636,8 @@ def shell_commands(source: str) -> list[list[str]]:
     case_depth = 0
     case_pattern = False
     case_subject = False
+    conditional = False
+    started = False
     array_depth = 0
     glob_depth = 0
     index = 0
@@ -609,17 +651,18 @@ def shell_commands(source: str) -> list[list[str]]:
 
     def end_word() -> None:
         """Add the buffered word to the command being built."""
-        nonlocal case_depth, case_pattern, case_subject, word
-        if not word:
+        nonlocal case_depth, case_pattern, case_subject, conditional, started, word
+        if not word and not started:
             return
         text = "".join(word)
         word = []
-        if array_depth:
+        started = False
+        if array_depth or case_pattern:
             return
         if text == "case" and opens_case():
             case_depth += 1
             case_subject = True
-        elif text == "esac":
+        elif text == "esac" and not commands[-1]:
             case_depth = max(0, case_depth - 1)
             case_pattern = False
             case_subject = False
@@ -627,8 +670,10 @@ def shell_commands(source: str) -> list[list[str]]:
             case_pattern = True
             case_subject = False
             return
-        if case_pattern:
-            return
+        elif text == "[[":
+            conditional = True
+        elif text == "]]":
+            conditional = False
         commands[-1].append(text)
 
     while index < len(script):
@@ -649,11 +694,13 @@ def shell_commands(source: str) -> list[list[str]]:
             continue
         if char == '"':
             quote = "" if quote else '"'
+            started = True
             tail = ""
             index += 1
             continue
         if char == "'" and not quote:
             quote = "'"
+            started = True
             tail = ""
             index += 1
             continue
@@ -667,6 +714,7 @@ def shell_commands(source: str) -> list[list[str]]:
         if script.startswith("$(", index):
             end = _closing(script, index + 1, ")")
             substitutions.extend(shell_commands(script[index + 2 : end]))
+            word.append("?")
             index = end + 1
             continue
         if script.startswith("${", index):
@@ -682,6 +730,7 @@ def shell_commands(source: str) -> list[list[str]]:
             end = script.find("`", index + 1)
             end = len(script) if end < 0 else end
             substitutions.extend(shell_commands(script[index + 1 : end]))
+            word.append("?")
             index = end + 1
             continue
         if not quote:
@@ -716,6 +765,11 @@ def shell_commands(source: str) -> list[list[str]]:
                 tail = ""
                 index += 1
                 continue
+            if script.startswith("((", index) and not word:
+                end = _closing(script, index, ")")
+                substitutions.extend(_parameter_commands(script[index + 2 : end]))
+                index = end + 1
+                continue
             if char == "(":
                 if word and word[-1] in "@*+?":
                     word.append(char)
@@ -746,6 +800,11 @@ def shell_commands(source: str) -> list[list[str]]:
                 if commands[-1]:
                     commands.append([])
                 tail = ""
+                index += 1
+                continue
+            if conditional and char in "&|();":
+                word.append(char)
+                tail = char
                 index += 1
                 continue
             if char == "&" and (tail in {"<", ">"} or script.startswith("&>", index)):
