@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from asyncpg.exceptions import DeadlockDetectedError
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -149,6 +150,94 @@ async def test_running_job_and_short_inventory_are_not_eligible(session, users):
         assert not (
             await session.get(JobOutcome, (job.job_id, task.org, task.name))
         ).eligible
+
+
+async def test_a_job_spanning_two_families_stays_eligible_in_each(session, users):
+    """Eligibility counts every trial of the job, including another family's.
+    Each family's stored row still counts only the trials of that family."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    job, home = await _trial(session, group, tasks[0], reward=0.4)
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name=f"trial-{uuid4().hex[:8]}",
+            started_at=home.started_at,
+            finished_at=home.finished_at,
+            task_id=tasks[1].task_id,
+            task_name=tasks[1].name,
+            task_digest=tasks[1].digest,
+            agent_name=home.agent_name,
+            model_name=home.model_name,
+            model_provider=home.model_provider,
+            evaluation_config=home.evaluation_config,
+            evaluation_config_digest=home.evaluation_config_digest,
+            submitted_by=home.submitted_by,
+            credential_source=home.credential_source,
+            harbor_payload=dict(home.harbor_payload),
+        )
+    )
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    for task in tasks:
+        await project_family(session, task.org, task.name)
+        stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+        assert stored.eligible
+        assert stored.trial_count == 1
+
+
+def test_job_eligibility_is_read_once_per_job():
+    """The shared completed-run rule is one materialized job read.
+    A per-trial count would scan a large job once for every trial."""
+    sql = str(
+        score_projection._family_statement("acme", "task", None).compile(
+            dialect=postgresql.dialect()
+        )
+    )
+    folded = " ".join(sql.split())
+    assert "job_inventory" not in folded
+    assert "family_jobs AS MATERIALIZED" in folded
+
+
+async def test_a_succeeded_job_with_no_counted_trial_stays_ineligible(session, users):
+    """A full inventory of one uncounted trial does not make the job eligible.
+    The stored job row stays ineligible when that trial never counts."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.0, tokens=(0, 0, 0))
+    trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    assert not (await _outcome(session, trial)).eligible
+    stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+    assert stored is not None and not stored.eligible
+
+
+async def test_a_job_keeps_its_outcome_when_its_trials_are_in_another_family(
+    session, users
+):
+    """The submitted family still stores the job when every trial landed elsewhere.
+    Dropping that job deletes the stored row and writes nothing back."""
+    _benchmark_row, tasks = await _benchmark(session, 2)
+    group = await _group(session, _benchmark_row, tasks)
+    job, trial = await _trial(session, group, tasks[0], reward=0.4)
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trial.trial_id)
+        .values(
+            task_id=tasks[1].task_id,
+            task_name=tasks[1].name,
+            task_digest=tasks[1].digest,
+        )
+    )
+    await session.flush()
+    await project_family(session, tasks[0].org, tasks[0].name)
+    stored = await session.get(JobOutcome, (job.job_id, tasks[0].org, tasks[0].name))
+    assert stored is not None
+    assert stored.trial_count == 0
+    assert stored.eligible
 
 
 async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(
@@ -977,8 +1066,9 @@ async def test_a_new_run_leaves_the_earlier_runs_rows_alone(session, users):
 
 
 @pytest.mark.parametrize("scoped", [False, True])
-async def test_projection_jobs_read_uses_custom_plans(session, users, scoped):
-    """Both jobs reads use custom plans and restore the caller's planner mode."""
+async def test_projection_does_not_reread_jobs(session, users, scoped):
+    """Job eligibility comes from the family read, so the old jobs statement is absent.
+    The caller's planner mode stays where this test set it."""
     _benchmark_row, task, group = await _family(session)
     job, trial = await _trial(session, group, task, reward=0.25)
     scope = [job.job_id] if scoped else None
@@ -987,30 +1077,33 @@ async def test_projection_jobs_read_uses_custom_plans(session, users, scoped):
     with plan_modes_seen(session, JOBS_READ_MARKER) as modes:
         projection = await compute_family(session, task.org, task.name, scope)
 
-    assert modes == ["force_custom_plan"]
+    assert modes == []
     assert projection.outcomes[trial.trial_id]["score_reward"] == 0.25
     assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
 
 
-async def test_failed_projection_jobs_read_restores_the_callers_mode(session, users):
-    """A database error rolls back the read and leaves the parent transaction usable."""
+async def test_a_folded_jobs_read_is_not_a_separate_statement(session, users):
+    """Nothing sends the old jobs statement, so the family read is not aborted by it.
+    The caller's planner mode stays where this test set it."""
     _benchmark_row, task, _group_row = await _family(session)
     await session.execute(sa.text("SET LOCAL plan_cache_mode = force_generic_plan"))
     engine = session.bind.engine.sync_engine
+    seen: list[str] = []
 
     def fail_jobs_read(_conn, _cursor, statement, params, _context, _many):
-        """Make Postgres abort the transaction executing the targeted SELECT."""
+        """Abort the transaction if the old jobs statement comes back."""
         if statement.startswith(JOBS_READ_MARKER):
+            seen.append(statement)
             return "SELECT 1 / 0", ()
         return statement, params
 
     sa.event.listen(engine, "before_cursor_execute", fail_jobs_read, retval=True)
     try:
-        with pytest.raises(DBAPIError, match="division by zero"):
-            await compute_family(session, task.org, task.name)
+        await compute_family(session, task.org, task.name)
     finally:
         sa.event.remove(engine, "before_cursor_execute", fail_jobs_read)
 
+    assert seen == []
     assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
 
 

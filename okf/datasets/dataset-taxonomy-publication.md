@@ -961,8 +961,8 @@ rebuild scores with no transaction open (`dataset_rounds_for_store`) and `write_
 takes the lock only to write, where a mark check refuses a score older than a stored one. The
 header is a board: events that change what the rounds read mark it, and `rebuild_dataset`
 writes the rows again (`okf/architectures/analyze-board.md`). Nothing reads the rows yet: the dataset leaderboard
-still answers from the live relation. `compute_round_trials` still carries its own copy of the representative
-rule.
+still answers from the live relation. The shared round statement still carries the representative
+rule, and a score drain reads it through `family_round_rows`.
 
 ## Round analyses on the benchmark page (2026-10-11)
 

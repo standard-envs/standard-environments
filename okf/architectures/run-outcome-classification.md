@@ -1640,7 +1640,7 @@ count additionally excludes superseded and caller-invisible trial evidence.
 `scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
 All three, and the `POST /runs/by-tasks` list, also leave out a run that a later
 succeeded run replaced and any regrade of it, on every lane (`agent_receipts.replaced_by_retry`).
-That rule lives in `replaces_its_ancestors`, and `compute_round_trials` reads it too, so a
+That rule lives in `replaces_its_ancestors`, and `family_round_rows` reads it too, so a
 member's counts, its graded-runs list and its rounds name the same runs. The full Runs list
 without `graded_only` still shows those runs.
 `replaced_by_retry` reads the superseded ids through `SELECT DISTINCT`, which Postgres
@@ -2473,7 +2473,7 @@ trials, not with their square. On a 10,626-task test database the old check took
 1.4 s rounds read, and production's plans for a 240-task dataset show the same hashed read;
 `test_round_lineage_root.py` fails if a read of the scope repeats per trial. The rows are
 derived and never edited: `eligible` is the expression the leaderboards used to rebuild
-on every request (`compute_round_trials`, which includes `completed_graded_run` and
+on every request (the round statement, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 task's score dimension when scored (the reward map's `score`, `reward` by default);

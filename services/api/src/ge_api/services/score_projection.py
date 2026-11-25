@@ -21,7 +21,6 @@ from sqlalchemy.util import await_only
 
 from ge_api.db.background import retry_beside
 from ge_api.db.base import uuid_array
-from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
@@ -42,7 +41,7 @@ from ge_api.services.board_inputs import (
     class_of_failure,
     input_rows,
 )
-from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
+from ge_api.services.dataset_leaderboard import RoundScope, family_round_rows
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.lock_order import (
     PLAN_OWNERS,
@@ -270,29 +269,155 @@ def _grade_status(rewards: Sequence[Any]) -> str:
     return str(primary[0].status) if primary else "missing"
 
 
-async def _round_trials(
-    session: AsyncSession,
-    org: str,
-    name: str,
-    *,
-    ungraded: bool,
-    jobs: Sequence[UUID] | None = None,
-) -> dict[UUID, Any]:
-    """The family's eligible trials, or its unpositioned errors, rebuilt from source;
-    *jobs* narrows the read to those jobs' trials."""
-    statement = sa.select(
-        compute_round_trials(
-            _family_scope(org, name, jobs),
-            ungraded=ungraded,
-            include_sample_order=True,
+@dataclass(frozen=True)
+class _LoadedJob:
+    """One job's shared eligibility flag, taken once from the family read."""
+
+    job_id: UUID
+    eligible: bool
+
+
+def _family_jobs(scope: Sequence[UUID] | None, family_tasks: sa.Select[Any]) -> sa.CTE:
+    """Each family job once, with `completed_graded_run` and a purge exclusion.
+    Materialized so a trial row does not run that count again."""
+    # Review (2026-11-25, whole-family OR): both arms are membership. A submitted
+    # family task, or a trial in the family; a spanning job and a moved trial need
+    # both. No plan showed unrelated jobs scanned, and the statement budget does
+    # not measure one.
+    eligible = sa.and_(
+        JobSubmission.purged_at.is_(None),
+        completed_graded_run(),
+    )
+    return (
+        sa.select(JobSubmission.job_id, eligible.label("job_eligible"))
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            sa.or_(
+                JobSubmission.task_id.in_(family_tasks),
+                sa.exists().where(
+                    Trial.job_id == JobSubmission.job_id,
+                    Trial.task_id.in_(family_tasks),
+                ),
+            ),
+            *(
+                ()
+                if scope is None
+                else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
+            ),
+        )
+        .cte("family_jobs")
+        .prefix_with("MATERIALIZED")
+    )
+
+
+def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Select[Any]:
+    """Every harbor trial of the family. Eligibility is joined once per job.
+    Joined to the round rows in the same statement, not issued beside them."""
+    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
+    return (
+        sa.select(
+            Trial.trial_id,
+            Trial.job_id,
+            Trial.task_id,
+            Trial.task_digest,
+            Trial.exception_type,
+            Trial.finished_at,
+            Trial.cost_usd,
+            Trial.harbor_payload,
+            Trial.evaluation_config_digest,
+            Trial.agent_name,
+            Trial.n_input_tokens,
+            Trial.n_cache_tokens,
+            Trial.n_output_tokens,
+            Trial.artifacts_digest,
+            JobSubmission.output_dir,
+            JobSubmission.failure_reason,
+            sa.cast(duration, sa.Float).label("runtime_seconds"),
+            authoritative_trial(Trial).label("authoritative"),
+            counted_trial(Trial).label("counted"),
+            outcome_class(
+                Trial,
+                errored=_has_reward(RewardStatus.ERRORED),
+                scored=_has_reward(RewardStatus.SCORED),
+            ).label("outcome_class"),
+            Task.version.label("task_version"),
+            JobSubmission.retry_of_trial_id,
+            JobSubmission.submitted_at,
+            JobSubmission.submitted_by,
+        )
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(Task, Task.task_id == Trial.task_id)
+        .where(
+            Task.org == org,
+            Task.name == name,
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            *(() if scope is None else (Trial.job_id == sa.any_(uuid_array(scope)),)),
         )
     )
-    if jobs is not None:
-        # Scoped reads keep nested loops on: one job read in 0.21 s, against 0.88 s
-        # with them off (production, 2026-10-22); the switch below is family-wide only.
-        return {row.trial_id: row for row in (await session.execute(statement)).all()}
-    # Its lineage CTEs have no index; under a stale low row estimate (a new big family)
-    # nested loops rescan them per row and never finish, so a family read hash-joins.
+
+
+def _family_statement(
+    org: str, name: str, scope: Sequence[UUID] | None
+) -> sa.CompoundSelect[Any]:
+    """Trials, their round facts and jobs with no trial here, as one statement.
+    Eligibility is `completed_graded_run`, read once per job."""
+    # Review (2026-11-25, round inventory): trial rounds still filter with
+    # completed_graded_run in the shared round statement, as before this fold.
+    # family_jobs materializes the job row only. That per-trial filter is not a
+    # new repeat, and dropping it would change which trials enter a round.
+    ranked = family_round_rows(_family_scope(org, name, scope))
+    family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
+    jobs = _family_jobs(scope, family_tasks)
+    detail = _trial_detail(org, name, scope).subquery("family_trial_detail")
+    loaded = (
+        sa.select(
+            *detail.c,
+            jobs.c.job_eligible,
+            ranked.c.root_trial_id,
+            ranked.c.contributor_user_id,
+            ranked.c.order_started_at,
+            ranked.c.root_agent_job_id,
+            ranked.c.root_finished_at,
+            ranked.c.is_imported,
+            ranked.c.attempt_count,
+            ranked.c.retained_metrics,
+            ranked.c.from_ungraded,
+        )
+        .select_from(detail)
+        .join(jobs, jobs.c.job_id == detail.c.job_id)
+        .outerjoin(ranked, ranked.c.trial_id == detail.c.trial_id)
+    ).subquery("family_loaded_trials")
+    present = {
+        "job_id": jobs.c.job_id,
+        "job_eligible": jobs.c.job_eligible,
+    }
+    jobless = (
+        sa.select(
+            *[
+                present.get(column.key, sa.cast(sa.null(), column.type)).label(
+                    column.key
+                )
+                for column in loaded.c
+            ]
+        )
+        .select_from(jobs)
+        .where(
+            ~sa.exists().where(
+                Trial.job_id == jobs.c.job_id,
+                Trial.task_id.in_(family_tasks),
+            )
+        )
+    )
+    return sa.union_all(sa.select(*loaded.c), jobless)
+
+
+async def _read_family(
+    session: AsyncSession, statement: sa.CompoundSelect[Any], *, family_wide: bool
+) -> list[Any]:
+    """Run the family's one read. Family-wide lineage turns nested loops off;
+    a scoped read keeps them on (0.21 s against 0.88 s off, production 2026-10-22)."""
+    if not family_wide:
+        return list((await session.execute(statement)).all())
     previous = await session.scalar(
         sa.select(sa.func.current_setting("enable_nestloop"))
     )
@@ -301,7 +426,32 @@ async def _round_trials(
     await session.execute(
         sa.select(sa.func.set_config("enable_nestloop", previous, True))
     )
-    return {row.trial_id: row for row in rows}
+    return list(rows)
+
+
+async def _load_family(
+    session: AsyncSession, org: str, name: str, scope: Sequence[UUID] | None
+) -> tuple[dict[UUID, Any], dict[UUID, Any], list[Any], list[_LoadedJob]]:
+    """Eligible rows, ungraded rows, trials and jobs from one read in this drain.
+    Later steps use these rows; the drain does not query them again."""
+    rows = await _read_family(
+        session, _family_statement(org, name, scope), family_wide=scope is None
+    )
+    eligible: dict[UUID, Any] = {}
+    ungraded: dict[UUID, Any] = {}
+    trials: list[Any] = []
+    jobs: dict[UUID, _LoadedJob] = {}
+    for row in rows:
+        if row.job_id not in jobs:
+            jobs[row.job_id] = _LoadedJob(row.job_id, bool(row.job_eligible))
+        if row.trial_id is None:
+            continue
+        trials.append(row)
+        if row.from_ungraded is True:
+            ungraded[row.trial_id] = row
+        elif row.from_ungraded is False:
+            eligible[row.trial_id] = row
+    return eligible, ungraded, trials, list(jobs.values())
 
 
 async def _metric_values(
@@ -399,57 +549,7 @@ async def compute_family(
 ) -> FamilyProjection:
     """Recompute one family's rows from source tables without writing anything;
     *scope* limits it to those jobs, which must be whole lineages (`lineage_jobs`)."""
-    eligible, ungraded = (
-        await _round_trials(session, org, name, ungraded=False, jobs=scope),
-        await _round_trials(session, org, name, ungraded=True, jobs=scope),
-    )
-    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
-    trials = (
-        await session.execute(
-            sa.select(
-                Trial.trial_id,
-                Trial.job_id,
-                Trial.task_id,
-                Trial.task_digest,
-                Trial.exception_type,
-                Trial.finished_at,
-                Trial.cost_usd,
-                Trial.harbor_payload,
-                Trial.evaluation_config_digest,
-                Trial.agent_name,
-                Trial.n_input_tokens,
-                Trial.n_cache_tokens,
-                Trial.n_output_tokens,
-                Trial.artifacts_digest,
-                JobSubmission.output_dir,
-                JobSubmission.failure_reason,
-                duration.label("runtime_seconds"),
-                authoritative_trial(Trial).label("authoritative"),
-                counted_trial(Trial).label("counted"),
-                outcome_class(
-                    Trial,
-                    errored=_has_reward(RewardStatus.ERRORED),
-                    scored=_has_reward(RewardStatus.SCORED),
-                ).label("outcome_class"),
-                Task.version.label("task_version"),
-                JobSubmission.retry_of_trial_id,
-                JobSubmission.submitted_at,
-                JobSubmission.submitted_by,
-            )
-            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-            .join(Task, Task.task_id == Trial.task_id)
-            .where(
-                Task.org == org,
-                Task.name == name,
-                JobSubmission.kind == HARBOR_RUN_KIND,
-                *(
-                    ()
-                    if scope is None
-                    else (Trial.job_id == sa.any_(uuid_array(scope)),)
-                ),
-            )
-        )
-    ).all()
+    eligible, ungraded, trials, jobs = await _load_family(session, org, name, scope)
     trial_ids = [row.trial_id for row in trials]
     rewards: dict[UUID, list[Any]] = {trial_id: [] for trial_id in trial_ids}
     if trial_ids:
@@ -464,26 +564,6 @@ async def compute_family(
             )
         ).all():
             rewards[row.trial_id].append(row)
-    family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
-    jobs_read = sa.select(
-        JobSubmission.job_id,
-        sa.and_(completed_graded_run(), JobSubmission.purged_at.is_(None)).label(
-            "eligible"
-        ),
-    ).where(
-        JobSubmission.kind == HARBOR_RUN_KIND,
-        sa.or_(
-            JobSubmission.task_id.in_(family_tasks),
-            JobSubmission.job_id == sa.any_(uuid_array({t.job_id for t in trials})),
-        ),
-        *(
-            ()
-            if scope is None
-            else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
-        ),
-    )
-    async with session.begin_nested(), plan_as(session, "force_custom_plan"):
-        jobs = (await session.execute(jobs_read)).all()
     parents = {row.trial_id: row.retry_of_trial_id for row in trials}
     outcomes: dict[UUID, dict[str, Any]] = {}
     grades: dict[UUID, dict[str, Any]] = {}
@@ -584,7 +664,7 @@ async def compute_family(
             "job_id": job.job_id,
             "task_org": org,
             "task_name": name,
-            "eligible": bool(job.eligible),
+            "eligible": job.eligible,
             "best_display_reward": best,
             "solved": solved,
             "trial_count": len(members),
