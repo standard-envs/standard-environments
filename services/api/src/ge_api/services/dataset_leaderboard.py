@@ -706,27 +706,6 @@ def _round_statement(
     return statement
 
 
-def compute_round_trials(
-    scope: RoundScope,
-    *,
-    ungraded: bool = False,
-    rank_samples: bool = False,
-    include_run_metrics: bool = True,
-    include_sample_order: bool = False,
-) -> sa.CTE:
-    """The projector's source: eligibility, regrade lineage and sample order rebuilt
-    from source rows. Readers use `eligible_round_trials` over the stored result."""
-    statement = _round_statement(
-        _shared_round(scope),
-        scope,
-        ungraded=ungraded,
-        rank_samples=rank_samples,
-        include_run_metrics=include_run_metrics,
-        include_sample_order=include_sample_order,
-    )
-    return statement.cte("ungraded_trials" if ungraded else "eligible_community_trials")
-
-
 def family_round_rows(scope: RoundScope) -> sa.Subquery:
     """Eligible and ungraded rows of one lineage, `from_ungraded` marking errors.
     A drain joins this once instead of rebuilding the lineage for each set."""
@@ -841,8 +820,8 @@ def eligible_round_trials(
     include_run_metrics: bool = True,
     numbered: sa.CTE | None = None,
 ) -> sa.CTE:
-    """Number the stored eligible trials in *scope* into rounds, with the columns
-    `compute_round_trials` gives; `ungraded` selects stored unpositioned errors."""
+    """Number the stored eligible trials in *scope* into rounds, with the live round
+    columns; `ungraded` selects stored unpositioned errors."""
     if numbered is None:
         numbered = numbered_stored_trials(
             scope, ungraded=ungraded, rank_samples=rank_samples

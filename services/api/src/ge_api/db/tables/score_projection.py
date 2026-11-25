@@ -60,7 +60,7 @@ class TrialOutcome(Base):
     evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
     contributor_user_id: Mapped[str | None] = mapped_column(sa.Text)
     #: Sample order (eligible only): agent-root finish, root agent job, root finish,
-    #: `root_trial_id`; `compute_round_trials` ranks, `eligible_round_trials` re-sorts.
+    #: `root_trial_id`; the round statement ranks, `eligible_round_trials` re-sorts.
     order_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

@@ -199,7 +199,20 @@ def test_job_eligibility_is_read_once_per_job():
     )
     folded = " ".join(sql.split())
     assert "job_inventory" not in folded
-    assert "MATERIALIZED" in folded and "family_jobs" in folded
+    assert "family_jobs AS MATERIALIZED" in folded
+
+
+async def test_a_succeeded_job_with_no_counted_trial_stays_ineligible(session, users):
+    """A full inventory of one uncounted trial does not make the job eligible.
+    The stored job row stays ineligible when that trial never counts."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.0, tokens=(0, 0, 0))
+    trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    assert not (await _outcome(session, trial)).eligible
+    stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+    assert stored is not None and not stored.eligible
 
 
 async def test_a_job_keeps_its_outcome_when_its_trials_are_in_another_family(

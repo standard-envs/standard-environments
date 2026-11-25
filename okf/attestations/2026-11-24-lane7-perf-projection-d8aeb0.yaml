@@ -51,3 +51,23 @@
   status: pass
   method: "Read the nestloop sentence against _read_family. The family-wide path executes one statement. The rest of the note was not re-read."
   details: "The whole-family nestloop override covers one statement, the materialized job eligibility read included."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-25T19:55:48.647505Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-rounds closing sentence against dataset_leaderboard._round_statement version_rank and family_round_rows. compute_round_trials is gone. The rest of the note was not re-read."
+  details: "The representative rule stays in the shared round statement. A score drain reads it through family_round_rows."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-25T19:55:50.185844Z"
+  kind: reread
+  status: pass
+  method: "Read the replaces_its_ancestors sentence and the stored-eligible sentence against _shared_round and _round_statement. The rest of the note was not re-read."
+  details: "family_round_rows reads replaces_its_ancestors through the shared round. Stored eligible is that round statement, including completed_graded_run and authoritative_trial."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-25T19:55:51.739709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the survey for compute_round_trials, family_round_rows, replaces_its_ancestors, representative rule, and round statement. None are in the note. Not re-read."

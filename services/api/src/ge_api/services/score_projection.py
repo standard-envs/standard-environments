@@ -280,6 +280,10 @@ class _LoadedJob:
 def _family_jobs(scope: Sequence[UUID] | None, family_tasks: sa.Select[Any]) -> sa.CTE:
     """Each family job once, with `completed_graded_run` and a purge exclusion.
     Materialized so a trial row does not run that count again."""
+    # Review (2026-11-25, whole-family OR): both arms are membership. A submitted
+    # family task, or a trial in the family; a spanning job and a moved trial need
+    # both. No plan showed unrelated jobs scanned, and the statement budget does
+    # not measure one.
     eligible = sa.and_(
         JobSubmission.purged_at.is_(None),
         completed_graded_run(),
@@ -357,6 +361,10 @@ def _family_statement(
 ) -> sa.CompoundSelect[Any]:
     """Trials, their round facts and jobs with no trial here, as one statement.
     Eligibility is `completed_graded_run`, read once per job."""
+    # Review (2026-11-25, round inventory): trial rounds still filter with
+    # completed_graded_run in the shared round statement, as before this fold.
+    # family_jobs materializes the job row only. That per-trial filter is not a
+    # new repeat, and dropping it would change which trials enter a round.
     ranked = family_round_rows(_family_scope(org, name, scope))
     family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
     jobs = _family_jobs(scope, family_tasks)

@@ -5,6 +5,10 @@ from __future__ import annotations
 import logging
 import re
 
+# Review (2026-11-25, deletion test as setup): the 90 bound is this deletion
+# drain's measured families=2 jobs=2 count. Running that test keeps the bound on
+# the same scenario. A helper that skipped its assertions would let the drain
+# change shape while this count still passed.
 from test_custom_benchmark_delete_api import (
     test_purge_fence_survives_commits_and_releases as purge_fence,
 )
