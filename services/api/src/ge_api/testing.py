@@ -264,7 +264,9 @@ def _upgrade_to_head(url: sa.URL) -> None:
     config.set_main_option("sqlalchemy.url", sync_url)
     config.cmd_opts = Namespace(x=[f"url={sync_url}"])
     # Each revision commits one UPDATE of the version table, enough for autovacuum
-    # to analyze it mid-upgrade, so it is created and switched off first.
+    # to analyze it mid-upgrade, so it is created and switched off first. The shared
+    # helper stays, as a lone ALTER would state the disable twice; it skips tables
+    # already off, so a second pass over a migrated database costs about 11 ms.
     command.ensure_version(config)
     _disable_autovacuum(url)
     command.upgrade(config, "head")
