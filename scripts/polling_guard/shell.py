@@ -235,7 +235,9 @@ def heredoc_expansions(source: str) -> str:
         if source[offset] == "\\":
             offset += 2
         elif source.startswith("$((", offset):
-            offset = arithmetic_end(source[offset:]) + offset
+            end = arithmetic_end(source[offset:]) + offset
+            result[offset:end] = source[offset:end]
+            offset = end
         elif source.startswith("$(", offset):
             masked = mask_shell(source[offset:])
             end = shell_closing(masked, 1, "(", ")")
@@ -578,8 +580,8 @@ def _closing(script: str, opener: int, close: str) -> int:
             text = []
             index += 1
             continue
-        if char == ")":
-            if in_pattern:
+        if char == close:
+            if close == ")" and in_pattern:
                 in_pattern = False
                 text = []
                 index += 1
@@ -671,20 +673,21 @@ def shell_commands(source: str) -> list[list[str]]:
         text = "".join(word)
         word = []
         started = False
+        if text == "esac" and not commands[-1]:
+            case_depth = max(0, case_depth - 1)
+            case_pattern = False
+            case_subject = False
+            return
         if array_depth or case_pattern:
             return
         if text == "case" and opens_case():
             case_depth += 1
             case_subject = True
-        elif text == "esac" and not commands[-1]:
-            case_depth = max(0, case_depth - 1)
-            case_pattern = False
-            case_subject = False
         elif text == "in" and case_subject:
             case_pattern = True
             case_subject = False
             return
-        elif text == "[[":
+        elif text == "[[" and not commands[-1]:
             conditional = True
         elif text == "]]":
             conditional = False
@@ -769,6 +772,7 @@ def shell_commands(source: str) -> list[list[str]]:
                     continue
                 if case_pattern:
                     word = []
+                    started = False
                     commands[-1] = []
                     case_pattern = False
                     index += 1

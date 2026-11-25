@@ -2421,6 +2421,16 @@ def test_a_package_manifest_alone_selects_no_harbor_reader(
         assert not set(gate._shared_guard_readers(manifest)) & set(gate.HARBOR_READERS)
 
 
+def test_a_workflow_edit_selects_the_timeout_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every workflow change runs the timeout guard, which names none of them."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guard = "cli/tests/test_ci_timeout_guard.py"
+    for workflow in (".github/workflows/build-images.yml", ".github/workflows/new.yml"):
+        assert guard in gate._shared_guard_readers(workflow), workflow
+
+
 def test_a_pnpm_workspace_edit_selects_the_purge_test(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

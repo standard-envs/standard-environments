@@ -487,6 +487,12 @@ jobs:
 """
     assert _timeout_keys(document) == [("", 3)]
     assert _undocumented_caps(document) == [("", 3)]
+    flow = "x-defaults: &d {timeout-minutes: 30}\n"
+    assert _timeout_keys(flow) == [("", 1)]
+    same_line = (
+        "name: &n CI\njobs: {build: {matrix: {timeout-minutes: [5]}, steps: []}}\n"
+    )
+    assert _timeout_keys(same_line) == []
 
 
 def test_a_job_or_event_input_named_timeout_minutes_is_no_cap():
@@ -602,7 +608,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
                 assert job["timeout-minutes"] < bound_minutes, review
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
-    assert re.search(r"--timeout=60(?:\s|$)", step["run"]), step["run"]
+    assert re.search(r"[\"']?--timeout=60[\"']?(?:\s|$)", step["run"]), step["run"]
     for path in _workflow_files():
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             for step in job.get("steps") or ():
