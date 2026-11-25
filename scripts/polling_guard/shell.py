@@ -475,3 +475,181 @@ def python_sites(path: str, source: str) -> Counter[Site]:
     for owner, literal in scan.shell_literals:
         sites.update(shell_sites(path, literal, owner))
     return sites
+
+
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
+SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _closing(script: str, opener: int, close: str) -> int:
+    """The index of the `close` that ends the group opened at `opener`."""
+    depth = 1
+    quote = ""
+    index = opener + 1
+    while index < len(script):
+        char = script[index]
+        if char == "\\":
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in "'\"":
+            quote = char
+        elif char == script[opener]:
+            depth += 1
+        elif char == close:
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return len(script)
+
+
+def _parameter_commands(text: str) -> list[list[str]]:
+    """The commands a text runs through the substitutions it contains."""
+    commands: list[list[str]] = []
+    index = 0
+    while index < len(text):
+        if text.startswith("$(", index):
+            end = _closing(text, index + 1, ")")
+            commands.extend(shell_commands(text[index + 2 : end]))
+            index = end + 1
+            continue
+        if text[index] == "`":
+            end = text.find("`", index + 1)
+            end = len(text) if end < 0 else end
+            commands.extend(shell_commands(text[index + 1 : end]))
+            index = end + 1
+            continue
+        index += 1
+    return commands
+
+
+def shell_commands(source: str) -> list[list[str]]:
+    """The words of each command a shell script runs: here-document bodies masked,
+    quoting, comments, continuations and substitutions read, the operators split."""
+    script = mask_heredocs(source)
+    commands: list[list[str]] = [[]]
+    substitutions: list[list[str]] = []
+    word: list[str] = []
+    quote = ""
+    tail = ""
+    case_depth = 0
+    index = 0
+
+    def opens_case() -> bool:
+        """Whether `case` is the first real word of the command being built."""
+        return all(
+            SHELL_ASSIGNMENT.match(earlier) or earlier in SHELL_KEYWORDS
+            for earlier in commands[-1]
+        )
+
+    def end_word() -> None:
+        """Add the buffered word to the command being built."""
+        nonlocal case_depth, word
+        if not word:
+            return
+        text = "".join(word)
+        word = []
+        if text == "case" and opens_case():
+            case_depth += 1
+        elif text == "esac":
+            case_depth = max(0, case_depth - 1)
+        commands[-1].append(text)
+
+    while index < len(script):
+        char = script[index]
+        if quote == "'":
+            if char == "'":
+                quote = ""
+            else:
+                word.append(char)
+                tail = ""
+            index += 1
+            continue
+        if char == "\\":
+            if not script.startswith("\\\n", index):
+                word.append(script[index + 1 : index + 2])
+                tail = ""
+            index += 2
+            continue
+        if char == '"':
+            quote = "" if quote else '"'
+            tail = ""
+            index += 1
+            continue
+        if char == "'" and not quote:
+            quote = "'"
+            tail = ""
+            index += 1
+            continue
+        if script.startswith("$(", index):
+            end = _closing(script, index + 1, ")")
+            substitutions.extend(shell_commands(script[index + 2 : end]))
+            index = end + 1
+            continue
+        if script.startswith("${", index):
+            end = _closing(script, index + 1, "}")
+            word.append(script[index : end + 1])
+            substitutions.extend(_parameter_commands(script[index + 2 : end]))
+            tail = ""
+            index = end + 1
+            continue
+        if char == "`":
+            end = script.find("`", index + 1)
+            end = len(script) if end < 0 else end
+            substitutions.extend(shell_commands(script[index + 1 : end]))
+            index = end + 1
+            continue
+        if not quote:
+            if char == "#" and not word:
+                newline = script.find("\n", index)
+                index = len(script) if newline < 0 else newline
+                continue
+            if char == "|" and case_depth and not commands[-1]:
+                word = []
+                index += 1
+                continue
+            if char == ")":
+                if case_depth and not commands[-1]:
+                    word = []
+                    index += 1
+                    continue
+                end_word()
+                if commands[-1]:
+                    commands.append([])
+                tail = ""
+                index += 1
+                continue
+            if char in "({}" and not word:
+                after = script[index + 1] if index + 1 < len(script) else " "
+                if char != "(" and after not in " \t\n;&|)":
+                    word.append(char)
+                    tail = char
+                    index += 1
+                    continue
+                if commands[-1]:
+                    commands.append([])
+                tail = ""
+                index += 1
+                continue
+            if char == "&" and (tail in {"<", ">"} or script.startswith("&>", index)):
+                word.append(char)
+                tail = "&"
+                index += 1
+                continue
+            if char.isspace() or char in ";&|":
+                end_word()
+                if (char in ";&|" or char == "\n") and commands[-1]:
+                    commands.append([])
+                tail = ""
+                index += 1
+                continue
+        word.append(char)
+        tail = char if not quote else ""
+        index += 1
+    end_word()
+    return [command for command in commands + substitutions if command]

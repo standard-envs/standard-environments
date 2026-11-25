@@ -12,6 +12,11 @@ import yaml
 from scripts import run_touched_tests
 from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import plan
+from scripts.polling_guard.shell import (
+    SHELL_ASSIGNMENT,
+    SHELL_KEYWORDS,
+    shell_commands,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -178,8 +183,6 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
     return missing
 
 
-_SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
-_SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SHELLS = {"bash", "dash", "ksh", "sh", "zsh"}
 _WRAPPER_OPTIONS = {
     "chrt": {"-p", "-T", "-P", "-D", "-R"},
@@ -236,262 +239,6 @@ _WRAPPER_OPTIONS = {
 _WRAPPER_LOOKUPS = {"command": {"v", "V"}}
 
 
-def _closing(script: str, opener: int, close: str) -> int:
-    """The index of the `close` that ends the group opened at `opener`."""
-    depth = 1
-    quote = ""
-    index = opener + 1
-    while index < len(script):
-        char = script[index]
-        if char == "\\":
-            index += 2
-            continue
-        if quote:
-            if char == quote:
-                quote = ""
-            index += 1
-            continue
-        if char in "'\"":
-            quote = char
-        elif char == script[opener]:
-            depth += 1
-        elif char == close:
-            depth -= 1
-            if depth == 0:
-                return index
-        index += 1
-    return len(script)
-
-
-def _heredoc_delimiters(line: str) -> list[tuple[str, bool]]:
-    """Each here-document delimiter the line opens, and whether its body expands."""
-    delimiters: list[tuple[str, bool]] = []
-    quote = ""
-    index = 0
-    while index < len(line):
-        char = line[index]
-        if char == "\\" and quote != "'":
-            index += 2
-            continue
-        if quote:
-            if char == quote:
-                quote = ""
-            index += 1
-            continue
-        if char in "'\"":
-            quote = char
-            index += 1
-            continue
-        if char == "#" and (index == 0 or line[index - 1].isspace()):
-            break
-        if line.startswith("((", index):
-            index = _closing(line, index, ")") + 1
-            continue
-        if line.startswith("<<", index):
-            if line.startswith("<<<", index):
-                index += 3
-                continue
-            index += 2
-            if index < len(line) and line[index] == "-":
-                index += 1
-            while index < len(line) and line[index].isspace():
-                index += 1
-            delimiter: list[str] = []
-            expands = True
-            while index < len(line) and not line[index].isspace():
-                if line[index] in ";&|()<>":
-                    break
-                if line[index] in "'\"":
-                    expands = False
-                    closing = line[index]
-                    index += 1
-                    while index < len(line) and line[index] != closing:
-                        delimiter.append(line[index])
-                        index += 1
-                    index += 1
-                    continue
-                if line[index] == "\\":
-                    index += 1
-                    if index < len(line):
-                        delimiter.append(line[index])
-                        index += 1
-                    continue
-                delimiter.append(line[index])
-                index += 1
-            if delimiter:
-                delimiters.append(("".join(delimiter), expands))
-            continue
-        index += 1
-    return delimiters
-
-
-def _without_heredocs(script: str) -> tuple[str, list[str]]:
-    """The script without here-document bodies, and the bodies whose expansions run."""
-    pending: list[tuple[str, bool]] = []
-    body: list[str] = []
-    expanding: list[str] = []
-    kept: list[str] = []
-    for line in script.splitlines(keepends=True):
-        if pending:
-            if line.strip() != pending[0][0]:
-                body.append(line)
-                continue
-            if pending[0][1]:
-                expanding.append("".join(body))
-            pending.pop(0)
-            body = []
-            continue
-        kept.append(line)
-        pending.extend(_heredoc_delimiters(line))
-    return "".join(kept), expanding
-
-
-def _substituted(text: str) -> list[list[str]]:
-    """The commands a text runs through the substitutions it contains."""
-    commands: list[list[str]] = []
-    index = 0
-    while index < len(text):
-        if text.startswith("$(", index):
-            end = _closing(text, index + 1, ")")
-            commands.extend(_commands(text[index + 2 : end]))
-            index = end + 1
-            continue
-        if text[index] == "`":
-            end = text.find("`", index + 1)
-            end = len(text) if end < 0 else end
-            commands.extend(_commands(text[index + 1 : end]))
-            index = end + 1
-            continue
-        index += 1
-    return commands
-
-
-def _commands(script: str) -> list[list[str]]:
-    """The words of each command a shell script runs: quoting, comments, line
-    continuations, expansions and substitutions read, the operators split."""
-    commands: list[list[str]] = [[]]
-    substitutions: list[list[str]] = []
-    word: list[str] = []
-    quote = ""
-    tail = ""
-    case_depth = 0
-    index = 0
-
-    def opens_case() -> bool:
-        """Whether `case` is the first real word of the command being built."""
-        return all(
-            _SHELL_ASSIGNMENT.match(earlier) or earlier in _SHELL_KEYWORDS
-            for earlier in commands[-1]
-        )
-
-    def end_word() -> None:
-        """Add the buffered word to the command being built."""
-        nonlocal case_depth, word
-        if not word:
-            return
-        text = "".join(word)
-        word = []
-        if text == "case" and opens_case():
-            case_depth += 1
-        elif text == "esac":
-            case_depth = max(0, case_depth - 1)
-        commands[-1].append(text)
-
-    while index < len(script):
-        char = script[index]
-        if quote == "'":
-            if char == "'":
-                quote = ""
-            else:
-                word.append(char)
-                tail = ""
-            index += 1
-            continue
-        if char == "\\":
-            if not script.startswith("\\\n", index):
-                word.append(script[index + 1 : index + 2])
-                tail = ""
-            index += 2
-            continue
-        if char == '"':
-            quote = "" if quote else '"'
-            tail = ""
-            index += 1
-            continue
-        if char == "'" and not quote:
-            quote = "'"
-            tail = ""
-            index += 1
-            continue
-        if script.startswith("$(", index):
-            end = _closing(script, index + 1, ")")
-            substitutions.extend(_commands(script[index + 2 : end]))
-            index = end + 1
-            continue
-        if script.startswith("${", index):
-            end = _closing(script, index + 1, "}")
-            word.append(script[index : end + 1])
-            substitutions.extend(_substituted(script[index + 2 : end]))
-            tail = ""
-            index = end + 1
-            continue
-        if char == "`":
-            end = script.find("`", index + 1)
-            end = len(script) if end < 0 else end
-            substitutions.extend(_commands(script[index + 1 : end]))
-            index = end + 1
-            continue
-        if not quote:
-            if char == "#" and not word:
-                newline = script.find("\n", index)
-                index = len(script) if newline < 0 else newline
-                continue
-            if char == "|" and case_depth and not commands[-1]:
-                word = []
-                index += 1
-                continue
-            if char == ")":
-                if case_depth and not commands[-1]:
-                    word = []
-                    index += 1
-                    continue
-                end_word()
-                if commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
-            if char in "({}" and not word:
-                after = script[index + 1] if index + 1 < len(script) else " "
-                if char != "(" and after not in " \t\n;&|)":
-                    word.append(char)
-                    tail = char
-                    index += 1
-                    continue
-                if commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
-            if char == "&" and (tail in {"<", ">"} or script.startswith("&>", index)):
-                word.append(char)
-                tail = "&"
-                index += 1
-                continue
-            if char.isspace() or char in ";&|":
-                end_word()
-                if (char in ";&|" or char == "\n") and commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
-        word.append(char)
-        tail = char if not quote else ""
-        index += 1
-    end_word()
-    return [command for command in commands + substitutions if command]
-
-
 def _skip_options(words: list[str], index: int, values: set[str]) -> int:
     """The index of the first word after the options that start at `index`."""
     while index < len(words) and words[index].startswith("-") and words[index] != "-":
@@ -505,7 +252,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
         index = 0
         while index < len(words):
             word = words[index]
-            if _SHELL_ASSIGNMENT.match(word) or word in _SHELL_KEYWORDS:
+            if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
                 index += 1
                 continue
             if word == "for":
@@ -541,13 +288,13 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 if (
                     "-c" in words[index + 1 : end]
                     and end < len(words)
-                    and _timeout_command(_commands(words[end]))
+                    and _timeout_command(shell_commands(words[end]))
                 ):
                     return True
                 index = end + 1
                 continue
             if word == "eval":
-                if _timeout_command(_commands(" ".join(words[index + 1 :]))):
+                if _timeout_command(shell_commands(" ".join(words[index + 1 :]))):
                     return True
                 index = len(words)
                 continue
@@ -559,11 +306,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
-    script, expanding = _without_heredocs(run)
-    commands = _commands(script)
-    for body in expanding:
-        commands.extend(_substituted(body))
-    return _timeout_command(commands)
+    return _timeout_command(shell_commands(run))
 
 
 def test_the_timeout_matchers_see_every_form():
