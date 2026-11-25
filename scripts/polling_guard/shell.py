@@ -546,17 +546,18 @@ def shell_commands(source: str) -> list[list[str]]:
             SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS for word in words
         )
 
-    masked = mask_shell(mask_heredocs(source))
+    masked = mask_shell(mask_heredocs(source), words=True)
     commands: list[list[str]] = [[]]
     word: list[str] = []
     conditional = False
-    in_case = False
+    case_depth = 0
     tail = ""
     index = 0
     while index < len(masked):
         char = masked[index]
         if char == "\\" and index + 1 < len(masked):
-            word.append(masked[index + 1])
+            if masked[index + 1] != "\n":
+                word.append(masked[index + 1])
             tail = ""
             index += 2
             continue
@@ -583,7 +584,13 @@ def shell_commands(source: str) -> list[list[str]]:
             tail = "&"
             index += 1
             continue
-        if char == "(" and not word:
+        if char in "({" and not word:
+            if commands[-1]:
+                commands.append([])
+            tail = ""
+            index += 1
+            continue
+        if char == "}" and not word:
             if commands[-1]:
                 commands.append([])
             tail = ""
@@ -593,10 +600,12 @@ def shell_commands(source: str) -> list[list[str]]:
             if word:
                 text = "".join(word)
                 word = []
-                if in_case:
-                    in_case = text != "esac"
+                if text == "esac" and case_depth:
+                    case_depth -= 1
+                elif case_depth:
+                    pass
                 elif text == "case" and first_word(commands[-1]):
-                    in_case = True
+                    case_depth += 1
                 elif text == "[[" and first_word(commands[-1]):
                     conditional = True
                 else:
@@ -606,14 +615,22 @@ def shell_commands(source: str) -> list[list[str]]:
             tail = ""
             index += 1
             continue
+        if char == "@" and masked.startswith("@(", index):
+            end = masked.find(")", index)
+            word.append(masked[index : end + 1 if end >= 0 else len(masked)])
+            tail = ")"
+            index = (end + 1) if end >= 0 else len(masked)
+            continue
         if char in ";&|":
             if word:
                 text = "".join(word)
                 word = []
-                if in_case:
-                    in_case = text != "esac"
+                if text == "esac" and case_depth:
+                    case_depth -= 1
+                elif case_depth:
+                    pass
                 elif text == "case" and first_word(commands[-1]):
-                    in_case = True
+                    case_depth += 1
                 elif text == "[[" and first_word(commands[-1]):
                     conditional = True
                 else:
@@ -628,10 +645,12 @@ def shell_commands(source: str) -> list[list[str]]:
         index += 1
     if word:
         text = "".join(word)
-        if in_case:
-            in_case = text != "esac"
+        if text == "esac" and case_depth:
+            case_depth -= 1
+        elif case_depth:
+            pass
         elif text == "case" and first_word(commands[-1]):
-            in_case = True
+            case_depth += 1
         elif text == "[[" and first_word(commands[-1]):
             conditional = True
         else:
