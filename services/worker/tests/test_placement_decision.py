@@ -1736,9 +1736,7 @@ async def test_a_solo_a100_then_l4_places_the_l4(session, users) -> None:
     job = await _solo(session, ["A100-80GB", "L4"])
     runner = PlacementFakeRunner()
     service = _service(session, runner, _east1_only())
-    placed = await service._with_placement_candidate(
-        session, job, runner, _spec(job)
-    )
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
     kwargs = placed.environment_kwargs
     assert kwargs["placement_candidate_index"] == 0
     assert (kwargs["machine_type"], kwargs["placement_machine_type"]) == (
@@ -1752,16 +1750,12 @@ async def test_a_solo_cpu_job_does_not_pin_a_machine_type(session, users) -> Non
     job = await _solo(session, None)
     runner = PlacementFakeRunner()
     service = _service(session, runner, _east1_only())
-    placed = await service._with_placement_candidate(
-        session, job, runner, _spec(job)
-    )
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
     assert placed.environment_kwargs["placement_candidate_index"] == 0
     assert "machine_type" not in placed.environment_kwargs
 
 
-async def test_an_a100_group_with_no_seller_fails_before_submit(
-    session, users
-) -> None:
+async def test_an_a100_group_with_no_seller_fails_before_submit(session, users) -> None:
     """A100-80GB in us-east1 only fails as environment_configuration."""
     _, [job] = await _seed_group(session, count=1)
     session.add(
