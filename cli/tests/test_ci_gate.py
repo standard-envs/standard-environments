@@ -157,10 +157,39 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
     return keys
 
 
+def _scalar_lines(text: str) -> set[int]:
+    """The 1-based lines that belong to a block scalar's content."""
+    lines: set[int] = set()
+    seen: set[int] = set()
+
+    def walk(node: yaml.Node) -> None:
+        """Collect the block scalars under one node."""
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, yaml.ScalarNode):
+            if node.style in {"|", ">"}:
+                lines.update(range(node.start_mark.line + 2, node.end_mark.line + 1))
+            return
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                walk(key)
+                walk(value)
+        elif isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                walk(item)
+
+    root = yaml.compose(text)
+    if root is not None:
+        walk(root)
+    return lines
+
+
 def _undocumented_caps(text: str) -> list[tuple[str, int]]:
     """The timeout keys without their own dated incident note (Code rule 12), and
     every key on a line shared with another, where no note can sit beside it."""
     lines = text.splitlines()
+    scalar = _scalar_lines(text)
     keys = _timeout_keys(text)
     shared: dict[int, int] = {}
     for _, number in keys:
@@ -168,10 +197,12 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
     missing: list[tuple[str, int]] = []
     for job, number in keys:
         above: list[str] = []
-        for row in reversed(lines[: number - 1]):
-            if not row.strip().startswith("#"):
+        for row_number in range(number - 2, -1, -1):
+            if row_number + 1 in scalar or not lines[row_number].strip().startswith(
+                "#"
+            ):
                 break
-            above.append(row.strip())
+            above.append(lines[row_number].strip())
         dated = any(re.search(r"20\d\d-\d\d-\d\d", row) for row in above)
         reason = any(
             re.search(r"incident|measured|trial|failure|failed", row, re.I)
@@ -237,6 +268,8 @@ _WRAPPER_OPTIONS = {
     },
 }
 _WRAPPER_LOOKUPS = {"command": {"v", "V"}}
+_REDIRECT_OPERATOR = re.compile(r"^\d*(?:[<>]|&>|>&)+$")
+_REDIRECT_TARGET = re.compile(r"^\d*(?:[<>]|&>|>&)")
 
 
 def _skip_options(words: list[str], index: int, values: set[str]) -> int:
@@ -252,6 +285,12 @@ def _timeout_command(commands: list[list[str]]) -> bool:
         index = 0
         while index < len(words):
             word = words[index]
+            if _REDIRECT_OPERATOR.match(word):
+                index += 2
+                continue
+            if _REDIRECT_TARGET.match(word):
+                index += 1
+                continue
             if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
                 index += 1
                 continue
@@ -361,6 +400,9 @@ jobs:
         "cat <<EOF\n$(timeout 5m x)\nEOF",
         "env --chdir /tmp timeout 5m x",
         "sudo --user root timeout 5m x",
+        "cat <(timeout 5m pytest)",
+        ">build.log timeout 5m pytest",
+        "2> log timeout 5m pytest",
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -385,6 +427,9 @@ jobs:
         'case "$s" in\n timeout|foo) echo hi ;;\nesac',
         "echo file{1,2} timeout x",
         "command -pv timeout",
+        "echo ok >timeout",
+        "> timeout",
+        "cat <<'EOF'\n$(timeout 5m pytest)\nEOF",
         "echo timeout-minutes",
     ]
     for run in ignored:
@@ -403,6 +448,35 @@ jobs:
 """
     assert _timeout_keys(document) == [("", 3)]
     assert _undocumented_caps(document) == [("", 3)]
+
+
+def test_a_scalar_line_is_no_comment_beside_a_key():
+    """A dated line inside a `run` block is script text, not the key's note."""
+    document = """
+jobs:
+  build:
+    steps:
+      - run: |
+          echo ok
+          # 2026-11-24 incident: another command failed
+        timeout-minutes: 5
+"""
+    assert _timeout_keys(document) == [("build", 8)]
+    assert _undocumented_caps(document) == [("build", 8)]
+
+
+def test_an_alias_of_one_job_is_one_declaration():
+    """A job reused by alias declares its key once, with the one note."""
+    document = """
+jobs:
+  first: &job
+    # 2026-11-24 incident: the job hung
+    timeout-minutes: 5
+    steps: []
+  second: *job
+"""
+    assert _timeout_keys(document) == [("first", 5)]
+    assert _undocumented_caps(document) == []
 
 
 def test_a_shared_line_gives_no_key_its_own_note():

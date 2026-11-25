@@ -624,9 +624,16 @@ def shell_commands(source: str) -> list[list[str]]:
                 tail = ""
                 index += 1
                 continue
-            if char in "({}" and not word:
+            if char == "(":
+                end_word()
+                if commands[-1]:
+                    commands.append([])
+                tail = ""
+                index += 1
+                continue
+            if char in "{}" and not word:
                 after = script[index + 1] if index + 1 < len(script) else " "
-                if char != "(" and after not in " \t\n;&|)":
+                if after not in " \t\n;&|)":
                     word.append(char)
                     tail = char
                     index += 1
