@@ -89,3 +89,10 @@
   status: pass
   method: "Read the malformed-shape sentence against placement._zones_for and the unregistered-count sentence against gpus._ultra_gpus. The 18:10 grant sentence and the rest of the note were not re-read."
   details: "zones_for GpuUnavailable becomes PlacementConfigError. a2-ultragpu-3g is not a registered A100-80GB shape."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T22:09:31.599267Z"
+  kind: reread
+  status: pass
+  method: "Read the solo live-phase sentences against ge_worker.service else: phase is grader when source_agent_job_id is set, else agent, and only the candidate index is written. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "Solo places the live phase. A regrade places the grader. The GPU host is not copied into machine_type."

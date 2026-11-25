@@ -694,6 +694,18 @@ def test_runner_placement_settings_narrow_a100_zones() -> None:
     assert placed.placements[1].zones == ["us-central1-a", "us-central1-c"]
 
 
+def test_a100_then_l4_keeps_every_zone() -> None:
+    """L4 is unrestricted, so an A100-then-L4 phase keeps every zone."""
+    before = _wide_settings()
+    settings, _ = phase_placement(
+        before,
+        {"gpus": {"agent": {"count": 1, "types": ["A100-80GB", "L4"]}}},
+    )
+    assert [(c.region, c.zones) for c in settings.placements] == [
+        (c.region, c.zones) for c in before.placements
+    ]
+
+
 def test_t4_and_l4_phases_keep_every_zone() -> None:
     """T4 and L4 are unrestricted, so a phase keeps every configured zone."""
     before = _wide_settings()

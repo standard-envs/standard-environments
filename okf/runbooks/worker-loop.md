@@ -767,6 +767,8 @@ When no configured region sells any requested shape, `declared_fallback`
 (`ge_core.gcp_batch.placement`) raises `PlacementConfigError`. The launch
 calls `fail_unstarted_launch` with `environment_configuration` and
 `failure_retryable` false (`ge_worker.service`). `store.nack` would requeue.
+A solo job places its live phase: a regrade places the grader. The chosen GPU
+host is not copied into `machine_type`.
 A reservation insert
 that fails with `QUOTA_EXCEEDED` (every observed one names `CPUS_ALL_REGIONS`)
 or `INTERNAL_ERROR` is classified by `_probe`'s `_INSERT_FAILURE_MARKS`

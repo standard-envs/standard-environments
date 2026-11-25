@@ -48,6 +48,7 @@ from ge_core.gcp_batch.placement import (
     PlacementCandidate,
     eligible_candidates,
     is_zero_wave,
+    phase_placement,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.models.review import ReviewState
@@ -1731,18 +1732,41 @@ async def _solo(session: AsyncSession, gpu_types: list[str] | None) -> JobSubmis
     return job
 
 
-async def test_a_solo_a100_then_l4_places_the_l4(session, users) -> None:
-    """us-east1 sells L4 and not A100-80GB. A solo job takes the L4."""
-    job = await _solo(session, ["A100-80GB", "L4"])
+async def test_a_solo_a100_then_l4_keeps_the_estate_floor(session, users) -> None:
+    """us-east1 sells L4. The solo index stays there and machine_type is unset."""
+    job = await _solo(session, None)
+    session.add_all(
+        [
+            JobSandboxGpu(job_id=job.job_id, phase="agent", count=2, gpu_types=["L4"]),
+            JobSandboxGpu(
+                job_id=job.job_id, phase="grader", count=1, gpu_types=["A100-80GB"]
+            ),
+        ]
+    )
+    await session.commit()
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
     runner = PlacementFakeRunner()
     service = _service(session, runner, _east1_only())
     placed = await service._with_placement_candidate(session, job, runner, _spec(job))
-    kwargs = placed.environment_kwargs
-    assert kwargs["placement_candidate_index"] == 0
-    assert (kwargs["machine_type"], kwargs["placement_machine_type"]) == (
-        "g2-standard-4",
-        "g2-standard-4",
+    assert placed.environment_kwargs["placement_candidate_index"] == 0
+    assert "machine_type" not in placed.environment_kwargs
+    graded, _ = phase_placement(_east1_only(), placed.environment_kwargs, "grader")
+    assert graded.machine_type == "a2-ultragpu-1g"
+
+
+async def test_a_solo_regrade_does_not_require_the_agent_gpu(session, users) -> None:
+    """A regrade places the grader. An unsold agent GPU does not fail it."""
+    source = await store.enqueue(
+        session, harbor_job_config={"n_attempts": 1}, environment="gcpbatch"
     )
+    job = await _solo(session, ["A100-80GB"])
+    job.source_agent_job_id = source.job_id
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, _east1_only())
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
+    assert placed.environment_kwargs["placement_candidate_index"] == 0
+    assert "machine_type" not in placed.environment_kwargs
 
 
 async def test_a_solo_cpu_job_does_not_pin_a_machine_type(session, users) -> None:

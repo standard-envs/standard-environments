@@ -249,7 +249,6 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
-from ge_core.gcp_batch.gpus import gpu_of
 from ge_core.gcp_batch.manifest import GRADER_PEAK
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -1878,20 +1877,20 @@ class JobService:
             index = decided
             await session.commit()
         else:
+            # The index is the seller. The GPU host stays out of machine_type, so a
+            # later phase keeps the estate vCPU floor. A regrade places its grader.
+            phase = "grader" if job.source_agent_job_id is not None else "agent"
             gcp, requested = phase_placement(
-                self._services.settings.gcpbatch, spec.environment_kwargs
+                self._services.settings.gcpbatch, spec.environment_kwargs, phase
             )
-            chosen = declared_fallback(gcp, requested, 1)
-            index = chosen.index
-            if gpu_of(chosen.machine_type) is not None:
-                decided_machine_type = chosen.machine_type
+            index = declared_fallback(gcp, requested, 1).index
         # The lock is gone once committed. A sibling that advances the group before
         # this submit is caught by the observer at the runner's create boundary:
         # `attempt_started` answers the settled candidate and the runner follows.
         kwargs = {**spec.environment_kwargs, "placement_candidate_index": index}
         if decided_machine_type and not kwargs.get("machine_type"):
-            # A sibling or a solo GPU job submits the shape placement chose.
-            # The mark says placement chose it, so a bigger task still resizes.
+            # Every sibling submits the shape the group's headroom was sized on.
+            # The mark says the group chose it, so a bigger task still resizes.
             kwargs["machine_type"] = decided_machine_type
             kwargs["placement_machine_type"] = decided_machine_type
         return spec.model_copy(update={"environment_kwargs": kwargs})
