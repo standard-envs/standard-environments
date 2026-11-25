@@ -1102,9 +1102,17 @@ def phase_shapes(
     return shapes
 
 
+def _zones_for(shapes: list[str]) -> tuple[str, ...] | None:
+    """`zones_for`, with a malformed GPU shape as `PlacementConfigError`."""
+    try:
+        return zones_for(shapes)
+    except GpuUnavailable as exc:
+        raise PlacementConfigError(str(exc)) from None
+
+
 def _region_sells(candidate: PlacementCandidate, machine_type: str) -> bool:
     """True when `machine_type` is unrestricted or this region is on its zone list."""
-    allowed = zones_for([machine_type])
+    allowed = _zones_for([machine_type])
     if not allowed:
         return True
     if candidate.zones:
@@ -1126,7 +1134,7 @@ def declared_fallback(
 
 def _limit_zones(settings: GcpBatchSettings, shapes: list[str]) -> GcpBatchSettings:
     """Narrow zones to what `shapes` sell. Keep each candidate's declared index."""
-    allowed = zones_for(shapes)
+    allowed = _zones_for(shapes)
     if not allowed:
         return settings
     kept = []

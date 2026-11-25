@@ -162,7 +162,7 @@ def gpu_of(shape: str) -> ShapeGpu | None:
 
 
 def _ultra_gpus(machine_type: str) -> int | None:
-    """GPU count of `a2-ultragpu-Ng`, else None."""
+    """GPU count of a registered `a2-ultragpu-Ng`, else None."""
     base = machine_type.partition("+")[0]
     suffix = base.rsplit("-", 1)[-1]
     digits = suffix[:-1]
@@ -174,7 +174,10 @@ def _ultra_gpus(machine_type: str) -> int | None:
     ):
         return None
     count = int(digits)
-    return count if count >= 1 else None
+    names = GPU_OFFERINGS["A100-80GB"].machine_types.get(count)
+    if not names or base not in names:
+        return None
+    return count
 
 
 def builtin_vcpus(machine_type: str) -> int | None:

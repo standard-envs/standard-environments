@@ -82,3 +82,10 @@
   status: pass
   method: "Read the declared_fallback sentence against placement.declared_fallback. The 18:10 grant sentence and the rest of the note were not re-read."
   details: "declared_fallback returns the first shape a configured region sells. It raises only when none sell."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T21:36:47.090250Z"
+  kind: reread
+  status: pass
+  method: "Read the malformed-shape sentence against placement._zones_for and the unregistered-count sentence against gpus._ultra_gpus. The 18:10 grant sentence and the rest of the note were not re-read."
+  details: "zones_for GpuUnavailable becomes PlacementConfigError. a2-ultragpu-3g is not a registered A100-80GB shape."

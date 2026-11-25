@@ -171,6 +171,39 @@ def test_a2_ultragpu_rejects_a_non_ascii_digit() -> None:
         machine_vcpus("a2-ultragpu-\u00b2g")
 
 
+def test_a2_ultragpu_rejects_an_unregistered_count() -> None:
+    """a2-ultragpu-3g is not a registered A100-80GB shape."""
+    assert gpu_of("a2-ultragpu-3g") is None
+    with pytest.raises(PlacementConfigError, match="no numeric vCPU suffix"):
+        machine_vcpus("a2-ultragpu-3g")
+
+
+def test_a_malformed_accelerator_is_a_placement_config_error() -> None:
+    """An unregistered accelerator is PlacementConfigError."""
+    settings = batch_settings(
+        machine_type="n2-standard-4",
+        fallback_machine_type=None,
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["n1-standard-4+nvidia-nope:1"],
+            )
+        ],
+    )
+    with pytest.raises(PlacementConfigError, match="unregistered"):
+        declared_fallback(settings, None, 1)
+
+
+async def test_binding_metric_skips_a_region_that_does_not_sell_a100() -> None:
+    """us-east1 does not sell A100-80GB, so its CPUS row is not binding."""
+    settings, _ = phase_placement(_settings(), {"gpus": A100_GPUS})
+    capacity = _GpuCapacity()
+    capacity.region["CPUS"] = (4.0, 4.0)
+    verdict = await binding_metric(settings, capacity, requested_machine_type=A100)
+    assert verdict.metric is None
+
+
 # --- the Batch job spec ----------------------------------------------------------
 
 
