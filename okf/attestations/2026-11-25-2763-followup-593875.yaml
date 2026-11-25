@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because its sources include scripts/polling_guard/shell.py; searched configuration_sites' calls into the module (it composes YAML step scanning, not shell_commands) and read the changed heredoc helpers against the note's shell statements; did not re-read the JavaScript, Terraform or Compose sections."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T21:40:16.139098Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against cli/tests/test_ci_gate.py's current guard after #2787: it reads every YAML key form, the shell's command words, a shell's -c payload and an unquoted here-document's substitutions; did not re-read the hook, lane or budget sections."
+  details: "Qualified the quoted-prose claim: a shell's -c payload and an unquoted here-document's substitutions are read because the shell runs them."
