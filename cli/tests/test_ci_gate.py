@@ -177,9 +177,16 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
 
 
 _SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
-_SHELL_PREFIXES = {"env", "exec", "nohup", "sudo", "time", "xargs"}
-_SHELL_PREFIX_OPTIONS = {"-u", "-g", "-p", "-U", "-C", "-h", "-r", "-t"}
 _SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_WRAPPER_OPTIONS = {
+    "env": {"-u", "-C", "-S"},
+    "exec": {"-a"},
+    "nohup": set(),
+    "sudo": {"-u", "-g", "-p", "-C", "-U", "-h", "-r", "-t", "-D", "-R", "-T"},
+    "time": set(),
+    "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"},
+}
+_WRAPPER_LOOKUPS = {"command": {"-v", "-V"}}
 
 
 def _closing(script: str, opener: int, close: str) -> int:
@@ -209,6 +216,98 @@ def _closing(script: str, opener: int, close: str) -> int:
     return len(script)
 
 
+def _heredoc_delimiters(line: str) -> list[str]:
+    """The here-document delimiters a command line opens."""
+    delimiters: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\" and quote != "'":
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in "'\"":
+            quote = char
+            index += 1
+            continue
+        if line.startswith("$((", index):
+            index = _closing(line, index + 1, ")") + 1
+            continue
+        if line.startswith("<<", index):
+            if line.startswith("<<<", index):
+                index += 3
+                continue
+            index += 2
+            if index < len(line) and line[index] == "-":
+                index += 1
+            while index < len(line) and line[index].isspace():
+                index += 1
+            delimiter: list[str] = []
+            while index < len(line) and not line[index].isspace():
+                if line[index] in ";&|()<>":
+                    break
+                if line[index] in "'\"":
+                    closing = line[index]
+                    index += 1
+                    while index < len(line) and line[index] != closing:
+                        delimiter.append(line[index])
+                        index += 1
+                    index += 1
+                    continue
+                if line[index] == "\\":
+                    index += 1
+                    if index < len(line):
+                        delimiter.append(line[index])
+                        index += 1
+                    continue
+                delimiter.append(line[index])
+                index += 1
+            if delimiter:
+                delimiters.append("".join(delimiter))
+            continue
+        index += 1
+    return delimiters
+
+
+def _without_heredocs(script: str) -> str:
+    """The script with here-document bodies removed: those lines are data."""
+    pending: list[str] = []
+    kept: list[str] = []
+    for line in script.splitlines(keepends=True):
+        if pending:
+            if line.strip() == pending[0]:
+                pending.pop(0)
+            continue
+        kept.append(line)
+        pending.extend(_heredoc_delimiters(line))
+    return "".join(kept)
+
+
+def _substituted(text: str) -> list[list[str]]:
+    """The commands a text runs through the substitutions it contains."""
+    commands: list[list[str]] = []
+    index = 0
+    while index < len(text):
+        if text.startswith("$(", index):
+            end = _closing(text, index + 1, ")")
+            commands.extend(_commands(text[index + 2 : end]))
+            index = end + 1
+            continue
+        if text[index] == "`":
+            end = text.find("`", index + 1)
+            end = len(text) if end < 0 else end
+            commands.extend(_commands(text[index + 1 : end]))
+            index = end + 1
+            continue
+        index += 1
+    return commands
+
+
 def _commands(script: str) -> list[list[str]]:
     """The words of each command a shell script runs: quoting, comments, line
     continuations, expansions and substitutions read, the operators split."""
@@ -216,7 +315,23 @@ def _commands(script: str) -> list[list[str]]:
     substitutions: list[list[str]] = []
     word: list[str] = []
     quote = ""
+    tail = ""
+    case_depth = 0
     index = 0
+
+    def end_word() -> None:
+        """Add the buffered word to the command being built."""
+        nonlocal case_depth, word
+        if not word:
+            return
+        text = "".join(word)
+        word = []
+        commands[-1].append(text)
+        if text == "case" and len(commands[-1]) == 1:
+            case_depth += 1
+        elif text == "esac":
+            case_depth = max(0, case_depth - 1)
+
     while index < len(script):
         char = script[index]
         if quote == "'":
@@ -224,19 +339,23 @@ def _commands(script: str) -> list[list[str]]:
                 quote = ""
             else:
                 word.append(char)
+                tail = ""
             index += 1
             continue
         if char == "\\":
             if not script.startswith("\\\n", index):
                 word.append(script[index + 1 : index + 2])
+                tail = ""
             index += 2
             continue
         if char == '"':
             quote = "" if quote else '"'
+            tail = ""
             index += 1
             continue
         if char == "'" and not quote:
             quote = "'"
+            tail = ""
             index += 1
             continue
         if script.startswith("$(", index):
@@ -247,6 +366,8 @@ def _commands(script: str) -> list[list[str]]:
         if script.startswith("${", index):
             end = _closing(script, index + 1, "}")
             word.append(script[index : end + 1])
+            substitutions.extend(_substituted(script[index + 2 : end]))
+            tail = ""
             index = end + 1
             continue
         if char == "`":
@@ -261,37 +382,50 @@ def _commands(script: str) -> list[list[str]]:
                 index = len(script) if newline < 0 else newline
                 continue
             if char in ")}":
-                if word:
-                    commands[-1].append("".join(word))
+                if char == ")" and case_depth and not commands[-1]:
                     word = []
+                    index += 1
+                    continue
+                end_word()
                 if commands[-1]:
                     commands.append([])
+                tail = ""
                 index += 1
                 continue
             if char in "({" and not word:
                 if commands[-1]:
                     commands.append([])
+                tail = ""
                 index += 1
                 continue
-            if char == "&" and (
-                (word and word[-1] in "<>") or script.startswith("&>", index)
-            ):
+            if char == "&" and (tail in {"<", ">"} or script.startswith("&>", index)):
                 word.append(char)
+                tail = "&"
                 index += 1
                 continue
             if char.isspace() or char in ";&|":
-                if word:
-                    commands[-1].append("".join(word))
-                    word = []
+                end_word()
                 if (char in ";&|" or char == "\n") and commands[-1]:
                     commands.append([])
+                tail = ""
                 index += 1
                 continue
         word.append(char)
+        tail = char if not quote else ""
         index += 1
-    if word:
-        commands[-1].append("".join(word))
+    end_word()
     return [command for command in commands + substitutions if command]
+
+
+def _skip_options(words: list[str], index: int, values: set[str]) -> int:
+    """The index of the first word after the options that start at `index`."""
+    short = {option.lstrip("-") for option in values}
+    while index < len(words) and words[index].startswith("-") and words[index] != "-":
+        option = words[index]
+        index += 1
+        if len(option) == 2 and option[1] in short:
+            index += 1
+    return index
 
 
 def _timeout_command(commands: list[list[str]]) -> bool:
@@ -306,19 +440,17 @@ def _timeout_command(commands: list[list[str]]) -> bool:
             if word == "for":
                 index += 2
                 continue
-            if word == "command":
-                options: list[str] = []
-                index += 1
-                while index < len(words) and words[index].startswith("-"):
-                    options.append(words[index])
-                    index += 1
-                if not any(option in {"-v", "-V"} for option in options):
-                    continue
-                break
-            if word in _SHELL_PREFIXES:
-                index += 1
-                while index < len(words) and words[index].startswith("-"):
-                    index += 2 if words[index] in _SHELL_PREFIX_OPTIONS else 1
+            if word in _WRAPPER_LOOKUPS:
+                end = _skip_options(words, index + 1, set())
+                if any(
+                    option in _WRAPPER_LOOKUPS[word]
+                    for option in words[index + 1 : end]
+                ):
+                    break
+                index = end
+                continue
+            if word in _WRAPPER_OPTIONS:
+                index = _skip_options(words, index + 1, _WRAPPER_OPTIONS[word])
                 continue
             if word == "timeout":
                 return True
@@ -328,7 +460,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
-    return _timeout_command(_commands(run))
+    return _timeout_command(_commands(_without_heredocs(run)))
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -367,6 +499,11 @@ jobs:
         "# Don't let it hang\ntimeout 5m pytest\n# Don't hide the status",
         'echo "# Build"; timeout 5m pytest',
         'echo "Don\'t hang"\ntimeout 5m pytest',
+        "time -p timeout 5m pytest",
+        "xargs -n 1 timeout 5m pytest",
+        'echo "${RESULT:-$(timeout 5m pytest)}"',
+        "echo 'ready >'& timeout 5m pytest",
+        "cat <<'EOF'\nDon't hang\nEOF\ntimeout 5m pytest",
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -384,6 +521,10 @@ jobs:
         "echo ${MODE:-local} timeout",
         "echo ok >& timeout",
         "command -v timeout",
+        "command -p -v timeout",
+        "xargs -I timeout echo timeout",
+        'case "$status" in\n  timeout) echo "timed out" ;;\nesac',
+        "cat <<EOF\ntimeout 5m pytest\nEOF\necho ok",
         "echo timeout-minutes",
     ]
     for run in ignored:
