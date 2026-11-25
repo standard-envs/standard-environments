@@ -32,3 +32,17 @@
   status: pass
   method: "Read the note against scripts/polling_guard/shell.py after the quoted-delimiter, case-pattern, extended-glob and parameter-expansion fixes; ran the polling guard's shell, common, python, config and policy tests and the guard's timeout tests; did not re-read the Docker, JavaScript or Terraform sections."
   details: "Quoted here-document delimiters keep their quoted span; shell_commands reads backticks and substitutions for the CI timeout guard while shell_sites keeps its boundaries."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T22:47:44.655754Z"
+  kind: reread
+  status: pass
+  method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after narrowing the guard to command positions in the step script; ran its samples and the polling guard's tests; did not re-read the hook, lane or budget sections."
+  details: "The guard reads a shell timeout at a command position only; substitutions, case blocks, [[ ]] conditions, arithmetic, -c strings and env -S are named manual-review boundaries."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T22:47:46.249867Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after simplifying shell_commands to command positions and reverting heredoc_expansions to the masked spans; ran the polling guard's shell, common, python, config and policy tests and the guard's samples; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "shell_commands now reads only command positions; substitutions, case blocks, [[ ]] conditions and nested shell strings are manual-review boundaries."

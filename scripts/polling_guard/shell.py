@@ -234,23 +234,13 @@ def heredoc_expansions(source: str) -> str:
     while offset < len(source):
         if source[offset] == "\\":
             offset += 2
-        elif source.startswith("$((", offset):
-            end = arithmetic_end(source[offset:]) + offset
-            result[offset:end] = source[offset:end]
-            offset = end
         elif source.startswith("$(", offset):
             masked = mask_shell(source[offset:])
             end = shell_closing(masked, 1, "(", ")")
             if end == len(masked):
                 break
-            result[offset : offset + end + 1] = source[offset : offset + end + 1]
+            result[offset : offset + end + 1] = masked[: end + 1]
             offset += end + 1
-        elif source[offset] == "`":
-            end = source.find("`", offset + 1)
-            if end < 0:
-                break
-            result[offset : end + 1] = source[offset : end + 1]
-            offset = end + 1
         else:
             offset += 1
     return "".join(result)
@@ -537,313 +527,110 @@ SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def _closing(script: str, opener: int, close: str) -> int:
-    """The index of the `close` that ends the group opened at `opener`."""
-    depth = 1
-    quote = ""
-    text: list[str] = []
-    in_case = False
-    in_pattern = False
-    index = opener + 1
-
-    def end_word(word: str) -> None:
-        """Read a closing word for the case state."""
-        nonlocal in_case, in_pattern
-        if word == "case":
-            in_case = True
-        elif word == "in" and in_case:
-            in_pattern = True
-        elif word == "esac":
-            in_case = False
-
-    while index < len(script):
-        char = script[index]
-        if char == "\\":
-            text.append(script[index + 1 : index + 2])
-            index += 2
-            continue
-        if quote:
-            if char == quote:
-                quote = ""
-            index += 1
-            continue
-        if char in "'\"":
-            quote = char
-            index += 1
-            continue
-        if char == "#" and not text:
-            newline = script.find("\n", index)
-            index = len(script) if newline < 0 else newline
-            continue
-        if char.isspace() or char in ";&|":
-            end_word("".join(text))
-            text = []
-            index += 1
-            continue
-        if char == close:
-            if close == ")" and in_pattern:
-                in_pattern = False
-                text = []
-                index += 1
-                continue
-            depth -= 1
-            if depth == 0:
-                return index
-            text = []
-            index += 1
-            continue
-        if char == script[opener]:
-            depth += 1
-            text = []
-            index += 1
-            continue
-        text.append(char)
-        index += 1
-    return len(script)
-
-
-def _parameter_commands(text: str, *, quoted: bool = False) -> list[list[str]]:
-    """The commands a text runs through the substitutions it contains; inside a
-    double-quoted expansion, single quotes are literal and a substitution still runs."""
-    commands: list[list[str]] = []
-    index = 0
-    single = False
-    double = False
-    while index < len(text):
-        char = text[index]
-        if char == "\\" and not single:
-            index += 2
-            continue
-        if char == "'" and not quoted and not double:
-            single = not single
-            index += 1
-            continue
-        if char == '"' and not quoted and not single:
-            double = not double
-            index += 1
-            continue
-        if single:
-            index += 1
-            continue
-        if text.startswith("$(", index):
-            end = _closing(text, index + 1, ")")
-            commands.extend(shell_commands(text[index + 2 : end]))
-            index = end + 1
-            continue
-        if text[index] == "`":
-            end = text.find("`", index + 1)
-            end = len(text) if end < 0 else end
-            commands.extend(shell_commands(text[index + 1 : end]))
-            index = end + 1
-            continue
-        index += 1
-    return commands
+# Substitutions, case patterns, [[ ... ]], arithmetic and a nested shell's -c string
+# are not command positions: caps there need manual review, as the runbook says.
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
+SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def shell_commands(source: str) -> list[list[str]]:
-    """The words of each command a shell script runs: here-document bodies masked,
-    quoting, comments, continuations and substitutions read, the operators split."""
-    script = mask_heredocs(source)
-    commands: list[list[str]] = [[]]
-    substitutions: list[list[str]] = []
-    word: list[str] = []
-    quote = ""
-    tail = ""
-    case_depth = 0
-    case_pattern = False
-    case_subject = False
-    conditional = False
-    started = False
-    array_depth = 0
-    glob_depth = 0
-    index = 0
+    """The words of each command at a step script's own command positions, split at
+    lines, `;`, `&` and `|`, with quoted data and here-document bodies masked."""
 
-    def opens_case() -> bool:
-        """Whether `case` is the first real word of the command being built."""
+    def first_word(words: list[str]) -> bool:
+        """Whether no real command word has been read yet."""
         return all(
-            SHELL_ASSIGNMENT.match(earlier) or earlier in SHELL_KEYWORDS
-            for earlier in commands[-1]
+            SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS for word in words
         )
 
-    def end_word() -> None:
-        """Add the buffered word to the command being built."""
-        nonlocal case_depth, case_pattern, case_subject, conditional, started, word
-        if not word and not started:
-            return
-        text = "".join(word)
-        word = []
-        started = False
-        if text == "esac" and not commands[-1]:
-            case_depth = max(0, case_depth - 1)
-            case_pattern = False
-            case_subject = False
-            return
-        if array_depth or case_pattern:
-            return
-        if text == "case" and opens_case():
-            case_depth += 1
-            case_subject = True
-        elif text == "in" and case_subject:
-            case_pattern = True
-            case_subject = False
-            return
-        elif text == "[[" and not commands[-1]:
-            conditional = True
-        elif text == "]]":
-            conditional = False
-        commands[-1].append(text)
-
-    while index < len(script):
-        char = script[index]
-        if quote == "'":
-            if char == "'":
-                quote = ""
-            else:
-                word.append(char)
-                tail = ""
-            index += 1
-            continue
-        if char == "\\":
-            if not script.startswith("\\\n", index):
-                word.append(script[index + 1 : index + 2])
-                tail = ""
+    masked = mask_shell(mask_heredocs(source))
+    commands: list[list[str]] = [[]]
+    word: list[str] = []
+    conditional = False
+    in_case = False
+    tail = ""
+    index = 0
+    while index < len(masked):
+        char = masked[index]
+        if char == "\\" and index + 1 < len(masked):
+            word.append(masked[index + 1])
+            tail = ""
             index += 2
             continue
-        if char == '"':
-            quote = "" if quote else '"'
-            started = True
+        if conditional:
+            if char == "]" and masked.startswith("]]", index):
+                word.append("]]")
+                conditional = False
+                index += 2
+                continue
+            word.append(char)
+            index += 1
+            continue
+        if char == "(" and masked.startswith("((", index):
+            word.append("((")
+            tail = "("
+            index += 2
+            continue
+        if char == "[" and masked.startswith("[[", index) and not word:
+            word.append("[[")
+            index += 2
+            continue
+        if char == "&" and (tail in {"<", ">"} or masked.startswith("&>", index)):
+            word.append(char)
+            tail = "&"
+            index += 1
+            continue
+        if char == "(" and not word:
+            if commands[-1]:
+                commands.append([])
             tail = ""
             index += 1
             continue
-        if char == "'" and not quote:
-            quote = "'"
-            started = True
-            tail = ""
-            index += 1
-            continue
-        if script.startswith("$((", index):
-            end = _closing(script, index + 1, ")")
-            substitutions.extend(
-                _parameter_commands(script[index + 3 : end], quoted=quote == '"')
-            )
-            index = end + 1
-            continue
-        if script.startswith("$(", index):
-            end = _closing(script, index + 1, ")")
-            substitutions.extend(shell_commands(script[index + 2 : end]))
-            word.append("?")
-            index = end + 1
-            continue
-        if script.startswith("${", index):
-            end = _closing(script, index + 1, "}")
-            word.append(script[index : end + 1])
-            substitutions.extend(
-                _parameter_commands(script[index + 2 : end], quoted=quote == '"')
-            )
-            tail = ""
-            index = end + 1
-            continue
-        if char == "`":
-            end = script.find("`", index + 1)
-            end = len(script) if end < 0 else end
-            substitutions.extend(shell_commands(script[index + 1 : end]))
-            word.append("?")
-            index = end + 1
-            continue
-        if not quote:
-            if glob_depth:
-                word.append(char)
-                glob_depth += (char == "(") - (char == ")")
-                index += 1
-                continue
-            if char == "#" and not word:
-                newline = script.find("\n", index)
-                index = len(script) if newline < 0 else newline
-                continue
-            if char == "|" and case_pattern:
+        if char.isspace():
+            if word:
+                text = "".join(word)
                 word = []
-                index += 1
-                continue
-            if char == ")":
-                if array_depth:
-                    array_depth -= 1
-                    word = []
-                    index += 1
-                    continue
-                if case_pattern:
-                    word = []
-                    started = False
-                    commands[-1] = []
-                    case_pattern = False
-                    index += 1
-                    continue
-                end_word()
-                if commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
-            if script.startswith("((", index) and not word:
-                end = _closing(script, index, ")")
-                substitutions.extend(_parameter_commands(script[index + 2 : end]))
-                index = end + 1
-                continue
-            if char == "(":
-                if word and word[-1] in "@*+?":
-                    word.append(char)
-                    glob_depth = 1
-                    tail = char
-                    index += 1
-                    continue
-                if array_depth or "".join(word).endswith("="):
-                    end_word()
-                    array_depth += 1
-                    word = []
-                    tail = ""
-                    index += 1
-                    continue
-                end_word()
-                if commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
-            if char in "{}" and not word:
-                after = script[index + 1] if index + 1 < len(script) else " "
-                if after not in " \t\n;&|)":
-                    word.append(char)
-                    tail = char
-                    index += 1
-                    continue
-                if commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
-            if conditional and char in "&|();":
-                word.append(char)
-                tail = char
-                index += 1
-                continue
-            if char == "&" and (tail in {"<", ">"} or script.startswith("&>", index)):
-                word.append(char)
-                tail = "&"
-                index += 1
-                continue
-            if char.isspace() or char in ";&|":
-                if case_depth and (
-                    (char == ";" and index and script[index - 1] == ";")
-                    or (char == "&" and index and script[index - 1] == ";")
-                ):
-                    case_pattern = True
-                end_word()
-                if (char in ";&|" or char == "\n") and commands[-1]:
-                    commands.append([])
-                tail = ""
-                index += 1
-                continue
+                if in_case:
+                    in_case = text != "esac"
+                elif text == "case" and first_word(commands[-1]):
+                    in_case = True
+                elif text == "[[" and first_word(commands[-1]):
+                    conditional = True
+                else:
+                    commands[-1].append(text)
+            if char == "\n" and commands[-1]:
+                commands.append([])
+            tail = ""
+            index += 1
+            continue
+        if char in ";&|":
+            if word:
+                text = "".join(word)
+                word = []
+                if in_case:
+                    in_case = text != "esac"
+                elif text == "case" and first_word(commands[-1]):
+                    in_case = True
+                elif text == "[[" and first_word(commands[-1]):
+                    conditional = True
+                else:
+                    commands[-1].append(text)
+            if commands[-1]:
+                commands.append([])
+            tail = ""
+            index += 1
+            continue
         word.append(char)
-        tail = char if not quote else ""
+        tail = char
         index += 1
-    end_word()
-    return [command for command in commands + substitutions if command]
+    if word:
+        text = "".join(word)
+        if in_case:
+            in_case = text != "esac"
+        elif text == "case" and first_word(commands[-1]):
+            in_case = True
+        elif text == "[[" and first_word(commands[-1]):
+            conditional = True
+        else:
+            commands[-1].append(text)
+    return [command for command in commands if command]

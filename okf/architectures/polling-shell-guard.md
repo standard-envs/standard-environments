@@ -47,9 +47,9 @@ These helpers supply candidates to `scripts/polling_guard/inventory.py`, which c
 every scanner for the push check in `okf/runbooks/pre-push-reviews.md`. Python string
 literals other than docstrings, and JavaScript template literals, are scanned as embedded shell. A missing candidate does not prove the absence
 of polling; dynamic syntax and unsupported shell grammar require manual review.
-`shell_commands` splits a script into the words of each command it runs, over the same
-masking, for the CI timeout guard in `cli/tests/test_ci_timeout_guard.py`; it reads
-backticks and substitutions for that guard. Backtick substitutions, concatenated quoted
+`shell_commands` reads a step script's own command positions for the CI timeout guard in
+`cli/tests/test_ci_timeout_guard.py`; substitutions, `case ... esac` blocks, `[[ ... ]]`
+conditions and nested shell strings are manual-review boundaries for both readers. Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.
 Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
 operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.

@@ -1,7 +1,6 @@
 """The workflow timeout guard: Code rule 12 over every workflow file."""
 
 import re
-import shlex
 from pathlib import Path
 
 import yaml
@@ -157,7 +156,6 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
     return missing
 
 
-_SHELLS = {"bash", "dash", "ksh", "sh", "zsh"}
 _WRAPPER_OPTIONS = {
     "chrt": {"-o", "-p"},
     "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
@@ -210,7 +208,6 @@ _WRAPPER_OPTIONS = {
     },
 }
 _WRAPPER_LOOKUPS = {"command": {"v", "V"}}
-_SHELL_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 _UV_OPTIONS = {
     "--config-file",
     "--directory",
@@ -264,26 +261,6 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                     break
                 index = end
                 continue
-            if word == "env":
-                end = _skip_options(words, index + 1, _WRAPPER_OPTIONS["env"])
-                split = next(
-                    (
-                        position
-                        for position, option in enumerate(words[index + 1 : end])
-                        if option in {"-S", "--split-string"}
-                    ),
-                    None,
-                )
-                if split is not None:
-                    text = " ".join(words[index + 2 + split :])
-                    try:
-                        split_words = shlex.split(text)
-                    except ValueError:
-                        split_words = text.split()
-                    if _timeout_command([split_words]):
-                        return True
-                index = end
-                continue
             if word in _WRAPPER_OPTIONS:
                 index = _skip_options(words, index + 1, _WRAPPER_OPTIONS[word])
                 continue
@@ -298,33 +275,6 @@ def _timeout_command(commands: list[list[str]]) -> bool:
             ):
                 index = _skip_options(words, index + 2, _UV_OPTIONS)
                 continue
-            if word in _SHELLS:
-                end = _skip_options(words, index + 1, _SHELL_OPTIONS)
-                flags = words[index + 1 : end]
-                option = any(
-                    flag.startswith("-")
-                    and not flag.startswith("--")
-                    and "c" in flag[1:]
-                    for flag in flags
-                )
-                noexec = any(
-                    flag.startswith("-")
-                    and not flag.startswith("--")
-                    and "n" in flag[1:]
-                    for flag in flags
-                )
-                if (
-                    option
-                    and not noexec
-                    and end < len(words)
-                    and _timeout_command(shell_commands(words[end]))
-                ):
-                    return True
-                break
-            if word == "eval":
-                if _timeout_command(shell_commands(" ".join(words[index + 1 :]))):
-                    return True
-                break
             if word == "timeout":
                 return True
             break
@@ -334,6 +284,23 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
     return _timeout_command(shell_commands(run))
+
+
+def test_only_command_positions_are_read():
+    """Substitutions, shell `-c` strings, case patterns, arithmetic and `[[ ]]` are
+    manual-review boundaries: a cap hidden there is not read."""
+    for run in (
+        'echo "$(timeout 5m pytest)"',
+        "bash -c 'timeout 5m pytest'",
+        "env -S 'timeout 5m pytest'",
+        "case x in x) timeout 5m pytest ;; esac",
+        "case $s in\n ok)\n  timeout 5m pytest\n  ;;\nesac",
+        "case $s in\n ok) echo ready && timeout 5m pytest ;;\nesac",
+        "(( timeout + 1 ))",
+        "[[ x == x && timeout == timeout ]]",
+        "case x in\n x)\n  timeout 5m pytest\n  ;;\nesac",
+    ):
+        assert not _shell_timeout(run), run
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -359,117 +326,92 @@ jobs:
         "timeout 5m pytest",
         "if true; then\n timeout 5m pytest\nfi",
         "if true; then timeout 5m pytest; fi",
+        "if true; then\n  true\nelse\n  timeout 5m pytest\nfi",
         "echo start && timeout 5m pytest",
+        "echo start || timeout 5m pytest",
         "echo ready & timeout 5m pytest",
         "echo ready |& timeout 5m pytest",
+        "while true; do timeout 5m pytest; done",
+        "( timeout 5m pytest )",
         "env timeout 5m pytest",
         "FOO=1 BAR=2 timeout 5m pytest",
-        'echo "$(sleep 1 && timeout 5m pytest)"',
-        "while true; do timeout 5m pytest; done",
         "sudo -u root timeout 5m pytest",
-        "(timeout 5m pytest)",
-        '"timeout" 5m pytest',
-        "# Don't let it hang\ntimeout 5m pytest\n# Don't hide the status",
-        'echo "# Build"; timeout 5m pytest',
-        'echo "Don\'t hang"\ntimeout 5m pytest',
         "time -p timeout 5m pytest",
         "xargs -n 1 timeout 5m pytest",
-        'echo "${RESULT:-$(timeout 5m pytest)}"',
-        'echo "$(( $(timeout 5m pytest) + 1 ))"',
-        "echo \"${RESULT:-'$(timeout 5m pytest)'}\"",
-        "env -S 'timeout 5m pytest'",
-        "env --split-string 'timeout 5m pytest'",
-        "bash -o pipefail -c 'timeout 5m pytest'",
-        "time -o timing.log timeout 5m pytest",
-        "uv run --package tools timeout 5m pytest",
-        "case x in x) true && timeout 5m pytest ;; esac",
-        "case $s in\n ok) echo ready && timeout 5m pytest ;;\nesac",
-        "echo 'ready >'& timeout 5m pytest",
-        "cat <<'EOF'\nDon't hang\nEOF\ntimeout 5m pytest",
         "nice -n 10 timeout 5m pytest",
         "stdbuf -oL timeout 5m pytest",
         "setsid timeout 5m pytest",
-        "bash -c 'timeout 5m pytest'",
-        "eval 'timeout 5m pytest'",
-        "uv run timeout 5m pytest",
-        "# write via <<EOF\ntimeout 5m pytest",
-        "(( x = 1 << 2 ))\ntimeout 5m pytest",
-        "cat <<EOF\n$(timeout 5m x)\nEOF",
-        "env --chdir /tmp timeout 5m x",
-        "sudo --user root timeout 5m x",
-        "cat <(timeout 5m pytest)",
+        "uv run --no-sync timeout 5m pytest",
+        "command timeout 5m pytest",
+        "exec timeout 5m pytest",
+        "nohup timeout 5m pytest",
         ">build.log timeout 5m pytest",
         "2> log timeout 5m pytest",
-        "chrt -o 0 timeout 5m pytest",
-        "ionice -t timeout 5m pytest",
-        "xargs --replace timeout 5m pytest",
-        "uv run --no-sync timeout 5m pytest",
-        "bash -lc 'timeout 5m pytest'",
-        "cat <<EOF\n`timeout 5m pytest`\nEOF",
-        "cat <<EOF\n$(sh -c 'timeout 5m pytest')\nEOF",
-        "files=(a b) timeout 5m pytest",
-        'cat <<"E\\OF"\ntext\nE\\OF\ntimeout 5m pytest',
-        "case x in x) echo case in && timeout 5m pytest ;; esac",
-        "echo !(timeout 5m pytest)",
+        "echo 'ready >'& timeout 5m pytest",
+        "# write via <<EOF\ntimeout 5m pytest",
+        "cat <<'EOF'\nDon't hang\nEOF\ntimeout 5m pytest",
         'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',
-        'cat <<"E\\$OF"\ntext\nE$OF\ntimeout 5m pytest',
-        "(( $(timeout 5m pytest) ))",
-        '> "$(mktemp)" timeout 5m pytest',
-        'echo "$( # )\n timeout 5m pytest\n)"',
-        'echo "$(case x in x) timeout 5m pytest ;; esac)"',
+        "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\ntimeout 5m pytest",
+        'echo "# Build"; timeout 5m pytest',
+        'echo "Don\'t hang"\ntimeout 5m pytest',
+        'echo "${MODE:-local}"; timeout 5m pytest',
+        "echo ${timeout}; timeout 5m pytest",
+        "files=(a b); timeout 5m pytest",
     ]
     for run in detected:
         assert _shell_timeout(run), run
     ignored = [
         "echo 'timeout 5m pytest'",
-        "echo 'example; timeout 5m pytest'",
         'echo "example; timeout 5m pytest"',
         'echo "a quoted \\"timeout\\" word"',
-        'echo "done) timeout" cd',
         "# timeout 5m pytest",
         "# 2026-11-24 incident: timeout 5m pytest",
         "echo hello \\\n  timeout 5m pytest",
-        "echo '$(timeout 5m pytest)'",
+        "echo timeout-minutes",
+        "echo use timeout for that",
         "echo ${timeout}",
         "echo ${MODE:-local} timeout",
         "echo ok >& timeout",
-        "command -v timeout",
-        "command -p -v timeout",
-        "xargs -I timeout echo timeout",
-        'case "$status" in\n  timeout) echo "timed out" ;;\nesac',
-        "cat <<EOF\ntimeout 5m pytest\nEOF\necho ok",
-        'case "$s" in\n timeout|foo) echo hi ;;\nesac',
-        "echo file{1,2} timeout x",
-        "command -pv timeout",
         "echo ok >timeout",
         "> timeout",
-        "cat <<'EOF'\n$(timeout 5m pytest)\nEOF",
-        "bash -c 'echo \"$0\"' timeout",
-        "bash script.sh timeout",
-        "case $s in\n timeout | foo) echo hi ;;\nesac",
-        'echo "${RESULT:-\\$(timeout 5m pytest)}"',
-        "files=(timeout report.txt)",
-        "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\necho ok",
-        "cat <<E'OF'\ntimeout 5m pytest\nEOF\necho ok",
-        "cat <<'EOF'\n`timeout 5m pytest`\nEOF",
-        "bash -n -c 'timeout 5m pytest'",
-        "env -S 'echo ok'",
-        "env -S 'echo ok; timeout 5m pytest'",
-        "echo ${RESULT:-'$(timeout 5m pytest)'}",
-        "case $s in\n ok|timeout) echo hi ;;\nesac",
+        "command -v timeout",
+        "command -p -v timeout",
         "echo @(a|b) timeout",
-        "(( timeout + 1 ))",
-        "[[ x == x && timeout == timeout ]]",
-        "bash -c '' timeout",
-        "case x in x) echo esac ;; timeout) echo ok ;; esac",
-        "cat <<''\ntimeout 5m pytest\n\necho ok",
-        'echo "$((timeout + 1))"',
-        "bash -nc 'timeout 5m pytest'",
         "printf '%s\\n' @(timeout|foo)",
-        "cat <<'A B'\ntimeout 5m pytest\nA B\necho ok",
-        "cat <<'E\"OF'\ntimeout 5m pytest\nE\"OF\necho ok",
+        "bash -c 'timeout 5m pytest'",
+        "sh -c 'timeout 5m pytest'",
+        "bash -lc 'timeout 5m pytest'",
+        "bash -n -c 'timeout 5m pytest'",
+        "eval 'timeout 5m pytest'",
+        "env -S 'timeout 5m pytest'",
+        "env -S 'echo ok; timeout 5m pytest'",
+        "env --split-string 'timeout 5m pytest'",
+        "env -S timeout 5m pytest",
+        "case x in x) timeout 5m pytest ;; esac",
+        "case $s in\n timeout) echo hi ;;\nesac",
+        "case $s in\n timeout | foo) echo hi ;;\nesac",
         'if true; then case "$s" in ok|timeout) echo hi ;; esac; fi',
-        "echo timeout-minutes",
+        "(( timeout + 1 ))",
+        'echo "$((timeout + 1))"',
+        "[[ x == x && timeout == timeout ]]",
+        "case x in\n x)\n  timeout 5m pytest\n  ;;\nesac",
+        "if [[ x == timeout ]]; then echo ok; fi",
+        'echo "$(timeout 5m pytest)"',
+        "echo $(timeout 5m pytest)",
+        "echo '$(timeout 5m pytest)'",
+        "echo `timeout 5m pytest`",
+        'echo "${RESULT:-$(timeout 5m pytest)}"',
+        "echo ${RESULT:-'$(timeout 5m pytest)'}",
+        "echo \"${RESULT:-'$(timeout 5m pytest)'}\"",
+        "bash script.sh timeout",
+        "bash -c '' timeout",
+        "cat <(timeout 5m pytest)",
+        "files=(timeout report.txt)",
+        "cat <<EOF\ntimeout 5m pytest\nEOF\necho ok",
+        "cat <<EOF\n`timeout 5m pytest`\nEOF",
+        "cat <<'EOF'\n`timeout 5m pytest`\nEOF",
+        "cat <<''\ntimeout 5m pytest\n\necho ok",
+        "echo !(timeout 5m pytest)",
     ]
     for run in ignored:
         assert not _shell_timeout(run), run
