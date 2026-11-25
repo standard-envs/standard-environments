@@ -716,6 +716,10 @@ async def relaunch_waiting(
             ours = vm.labels.get(INSTALLATION_LABEL) == str(installation)
             # A delivery can create a VM while Batch lists, before GitHub lists its
             # runner, so a VM made after the pass began is left for a later pass.
+            # Review finding kept as is: a VM made just before `now`, or while Batch
+            # lists with the worker clock ahead of Batch's, is deleted if GitHub's list
+            # lags, as the by-name read uses that list too; its job relaunches after
+            # RELAUNCH_AFTER, about 5 minutes late, with no work lost (OKF note).
             late = vm.create_time is not None and vm.create_time >= now
             if not (live and ours) or late or names is None or runner in names:
                 continue
