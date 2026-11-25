@@ -1,0 +1,242 @@
+"""Members added to a published custom benchmark after its campaign started: each live
+campaign gets them as its last open tiles, and migration 7d41c0e9a5b3's backfill."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+from pathlib import Path
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_campaigns_api import ADMIN, _cells, _other_run, _range
+from test_campaigns_custom_api import (
+    _community,
+    _push_fix,
+    _seed_committed,
+    _start,
+)
+from test_round_completion_api import OTHER
+
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    Task,
+)
+from ge_api.deps import get_session
+from ge_api.testing import as_user
+
+
+async def test_a_member_added_mid_campaign_becomes_its_last_open_tile(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-11-25: RandomBench's added tasks never reached its open campaigns. An added
+    member is appended as an open tile and a join runs it; a reorder adds no tile."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+    reordered = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in reversed(tasks)],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert reordered.status_code == 200, reordered.text
+
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells] == list(enumerate(tasks))
+    assert [c.state for c in cells] == ["claimed"] * 2 + ["open"] * 5
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None and campaign.task_total == 7
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 6, 6, "join"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    assert (joined.json()["claimed"], joined.json()["last_ordinal"]) == (1, 6)
+
+
+async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-11-25: six live RandomBench campaigns lacked the members added after they
+    started. The migration appends each one once; a second run adds nothing."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(CustomBenchmarkTask.task_id == tasks[6])
+    )
+    await session.commit()
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+    # Written as a member was before the follow existed: no campaign tile.
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=UUID(benchmark_id),
+            ordinal=6,
+            task_id=added.task_id,
+            task_digest=added.digest,
+        )
+    )
+    await session.commit()
+
+    for _ in range(2):
+        await _backfill(session)
+        await session.commit()
+
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id, c.state) for c in cells][5:] == [
+        (5, tasks[5], "open"),
+        (6, tasks[6], "open"),
+    ]
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None and campaign.task_total == 7
+
+
+async def test_a_start_not_yet_pinned_gets_no_tile_from_an_add(
+    client, session, users, fake_catalogs
+) -> None:
+    """Pre-push review 2026-11-25: an add that tiled a `starting` campaign before its
+    `_pin` made the pin collide; the add and the backfill leave such a start alone."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    # As `_reserve` commits it: the setup held, no tile pinned yet.
+    starting = Campaign(
+        custom_benchmark_id=UUID(benchmark_id),
+        started_by=ADMIN,
+        status="starting",
+        setup={},
+        harness="claude-code",
+        harness_version="1",
+        provider="anthropic",
+        model="not-yet-pinned",
+        task_total=6,
+    )
+    session.add(starting)
+    await session.commit()
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+    await _backfill(session)
+    await session.commit()
+
+    assert await _cells(session, str(starting.campaign_id)) == []
+
+
+async def test_the_backfill_reads_a_version_save_it_waited_on(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+) -> None:
+    """One backfill statement kept the snapshot it took before it waited on a version
+    save's locks, so it pinned the old version (PR 2782); the append reads the save."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as seed:
+        await _seed_committed(seed)
+        await seed.commit()
+        benchmark_id, run, tasks = await _community(client, seed, fake_catalogs)
+        started = await _start(client, benchmark_id, run)
+        fixed = await _push_fix(client, seed, tmp_path, tasks[5])
+        old, new = await seed.get(Task, tasks[5]), await seed.get(Task, fixed)
+        assert old is not None and new is not None
+        # Back on the old version with no tile, as a member added before the follow.
+        await seed.execute(
+            sa.update(CustomBenchmarkTask)
+            .where(CustomBenchmarkTask.task_id == fixed)
+            .values(task_id=old.task_id, task_digest=old.digest)
+        )
+        await seed.execute(
+            sa.delete(CampaignTask).where(
+                CampaignTask.campaign_id == UUID(started["campaign_id"]),
+                CampaignTask.task_id.in_([old.task_id, fixed]),
+            )
+        )
+        await seed.commit()
+
+    async with factory() as saving, factory() as backfilling, factory() as observer:
+        # As `repoint_members` holds them: the benchmark, then its campaign.
+        for table, key, value in (
+            (CustomBenchmark, CustomBenchmark.benchmark_id, benchmark_id),
+            (Campaign, Campaign.campaign_id, started["campaign_id"]),
+        ):
+            await saving.execute(
+                sa.select(key).where(key == UUID(value)).with_for_update(of=table)
+            )
+        await saving.execute(
+            sa.update(CustomBenchmarkTask)
+            .where(CustomBenchmarkTask.task_id == old.task_id)
+            .values(task_id=fixed, task_digest=new.digest)
+        )
+        pid = await backfilling.scalar(sa.text("SELECT pg_backend_pid()"))
+        backfill = asyncio.create_task(_backfill(backfilling))
+        wait_event = None
+        for _ in range(100):
+            wait_event = await observer.scalar(
+                sa.text(
+                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                ).bindparams(pid=pid)
+            )
+            await observer.rollback()
+            if wait_event == "Lock":
+                break
+            await asyncio.sleep(0.01)
+        assert wait_event == "Lock", "the backfill never waited on the save"
+        await saving.commit()
+        await backfill
+        await backfilling.commit()
+
+    async with factory() as check:
+        cells = await _cells(check, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells][-1] == (5, fixed)
+
+
+async def _backfill(session) -> None:
+    """Run the statements migration 7d41c0e9a5b3 runs, loaded from its file."""
+    path = Path(__file__).parents[1] / "migrations/versions"
+    spec = importlib.util.spec_from_file_location(
+        "take_added", path / "20261125_campaigns_take_added_members.py"
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    for statement in migration.BACKFILL:
+        await session.execute(sa.text(statement))

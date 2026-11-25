@@ -106,24 +106,23 @@ async def test_membership_cannot_change_under_a_comparison_being_prepared(
         await preparing.rollback()
 
 
-async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) -> None:
-    """Pre-push review 2026-11-25: every member write took its live campaigns FOR
-    UPDATE to append members, so a reorder, which adds none, queued behind joins."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+async def _live_campaign(factory, prefix: str, *, extra: int = 0):
+    """An open campaign whose two tiles are its benchmark's two fork members, and
+    *extra* more of the owner's forks not yet members; the ids, in that order."""
     async with factory() as seed:
         seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
         await seed.flush()
         forks = [
             Task(
                 org=OWNER.user_id,
-                name=f"reorder-fork-{index}",
+                name=f"{prefix}-fork-{index}",
                 version=1,
                 digest="sha256:" + uuid4().hex + uuid4().hex,
                 contributor_id=OWNER.user_id,
                 title=f"Fork {index}",
                 forked_from_digest="sha256:" + "d" * 64,
             )
-            for index in range(2)
+            for index in range(2 + extra)
         ]
         seed.add_all(forks)
         await seed.flush()
@@ -132,7 +131,7 @@ async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) ->
             seed,
             OWNER,
             BenchmarkFields(
-                name="reordered",
+                name=prefix,
                 description="",
                 domain_keys=("software_computing",),
                 capability_keys=("coding_software_maintenance",),
@@ -140,7 +139,7 @@ async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) ->
                 tags=(),
             ),
         )
-        await append_forks(seed, benchmark, forks)
+        await append_forks(seed, benchmark, forks[:2])
         campaign = Campaign(
             custom_benchmark_id=benchmark.benchmark_id,
             started_by=OWNER.user_id,
@@ -149,7 +148,7 @@ async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) ->
             harness="claude-code",
             harness_version="1",
             provider="anthropic",
-            model="reorder-model",
+            model=f"{prefix}-model",
             task_total=2,
         )
         seed.add(campaign)
@@ -162,24 +161,85 @@ async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) ->
                 task_name=fork.name,
                 state="open",
             )
-            for ordinal, fork in enumerate(forks)
+            for ordinal, fork in enumerate(forks[:2])
         )
         await seed.commit()
-    ids = [fork.task_id for fork in forks]
+    return benchmark.benchmark_id, campaign.campaign_id, [f.task_id for f in forks]
+
+
+async def _hold_join(session, campaign_id: UUID) -> None:
+    """Take the key share `_hold_open` takes for a join's whole transaction."""
+    await session.execute(
+        sa.select(Campaign.campaign_id)
+        .where(Campaign.campaign_id == campaign_id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
+async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) -> None:
+    """Pre-push review 2026-11-25: every member write took its live campaigns FOR
+    UPDATE to append members, so a reorder, which adds none, queued behind joins."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, campaign_id, ids = await _live_campaign(factory, "reordered")
 
     async with factory() as joining, factory() as reordering:
-        # The key share `_hold_open` takes for a join's whole transaction.
-        await joining.execute(
-            sa.select(Campaign.campaign_id)
-            .where(Campaign.campaign_id == campaign.campaign_id)
-            .with_for_update(read=True, key_share=True)
-        )
+        await _hold_join(joining, campaign_id)
         await reordering.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
-        await set_member_order(
-            reordering, OWNER, benchmark.benchmark_id, ids[::-1], ids
-        )
+        await set_member_order(reordering, OWNER, benchmark_id, ids[::-1], ids)
         await reordering.rollback()
         await joining.rollback()
+
+
+async def test_an_add_waits_out_a_join_then_appends_its_tile(isolated_engine) -> None:
+    """Code review, PR 2782: an add that did not wait on a join's key share could grow
+    the pin while that join read it; the add waits, then appends after the join."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, campaign_id, ids = await _live_campaign(factory, "added", extra=1)
+
+    async with factory() as joining, factory() as adding, factory() as observer:
+        await _hold_join(joining, campaign_id)
+        pid = await adding.scalar(sa.text("SELECT pg_backend_pid()"))
+        benchmark = await adding.get(
+            CustomBenchmark, benchmark_id, with_for_update=True
+        )
+        added = await adding.get(Task, ids[2])
+        assert benchmark is not None and added is not None
+        append = asyncio.create_task(append_forks(adding, benchmark, [added]))
+        wait_event = None
+        for _ in range(100):
+            wait_event = await observer.scalar(
+                sa.text(
+                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                ).bindparams(pid=pid)
+            )
+            await observer.rollback()
+            if wait_event == "Lock" or append.done():
+                break
+            await asyncio.sleep(0.01)
+        assert wait_event == "Lock", "the add never waited on the join"
+        await joining.commit()
+        await append
+        await adding.commit()
+
+    async with factory() as check:
+        tiles = (
+            await check.execute(
+                sa.select(
+                    CampaignTask.ordinal, CampaignTask.task_id, CampaignTask.state
+                )
+                .where(CampaignTask.campaign_id == campaign_id)
+                .order_by(CampaignTask.ordinal)
+            )
+        ).all()
+        total = await check.scalar(
+            sa.select(Campaign.task_total).where(Campaign.campaign_id == campaign_id)
+        )
+    assert [tuple(tile) for tile in tiles] == [
+        (0, ids[0], "open"),
+        (1, ids[1], "open"),
+        (2, ids[2], "open"),
+    ]
+    assert total == 3
 
 
 async def test_a_private_save_takes_the_task_lock_before_the_draft_lock(
