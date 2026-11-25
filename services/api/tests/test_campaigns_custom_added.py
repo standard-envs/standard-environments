@@ -128,8 +128,8 @@ async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
 async def test_an_add_reaches_every_live_campaign_after_its_own_last_tile(
     client, session, users, fake_catalogs
 ) -> None:
-    """Code review, PR 2782: two live setups with different tile counts each take the
-    added member after their own last ordinal, and each total grows by one."""
+    """Two live setups with different tile counts each take the added member after
+    their own last ordinal, and each total grows by one."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -186,8 +186,8 @@ async def test_an_add_reaches_every_live_campaign_after_its_own_last_tile(
 async def test_an_add_whose_follow_ran_scans_the_live_campaigns_once(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """Devin review, PR 2782: after the follow appended, the fallback scanned the live
-    campaigns again under their locks; it now runs only when the follow failed."""
+    """An add whose follow appended scans the live campaigns once: the fallback runs
+    only when the follow failed."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -226,8 +226,8 @@ async def test_an_add_whose_follow_ran_scans_the_live_campaigns_once(
 async def test_an_added_member_its_setup_already_scored_finishes_without_a_run(
     client, session, users, fake_catalogs
 ) -> None:
-    """Codex review 2026-11-25: a task this setup scored in the benchmark before it was
-    added again gets an open tile, and the sweep finishes it on that score."""
+    """A task this setup scored in the benchmark before it was added again gets an open
+    tile, and the sweep finishes it on that score."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     [job] = await _outside(
         client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[6]]
@@ -265,8 +265,8 @@ async def test_an_added_member_its_setup_already_scored_finishes_without_a_run(
 async def test_an_add_that_settles_the_last_queued_score_still_appends_its_tile(
     client, session, users, fake_catalogs
 ) -> None:
-    """Codex review 2026-11-25: the add's own follow of a queued score finished the last
-    tile and completed the campaign on its old total, so the added task got no tile."""
+    """When the add's own follow of a queued score finishes the last old tile, the added
+    task still gets its tile and the campaign stays open on the grown total."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -456,8 +456,8 @@ async def _backfill(session) -> None:
 async def test_a_batch_add_keeps_member_order_in_the_service_and_the_backfill(
     client, session, users, fake_catalogs
 ) -> None:
-    """Codex review, PR 2782: two members appended in one request get tiles in member
-    order after the last ordinal, and the migration's backfill orders them the same."""
+    """Two members appended in one request get tiles in member order after the last
+    ordinal, and the migration's backfill orders them the same."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -513,8 +513,8 @@ async def test_a_batch_add_keeps_member_order_in_the_service_and_the_backfill(
 async def test_an_add_whose_follow_failed_still_reaches_the_live_campaign(
     client, session, users, fake_catalogs, monkeypatch, failing_step
 ) -> None:
-    """Codex and Greptile reviews: a follow savepoint that fails before or after its add
-    still commits the edit, and the second pass gives the tile and the total."""
+    """A follow savepoint that fails before or after its add still commits the edit, and
+    the second pass gives the live campaign its tile and the grown total."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -560,8 +560,8 @@ async def test_an_add_whose_follow_failed_still_reaches_the_live_campaign(
 async def test_a_follow_that_fails_after_its_add_returned_reports_no_add(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """Devin review, PR 2785: a recount failing after the add returned rolls the tile
-    back, so the follow reports no add and its caller's fallback runs."""
+    """A recount failing after the add returned rolls the tile back, so the follow
+    reports no add and its caller's fallback runs."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
