@@ -65,6 +65,9 @@ ADDED_BODY_FIELDS = frozenset(
         "secret_fields",
     }
 )
+#: Seconds `keep` waits before giving up, under LiteLLM's 20 s logging-worker limit,
+#: which logs an ERROR traceback when it cancels a callback (alert 2026-11-25).
+KEEP_TIMEOUT = 15.0
 #: LiteLLM's error code on a stream the client stopped reading (probe 2026-11-10).
 CLIENT_DISCONNECTED = "499"
 _UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._-]")
@@ -354,17 +357,19 @@ def _upload(bucket: str, name: str, data: bytes, metadata: dict[str, str]) -> No
 
 
 async def keep(record: dict, provider_key: object) -> None:
-    """Write one record unless its owner turned recording off; failures only log."""
+    """Write one record unless its owner turned recording off; failures and a wait past
+    KEEP_TIMEOUT only log."""
     bucket = os.environ.get(BUCKET_ENV, "")
     if not bucket:
         return
     try:
-        if not await recording_on(record["owner"]["user_id"]):
-            return
-        text = encode(record, provider_key)
-        await asyncio.to_thread(
-            _store, bucket, object_name(record), text, object_metadata(record)
-        )
+        async with asyncio.timeout(KEEP_TIMEOUT):
+            if not await recording_on(record["owner"]["user_id"]):
+                return
+            text = encode(record, provider_key)
+            await asyncio.to_thread(
+                _store, bucket, object_name(record), text, object_metadata(record)
+            )
     except Exception as exc:  # noqa: BLE001 - a lost record must never fail the call
         logger.warning(
             "call record %s not kept: %s", record.get("call_id"), type(exc).__name__

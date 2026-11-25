@@ -470,6 +470,32 @@ def test_the_owners_switch_is_read_on_each_call(
     assert reads == [record_switch_credential_name("live-check")]
 
 
+def test_a_hung_switch_read_gives_up_before_litellms_worker_does(
+    bucket, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A database read that never answers ends as one warning inside KEEP_TIMEOUT, so
+    LiteLLM's 20 s logging-worker limit never logs its ERROR traceback."""
+    module, store = bucket
+
+    async def hung(name: str) -> None:
+        """A switch read stuck on the database."""
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(module, "read_saved_key", hung)
+    monkeypatch.setattr(module, "KEEP_TIMEOUT", 0.05)
+
+    with caplog.at_level("WARNING", logger=module.logger.name):
+        asyncio.run(
+            module.proxy_handler_instance.async_log_success_event(
+                _kwargs("anthropic-messages"), None, None, None
+            )
+        )
+
+    assert store.objects == {}
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "TimeoutError" in caplog.records[0].getMessage()
+
+
 def test_the_switch_credential_name_matches_the_registry() -> None:
     """The callback has no ge-core; this pins its copy of the name and off value."""
     module = _module()
