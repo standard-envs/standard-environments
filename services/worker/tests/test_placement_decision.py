@@ -1769,6 +1769,31 @@ async def test_a_solo_regrade_does_not_require_the_agent_gpu(session, users) -> 
     assert "machine_type" not in placed.environment_kwargs
 
 
+async def test_a_solo_a100_uses_a_later_seller(session, users) -> None:
+    """us-east1 does not sell A100-80GB. The solo index is the later seller."""
+    job = await _solo(session, ["A100-80GB"])
+    settings = GcpBatchSettings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-c"],
+                subnetwork="ge-batch-subnet-us-east4",
+                machine_types=["n2-standard-4"],
+            ),
+        ]
+    )
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, settings)
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
+    assert placed.environment_kwargs["placement_candidate_index"] == 1
+    assert "machine_type" not in placed.environment_kwargs
+
+
 async def test_a_solo_cpu_job_does_not_pin_a_machine_type(session, users) -> None:
     """A solo CPU job stays at index 0 and does not name a machine type."""
     job = await _solo(session, None)
