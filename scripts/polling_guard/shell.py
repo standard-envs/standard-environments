@@ -208,6 +208,9 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
                 word.append(char)
             offset += 1
             continue
+        if char == "$" and text[offset + 1 : offset + 2] in {"'", '"'}:
+            offset += 1
+            continue
         if char in "'\"":
             quote = char
             quoted = True

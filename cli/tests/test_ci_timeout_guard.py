@@ -350,6 +350,8 @@ jobs:
         "echo 'ready >'& timeout 5m pytest",
         "# write via <<EOF\ntimeout 5m pytest",
         "cat <<'EOF'\nDon't hang\nEOF\ntimeout 5m pytest",
+        "cat <<$'EOF'\ntext\nEOF\ntimeout 5m pytest",
+        'cat <<$"EOF"\ntext\nEOF\ntimeout 5m pytest',
         'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',
         "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\ntimeout 5m pytest",
         'echo "# Build"; timeout 5m pytest',
