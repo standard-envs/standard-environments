@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from asyncpg.exceptions import DeadlockDetectedError
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -186,6 +187,44 @@ async def test_a_job_spanning_two_families_stays_eligible_in_each(session, users
         stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
         assert stored.eligible
         assert stored.trial_count == 1
+
+
+def test_job_eligibility_is_read_once_per_job():
+    """The shared completed-run rule is one materialized job read.
+    A per-trial count would scan a large job once for every trial."""
+    sql = str(
+        score_projection._family_statement("acme", "task", None).compile(
+            dialect=postgresql.dialect()
+        )
+    )
+    folded = " ".join(sql.split())
+    assert "job_inventory" not in folded
+    assert "MATERIALIZED" in folded and "family_jobs" in folded
+
+
+async def test_a_job_keeps_its_outcome_when_its_trials_are_in_another_family(
+    session, users
+):
+    """The submitted family still stores the job when every trial landed elsewhere.
+    Dropping that job deletes the stored row and writes nothing back."""
+    _benchmark_row, tasks = await _benchmark(session, 2)
+    group = await _group(session, _benchmark_row, tasks)
+    job, trial = await _trial(session, group, tasks[0], reward=0.4)
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trial.trial_id)
+        .values(
+            task_id=tasks[1].task_id,
+            task_name=tasks[1].name,
+            task_digest=tasks[1].digest,
+        )
+    )
+    await session.flush()
+    await project_family(session, tasks[0].org, tasks[0].name)
+    stored = await session.get(JobOutcome, (job.job_id, tasks[0].org, tasks[0].name))
+    assert stored is not None
+    assert stored.trial_count == 0
+    assert stored.eligible
 
 
 async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(

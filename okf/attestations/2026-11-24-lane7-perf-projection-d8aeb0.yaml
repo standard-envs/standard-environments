@@ -18,7 +18,7 @@
   kind: reread
   status: pass
   method: "Read the sentence that compute_round_trials still carries the representative rule. It still does, through the shared round statement. The rest of the note was not re-read."
-  details: "The live leaderboard still uses compute_round_trials. Eligible and ungraded trials share that statement."
+  details: "compute_round_trials has no caller. The drain uses family_round_rows, which shares that round statement."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "lane7/lane7-perf-projection"
   at: "2026-11-24T18:27:16.705194Z"
@@ -44,3 +44,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched campaigns.md for the jobs read, the score drain log, planner and savepoint, and score_projection. Two sentences name score_projection.drain and follow_queued_jobs. Neither describes the jobs read's statements. The rest was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "lane7/lane7-perf-projection"
+  at: "2026-11-25T01:18:27.364639Z"
+  kind: reread
+  status: pass
+  method: "Read the nestloop sentence against _read_family. The family-wide path executes one statement. The rest of the note was not re-read."
+  details: "The whole-family nestloop override covers one statement, the materialized job eligibility read included."

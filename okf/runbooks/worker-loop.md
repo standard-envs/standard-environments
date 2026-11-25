@@ -1707,7 +1707,7 @@ membership also turns on visibility inputs (task publicity, `owner_only`, drafts
 skill2env approval) that queue no family. The projection reads each retry root job's
 first finish once per job instead of once per trial: a 5,000-trial job's projection test
 went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600 joined rows to
-40. A whole-family read turns off nested loops for its own two statements
+40. A whole-family read turns off nested loops for its one statement
 (`enable_nestloop`, restored after): its lineage CTEs have no index, and when the
 statistics still say a table is near empty (a big new family before autovacuum analyzes)
 the planner nested those CTE scans and the 5,000-trial projection never finished. A

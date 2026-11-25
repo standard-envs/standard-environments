@@ -22,7 +22,6 @@ from sqlalchemy.util import await_only
 from ge_api.db.background import retry_beside
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
-    Job,
     JobOutcome,
     JobSubmission,
     RunGroupAttemptExecution,
@@ -78,12 +77,12 @@ from ge_api.services.trial_policy import (
     agent_worked,
     agent_worked_sql,
     authoritative_trial,
+    completed_graded_run,
     counted_trial,
     outcome_class,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
-from ge_core.ports.runner import RunStatus
 from ge_core.process_logging import info_line
 from ge_core.reward_map import project_reward, sentinel_scores
 
@@ -272,59 +271,43 @@ def _grade_status(rewards: Sequence[Any]) -> str:
 
 @dataclass(frozen=True)
 class _LoadedJob:
-    """One job's eligibility inputs, taken from the family read."""
+    """One job's shared eligibility flag, taken once from the family read."""
 
     job_id: UUID
-    status: Any
-    purged_at: Any
-    n_total: Any
-    trial_count: Any
-    counted: Any
+    eligible: bool
 
 
-def _job_inventory() -> tuple[Any, Any]:
-    """The job's trial count, and whether any of its trials is counted.
-    Both cover the whole job, so a trial in another family still counts."""
-    inventory = sa.orm.aliased(Trial, name="job_inventory")
-    counted = sa.orm.aliased(Trial, name="job_counted_trial")
-    total = (
-        sa.select(sa.func.count(inventory.trial_id))
-        .where(inventory.job_id == JobSubmission.job_id)
-        .correlate(JobSubmission)
-        .scalar_subquery()
-        .label("job_trial_count")
+def _family_jobs(scope: Sequence[UUID] | None, family_tasks: sa.Select[Any]) -> sa.CTE:
+    """Each family job once, with `completed_graded_run` and a purge exclusion.
+    Materialized so a trial row does not run that count again."""
+    eligible = sa.and_(
+        JobSubmission.purged_at.is_(None),
+        completed_graded_run(),
     )
-    has_counted = (
-        sa.exists()
+    return (
+        sa.select(JobSubmission.job_id, eligible.label("job_eligible"))
         .where(
-            counted.job_id == JobSubmission.job_id,
-            authoritative_trial(counted),
-            counted_trial(counted),
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            sa.or_(
+                JobSubmission.task_id.in_(family_tasks),
+                sa.exists().where(
+                    Trial.job_id == JobSubmission.job_id,
+                    Trial.task_id.in_(family_tasks),
+                ),
+            ),
+            *(
+                ()
+                if scope is None
+                else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
+            ),
         )
-        .correlate(JobSubmission)
-        .label("job_has_counted")
+        .cte("family_jobs")
+        .prefix_with("MATERIALIZED")
     )
-    return total, has_counted
-
-
-def _job_eligible(
-    status: Any,
-    purged_at: Any,
-    n_total: Any,
-    trial_count: Any,
-    counted: Any,
-) -> bool:
-    """A live succeeded job whose whole inventory holds a counted trial.
-    The count is the job's, so a trial in another family still makes it full."""
-    if purged_at is not None or status != RunStatus.SUCCEEDED:
-        return False
-    if not n_total or n_total != trial_count:
-        return False
-    return bool(counted)
 
 
 def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Select[Any]:
-    """Every harbor trial of the family, plus the job columns eligibility needs.
+    """Every harbor trial of the family. Eligibility is joined once per job.
     Joined to the round rows in the same statement, not issued beside them."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     return (
@@ -357,14 +340,9 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             JobSubmission.retry_of_trial_id,
             JobSubmission.submitted_at,
             JobSubmission.submitted_by,
-            JobSubmission.status.label("job_status"),
-            JobSubmission.purged_at,
-            Job.n_total_trials,
-            *_job_inventory(),
         )
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .join(Task, Task.task_id == Trial.task_id)
-        .outerjoin(Job, Job.job_id == JobSubmission.job_id)
         .where(
             Task.org == org,
             Task.name == name,
@@ -377,13 +355,16 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
 def _family_statement(
     org: str, name: str, scope: Sequence[UUID] | None
 ) -> sa.CompoundSelect[Any]:
-    """Trials, their round facts and trial-less jobs as one statement.
-    The ungraded lineage, the detail select and the jobs read fold into it."""
+    """Trials, their round facts and jobs with no trial here, as one statement.
+    Eligibility is `completed_graded_run`, read once per job."""
     ranked = family_round_rows(_family_scope(org, name, scope))
+    family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
+    jobs = _family_jobs(scope, family_tasks)
     detail = _trial_detail(org, name, scope).subquery("family_trial_detail")
     loaded = (
         sa.select(
             *detail.c,
+            jobs.c.job_eligible,
             ranked.c.root_trial_id,
             ranked.c.contributor_user_id,
             ranked.c.order_started_at,
@@ -395,14 +376,12 @@ def _family_statement(
             ranked.c.from_ungraded,
         )
         .select_from(detail)
+        .join(jobs, jobs.c.job_id == detail.c.job_id)
         .outerjoin(ranked, ranked.c.trial_id == detail.c.trial_id)
     ).subquery("family_loaded_trials")
-    family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
     present = {
-        "job_id": JobSubmission.job_id,
-        "job_status": JobSubmission.status,
-        "purged_at": JobSubmission.purged_at,
-        "n_total_trials": Job.n_total_trials,
+        "job_id": jobs.c.job_id,
+        "job_eligible": jobs.c.job_eligible,
     }
     jobless = (
         sa.select(
@@ -413,17 +392,12 @@ def _family_statement(
                 for column in loaded.c
             ]
         )
-        .select_from(JobSubmission)
-        .outerjoin(Job, Job.job_id == JobSubmission.job_id)
+        .select_from(jobs)
         .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.task_id.in_(family_tasks),
-            ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
-            *(
-                ()
-                if scope is None
-                else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
-            ),
+            ~sa.exists().where(
+                Trial.job_id == jobs.c.job_id,
+                Trial.task_id.in_(family_tasks),
+            )
         )
     )
     return sa.union_all(sa.select(*loaded.c), jobless)
@@ -461,14 +435,7 @@ async def _load_family(
     jobs: dict[UUID, _LoadedJob] = {}
     for row in rows:
         if row.job_id not in jobs:
-            jobs[row.job_id] = _LoadedJob(
-                row.job_id,
-                row.job_status,
-                row.purged_at,
-                row.n_total_trials,
-                row.job_trial_count,
-                row.job_has_counted,
-            )
+            jobs[row.job_id] = _LoadedJob(row.job_id, bool(row.job_eligible))
         if row.trial_id is None:
             continue
         trials.append(row)
@@ -689,9 +656,7 @@ async def compute_family(
             "job_id": job.job_id,
             "task_org": org,
             "task_name": name,
-            "eligible": _job_eligible(
-                job.status, job.purged_at, job.n_total, job.trial_count, job.counted
-            ),
+            "eligible": job.eligible,
             "best_display_reward": best,
             "solved": solved,
             "trial_count": len(members),
