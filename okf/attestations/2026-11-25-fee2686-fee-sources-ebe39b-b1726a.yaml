@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-25T21:10:06.614173Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR and compared its pricing-bound and gateway decisions with the cheaperinference_catalog diff and _per_token. The parser change adds a comment only; no pricing or routing behavior changes."
+  details: "The comment records that the catalog has no per-request rate; its existing token and cache conversion remains unchanged."
