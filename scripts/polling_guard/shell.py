@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import re
 from collections import Counter
 from pathlib import Path
@@ -179,6 +178,57 @@ def mask_shell(source: str, *, words: bool = False) -> str:
     return "".join(masked)
 
 
+_ANSI_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
+
+
+def _ansi_c(word: str) -> str:
+    """Decode a `$'...'` word's ANSI-C escapes, leaving literal characters alone."""
+    out: list[str] = []
+    index = 0
+    while index < len(word):
+        char = word[index]
+        if char != "\\" or index + 1 >= len(word):
+            out.append(char)
+            index += 1
+            continue
+        escape = word[index + 1]
+        if escape in _ANSI_ESCAPES:
+            out.append(_ANSI_ESCAPES[escape])
+            index += 2
+            continue
+        if escape == "x":
+            digits = re.match(r"[0-9A-Fa-f]{1,2}", word[index + 2 :])
+            if digits:
+                out.append(chr(int(digits[0], 16)))
+                index += 2 + len(digits[0])
+                continue
+        if escape in "01234567":
+            digits = re.match(r"[0-7]{1,3}", word[index + 1 :])
+            if digits:
+                out.append(chr(int(digits[0], 8)))
+                index += 1 + len(digits[0])
+                continue
+        if escape == "c":
+            index += 3
+            continue
+        out.append(word[index : index + 2])
+        index += 2
+    return "".join(out)
+
+
 def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
     """The delimiter word a line opens at `text`, whether it was quoted, and whether
     a dollar-quoted form names it; ANSI-C escapes are decoded."""
@@ -231,8 +281,7 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
         return None
     value = "".join(word)
     if ansi:
-        with contextlib.suppress(UnicodeDecodeError):
-            value = bytes(value, "utf-8").decode("unicode_escape")
+        value = _ansi_c(value)
     return (value, quoted, dollar)
 
 
@@ -555,11 +604,10 @@ def shell_commands(source: str) -> list[list[str]]:
             SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS for word in words
         )
 
-    masked = mask_shell(mask_heredocs(source), words=True)
+    masked = mask_shell(mask_heredocs(source))
     commands: list[list[str]] = [[]]
     word: list[str] = []
     conditional = False
-    case_depth = 0
     tail = ""
     index = 0
     while index < len(masked):
@@ -615,13 +663,7 @@ def shell_commands(source: str) -> list[list[str]]:
             if word:
                 text = "".join(word)
                 word = []
-                if text == "esac" and case_depth:
-                    case_depth -= 1
-                elif text == "case" and first_word(commands[-1]):
-                    case_depth += 1
-                elif case_depth:
-                    pass
-                elif text == "[[" and first_word(commands[-1]):
+                if text == "[[" and first_word(commands[-1]):
                     conditional = True
                 else:
                     commands[-1].append(text)
@@ -630,31 +672,11 @@ def shell_commands(source: str) -> list[list[str]]:
             tail = ""
             index += 1
             continue
-        if char == "@" and masked.startswith("@(", index):
-            depth, end = 0, index + 1
-            while end < len(masked):
-                if masked[end] == "(":
-                    depth += 1
-                elif masked[end] == ")":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                end += 1
-            word.append(masked[index : end + 1])
-            tail = ")"
-            index = end + 1
-            continue
         if char in ";&|":
             if word:
                 text = "".join(word)
                 word = []
-                if text == "esac" and case_depth:
-                    case_depth -= 1
-                elif text == "case" and first_word(commands[-1]):
-                    case_depth += 1
-                elif case_depth:
-                    pass
-                elif text == "[[" and first_word(commands[-1]):
+                if text == "[[" and first_word(commands[-1]):
                     conditional = True
                 else:
                     commands[-1].append(text)
@@ -668,13 +690,7 @@ def shell_commands(source: str) -> list[list[str]]:
         index += 1
     if word:
         text = "".join(word)
-        if text == "esac" and case_depth:
-            case_depth -= 1
-        elif text == "case" and first_word(commands[-1]):
-            case_depth += 1
-        elif case_depth:
-            pass
-        elif text == "[[" and first_word(commands[-1]):
+        if text == "[[" and first_word(commands[-1]):
             conditional = True
         else:
             commands[-1].append(text)

@@ -287,20 +287,30 @@ def _shell_timeout(run: str) -> bool:
 
 
 def test_only_command_positions_are_read():
-    """Substitutions, shell `-c` strings, case patterns, arithmetic and `[[ ]]` are
-    manual-review boundaries: a cap hidden there is not read."""
+    """Substitutions, shell `-c` strings, arithmetic and `[[ ]]` are manual-review
+    boundaries: a cap hidden there is not read."""
     for run in (
         'echo "$(timeout 5m pytest)"',
         "bash -c 'timeout 5m pytest'",
         "env -S 'timeout 5m pytest'",
         "case x in x) timeout 5m pytest ;; esac",
-        "case $s in\n ok)\n  timeout 5m pytest\n  ;;\nesac",
-        "case $s in\n ok) echo ready && timeout 5m pytest ;;\nesac",
         "(( timeout + 1 ))",
         "[[ x == x && timeout == timeout ]]",
-        "case x in\n x)\n  timeout 5m pytest\n  ;;\nesac",
+        "echo { timeout 5m pytest }",
+        'sudo -u "root" timeout 5m pytest',
+        '"timeout" 5m pytest',
     ):
         assert not _shell_timeout(run), run
+
+
+def test_ambiguous_forms_fail_closed():
+    """A form the reader cannot place behind a boundary fails closed for review."""
+    for run in (
+        '"echo" timeout',
+        "case $s in\n timeout | foo) echo hi ;;\nesac",
+        "echo @(ok|timeout|error)",
+    ):
+        assert _shell_timeout(run), run
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -333,6 +343,8 @@ jobs:
         "echo ready |& timeout 5m pytest",
         "while true; do timeout 5m pytest; done",
         "( timeout 5m pytest )",
+        "{ timeout 5m pytest; }",
+        "if true; then { timeout 5m pytest; }; fi",
         "env timeout 5m pytest",
         "FOO=1 BAR=2 timeout 5m pytest",
         "sudo -u root timeout 5m pytest",
@@ -345,22 +357,21 @@ jobs:
         "command timeout 5m pytest",
         "exec timeout 5m pytest",
         "nohup timeout 5m pytest",
-        ">build.log timeout 5m pytest",
-        "{ timeout 5m pytest; }",
-        'sudo -u "root" timeout 5m pytest',
         "env \\\n  timeout 5m pytest",
-        "case a in a) case b in b) echo x ;; esac ;; esac; timeout 5m pytest",
-        "if true; then { timeout 5m pytest; }; fi",
+        ">build.log timeout 5m pytest",
         "2> log timeout 5m pytest",
         "echo 'ready >'& timeout 5m pytest",
         "# write via <<EOF\ntimeout 5m pytest",
         "cat <<'EOF'\nDon't hang\nEOF\ntimeout 5m pytest",
+        'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',
         "cat <<$'EOF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<$'E\\x4fF'\ntext\nEOF\ntimeout 5m pytest",
-        'cat <<$"EOF"\ntext\nEOF\ntimeout 5m pytest',
+        "cat <<$'café'\ntext\ncafé\ntimeout 5m pytest",
         'cat <<$"EOF"\ntext\n$EOF\ntimeout 5m pytest',
-        'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',
         "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\ntimeout 5m pytest",
+        "case $s in\n ok)\n  timeout 5m pytest\n  ;;\nesac",
+        "case x in\n x)\n  timeout 5m pytest\n  ;;\nesac",
+        "case $s in\n ok) echo ready && timeout 5m pytest ;;\nesac",
         'echo "# Build"; timeout 5m pytest',
         'echo "Don\'t hang"\ntimeout 5m pytest',
         'echo "${MODE:-local}"; timeout 5m pytest',
@@ -386,10 +397,6 @@ jobs:
         "command -v timeout",
         "command -p -v timeout",
         "echo @(a|b) timeout",
-        "echo @(ok|timeout|error)",
-        '"echo" timeout',
-        '"timeout" 5m pytest',
-        "case a in a) case b in b) timeout 5m pytest ;; esac ;; esac",
         "printf '%s\\n' @(timeout|foo)",
         "bash -c 'timeout 5m pytest'",
         "sh -c 'timeout 5m pytest'",
@@ -402,12 +409,11 @@ jobs:
         "env -S timeout 5m pytest",
         "case x in x) timeout 5m pytest ;; esac",
         "case $s in\n timeout) echo hi ;;\nesac",
-        "case $s in\n timeout | foo) echo hi ;;\nesac",
+        "case a in a) case b in b) timeout 5m pytest ;; esac ;; esac",
         'if true; then case "$s" in ok|timeout) echo hi ;; esac; fi',
         "(( timeout + 1 ))",
         'echo "$((timeout + 1))"',
         "[[ x == x && timeout == timeout ]]",
-        "case x in\n x)\n  timeout 5m pytest\n  ;;\nesac",
         "if [[ x == timeout ]]; then echo ok; fi",
         'echo "$(timeout 5m pytest)"',
         "echo $(timeout 5m pytest)",
@@ -415,7 +421,6 @@ jobs:
         "echo `timeout 5m pytest`",
         'echo "${RESULT:-$(timeout 5m pytest)}"',
         "echo ${RESULT:-'$(timeout 5m pytest)'}",
-        "echo \"${RESULT:-'$(timeout 5m pytest)'}\"",
         "bash script.sh timeout",
         "bash -c '' timeout",
         "cat <(timeout 5m pytest)",

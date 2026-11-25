@@ -5,3 +5,17 @@
   status: pass
   method: "Read the note against scripts/polling_guard/shell.py after the quoted-word, brace, continuation, case-depth and glob fixes; ran the guard samples and the polling guard's shell/common/python/policy tests; did not re-read the Docker, JavaScript or Terraform sections."
   details: "The command-position reader's boundaries are attributed to it alone; shell_sites keeps its own."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T23:19:55.575789Z"
+  kind: reread
+  status: pass
+  method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after removing the case, glob and quoted-placeholder handling; ran its samples and the polling guard's tests; did not re-read the hook, lane or budget sections."
+  details: "The boundaries now name inline case arms and say a form the reader cannot place fails closed for review."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T23:19:57.160124Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after removing the case, glob and quoted-placeholder handling and decoding ANSI-C delimiters without touching literals; ran the polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "shell_commands reads command positions only; case/glob/quoted forms fall back to manual review or fail closed."
