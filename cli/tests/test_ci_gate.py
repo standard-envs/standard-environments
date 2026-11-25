@@ -126,27 +126,29 @@ def _pairs(node: yaml.MappingNode) -> list[tuple[yaml.ScalarNode, yaml.Node]]:
 
 
 def _timeout_keys(text: str) -> list[tuple[str, int]]:
-    """Every `timeout-minutes` key a workflow sets: its job name and 1-based line."""
+    """Every `timeout-minutes` key in the workflow: its job name, or none outside
+    `jobs`, and its 1-based line."""
     root = yaml.compose(text)
     keys: list[tuple[str, int]] = []
     if not isinstance(root, yaml.MappingNode):
         return keys
-    for key, jobs in _pairs(root):
-        if key.value != "jobs" or not isinstance(jobs, yaml.MappingNode):
-            continue
-        for name, job in _pairs(jobs):
-            if not isinstance(job, yaml.MappingNode):
-                continue
-            for child, value in _pairs(job):
-                if child.value == "timeout-minutes":
-                    keys.append((name.value, child.start_mark.line + 1))
-                elif child.value == "steps" and isinstance(value, yaml.SequenceNode):
-                    for step in value.value:
-                        if not isinstance(step, yaml.MappingNode):
-                            continue
-                        for step_key, _ in _pairs(step):
-                            if step_key.value == "timeout-minutes":
-                                keys.append((name.value, step_key.start_mark.line + 1))
+    seen: set[int] = set()
+
+    def walk(node: yaml.Node, job: str, naming_jobs: bool) -> None:
+        """Collect the keys under one node, naming jobs from a `jobs` mapping."""
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            for key, value in _pairs(node):
+                if key.value == "timeout-minutes":
+                    keys.append((job, key.start_mark.line + 1))
+                walk(value, key.value if naming_jobs else job, key.value == "jobs")
+        elif isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                walk(item, job, False)
+
+    walk(root, "", False)
     return keys
 
 
@@ -178,15 +180,60 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
 
 _SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
 _SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SHELLS = {"bash", "dash", "ksh", "sh", "zsh"}
 _WRAPPER_OPTIONS = {
-    "env": {"-u", "-C", "-S"},
+    "chrt": {"-p", "-T", "-P", "-D", "-R"},
+    "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
     "exec": {"-a"},
+    "ionice": {"-c", "-n", "-p", "-t", "-u"},
+    "nice": {"-n", "--adjustment"},
     "nohup": set(),
-    "sudo": {"-u", "-g", "-p", "-C", "-U", "-h", "-r", "-t", "-D", "-R", "-T"},
+    "setsid": set(),
+    "stdbuf": {"-i", "-o", "-e"},
+    "sudo": {
+        "-u",
+        "-g",
+        "-p",
+        "-C",
+        "-U",
+        "-h",
+        "-r",
+        "-t",
+        "-D",
+        "-R",
+        "-T",
+        "--user",
+        "--group",
+        "--prompt",
+        "--close-from",
+        "--host",
+        "--role",
+        "--type",
+        "--other-user",
+        "--chdir",
+        "--chroot",
+        "--command-timeout",
+    },
     "time": set(),
-    "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"},
+    "xargs": {
+        "-I",
+        "-n",
+        "-P",
+        "-L",
+        "-s",
+        "-d",
+        "-E",
+        "-a",
+        "--arg-file",
+        "--delimiter",
+        "--eof",
+        "--max-args",
+        "--max-procs",
+        "--max-chars",
+        "--replace",
+    },
 }
-_WRAPPER_LOOKUPS = {"command": {"-v", "-V"}}
+_WRAPPER_LOOKUPS = {"command": {"v", "V"}}
 
 
 def _closing(script: str, opener: int, close: str) -> int:
@@ -216,9 +263,9 @@ def _closing(script: str, opener: int, close: str) -> int:
     return len(script)
 
 
-def _heredoc_delimiters(line: str) -> list[str]:
-    """The here-document delimiters a command line opens."""
-    delimiters: list[str] = []
+def _heredoc_delimiters(line: str) -> list[tuple[str, bool]]:
+    """Each here-document delimiter the line opens, and whether its body expands."""
+    delimiters: list[tuple[str, bool]] = []
     quote = ""
     index = 0
     while index < len(line):
@@ -235,8 +282,10 @@ def _heredoc_delimiters(line: str) -> list[str]:
             quote = char
             index += 1
             continue
-        if line.startswith("$((", index):
-            index = _closing(line, index + 1, ")") + 1
+        if char == "#" and (index == 0 or line[index - 1].isspace()):
+            break
+        if line.startswith("((", index):
+            index = _closing(line, index, ")") + 1
             continue
         if line.startswith("<<", index):
             if line.startswith("<<<", index):
@@ -248,10 +297,12 @@ def _heredoc_delimiters(line: str) -> list[str]:
             while index < len(line) and line[index].isspace():
                 index += 1
             delimiter: list[str] = []
+            expands = True
             while index < len(line) and not line[index].isspace():
                 if line[index] in ";&|()<>":
                     break
                 if line[index] in "'\"":
+                    expands = False
                     closing = line[index]
                     index += 1
                     while index < len(line) and line[index] != closing:
@@ -268,24 +319,31 @@ def _heredoc_delimiters(line: str) -> list[str]:
                 delimiter.append(line[index])
                 index += 1
             if delimiter:
-                delimiters.append("".join(delimiter))
+                delimiters.append(("".join(delimiter), expands))
             continue
         index += 1
     return delimiters
 
 
-def _without_heredocs(script: str) -> str:
-    """The script with here-document bodies removed: those lines are data."""
-    pending: list[str] = []
+def _without_heredocs(script: str) -> tuple[str, list[str]]:
+    """The script without here-document bodies, and the bodies whose expansions run."""
+    pending: list[tuple[str, bool]] = []
+    body: list[str] = []
+    expanding: list[str] = []
     kept: list[str] = []
     for line in script.splitlines(keepends=True):
         if pending:
-            if line.strip() == pending[0]:
-                pending.pop(0)
+            if line.strip() != pending[0][0]:
+                body.append(line)
+                continue
+            if pending[0][1]:
+                expanding.append("".join(body))
+            pending.pop(0)
+            body = []
             continue
         kept.append(line)
         pending.extend(_heredoc_delimiters(line))
-    return "".join(kept)
+    return "".join(kept), expanding
 
 
 def _substituted(text: str) -> list[list[str]]:
@@ -319,6 +377,13 @@ def _commands(script: str) -> list[list[str]]:
     case_depth = 0
     index = 0
 
+    def opens_case() -> bool:
+        """Whether `case` is the first real word of the command being built."""
+        return all(
+            _SHELL_ASSIGNMENT.match(earlier) or earlier in _SHELL_KEYWORDS
+            for earlier in commands[-1]
+        )
+
     def end_word() -> None:
         """Add the buffered word to the command being built."""
         nonlocal case_depth, word
@@ -326,11 +391,11 @@ def _commands(script: str) -> list[list[str]]:
             return
         text = "".join(word)
         word = []
-        commands[-1].append(text)
-        if text == "case" and len(commands[-1]) == 1:
+        if text == "case" and opens_case():
             case_depth += 1
         elif text == "esac":
             case_depth = max(0, case_depth - 1)
+        commands[-1].append(text)
 
     while index < len(script):
         char = script[index]
@@ -381,8 +446,12 @@ def _commands(script: str) -> list[list[str]]:
                 newline = script.find("\n", index)
                 index = len(script) if newline < 0 else newline
                 continue
-            if char in ")}":
-                if char == ")" and case_depth and not commands[-1]:
+            if char == "|" and case_depth and not commands[-1]:
+                word = []
+                index += 1
+                continue
+            if char == ")":
+                if case_depth and not commands[-1]:
                     word = []
                     index += 1
                     continue
@@ -392,7 +461,13 @@ def _commands(script: str) -> list[list[str]]:
                 tail = ""
                 index += 1
                 continue
-            if char in "({" and not word:
+            if char in "({}" and not word:
+                after = script[index + 1] if index + 1 < len(script) else " "
+                if char != "(" and after not in " \t\n;&|)":
+                    word.append(char)
+                    tail = char
+                    index += 1
+                    continue
                 if commands[-1]:
                     commands.append([])
                 tail = ""
@@ -419,17 +494,13 @@ def _commands(script: str) -> list[list[str]]:
 
 def _skip_options(words: list[str], index: int, values: set[str]) -> int:
     """The index of the first word after the options that start at `index`."""
-    short = {option.lstrip("-") for option in values}
     while index < len(words) and words[index].startswith("-") and words[index] != "-":
-        option = words[index]
-        index += 1
-        if len(option) == 2 and option[1] in short:
-            index += 1
+        index += 2 if words[index] in values else 1
     return index
 
 
 def _timeout_command(commands: list[list[str]]) -> bool:
-    """Whether a command's first real word is `timeout`."""
+    """Whether a command's first real word runs `timeout`."""
     for words in commands:
         index = 0
         while index < len(words):
@@ -443,7 +514,9 @@ def _timeout_command(commands: list[list[str]]) -> bool:
             if word in _WRAPPER_LOOKUPS:
                 end = _skip_options(words, index + 1, set())
                 if any(
-                    option in _WRAPPER_LOOKUPS[word]
+                    option.startswith("-")
+                    and not option.startswith("--")
+                    and set(option[1:]) & _WRAPPER_LOOKUPS[word]
                     for option in words[index + 1 : end]
                 ):
                     break
@@ -451,6 +524,32 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 continue
             if word in _WRAPPER_OPTIONS:
                 index = _skip_options(words, index + 1, _WRAPPER_OPTIONS[word])
+                continue
+            if (
+                word == "uv"
+                and index + 1 < len(words)
+                and words[index + 1]
+                in {
+                    "run",
+                    "exec",
+                }
+            ):
+                index += 2
+                continue
+            if word in _SHELLS:
+                end = _skip_options(words, index + 1, set())
+                if (
+                    "-c" in words[index + 1 : end]
+                    and end < len(words)
+                    and _timeout_command(_commands(words[end]))
+                ):
+                    return True
+                index = end + 1
+                continue
+            if word == "eval":
+                if _timeout_command(_commands(" ".join(words[index + 1 :]))):
+                    return True
+                index = len(words)
                 continue
             if word == "timeout":
                 return True
@@ -460,7 +559,11 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
-    return _timeout_command(_commands(_without_heredocs(run)))
+    script, expanding = _without_heredocs(run)
+    commands = _commands(script)
+    for body in expanding:
+        commands.extend(_substituted(body))
+    return _timeout_command(commands)
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -504,6 +607,17 @@ jobs:
         'echo "${RESULT:-$(timeout 5m pytest)}"',
         "echo 'ready >'& timeout 5m pytest",
         "cat <<'EOF'\nDon't hang\nEOF\ntimeout 5m pytest",
+        "nice -n 10 timeout 5m pytest",
+        "stdbuf -oL timeout 5m pytest",
+        "setsid timeout 5m pytest",
+        "bash -c 'timeout 5m pytest'",
+        "eval 'timeout 5m pytest'",
+        "uv run timeout 5m pytest",
+        "# write via <<EOF\ntimeout 5m pytest",
+        "(( x = 1 << 2 ))\ntimeout 5m pytest",
+        "cat <<EOF\n$(timeout 5m x)\nEOF",
+        "env --chdir /tmp timeout 5m x",
+        "sudo --user root timeout 5m x",
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -525,10 +639,27 @@ jobs:
         "xargs -I timeout echo timeout",
         'case "$status" in\n  timeout) echo "timed out" ;;\nesac',
         "cat <<EOF\ntimeout 5m pytest\nEOF\necho ok",
+        'case "$s" in\n timeout|foo) echo hi ;;\nesac',
+        "echo file{1,2} timeout x",
+        "command -pv timeout",
         "echo timeout-minutes",
     ]
     for run in ignored:
         assert not _shell_timeout(run), run
+
+
+def test_an_anchored_key_is_read():
+    """A key an anchor defines outside `jobs` still carries its own line."""
+    document = """
+x-defaults: &d
+  timeout-minutes: 30
+jobs:
+  build:
+    <<: *d
+    steps: []
+"""
+    assert _timeout_keys(document) == [("", 3)]
+    assert _undocumented_caps(document) == [("", 3)]
 
 
 def test_a_shared_line_gives_no_key_its_own_note():
