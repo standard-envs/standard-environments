@@ -123,7 +123,8 @@ class LaunchedMidPass(Estate):
         self.batch = batch
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Answer as GitHub does; after the first runner list read, create the VM."""
+        """Answer as GitHub does; the first runner read of any kind creates the VM, as a
+        delivery arriving after the pass's Batch read would."""
         response = super().__call__(request)
         path = request.url.path
         if path.endswith("/actions/runners") and not self.batch.pool:
