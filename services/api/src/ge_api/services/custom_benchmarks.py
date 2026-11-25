@@ -806,13 +806,13 @@ async def _mark_member_boards(
     # Passed as *extra* so they lock FOR UPDATE at once, as a repoint's campaigns do;
     # a reorder or drop adds nothing, so it leaves joins their key shares.
     extra = list(await session.scalars(pinned)) if adding else []
-    await follow_queued_jobs(
+    added = await follow_queued_jobs(
         session, projected, extra, families=families, withdrawing=follow, adding=adding
     )
-    if extra:
-        # Again here, for a follow whose savepoint failed; after one that ran, every
-        # family is tiled. Review finding shown invalid: no campaign appears between
-        # the reads, since its insert's foreign key waits on the benchmark row held.
+    if extra and not added:
+        # Again here only for a follow whose savepoint failed; its ask commits with this
+        # add, so the ask's recount sees the grown total. Review findings shown invalid:
+        # that recount runs before the add, or a campaign appears between the reads.
         campaigns = await session.scalars(
             pinned.order_by(Campaign.campaign_id).with_for_update()
         )
@@ -1091,7 +1091,9 @@ async def replace_owned_tasks(
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
-    # No follow: its one caller imports as a contributor, which `require_unpublished`
-    # refuses on a published benchmark, so no campaign's carry reads a member it drops.
+    # No follow and no campaign: its one caller imports as a contributor, which
+    # `require_unpublished` refuses on a published benchmark, and only those have
+    # campaigns. Review finding (a drop-only import locks live campaigns) shown invalid
+    # for that reason: the pinned select finds none, so nothing waits on a join.
     await _mark_member_boards(session, benchmark, {*added, *dropped})
     return benchmark

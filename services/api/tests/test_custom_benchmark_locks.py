@@ -112,6 +112,7 @@ async def _live_campaign(factory, prefix: str, *, extra: int = 0):
     *extra* more of the owner's forks not yet members; the ids, in that order."""
     async with factory() as seed:
         seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        seed.add(User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"))
         await seed.flush()
         forks = [
             Task(
@@ -144,7 +145,7 @@ async def _live_campaign(factory, prefix: str, *, extra: int = 0):
         # Published as `set_published` leaves it, since only a published one can start.
         benchmark.visibility = "public"
         benchmark.published_at = datetime.now(UTC)
-        benchmark.published_by = OWNER.user_id
+        benchmark.published_by = REVIEWER.user_id
         campaign = Campaign(
             custom_benchmark_id=benchmark.benchmark_id,
             started_by=OWNER.user_id,

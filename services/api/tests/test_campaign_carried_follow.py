@@ -203,12 +203,12 @@ async def test_a_reorder_follows_its_dropped_member_once(
 
     async def counted(
         session, job_ids, extra=(), families=(), *, withdrawing=False, adding=False
-    ) -> None:
+    ) -> bool:
         """Record each follow that names families, then run it."""
         if families:
             follows.append(set(families))
             withdrawals.append(withdrawing)
-        await real(
+        return await real(
             session,
             job_ids,
             extra,

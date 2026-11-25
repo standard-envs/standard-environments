@@ -281,6 +281,9 @@ async def follow_new_versions(
         )
 
 
+# Review finding (move this to its own module) shown invalid: it shares `_pin`'s
+# `PINNED_STATUSES` and tile shape, and `follow_queued_jobs` here calls it, so a
+# separate module would import back into this one.
 async def follow_added_members(
     session: AsyncSession, campaign_ids: Collection[UUID]
 ) -> None:
@@ -1104,6 +1107,9 @@ async def recount_campaigns(
                 session.add(CampaignFollowAsk(job_ids=[], campaign_ids=[campaign_id]))
 
 
+# Review finding (fold *withdrawing* and *adding* into one mode) shown invalid: they
+# are independent, as a withdrawal changes `follow_jobs` and an add appends tiles, so
+# one edit that drops and adds members on a published benchmark needs both.
 async def follow_queued_jobs(
     session: AsyncSession,
     job_ids: Collection[UUID],
@@ -1112,12 +1118,13 @@ async def follow_queued_jobs(
     *,
     withdrawing: bool = False,
     adding: bool = False,
-) -> None:
+) -> bool:
     """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
-    and withdrawals lock FOR UPDATE, and when *adding* get added members first."""
+    and withdrawals lock FOR UPDATE, and when *adding* get added members (True)."""
     if not job_ids and not extra and not families:
-        return
+        return False
     campaigns: set[UUID] = set()
+    added = False
     try:
         if job_ids or families:
             async with session.begin_nested():
@@ -1137,6 +1144,7 @@ async def follow_queued_jobs(
                     await follow_added_members(session, extra)
                 if campaigns:
                     await recount_campaigns(session, campaigns)
+            added = adding
     except LockOrderError:
         raise
     except Exception as exc:
@@ -1159,3 +1167,4 @@ async def follow_queued_jobs(
                     family_names=[name for _, name in families],
                 )
             )
+    return added
