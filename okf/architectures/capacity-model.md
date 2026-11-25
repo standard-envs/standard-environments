@@ -125,6 +125,7 @@ us-east4 750, us-central1 750, us-south1 240, us-east5 240, us-west1 375, us-wes
 `GE_GCPBATCH__EXTERNAL_IP` set (the deployment, since 2026-11-10) each VM also takes one address from
 the region's `IN_USE_ADDRESSES` row, 575 in every batch region on 2026-11-10, so no region places
 more than 575 VMs at once: us-east4 and us-central1 drop from 750 to 575, which takes `R` from 3,015 to 2,665.
+G2 and A2 draw no project `CPUS` row (`QUOTA_METRIC_BY_FAMILY["g2"]` and `["a2"]` are None), so they sit outside that 4-vCPU ceiling. An A100-80GB VM is `a2-ultragpu-Ng`, 12 vCPUs and 170 GiB per GPU, and binds `NVIDIA_A100_80GB_GPUS`. On 2026-11-25 requests for 4 on-demand and 4 preemptible in `us-central1` and `us-east4` are filed and granted 0.
 
 ## Load at 1,000 VMs
 

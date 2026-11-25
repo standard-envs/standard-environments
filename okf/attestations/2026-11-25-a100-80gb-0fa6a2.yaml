@@ -12,3 +12,24 @@
   status: pass
   method: "Read the GPU tasks section against gpus.py GPU_OFFERINGS, builtin_vcpus, builtin_memory_mib, zones_for, machine_types.machine_shape, QUOTA_METRIC_BY_FAMILY a2 None, pricing.FAMILY_SKU a2, and placement._limit_zones region expansion. The rest of the note was not re-read."
   details: "A100-80GB a2-ultragpu-1g/2g/4g/8g. 12 vCPUs and 170 GiB per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. Region-level candidates take those zones. FAMILY_SKU a2. NVIDIA_A100_80GB_GPUS. Granted 0."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:42:26.061139Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks section against gpus.py GPU_OFFERINGS, builtin_vcpus, builtin_memory_mib (170 GiB per GPU), zones_for, and placement._limit_zones. The rest of the note was not re-read."
+  details: "A100-80GB a2-ultragpu-Ng 12 vCPUs and 170 GiB per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. Region-level candidates take those zones. Granted 0."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:42:27.170083Z"
+  kind: reread
+  status: pass
+  method: "Read the regional-quota paragraph against machine_types.QUOTA_METRIC_BY_FAMILY a2 None and gpus.py A100-80GB. The rest of the note was not re-read."
+  details: "G2 and A2 draw no CPUS row. a2-ultragpu-Ng is 12 vCPUs and 170 GiB per GPU. NVIDIA_A100_80GB_GPUS granted 0 on 2026-11-25 in us-central1 and us-east4."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:42:28.593284Z"
+  kind: reread
+  status: pass
+  method: "Read the estimate paragraph against pricing.FAMILY_SKU a2, GPU_SKU A100-80GB, and machine_types.machine_shape. The rest of the note was not re-read."
+  details: "FAMILY_SKU a2 is A2. machine_shape a2-ultragpu-1g is 12 vCPUs and 170 GiB. A prefix the bill does not use leaves the attempt unpriced."
