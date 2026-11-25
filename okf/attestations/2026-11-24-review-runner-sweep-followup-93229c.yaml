@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the leftover-VM bullet against the sweep loop in relaunch_waiting (services/api/src/ge_api/services/review_runners.py), its caller in services/worker/src/ge_worker/service.py:8048 (now taken before the call), GcpBatchClient.list_jobs and _view (create_time), and relaunch's RunnerWithoutVm path; not reread: the route and retire sections."
   details: "The sweep now skips a VM whose Batch create time is at or after the pass began, so a VM a delivery creates while Batch is listing is left for a later pass; the note says so and names the window that remains for VMs created before the pass began."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T20:44:16.167198Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against the late check in relaunch_waiting (create_time >= now, and the kept-as-is comment added above it) and test_a_vm_created_after_the_pass_began_is_left_alone, whose new equal-time case fails when the check is > now; not reread: the route and retire sections."
+  details: "No change to the note: it already says a VM created at or after the pass began is skipped and one created before whose runner no read lists is deleted and later relaunched; this round adds only a code comment and a test case."
