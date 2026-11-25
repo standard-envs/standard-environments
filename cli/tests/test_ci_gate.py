@@ -151,10 +151,15 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
 
 
 def _undocumented_caps(text: str) -> list[tuple[str, int]]:
-    """The timeout keys that lack their own dated incident note (Code rule 12)."""
+    """The timeout keys without their own dated incident note (Code rule 12), and
+    every key on a line shared with another, where no note can sit beside it."""
     lines = text.splitlines()
+    keys = _timeout_keys(text)
+    shared: dict[int, int] = {}
+    for _, number in keys:
+        shared[number] = shared.get(number, 0) + 1
     missing: list[tuple[str, int]] = []
-    for job, number in _timeout_keys(text):
+    for job, number in keys:
         above: list[str] = []
         for row in reversed(lines[: number - 1]):
             if not row.strip().startswith("#"):
@@ -166,19 +171,19 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
             and not re.search(r"no\s+incident|not\s+recorded", row, re.I)
             for row in above
         )
-        if not (dated and reason):
+        if shared[number] > 1 or not (dated and reason):
             missing.append((job, number))
     return missing
 
 
 _SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
-_SHELL_PREFIXES = {"command", "env", "exec", "nohup", "sudo"}
+_SHELL_PREFIXES = {"env", "exec", "nohup", "sudo", "time", "xargs"}
 _SHELL_PREFIX_OPTIONS = {"-u", "-g", "-p", "-U", "-C", "-h", "-r", "-t"}
 _SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def _closing_paren(script: str, opener: int) -> int:
-    """The index of the `)` closing the group opened at `opener`."""
+def _closing(script: str, opener: int, close: str) -> int:
+    """The index of the `close` that ends the group opened at `opener`."""
     depth = 1
     quote = ""
     index = opener + 1
@@ -194,9 +199,9 @@ def _closing_paren(script: str, opener: int) -> int:
             continue
         if char in "'\"":
             quote = char
-        elif char == "(":
+        elif char == script[opener]:
             depth += 1
-        elif char == ")":
+        elif char == close:
             depth -= 1
             if depth == 0:
                 return index
@@ -206,7 +211,7 @@ def _closing_paren(script: str, opener: int) -> int:
 
 def _commands(script: str) -> list[list[str]]:
     """The words of each command a shell script runs: quoting, comments, line
-    continuations and substitutions read, the control operators split."""
+    continuations, expansions and substitutions read, the operators split."""
     commands: list[list[str]] = [[]]
     substitutions: list[list[str]] = []
     word: list[str] = []
@@ -230,13 +235,18 @@ def _commands(script: str) -> list[list[str]]:
             quote = "" if quote else '"'
             index += 1
             continue
-        if char == "'":
+        if char == "'" and not quote:
             quote = "'"
             index += 1
             continue
         if script.startswith("$(", index):
-            end = _closing_paren(script, index + 1)
+            end = _closing(script, index + 1, ")")
             substitutions.extend(_commands(script[index + 2 : end]))
+            index = end + 1
+            continue
+        if script.startswith("${", index):
+            end = _closing(script, index + 1, "}")
+            word.append(script[index : end + 1])
             index = end + 1
             continue
         if char == "`":
@@ -245,31 +255,38 @@ def _commands(script: str) -> list[list[str]]:
             substitutions.extend(_commands(script[index + 1 : end]))
             index = end + 1
             continue
-        if char == "#" and not word:
-            newline = script.find("\n", index)
-            index = len(script) if newline < 0 else newline
-            continue
-        if char in ")}":
-            if word:
-                commands[-1].append("".join(word))
-                word = []
-            if commands[-1]:
-                commands.append([])
-            index += 1
-            continue
-        if char in "({" and not word:
-            if commands[-1]:
-                commands.append([])
-            index += 1
-            continue
-        if char.isspace() or char in ";&|":
-            if word:
-                commands[-1].append("".join(word))
-                word = []
-            if (char in ";&|" or char == "\n") and commands[-1]:
-                commands.append([])
-            index += 1
-            continue
+        if not quote:
+            if char == "#" and not word:
+                newline = script.find("\n", index)
+                index = len(script) if newline < 0 else newline
+                continue
+            if char in ")}":
+                if word:
+                    commands[-1].append("".join(word))
+                    word = []
+                if commands[-1]:
+                    commands.append([])
+                index += 1
+                continue
+            if char in "({" and not word:
+                if commands[-1]:
+                    commands.append([])
+                index += 1
+                continue
+            if char == "&" and (
+                (word and word[-1] in "<>") or script.startswith("&>", index)
+            ):
+                word.append(char)
+                index += 1
+                continue
+            if char.isspace() or char in ";&|":
+                if word:
+                    commands[-1].append("".join(word))
+                    word = []
+                if (char in ";&|" or char == "\n") and commands[-1]:
+                    commands.append([])
+                index += 1
+                continue
         word.append(char)
         index += 1
     if word:
@@ -289,6 +306,15 @@ def _timeout_command(commands: list[list[str]]) -> bool:
             if word == "for":
                 index += 2
                 continue
+            if word == "command":
+                options: list[str] = []
+                index += 1
+                while index < len(words) and words[index].startswith("-"):
+                    options.append(words[index])
+                    index += 1
+                if not any(option in {"-v", "-V"} for option in options):
+                    continue
+                break
             if word in _SHELL_PREFIXES:
                 index += 1
                 while index < len(words) and words[index].startswith("-"):
@@ -339,22 +365,40 @@ jobs:
         "(timeout 5m pytest)",
         '"timeout" 5m pytest',
         "# Don't let it hang\ntimeout 5m pytest\n# Don't hide the status",
+        'echo "# Build"; timeout 5m pytest',
+        'echo "Don\'t hang"\ntimeout 5m pytest',
     ]
     for run in detected:
         assert _shell_timeout(run), run
     ignored = [
         "echo 'timeout 5m pytest'",
         "echo 'example; timeout 5m pytest'",
+        'echo "example; timeout 5m pytest"',
         'echo "a quoted \\"timeout\\" word"',
+        'echo "done) timeout" cd',
         "# timeout 5m pytest",
         "# 2026-11-24 incident: timeout 5m pytest",
         "echo hello \\\n  timeout 5m pytest",
         "echo '$(timeout 5m pytest)'",
         "echo ${timeout}",
+        "echo ${MODE:-local} timeout",
+        "echo ok >& timeout",
+        "command -v timeout",
         "echo timeout-minutes",
     ]
     for run in ignored:
         assert not _shell_timeout(run), run
+
+
+def test_a_shared_line_gives_no_key_its_own_note():
+    """Two keys on one line cannot each carry a note, so both are undocumented."""
+    document = """
+jobs:
+  # 2026-11-24 incident: only the job cap
+  build: {timeout-minutes: 5, steps: [{run: echo, timeout-minutes: 5}]}
+"""
+    assert _timeout_keys(document) == [("build", 4), ("build", 4)]
+    assert _undocumented_caps(document) == [("build", 4), ("build", 4)]
 
 
 def test_a_flow_style_job_key_is_read():
