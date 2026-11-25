@@ -1,7 +1,7 @@
 - note: "okf/runbooks/main-vm.md"
   by: "claude/bot-gcp-0.offwg7nbb42p"
-  at: "2026-11-25T23:37:50.344837Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: this PR adds one paragraph to the Alerts section's GE Cloud Run error log line bullet. Read that paragraph against services/gateway-runtime/src/ge_gateway_runtime/main.py (502 on any exception, nothing logged), infra/litellm/gcp/main.tf (gateway cpu_idle false, facade true) and infra/litellm/callbacks/ge_call_records.py (recording_on reads the saved key). Log facts come from the triage's log search. The rest of the note was not read."
+  at: "2026-11-25T23:44:04.737979Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph this PR adds under the Alerts section's GE Cloud Run error log line bullet, and the 2026-11-23 paragraph above it, against services/gateway-runtime/src/ge_gateway_runtime/main.py (proxy answers 502 'Gateway unavailable' for any exception, identity token failures included, and logs nothing), infra/litellm/gcp/main.tf (gateway cpu_idle false, facade cpu_idle true), infra/litellm/gcp/tests/security.tftest.hcl (asserts the gateway's cpu_idle false) and infra/litellm/callbacks/ge_call_records.py (recording_on reads the saved key through read_saved_key). Log times and revisions come from the triage's log search and are labelled so. NOT reread: the rest of okf/runbooks/main-vm.md outside the Alerts bullet."
   details: "Adds the 2026-11-25 firing: facade-labelled alert, opening line unidentified, gateway tracebacks before it, same apply step still needed."
