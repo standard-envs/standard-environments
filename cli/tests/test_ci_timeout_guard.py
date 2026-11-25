@@ -423,6 +423,7 @@ jobs:
         "cat <<EOF\ntimeout 5m pytest\nEOF\necho ok",
         "cat <<EOF\n`timeout 5m pytest`\nEOF",
         "cat <<'EOF'\n`timeout 5m pytest`\nEOF",
+        "cat <<'EOF'\ntimeout 5m pytest\nEOF\necho ok",
         "cat <<''\ntimeout 5m pytest\n\necho ok",
         "echo !(timeout 5m pytest)",
     ]
