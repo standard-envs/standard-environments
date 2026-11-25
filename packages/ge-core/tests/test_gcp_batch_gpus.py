@@ -627,6 +627,27 @@ async def test_a100_keeps_a_later_regions_declared_index() -> None:
     assert (fallback.index, fallback.region) == (1, "us-east4")
 
 
+def test_declared_fallback_uses_a_later_shape_the_region_sells() -> None:
+    """us-east1 does not sell A100-80GB. A following L4 still places there."""
+    settings = batch_settings(
+        machine_type="e2-standard-4",
+        fallback_machine_type=None,
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            )
+        ],
+    )
+    placed, _ = phase_placement(
+        settings,
+        {"gpus": {"agent": {"count": 1, "types": ["A100-80GB", "L4"]}}},
+    )
+    chosen = declared_fallback(placed, None, 1)
+    assert (chosen.region, chosen.machine_type) == ("us-east1", L4)
+
+
 def test_runner_placement_settings_narrow_a100_zones() -> None:
     """The runner drops zones that do not sell A100-80GB and keeps each index."""
     runner = GcpBatchRunner.__new__(GcpBatchRunner)

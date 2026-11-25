@@ -816,7 +816,7 @@ async def eligible_candidates(
         index: int, candidate: PlacementCandidate
     ) -> EligibleCandidate | None:
         if not _region_sells(candidate, machine_type):
-            return None  # a later region keeps this index (PR 2784)
+            return None  # a non-seller stays, so later indexes do not move
         siblings = by_lead[leads[index]]
         if not siblings:
             return None  # no type of this candidate's CPU family holds any sibling
@@ -1116,11 +1116,11 @@ def _region_sells(candidate: PlacementCandidate, machine_type: str) -> bool:
 def declared_fallback(
     settings: GcpBatchSettings, requested: str | None, vm_count: int
 ) -> EligibleCandidate:
-    """First declared candidate that sells `requested`, else `PlacementConfigError`."""
+    """First shape a configured region sells, else `PlacementConfigError`."""
     for index, candidate in enumerate(settings.placements):
-        machine_type = try_list(candidate, requested)[0]
-        if _region_sells(candidate, machine_type):
-            return as_eligible(index, candidate, machine_type, vm_count)
+        for machine_type in try_list(candidate, requested):
+            if _region_sells(candidate, machine_type):
+                return as_eligible(index, candidate, machine_type, vm_count)
     raise PlacementConfigError("no configured region sells the requested shape")
 
 
