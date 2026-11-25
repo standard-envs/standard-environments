@@ -229,12 +229,11 @@ def _ansi_c(word: str) -> str:
     return "".join(out)
 
 
-def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
-    """The delimiter word a line opens at `text`, whether it was quoted, and whether
-    a dollar-quoted form names it; ANSI-C escapes are decoded."""
+def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
+    """The delimiter word a line opens at `text` and whether it was quoted; a
+    dollar-quoted form names the word, with ANSI-C escapes decoded."""
     word: list[str] = []
     quoted = False
-    dollar = False
     ansi = False
     quote = ""
     offset = 0
@@ -257,7 +256,6 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
             offset += 1
             continue
         if char == "$" and text[offset + 1 : offset + 2] in {"'", '"'}:
-            dollar = True
             ansi = text[offset + 1] == "'"
             offset += 1
             continue
@@ -282,7 +280,7 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
     value = "".join(word)
     if ansi:
         value = _ansi_c(value)
-    return (value, quoted, dollar)
+    return (value, quoted)
 
 
 def heredoc_expansions(source: str) -> str:
@@ -308,20 +306,18 @@ def mask_heredocs(source: str) -> str:
     """Mask here-document data while retaining unquoted command substitutions."""
     lines = source.splitlines(keepends=True)
     result: list[str] = []
-    pending: list[tuple[str, bool, bool, bool, bool]] = []
+    pending: list[tuple[str, bool, bool, bool]] = []
     index = 0
     while index < len(lines):
         line = lines[index]
         if pending:
-            delimiter, quoted, strip_tabs, executable, dollar = pending.pop(0)
+            delimiter, quoted, strip_tabs, executable = pending.pop(0)
             body: list[str] = []
             while index < len(lines):
                 line = lines[index]
                 index += 1
                 text = line.rstrip("\r\n")
-                if (text.lstrip("\t") if strip_tabs else text) == delimiter or (
-                    dollar and text.lstrip("\t") == "$" + delimiter
-                ):
+                if (text.lstrip("\t") if strip_tabs else text) == delimiter:
                     break
                 body.append(line)
             content = "".join(body)
@@ -371,7 +367,6 @@ def mask_heredocs(source: str) -> str:
                         word[1],
                         match[0].endswith("-"),
                         executable,
-                        word[2],
                     )
                 )
         index += 1

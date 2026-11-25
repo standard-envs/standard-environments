@@ -367,7 +367,7 @@ jobs:
         "cat <<$'EOF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<$'E\\x4fF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<$'café'\ntext\ncafé\ntimeout 5m pytest",
-        'cat <<$"EOF"\ntext\n$EOF\ntimeout 5m pytest',
+        'cat <<$"EOF"\ntext\nEOF\ntimeout 5m pytest',
         "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\ntimeout 5m pytest",
         "case $s in\n ok)\n  timeout 5m pytest\n  ;;\nesac",
         "case x in\n x)\n  timeout 5m pytest\n  ;;\nesac",
@@ -429,6 +429,8 @@ jobs:
         "cat <<EOF\n`timeout 5m pytest`\nEOF",
         "cat <<'EOF'\n`timeout 5m pytest`\nEOF",
         "cat <<'EOF'\ntimeout 5m pytest\nEOF\necho ok",
+        'cat <<$"EOF"\n$EOF\ntimeout 5m pytest\nEOF\necho ok',
+        "cat <<$'EOF'\n$(timeout 5m pytest)\nEOF\necho ok",
         "cat <<''\ntimeout 5m pytest\n\necho ok",
         "echo !(timeout 5m pytest)",
     ]
