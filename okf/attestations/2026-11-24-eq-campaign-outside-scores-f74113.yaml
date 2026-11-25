@@ -124,3 +124,10 @@
   status: pass
   method: "Read the carried-regrade, score-follow and version-pinning sections against follow_carried, follow_new_versions and the outside picker. Verified the two mutation runs and the SQL counts on the terminal follow."
   details: "The follow refuses the same wrong-round grade in both paths. A cancelled campaign-owned attempt can take a counted outside score on the tile's current version."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-25T23:26:21.134304Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign close, score ordering, version pinning and follow rules against set_published, follow_closed, the owner lock ledger, follow_score_candidates and the final tile guard. Checked the frozen rebased race and lock-order logs."
+  details: "Close admission keeps launch exclusion and permits Analyze FK key share. Acquire the owner lock even with an empty queue. A Community follow resolves the current tile by ordinal. Fresh replacement is live-only. Scores tie-break by finish time and then trial ID."

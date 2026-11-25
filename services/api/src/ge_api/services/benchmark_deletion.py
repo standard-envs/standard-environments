@@ -113,13 +113,19 @@ def can_delete(
     return principal.is_admin and datetime.now(UTC) - idle_since > ABANDONED_AFTER
 
 
-async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: UUID):
+async def _deletable(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    for_no_key_update: bool = False,
+):
     """The locked, freshly read benchmark and its last activity, or not found for
     anyone D1/D8 refuses."""
     benchmark = await session.scalar(
         sa.select(CustomBenchmark)
         .where(CustomBenchmark.benchmark_id == benchmark_id)
-        .with_for_update()
+        .with_for_update(key_share=for_no_key_update)
         .execution_options(populate_existing=True)
     )
     if benchmark is None:
@@ -265,7 +271,9 @@ async def delete_benchmark(
         held = await lock_job_identities(
             session, await preview_job_ids(session, preview_token, owner_id=previewer)
         )
-    benchmark, _ = await _deletable(session, principal, benchmark_id)
+    benchmark, _ = await _deletable(
+        session, principal, benchmark_id, for_no_key_update=True
+    )
     owner_id = benchmark.owner_id
     submitters = await _submitters(session, benchmark)
     own_runs = set(await session.scalars(_job_ids(benchmark_id)))

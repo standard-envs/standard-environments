@@ -62,12 +62,13 @@ async def _fork(
     seed: str = "fork",
     version: int = 1,
     digest: str | None = None,
+    name: str | None = None,
 ) -> Task:
     """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
     with the parent's digest as lineage and the parent's provenance."""
     fork = Task(
         org=CURATOR,
-        name=f"{parent.name}-fork",
+        name=name or f"{parent.name}-fork",
         version=version,
         digest=digest or _digest(seed),
         archive_digest=_digest(f"{seed}-archive"),

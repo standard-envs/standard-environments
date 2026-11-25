@@ -686,21 +686,41 @@ def _tile_keys(pairs: Collection[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
 
 
 async def _lock_existing_tiles(
-    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
-) -> None:
-    """Lock only tiles here; a fresh statement reads the joins after a wait."""
-    await session.execute(
-        sa.select(CampaignTask.task_id)
-        .where(_tile_keys(pairs))
-        .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
-        .with_for_update()
+    session: AsyncSession,
+    pairs: Collection[tuple[UUID, UUID]],
+    ordinals: Collection[tuple[UUID, int]] = (),
+) -> set[tuple[UUID, UUID]]:
+    """Lock the tiles and return current task ids for the given Community ordinals."""
+    order = (CampaignTask.campaign_id, CampaignTask.ordinal)
+    query = sa.select(CampaignTask.task_id).order_by(*order).with_for_update()
+    if not ordinals:
+        await session.execute(query.where(_tile_keys(pairs)))
+        return set()
+    rows = await session.execute(
+        query.add_columns(*order).where(
+            sa.or_(_tile_keys(pairs), _tile_ordinals(ordinals))
+        )
+    )
+    return {
+        (row.campaign_id, row.task_id)
+        for row in rows
+        if (row.campaign_id, row.ordinal) in ordinals
+    }
+
+
+def _tile_ordinals(slots: Collection[tuple[UUID, int]]) -> sa.ColumnElement[bool]:
+    """Stable Community tile keys, even when a claim release changes the task id."""
+    return in_arrays(
+        (CampaignTask.campaign_id, CampaignTask.ordinal),
+        uuid_array(campaign for campaign, _ in slots),
+        sa.literal([ordinal for _, ordinal in slots], sa.ARRAY(sa.Integer)),
     )
 
 
 async def _lock_follow_tiles(
     session: AsyncSession,
     ordinary: set[tuple[UUID, UUID]],
-    outside: set[tuple[UUID, UUID]],
+    outside: Mapping[tuple[UUID, UUID], int | None],
 ) -> tuple[set[UUID], set[tuple[UUID, UUID]]]:
     """Insert scored Library tiles and lock existing tiles in shared ordinal order."""
     from ge_api.services.campaigns import (
@@ -712,13 +732,19 @@ async def _lock_follow_tiles(
         await _lock_existing_tiles(session, ordinary)
         return set(), set()
 
-    candidates = ordinary | outside
+    library = {key for key, ordinal in outside.items() if ordinal is None}
+    community = {
+        (campaign, ordinal)
+        for (campaign, _), ordinal in outside.items()
+        if ordinal is not None
+    }
+    candidates = ordinary | library
     existing = sa.select(
         CampaignTask.campaign_id,
         CampaignTask.task_id,
         CampaignTask.ordinal,
         sa.false().label("absent"),
-    ).where(_tile_keys(candidates))
+    ).where(sa.or_(_tile_keys(candidates), _tile_ordinals(community)))
     absent = (
         sa.select(
             Campaign.campaign_id,
@@ -733,8 +759,8 @@ async def _lock_follow_tiles(
         .where(
             in_arrays(
                 (Campaign.campaign_id, CanonicalDatasetTask.task_id),
-                uuid_array(campaign for campaign, _ in outside),
-                uuid_array(task for _, task in outside),
+                uuid_array(campaign for campaign, _ in library),
+                uuid_array(task for _, task in library),
             ),
             ~sa.exists().where(
                 CampaignTask.campaign_id == Campaign.campaign_id,
@@ -749,7 +775,7 @@ async def _lock_follow_tiles(
         )
     ).all()
     prepared = (
-        await prepare_library_follow_tiles(session, outside)
+        await prepare_library_follow_tiles(session, library)
         if any(row.absent for row in ordered)
         else {}
     )
@@ -758,18 +784,22 @@ async def _lock_follow_tiles(
     for ready, rows in groupby(
         ordered, key=lambda row: (row.campaign_id, row.task_id) in prepared
     ):
-        pairs = [
-            (row.campaign_id, row.task_id) for row in rows if ready or not row.absent
-        ]
+        pairs = []
+        ordinals = set()
+        for row in rows:
+            if (slot := (row.campaign_id, row.ordinal)) in community:
+                ordinals.add(slot)
+            elif ready or not row.absent:
+                pairs.append((row.campaign_id, row.task_id))
         if ready:
             inserted = await insert_follow_tiles(
                 session, [prepared[key] for key in pairs]
             )
             moved.update(campaign_id for campaign_id, _ in inserted)
             remaining.update(set(pairs) - inserted)
-        elif pairs:
-            await _lock_existing_tiles(session, pairs)
-            remaining.update(outside.intersection(pairs))
+        elif pairs or ordinals:
+            remaining.update(await _lock_existing_tiles(session, pairs, ordinals))
+            remaining.update(library.intersection(pairs))
     return moved, remaining
 
 
@@ -886,14 +916,14 @@ async def follow_jobs(
             Campaign.status.in_(LIVE_STATUSES),
         ),
     ).subquery()
-    ordinary, outside, setup_campaigns = await follow_score_candidates(
+    ordinary, candidates, setup_campaigns = await follow_score_candidates(
         session, touched, setup_carries, jobs, families, unfenced_return=unfenced_return
     )
-    if not (ordinary or outside):
+    if not (ordinary or candidates):
         if withdrawing:
             await lock_campaigns(session, setup_campaigns | set(extra), ending=True)
         return setup_campaigns
-    touched_campaigns = {campaign_id for campaign_id, _ in ordinary | outside}
+    touched_campaigns = {campaign_id for campaign_id, _ in ordinary | candidates.keys()}
     if extra or withdrawing:
         # A key share upgraded after the tile locks would deadlock with a join
         # holding its key share and waiting on a tile.
@@ -905,7 +935,7 @@ async def follow_jobs(
         # Key-share every campaign of any status before any tile, as a join does;
         # the recount upgrades it after the tiles, as the sweep's recount does.
         await hold_campaigns(session, touched_campaigns, any_status=True)
-    moved, outside = await _lock_follow_tiles(session, ordinary, outside)
+    moved, outside = await _lock_follow_tiles(session, ordinary, candidates)
     moved |= setup_campaigns
     if not ordinary:
         return moved | (

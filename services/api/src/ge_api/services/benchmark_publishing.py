@@ -35,7 +35,13 @@ async def set_published(
     asking for the state it already has changes nothing."""
     if not principal.is_admin:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session,
+        principal,
+        benchmark_id,
+        for_update=published,
+        for_no_key_update=not published,
+    )
     if published == is_published(benchmark):
         return benchmark
     if published:

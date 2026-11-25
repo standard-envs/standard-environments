@@ -497,6 +497,56 @@ async def test_a_fork_scored_after_registration_fills_its_live_parent_tile(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
+async def test_parent_only_event_carries_a_fork_score_under_the_library_owner_lock(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Withdrawing another return lets a parent-only drain carry the remaining score."""
+    started, parent = await _library(client, session, fake_catalogs, count=2)
+    key = (UUID(started["campaign_id"]), parent.task_id)
+    fork = await _fork(session, parent)
+    withdrawn = await _fork(
+        session, parent, seed="withdrawn-fork", name=f"{fork.name}-2"
+    )
+    await session.commit()
+    await _register_fork_return(client, monkeypatch, withdrawn.task_id, defer=False)
+    trial = await _land(
+        session, await _plain_job(session, fork.task_id, by=CURATOR), reward=0.5
+    )
+    await _score_kept(session, trial.trial_id)
+    await _register_fork_return(client, monkeypatch, fork.task_id, defer=True)
+    assert await session.get(CampaignTask, key) is None
+    old_asks = set(await session.scalars(sa.select(CampaignFollowAsk.ask_id)))
+    assert len(old_asks) == 1
+
+    with _statements(session) as seen:
+        response = await client.delete(
+            f"/forks/{withdrawn.task_id}/return-runs", headers=as_user(CURATOR)
+        )
+    assert response.status_code == 204, response.text
+    assert await session.get(TaskRunReturn, withdrawn.task_id) is None
+    campaign = await _fresh_campaign(session, started)
+    locks = {
+        lock
+        for sql, args in seen
+        if "pg_advisory_xact_lock" in sql
+        for keys in args
+        if isinstance(keys, list | tuple)
+        for lock in keys
+    }
+    assert f"analyze-judge:{campaign.dataset_id}" in locks
+    assert f"score:{fork.org}/{fork.name}" not in locks
+    tile = await session.get(CampaignTask, key, populate_existing=True)
+    assert tile is not None, (
+        "the owner-locked parent commit did not carry the fork score"
+    )
+    assert (tile.state, tile.trial_id, campaign.finished_count) == (
+        "finished",
+        trial.trial_id,
+        1,
+    )
+    assert set(await session.scalars(sa.select(CampaignFollowAsk.ask_id))) == old_asks
+
+
 async def test_wrong_judge_regrade_adopts_the_alternate_outside_score_immediately(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:

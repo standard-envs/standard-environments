@@ -1566,8 +1566,8 @@ async def follow_score_candidates(
     families: Collection[tuple[str, str]],
     *,
     unfenced_return: sa.ColumnElement[bool] | None = None,
-) -> tuple[set[tuple[UUID, UUID]], set[tuple[UUID, UUID]], set[UUID]]:
-    """Read ordinary, outside-score and setup-only follow keys in one statement."""
+) -> tuple[set[tuple[UUID, UUID]], dict[tuple[UUID, UUID], int | None], set[UUID]]:
+    """Read follow keys and the stable ordinals of Community outside-score tiles."""
     score_rows = sa.union_all(
         *_outside_score_reads(_event_score_tiles(jobs, families))
     ).subquery()
@@ -1602,15 +1602,24 @@ async def follow_score_candidates(
         merged.c.tile_id,
         *(merged.c[column.key] for column in detail),
         merged.c.kind,
+        CampaignTask.ordinal.label("tile_ordinal"),
+    )
+    candidates = merged.join(
+        Campaign, merged.c.campaign_id == Campaign.campaign_id
+    ).outerjoin(
+        CampaignTask,
+        sa.and_(
+            merged.c.kind == "outside",
+            Campaign.custom_benchmark_id.is_not(None),
+            CampaignTask.campaign_id == merged.c.campaign_id,
+            CampaignTask.task_id == merged.c.tile_id,
+        ),
     )
     if unfenced_return is None:
-        query = sa.select(*fields).join(
-            merged, merged.c.campaign_id == Campaign.campaign_id
-        )
+        query = sa.select(*fields).select_from(candidates)
     else:
         # The check shares the candidates' snapshot and survives an empty candidate set.
         checked = sa.select(unfenced_return.label("unfenced_return")).subquery()
-        candidates = merged.join(Campaign, merged.c.campaign_id == Campaign.campaign_id)
         query = sa.select(*fields, checked.c.unfenced_return).select_from(
             checked.outerjoin(candidates, sa.true())
         )
@@ -1623,11 +1632,11 @@ async def follow_score_candidates(
         (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
     }
     setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
-    winners = _pick_outside_scores(
-        [row[: 2 + len(detail)] for row in rows if row.kind == "outside"]
-    )
+    scores = [row for row in rows if row.kind == "outside"]
+    ordinals = {(row[0].campaign_id, row.tile_id): row.tile_ordinal for row in scores}
+    winners = _pick_outside_scores([row[: 2 + len(detail)] for row in scores])
     outside = {
-        (campaign_id, tile_id)
+        (campaign_id, tile_id): ordinals[(campaign_id, tile_id)]
         for campaign_id, (_, picked) in winners.items()
         for tile_id in picked
     }
@@ -1636,6 +1645,8 @@ async def follow_score_candidates(
 
 def _follow_open_tiles(pairs: Collection[tuple[UUID, UUID]]) -> sa.Subquery:
     """Exact follow keys that an outside score can still finish."""
+    # Withdrawal can reopen a historical tile. Only live campaigns adopt fresh
+    # outside scores, as on main: see complete-campaign-reopened-tile.
     keys = (
         sa.func.unnest(
             uuid_array(campaign for campaign, _ in pairs),
@@ -2162,13 +2173,14 @@ async def _end(
     from ge_api.services.score_projection import project_before_locks
 
     # Every earlier lock stage is taken before the first campaign row.
-    deferred = await project_before_locks(session, defer=closed is not None)
     if closed is not None:
         # Local: custom_benchmarks imports this module. The follow locks these rows with
         # the touched ones in one id-sorted FOR UPDATE; the lock below finds them held.
         from ge_api.services.custom_benchmarks import follow_closed
 
-        await follow_closed(session, closed, ids, deferred=deferred)
+        await follow_closed(session, closed, ids)
+    else:
+        await project_before_locks(session)
     await lock_campaigns(session, ids, ending=True)
     live = []
     for campaign in campaigns:
