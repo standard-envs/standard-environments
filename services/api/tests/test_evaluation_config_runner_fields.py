@@ -117,13 +117,13 @@ def test_a_routed_agy_run_before_and_after_its_userinfo_host_resolves_alike() ->
     the same hosts as one stored after, with the gateway host kept in both."""
     model = "antigravity/gemini-4-argon"
     today = run_hosts("antigravity-cli", model, ("https://gateway.example",))
-    assert today is not None and "www.googleapis.com" in today.inference
+    assert today is not None
+    assert {"www.googleapis.com", "gateway.example"} <= set(today.inference)
     after = list(today.inference)
     before = [host for host in after if host != "www.googleapis.com"]
 
-    derived = runner_route_hosts("antigravity-cli", model, before, routed=True)
-    assert derived is not None and "gateway.example" in derived.inference
-    assert derived == runner_route_hosts("antigravity-cli", model, after, routed=True)
+    assert runner_route_hosts("antigravity-cli", model, before, routed=True) == today
+    assert runner_route_hosts("antigravity-cli", model, after, routed=True) == today
 
 
 def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
