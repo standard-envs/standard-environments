@@ -480,12 +480,10 @@ def _round_statement(
     scope: RoundScope,
     *,
     ungraded: bool,
-    rank_samples: bool = False,
-    include_run_metrics: bool = True,
-    include_sample_order: bool = False,
-    suffix: str = "",
+    suffix: str,
 ) -> sa.Select:
-    """One outcome filter over a shared lineage, not yet named as a CTE."""
+    """One outcome filter over a shared lineage, not yet named as a CTE.
+    The drain always asks for sample order and run metrics."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     roots = shared.roots
     agent_roots = shared.agent_roots
@@ -548,24 +546,9 @@ def _round_statement(
             sa.select(
                 Trial.trial_id,
                 roots.c.root_trial_id,
-                *(
-                    [
-                        sa.func.row_number()
-                        .over(order_by=sample_order)
-                        .label("sample_rank")
-                    ]
-                    if rank_samples
-                    else []
-                ),
-                *(
-                    [
-                        sample_order[0].label("order_started_at"),
-                        root_agent_job.job_id.label("root_agent_job_id"),
-                        root_trial.finished_at.label("root_finished_at"),
-                    ]
-                    if include_sample_order
-                    else []
-                ),
+                sample_order[0].label("order_started_at"),
+                root_agent_job.job_id.label("root_agent_job_id"),
+                root_trial.finished_at.label("root_finished_at"),
                 Trial.evaluation_config_digest.label("config_digest"),
                 # The model half is the same for every trial of a digest; the judge may
                 # differ per task, so it travels beside it.
@@ -631,16 +614,9 @@ def _round_statement(
         sa.select(
             numbered.c.trial_id,
             numbered.c.root_trial_id,
-            *([numbered.c.sample_rank] if rank_samples else []),
-            *(
-                [
-                    numbered.c.order_started_at,
-                    numbered.c.root_agent_job_id,
-                    numbered.c.root_finished_at,
-                ]
-                if include_sample_order
-                else []
-            ),
+            numbered.c.order_started_at,
+            numbered.c.root_agent_job_id,
+            numbered.c.root_finished_at,
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.judge,
@@ -650,21 +626,15 @@ def _round_statement(
             numbered.c.task_version,
             numbered.c.is_outdated,
             Trial.finished_at.label("finished_at"),
-            *(
-                [
-                    Trial.cost_usd.label("cost_usd"),
-                    Trial.n_input_tokens.label("n_input_tokens"),
-                    Trial.n_cache_tokens.label("n_cache_tokens"),
-                    Trial.n_output_tokens.label("n_output_tokens"),
-                    (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
-                        "timeout_zero"
-                    ),
-                    duration.label("runtime_seconds"),
-                    sa.cast(imported, sa.Integer).label("is_imported"),
-                ]
-                if include_run_metrics
-                else []
+            Trial.cost_usd.label("cost_usd"),
+            Trial.n_input_tokens.label("n_input_tokens"),
+            Trial.n_cache_tokens.label("n_cache_tokens"),
+            Trial.n_output_tokens.label("n_output_tokens"),
+            (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
+                "timeout_zero"
             ),
+            duration.label("runtime_seconds"),
+            sa.cast(imported, sa.Integer).label("is_imported"),
             (
                 sa.cast(sa.null(), TrialReward.value.type)
                 if ungraded
@@ -684,38 +654,36 @@ def _round_statement(
                 TrialReward.status == RewardStatus.SCORED,
             ),
         )
-    if include_run_metrics:
-        measured = statement.cte(
-            _branched("measured_round_trials", suffix)
-        ).prefix_with("MATERIALIZED")
-        statement = (
-            sa.select(
-                measured,
-                lineage_metrics.c.retained_metrics,
-                attempt_counts.c.attempt_count,
-            )
-            .join(
-                lineage_metrics,
-                lineage_metrics.c.root_trial_id == measured.c.root_trial_id,
-            )
-            .join(
-                attempt_counts,
-                attempt_counts.c.root_trial_id == measured.c.root_trial_id,
-            )
+    measured = statement.cte(_branched("measured_round_trials", suffix)).prefix_with(
+        "MATERIALIZED"
+    )
+    return (
+        sa.select(
+            measured,
+            lineage_metrics.c.retained_metrics,
+            attempt_counts.c.attempt_count,
         )
-    return statement
+        .join(
+            lineage_metrics,
+            lineage_metrics.c.root_trial_id == measured.c.root_trial_id,
+        )
+        .join(
+            attempt_counts,
+            attempt_counts.c.root_trial_id == measured.c.root_trial_id,
+        )
+    )
 
 
 def family_round_rows(scope: RoundScope) -> sa.Subquery:
     """Eligible and ungraded rows of one lineage, `from_ungraded` marking errors.
     A drain joins this once instead of rebuilding the lineage for each set."""
     shared = _shared_round(scope)
-    eligible = _round_statement(
-        shared, scope, ungraded=False, include_sample_order=True, suffix="eligible"
-    ).cte("eligible_family_trials")
-    ungraded = _round_statement(
-        shared, scope, ungraded=True, include_sample_order=True, suffix="ungraded"
-    ).cte("ungraded_family_trials")
+    eligible = _round_statement(shared, scope, ungraded=False, suffix="eligible").cte(
+        "eligible_family_trials"
+    )
+    ungraded = _round_statement(shared, scope, ungraded=True, suffix="ungraded").cte(
+        "ungraded_family_trials"
+    )
     combined = sa.union_all(
         sa.select(*eligible.c, sa.false().label("from_ungraded")),
         sa.select(*ungraded.c, sa.true().label("from_ungraded")),
