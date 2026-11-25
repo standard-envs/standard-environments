@@ -43,11 +43,12 @@ Release rows carry no hosts (2026-10-19). A vendor CLI's reviewed setup and sign
 are a `REVIEWED_HOSTS` row in `reviewed_hosts.py` (plain data `harness_hosts` re-exports),
 which needs no release feed: Claude Code,
 Codex, Gemini CLI, Antigravity CLI, Grok Build and Cursor CLI have one. Cursor's inference
-host is `api2.cursor.sh`, measured from a signed-in `agent models` on 2026-11-16. Antigravity's
-sign-in eligibility check reads `www.googleapis.com/oauth2/v2/userinfo` before its first model
-call, so that host joined its inference list on 2026-11-25, after every allowlisted RandomBench
-task failed on it with EOF. The proxy matches hosts, not paths, so an allowlisted agy run can
-also reach the rest of that shared Google API origin, Cloud Storage's JSON API included. Setup hosts add to what
+host is `api2.cursor.sh`, measured from a signed-in `agent models` on 2026-11-16.
+Antigravity's sign-in eligibility check reads `www.googleapis.com/oauth2/v2/userinfo`
+before its first model call; every allowlisted RandomBench task failed on it with EOF on
+2026-11-24, and the host joined agy's inference list on 2026-11-25. The proxy matches
+hosts, not paths, so an allowlisted agy run can also reach the rest of that shared Google
+API origin, Cloud Storage's JSON API included. Setup hosts add to what
 `harness_hosts` derives, and inference hosts are opened beside the run's route; a vendor CLI
 with neither a row nor an accepted provider is refused on an on-demand task. An explicitly
 offline verifier retains its own network policy.

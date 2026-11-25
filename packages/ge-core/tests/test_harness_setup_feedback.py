@@ -292,13 +292,19 @@ def test_antigravity_reaches_its_eligibility_check_under_an_empty_allowlist(tmp_
         job_id=uuid4(),
         harbor_job_config={
             "agents": [
-                {"name": "antigravity-cli", "model_name": "antigravity/gemini-4-neon"}
+                {"name": "antigravity-cli", "model_name": "antigravity/gemini-4-argon"}
             ]
         },
     )
     parsed = JobConfig.model_validate(runner._render_config(spec))
     allowlist = {"network_mode": "allowlist", "allowed_hosts": []}
-    task = TaskConfig.model_validate({"environment": allowlist, "agent": allowlist})
+    task = TaskConfig.model_validate(
+        {
+            "environment": allowlist,
+            "agent": allowlist,
+            "verifier": {"network_mode": "no-network"},
+        }
+    )
     plan = resolve_trial_network_plan(
         task,
         parsed.agents[0],
@@ -312,6 +318,11 @@ def test_antigravity_reaches_its_eligibility_check_under_an_empty_allowlist(tmp_
         "oauth2.googleapis.com",
         "www.googleapis.com",
     } <= set(plan.agent_phase.allowed_hosts)
+    assert not {
+        "storage.googleapis.com",
+        "content-storage.googleapis.com",
+    }.intersection(plan.agent_phase.allowed_hosts)
+    assert not plan.verifier_phase.allowed_hosts
 
 
 #: The allowlist DeepSWE 1.1 fork tasks declare on `[environment]` and `[agent]`.
