@@ -512,7 +512,21 @@ def _parameter_commands(text: str) -> list[list[str]]:
     """The commands a text runs through the substitutions it contains."""
     commands: list[list[str]] = []
     index = 0
+    quote = ""
     while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char == "'":
+            quote = "'"
+            index += 1
+            continue
         if text.startswith("$(", index):
             end = _closing(text, index + 1, ")")
             commands.extend(shell_commands(text[index + 2 : end]))
@@ -538,6 +552,7 @@ def shell_commands(source: str) -> list[list[str]]:
     quote = ""
     tail = ""
     case_depth = 0
+    case_pattern = False
     index = 0
 
     def opens_case() -> bool:
@@ -549,7 +564,7 @@ def shell_commands(source: str) -> list[list[str]]:
 
     def end_word() -> None:
         """Add the buffered word to the command being built."""
-        nonlocal case_depth, word
+        nonlocal case_depth, case_pattern, word
         if not word:
             return
         text = "".join(word)
@@ -558,6 +573,12 @@ def shell_commands(source: str) -> list[list[str]]:
             case_depth += 1
         elif text == "esac":
             case_depth = max(0, case_depth - 1)
+            case_pattern = False
+        elif text == "in" and case_depth and commands[-1][:1] == ["case"]:
+            case_pattern = True
+            return
+        if case_pattern:
+            return
         commands[-1].append(text)
 
     while index < len(script):
@@ -609,13 +630,15 @@ def shell_commands(source: str) -> list[list[str]]:
                 newline = script.find("\n", index)
                 index = len(script) if newline < 0 else newline
                 continue
-            if char == "|" and case_depth and not commands[-1]:
+            if char == "|" and case_pattern:
                 word = []
                 index += 1
                 continue
             if char == ")":
-                if case_depth and not commands[-1]:
+                if case_pattern:
                     word = []
+                    commands[-1] = []
+                    case_pattern = False
                     index += 1
                     continue
                 end_word()
@@ -649,6 +672,8 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
                 continue
             if char.isspace() or char in ";&|":
+                if case_depth and char in ";&" and index and script[index - 1] in ";&":
+                    case_pattern = True
                 end_word()
                 if (char in ";&|" or char == "\n") and commands[-1]:
                     commands.append([])

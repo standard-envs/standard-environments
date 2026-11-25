@@ -139,21 +139,29 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
         return keys
     seen: set[int] = set()
 
-    def walk(node: yaml.Node, job: str, naming_jobs: bool) -> None:
-        """Collect the keys under one node, naming jobs from a `jobs` mapping."""
+    def walk(
+        node: yaml.Node, job: str, naming_jobs: bool, in_step: bool, in_events: bool
+    ) -> None:
+        """Collect the keys under one node, never a job or event-input identifier."""
         if id(node) in seen:
             return
         seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
             for key, value in _pairs(node):
-                if key.value == "timeout-minutes":
+                if key.value == "timeout-minutes" and not naming_jobs and not in_events:
                     keys.append((job, key.start_mark.line + 1))
-                walk(value, key.value if naming_jobs else job, key.value == "jobs")
+                walk(
+                    value,
+                    key.value if naming_jobs else job,
+                    key.value == "jobs",
+                    key.value == "steps",
+                    in_events or key.value == "on",
+                )
         elif isinstance(node, yaml.SequenceNode):
             for item in node.value:
-                walk(item, job, False)
+                walk(item, job, False, in_step, in_events)
 
-    walk(root, "", False)
+    walk(root, "", False, False, False)
     return keys
 
 
@@ -216,10 +224,10 @@ def _undocumented_caps(text: str) -> list[tuple[str, int]]:
 
 _SHELLS = {"bash", "dash", "ksh", "sh", "zsh"}
 _WRAPPER_OPTIONS = {
-    "chrt": {"-p", "-T", "-P", "-D", "-R"},
+    "chrt": {"-o", "-p"},
     "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
     "exec": {"-a"},
-    "ionice": {"-c", "-n", "-p", "-t", "-u"},
+    "ionice": {"-c", "-n", "-p"},
     "nice": {"-n", "--adjustment"},
     "nohup": set(),
     "setsid": set(),
@@ -264,10 +272,21 @@ _WRAPPER_OPTIONS = {
         "--max-args",
         "--max-procs",
         "--max-chars",
-        "--replace",
     },
 }
 _WRAPPER_LOOKUPS = {"command": {"v", "V"}}
+_UV_OPTIONS = {
+    "--config-file",
+    "--directory",
+    "--env-file",
+    "--extra",
+    "--group",
+    "--index",
+    "--project",
+    "--python",
+    "--with",
+    "-p",
+}
 _REDIRECT_OPERATOR = re.compile(r"^\d*(?:[<>]|&>|>&)+$")
 _REDIRECT_TARGET = re.compile(r"^\d*(?:[<>]|&>|>&)")
 
@@ -320,23 +339,27 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                     "exec",
                 }
             ):
-                index += 2
+                index = _skip_options(words, index + 2, _UV_OPTIONS)
                 continue
             if word in _SHELLS:
                 end = _skip_options(words, index + 1, set())
+                option = any(
+                    flag.startswith("-")
+                    and not flag.startswith("--")
+                    and "c" in flag[1:]
+                    for flag in words[index + 1 : end]
+                )
                 if (
-                    "-c" in words[index + 1 : end]
+                    option
                     and end < len(words)
                     and _timeout_command(shell_commands(words[end]))
                 ):
                     return True
-                index = end + 1
-                continue
+                break
             if word == "eval":
                 if _timeout_command(shell_commands(" ".join(words[index + 1 :]))):
                     return True
-                index = len(words)
-                continue
+                break
             if word == "timeout":
                 return True
             break
@@ -403,6 +426,11 @@ jobs:
         "cat <(timeout 5m pytest)",
         ">build.log timeout 5m pytest",
         "2> log timeout 5m pytest",
+        "chrt -o 0 timeout 5m pytest",
+        "ionice -t timeout 5m pytest",
+        "xargs --replace timeout 5m pytest",
+        "uv run --no-sync timeout 5m pytest",
+        "bash -lc 'timeout 5m pytest'",
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -430,6 +458,11 @@ jobs:
         "echo ok >timeout",
         "> timeout",
         "cat <<'EOF'\n$(timeout 5m pytest)\nEOF",
+        "bash -c 'echo \"$0\"' timeout",
+        "bash script.sh timeout",
+        "case $s in\n timeout | foo) echo hi ;;\nesac",
+        "echo \"${RESULT:-'$(timeout 5m pytest)'}\"",
+        'echo "${RESULT:-\\$(timeout 5m pytest)}"',
         "echo timeout-minutes",
     ]
     for run in ignored:
@@ -448,6 +481,13 @@ jobs:
 """
     assert _timeout_keys(document) == [("", 3)]
     assert _undocumented_caps(document) == [("", 3)]
+
+
+def test_a_job_or_event_input_named_timeout_minutes_is_no_cap():
+    """An identifier named `timeout-minutes` sets no job or step timeout."""
+    assert _timeout_keys("jobs: {timeout-minutes: {steps: []}}") == []
+    events = "on: {workflow_dispatch: {inputs: {timeout-minutes: {default: 5}}}}"
+    assert _timeout_keys(events) == []
 
 
 def test_a_scalar_line_is_no_comment_beside_a_key():
