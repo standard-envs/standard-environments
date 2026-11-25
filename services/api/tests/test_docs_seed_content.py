@@ -19,6 +19,7 @@ from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
 from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
 from ge_core.lanes import LANES
 from ge_core.metering.payer import (
     OUTCOME_PAYERS,
@@ -91,6 +92,18 @@ def _table(slug: str, block_id: str) -> dict[str, str]:
     rows = _block(slug, block_id)["content"]["rows"][1:]
     cells = [[_inline(c["content"]) for c in row["cells"]] for row in rows]
     return {row[0]: " | ".join(row[1:]) for row in cells}
+
+
+def test_task_format_names_the_shared_origin_an_allowlisted_antigravity_run_reaches():
+    """2026-11-25: agy's eligibility host opens Google's shared API origin, so the
+    network_mode row names each host the row added and what else it reaches."""
+    row = _table("task-format", "task-format-task-toml-table")[
+        "[environment] network_mode"
+    ]
+    added = REVIEWED_HOSTS["antigravity-cli"].added_inference
+    assert added
+    assert all(host in row for host in added)
+    assert "Cloud Storage" in row
 
 
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():

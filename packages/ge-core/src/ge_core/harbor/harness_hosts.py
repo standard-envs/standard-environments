@@ -185,23 +185,33 @@ def run_hosts(
 def runner_route_hosts(
     harness: str, model_name: str | None, hosts: list[str], *, routed: bool
 ) -> HarnessHosts | None:
-    """The `run_hosts` result whose model hosts are exactly *hosts*, or None when the
-    runner would not have added them; a routed run adds its one endpoint's host."""
+    """Today's `run_hosts` result when *hosts* is its model list, now or before a row's
+    `added_inference`; None when the runner would not add them. Routes add one host."""
     row = harness_hosts(harness)
     if row is None:
         return None
+    reviewed = REVIEWED_HOSTS.get(harness)
+    added = reviewed.added_inference if reviewed else ()
     if not routed:
         plain = run_hosts(harness, model_name)
-        return plain if plain is not None and plain.inference == tuple(hosts) else None
+        return plain if _same_inference(plain, hosts, added) else None
     # The endpoint is read from the list it checks: Harbor's own process writes the
     # trial config outside the agent's container, so a run cannot swap that host.
     endpoints = [host for host in hosts if host not in row.inference]
     if len(endpoints) != 1:
         return None
     derived = run_hosts(harness, model_name, (f"https://{endpoints[0]}",))
-    return (
-        derived if derived is not None and derived.inference == tuple(hosts) else None
-    )
+    return derived if _same_inference(derived, hosts, added) else None
+
+
+def _same_inference(
+    derived: HarnessHosts | None, hosts: list[str], added: tuple[str, ...]
+) -> bool:
+    """Whether *hosts* is *derived*'s model list, as now or before *added* joined it."""
+    if derived is None:
+        return False
+    before = tuple(host for host in derived.inference if host not in added)
+    return tuple(hosts) in (derived.inference, before)
 
 
 def _custom_source(module: str) -> str:

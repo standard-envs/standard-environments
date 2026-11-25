@@ -44,6 +44,9 @@ class HarnessHosts:
     setup: tuple[str, ...]
     inference: tuple[str, ...]
     installers: tuple[str, ...] = ()
+    #: Inference hosts that joined after trials ran without them; such a trial's stored
+    #: list is still the one the runner added, so it stays comparable.
+    added_inference: tuple[str, ...] = ()
 
 
 _NODE_SETUP_HOSTS = (
@@ -82,14 +85,17 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
                 "storage.googleapis.com",
             ),
             installers=("antigravity.google",),
-            # Sign-in fetches the account picture before any model call.
+            # Sign-in fetches the account picture, and its eligibility check reads
+            # www.googleapis.com/oauth2/v2/userinfo, before any model call (2026-11-24).
             inference=(
                 "cloudcode-pa.googleapis.com",
                 "daily-cloudcode-pa.googleapis.com",
                 "oauth2.googleapis.com",
+                "www.googleapis.com",
                 "accounts.google.com",
                 "lh3.googleusercontent.com",
             ),
+            added_inference=("www.googleapis.com",),
         ),
         "gemini-cli": HarnessHosts(
             setup=_NODE_SETUP_HOSTS,

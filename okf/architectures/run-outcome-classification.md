@@ -992,7 +992,9 @@ agent's model hosts to `agent.extra_allowed_hosts` and its setup
 hosts to `environment.extra_allowed_hosts` (`harness_hosts.run_hosts`); Harbor 0.24 also
 writes `environment.stream: false`. `evaluation_config` removes both host lists only when
 `runner_route_hosts` reproduces them from the harness and model; a gateway-routed run
-may add exactly one endpoint host (its gateway). The environment list may be empty (runs
+may add exactly one endpoint host (its gateway). A model list recorded before a host in its
+row's `added_inference` joined (agy's `www.googleapis.com`, 2026-11-25) matches the row
+without that host, so it is the same run. The environment list may be empty (runs
 ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
 (`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
 (`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`, and

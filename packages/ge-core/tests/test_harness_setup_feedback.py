@@ -284,6 +284,47 @@ def test_gemini_inference_refuses_shared_storage_origins(tmp_path):
     assert not plan.verifier_phase.allowed_hosts
 
 
+def test_antigravity_reaches_its_eligibility_check_under_an_empty_allowlist(tmp_path):
+    """RandomBench, 2026-11-24: agy's sign-in check calls www.googleapis.com/oauth2/v2/
+    userinfo and every allowlisted task failed with EOF before any model call."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={
+            "agents": [
+                {"name": "antigravity-cli", "model_name": "antigravity/gemini-4-argon"}
+            ]
+        },
+    )
+    parsed = JobConfig.model_validate(runner._render_config(spec))
+    allowlist = {"network_mode": "allowlist", "allowed_hosts": []}
+    task = TaskConfig.model_validate(
+        {
+            "environment": allowlist,
+            "agent": allowlist,
+            "verifier": {"network_mode": "no-network"},
+        }
+    )
+    plan = resolve_trial_network_plan(
+        task,
+        parsed.agents[0],
+        parsed.environment,
+        parsed.verifier,
+        None,
+        verifier_mode=VerifierEnvironmentMode.SHARED,
+    )
+    assert {
+        "cloudcode-pa.googleapis.com",
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+    } <= set(plan.agent_phase.allowed_hosts)
+    assert not {
+        "storage.googleapis.com",
+        "content-storage.googleapis.com",
+    }.intersection(plan.agent_phase.allowed_hosts)
+    assert not plan.verifier_phase.allowed_hosts
+
+
 #: The allowlist DeepSWE 1.1 fork tasks declare on `[environment]` and `[agent]`.
 _MODEL_ONLY_ALLOWLIST = {
     "network_mode": "allowlist",
