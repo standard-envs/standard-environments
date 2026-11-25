@@ -1,0 +1,42 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-24T23:29:30.979234Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile pass in services/api/src/ge_api/services/review_runners.py from the Batch list through retire against the note's leftover-VM bullets; not reread: the route, launch and relaunch sections, which this change does not touch."
+  details: "The refused-Batch-list sentence now says only the leftover-VM step deletes no VM; retire still deletes an ended job's VM."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T20:09:15.914117Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against relaunch_waiting in services/api/src/ge_api/services/review_runners.py, which lists Batch (line 699) before its first GitHub read (line 701); not reread: the route, launch, relaunch and retire sections, which this change does not touch."
+  details: "The read-order sentence now says a VM created during the pass is missing from its Batch list even while GitHub has not yet listed its runner, instead of claiming it is either listed with its runner or missing."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T20:14:07.377139Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against relaunch_waiting (Batch listed in full before the first GitHub read), GcpBatchClient.list_jobs in packages/ge-core/src/ge_core/gcp_batch/client.py (pages through ListJobs), and relaunch in review_runners.py (RunnerWithoutVm, remove_unused, then launch when the Batch job is missing); not reread: the route and retire sections."
+  details: "The read-order sentence now says only a VM created after the Batch list returns is safe from a lagging GitHub listing; one created before can be deleted, and its still-waiting job is relaunched by a later pass."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T20:25:15.132408Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against the sweep loop in relaunch_waiting (services/api/src/ge_api/services/review_runners.py), its caller in services/worker/src/ge_worker/service.py:8048 (now taken before the call), GcpBatchClient.list_jobs and _view (create_time), and relaunch's RunnerWithoutVm path; not reread: the route and retire sections."
+  details: "The sweep now skips a VM whose Batch create time is at or after the pass began, so a VM a delivery creates while Batch is listing is left for a later pass; the note says so and names the window that remains for VMs created before the pass began."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T20:44:16.167198Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against the late check in relaunch_waiting (create_time >= now, and the kept-as-is comment added above it) and test_a_vm_created_after_the_pass_began_is_left_alone, whose new equal-time case fails when the check is > now; not reread: the route and retire sections."
+  details: "No change to the note: it already says a VM created at or after the pass began is skipped and one created before whose runner no read lists is deleted and later relaunched; this round adds only a code comment and a test case."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-sweep-followup"
+  at: "2026-11-25T21:06:37.874649Z"
+  kind: reread
+  status: pass
+  method: "Reread the leftover-VM bullet against the merged four-line comment above the late check in relaunch_waiting (services/api/src/ge_api/services/review_runners.py) and the create_time >= now test; not reread: the route and retire sections."
+  details: "No change to the note: this round only merges the late check's two comments into one four-line note, which states the same skip and the same deleted-then-relaunched window the note describes."

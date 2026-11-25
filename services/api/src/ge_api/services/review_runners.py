@@ -714,7 +714,12 @@ async def relaunch_waiting(
             runner = vm.name.rsplit("/", 1)[1]
             live = vm.state in LIVE_STATES and vm.state != CANCELLATION_IN_PROGRESS
             ours = vm.labels.get(INSTALLATION_LABEL) == str(installation)
-            if not (live and ours) or names is None or runner in names:
+            # Batch can list while a delivery creates a VM, so one made after the pass
+            # began is left to a later pass. Review finding kept as is: a VM made just
+            # before `now`, or dated before it by clock skew, is deleted while GitHub's
+            # list lags, even read by name; its job relaunches after RELAUNCH_AFTER.
+            late = vm.create_time is not None and vm.create_time >= now
+            if not (live and ours) or late or names is None or runner in names:
                 continue
             # A runner leaving mid-read shifts later pages, so every repository is asked
             # for the name too; one listing it, or a failed read, keeps the VM.

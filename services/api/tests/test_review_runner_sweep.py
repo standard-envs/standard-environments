@@ -4,6 +4,8 @@ read lists its runner or fails."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -114,8 +116,8 @@ async def test_a_failed_runner_read_leaves_that_installations_vms(app_key) -> No
 
 
 class LaunchedMidPass(Estate):
-    """A delivery registers job 4243's runner and creates its VM just after the pass
-    first reads the runner list."""
+    """A delivery creates job 4243's VM just after the pass first reads the runner list,
+    and GitHub lags in listing its runner, so no read in the pass lists it."""
 
     def __init__(self, batch: FakeBatch) -> None:
         """*batch* is where the delivery's VM appears."""
@@ -123,11 +125,11 @@ class LaunchedMidPass(Estate):
         self.batch = batch
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Answer as GitHub does, then launch once the runner list was first read."""
+        """Answer as GitHub does; the first runner read of any kind creates the VM, as a
+        delivery arriving after the pass's Batch read would."""
         response = super().__call__(request)
         path = request.url.path
-        if path.endswith("/actions/runners") and not self.runners:
-            self.runners.append({"id": 33, "name": "review-runner-4243", "busy": False})
+        if path.endswith("/actions/runners") and not self.batch.pool:
             self.batch.pool.append(_vm(4243, state=QUEUED))
         return response
 
@@ -144,6 +146,24 @@ async def test_a_vm_launched_while_the_pass_reads_github_is_left_alone(app_key) 
         assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
     assert batch.pool and batch.deleted == []
+
+
+@pytest.mark.parametrize(("offset", "deleted"), [(-1, True), (0, False), (1, False)])
+async def test_a_vm_created_after_the_pass_began_is_left_alone(
+    app_key, offset, deleted
+) -> None:
+    """A delivery can create a VM while Batch is still listing; one created at or after
+    the pass began is kept though no read lists its runner, one made before is not."""
+    pem, _ = app_key
+    batch = FakeBatch()
+    vm = replace(_vm(4244, state=QUEUED), create_time=NOW + timedelta(seconds=offset))
+    batch.pool = [vm]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(Estate())) as client:
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == ([vm.name] if deleted else [])
 
 
 async def test_a_vm_the_sweep_deleted_is_not_deleted_again_by_relaunch() -> None:
