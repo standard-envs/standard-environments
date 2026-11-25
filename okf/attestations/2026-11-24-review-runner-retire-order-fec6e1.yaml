@@ -1,0 +1,27 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T18:41:08.707131Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole note against review_runners.py on this branch: launch, retire, relaunch, relaunch_waiting, GithubRunners.listed, RunnerShape.request and the tests in test_review_runner_relaunch.py; did not read the worker schedule beyond the relaunch row."
+  details: "The relaunch row deletes review VMs left with no runner, scoped by a new ge-installation Batch label; flow step 6 points to it; one unverified GitHub assumption added."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T18:46:37.357600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md changed (one sentence on what the review-runner-relaunch row does). Searched capacity-model.md for review, relaunch and runner: no match; it cites temporal-orchestration.md as a source only. The rest of the note was not read."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T19:52:02.128497Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole note. Checked the relaunch row (A lost delivery), flow step 6 and Still unproven against relaunch_waiting, relaunch, GithubRunners.listed and _pages on this branch and the four new tests in test_review_runner_relaunch.py; read GitHub's REST reference for List self-hosted runners for a repository (name query parameter). Other sections describe code this round did not change and were checked in this PR's 18:41 reread."
+  details: "The leftover-VM sweep now runs per installation before relaunch and retire, and confirms each candidate with a read by name in every repository of its installation; a listing or a failed read keeps the VM. Unproven list updated for the name read and the JIT-list lag."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T21:19:23.494848Z"
+  kind: reread
+  status: pass
+  method: "Round 4: reread the leftover-VM bullets of the relaunch row and the failure paragraph after them against relaunch_waiting on this branch (the attempt around list_jobs, the per-installation sweep) and test_a_refused_vm_list_skips_only_the_sweep in the new test_review_runner_sweep.py; checked covers against both runner test modules. The rest of the note was not reread this round; it was reread whole at 19:52Z."
+  details: "covers adds test_review_runner_sweep.py, where the sweep tests moved from test_review_runner_relaunch.py; the leftover-VM bullet now says a pass whose Batch list Batch refused deletes no VM."

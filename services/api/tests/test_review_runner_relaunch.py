@@ -38,6 +38,7 @@ from ge_core.gcp_batch.client import (
     SUCCEEDED,
     BatchJobExists,
     BatchJobRequest,
+    BatchJobView,
 )
 
 
@@ -118,6 +119,12 @@ class FakeInstalled(FakeRunners):
     async def finished(self, job: ReviewJob) -> bool:
         """Every job an idle runner here is named for has ended."""
         return True
+
+    async def listed(
+        self, installation_id: int, repository: str, name: str | None = None
+    ) -> set[str]:
+        """The names registered and not yet removed, or only *name* if it is one."""
+        return {n for n in self.registered if name in (None, n)}
 
     async def remove(self, job: ReviewJob, runner_id: int) -> None:
         """Take the runner back by id and free its name, as GitHub does."""
@@ -271,16 +278,18 @@ class Estate:
         runners: list[dict] | None = None,
         states: dict[int, str] | None = None,
         failing: tuple[int, ...] = (),
+        unlisted: bool = False,
     ) -> None:
-        """Each argument is what GitHub lists or reports for this repository; a run
-        with no entry in *jobs*, and a job in *failing*, are answered with a 502."""
+        """Each argument is what GitHub lists or reports for this repository; a run not
+        in *jobs*, a job in *failing* and the runner list while *unlisted* get a 502."""
         self.runs, self.jobs = runs or {}, jobs or {}
         self.runners, self.states = runners or [], states or {}
-        self.failing = failing
+        self.failing, self.unlisted = failing, unlisted
         self.seen: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Answer the token, installation, run, job and runner calls."""
+        """Answer the token, installation, run, job and runner calls; a removed runner
+        leaves the list, and a read by `name` lists only that name, as on GitHub."""
         self.seen.append(request)
         path = request.url.path
         if path.endswith("/access_tokens"):
@@ -312,7 +321,15 @@ class Estate:
             if job_id not in self.states:
                 return httpx.Response(404, json={"message": "Not Found"})
             return httpx.Response(200, json={"status": self.states[job_id]})
-        return httpx.Response(200, json={"runners": _page(request, self.runners)})
+        if request.method == "DELETE":
+            runner_id = int(path.rsplit("/", 1)[1])
+            self.runners = [r for r in self.runners if r["id"] != runner_id]
+            return httpx.Response(204)
+        if self.unlisted:
+            return httpx.Response(502, json={"message": "Server Error"})
+        name = request.url.params.get("name")
+        runners = [r for r in self.runners if name is None or r["name"] == name]
+        return httpx.Response(200, json={"runners": _page(request, runners)})
 
 
 def _job(job_id: int, created_at: str, *, status: str = "queued", labels=LABELS):
@@ -424,6 +441,10 @@ async def test_a_runner_only_named_like_ours_is_never_taken_for_one(app_key) -> 
         github = GithubRunners(5772031, pem, client)
         assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
+    # Review finding shown invalid: the valid runner does not mask a malformed one.
+    # `deleted` is a list, so a name misread as job 4242 deletes the same VM again.
+    # With `idle()` changed to accept `04242` and `+4242`, this assert failed on two
+    # extra deletes.
     assert batch.deleted == [VM]
 
 
@@ -490,8 +511,8 @@ async def test_one_repositorys_failure_skips_no_other_repository() -> None:
 
 
 async def test_one_installations_failure_skips_no_other_installation() -> None:
-    """An installation whose repositories cannot be listed still lets the next
-    installation's jobs start, and the pass fails once every one was read."""
+    """An installation whose repositories cannot be listed keeps its VMs and lets the
+    next installation's jobs start, and the pass fails once every one was read."""
     other = ReviewJob("queued", 5151, "acme/gadgets", 78, LABELS)
 
     class TwoInstallations(FakeInstalled):
@@ -518,11 +539,13 @@ async def test_one_installations_failure_skips_no_other_installation() -> None:
             return [other]
 
     github, batch = TwoInstallations(), FakeBatch()
+    batch.pool = [_vm(JOB.job_id)]
 
     with pytest.raises(RuntimeError, match="installation 77: RuntimeError"):
         await relaunch_waiting(github, batch, SHAPE, NOW)
 
     assert [request.job_id for request in batch.requests] == [other.runner]
+    assert batch.deleted == []
 
 
 async def test_a_failed_runner_listing_still_starts_the_waiting_jobs() -> None:
@@ -677,3 +700,14 @@ async def test_each_repository_in_a_pass_gets_a_token_for_itself(app_key) -> Non
         ("gadgets", "Bearer ghs_gadgets"),
         ("widgets", "Bearer ghs_widgets"),
     ]
+
+
+def _vm(job_id: int, *, state: str = RUNNING, installation: int | None = 77):
+    """A runner's Batch job as Batch lists it, labelled as `RunnerShape.request` does;
+    *installation* None is a VM started before that label existed."""
+    job = replace(JOB, job_id=job_id, installation_id=installation or 0)
+    labels = dict(SHAPE.request(job, "jit").labels)
+    if installation is None:
+        del labels["ge-installation"]
+    name = SHAPE.job_name(job.runner)
+    return BatchJobView(name=name, uid=str(job_id), state=state, labels=labels)
