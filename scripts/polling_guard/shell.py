@@ -188,13 +188,20 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
         offset += 1
     while offset < len(text):
         char = text[offset]
-        if char in " \t\r\n;&|<>()":
-            break
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                word.append(char)
+            offset += 1
+            continue
         if char in "'\"":
-            quote = char if not quote else ""
+            quote = char
             quoted = True
             offset += 1
             continue
+        if char in " \t\r\n;&|<>()":
+            break
         if char == "\\":
             quoted = True
             offset += 1
@@ -544,20 +551,9 @@ def _parameter_commands(text: str) -> list[list[str]]:
     """The commands a text runs through the substitutions it contains."""
     commands: list[list[str]] = []
     index = 0
-    quote = ""
     while index < len(text):
-        char = text[index]
-        if char == "\\":
+        if text[index] == "\\":
             index += 2
-            continue
-        if quote:
-            if char == quote:
-                quote = ""
-            index += 1
-            continue
-        if char == "'":
-            quote = "'"
-            index += 1
             continue
         if text.startswith("$(", index):
             end = _closing(text, index + 1, ")")
@@ -586,6 +582,7 @@ def shell_commands(source: str) -> list[list[str]]:
     case_depth = 0
     case_pattern = False
     array_depth = 0
+    glob_depth = 0
     index = 0
 
     def opens_case() -> bool:
@@ -609,7 +606,7 @@ def shell_commands(source: str) -> list[list[str]]:
         elif text == "esac":
             case_depth = max(0, case_depth - 1)
             case_pattern = False
-        elif text == "in" and case_depth and commands[-1][:1] == ["case"]:
+        elif text == "in" and case_depth and "case" in commands[-1]:
             case_pattern = True
             return
         if case_pattern:
@@ -661,6 +658,11 @@ def shell_commands(source: str) -> list[list[str]]:
             index = end + 1
             continue
         if not quote:
+            if glob_depth:
+                word.append(char)
+                glob_depth += (char == "(") - (char == ")")
+                index += 1
+                continue
             if char == "#" and not word:
                 newline = script.find("\n", index)
                 index = len(script) if newline < 0 else newline
@@ -688,6 +690,12 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
                 continue
             if char == "(":
+                if word and word[-1] in "@*+?!":
+                    word.append(char)
+                    glob_depth = 1
+                    tail = char
+                    index += 1
+                    continue
                 if array_depth or "".join(word).endswith("="):
                     end_word()
                     array_depth += 1
@@ -719,7 +727,10 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
                 continue
             if char.isspace() or char in ";&|":
-                if case_depth and char in ";&" and index and script[index - 1] in ";&":
+                if case_depth and (
+                    (char == ";" and index and script[index - 1] == ";")
+                    or (char == "&" and index and script[index - 1] == ";")
+                ):
                     case_pattern = True
                 end_word()
                 if (char in ";&|" or char == "\n") and commands[-1]:

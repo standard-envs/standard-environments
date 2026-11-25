@@ -18,3 +18,17 @@
   status: pass
   method: "Read the sentence against cli/tests/test_ci_gate.py's current guard after #2787: it reads every YAML key form, the shell's command words, a shell's -c payload and an unquoted here-document's substitutions; did not re-read the hook, lane or budget sections."
   details: "Qualified the quoted-prose claim: a shell's -c payload and an unquoted here-document's substitutions are read because the shell runs them."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T22:01:49.964948Z"
+  kind: reread
+  status: pass
+  method: "Read the guard's sentence against cli/tests/test_ci_timeout_guard.py after moving the timeout matcher and its tests there: every YAML key form, command position, shell -c payload (not under -n) and unquoted here-document substitutions; did not re-read the hook, lane or budget sections."
+  details: "The timeout guard now lives in its own test module, named as the note's source and in the sentence."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T22:01:51.593344Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the quoted-delimiter, case-pattern, extended-glob and parameter-expansion fixes; ran the polling guard's shell, common, python, config and policy tests and the guard's timeout tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "Quoted here-document delimiters keep their quoted span; shell_commands reads backticks and substitutions for the CI timeout guard while shell_sites keeps its boundaries."
