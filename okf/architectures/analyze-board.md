@@ -1446,7 +1446,7 @@ change to the family projects them.
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,
-and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint, and every member mark since 2026-11-25 (`_mark_member_boards`, which then appends added members with `follow_added_members`), locks its pinned campaigns `FOR UPDATE` at once
+and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint, and every member mark that can add since 2026-11-25 (`_mark_member_boards`, which then appends added members with `follow_added_members`; a reorder or drop passes none), locks its pinned campaigns `FOR UPDATE` at once
 (`follow_queued_jobs`, `ending`), since a weaker lock upgraded later deadlocks with a sweep's key share. A repoint runs its comparison step, the only one that locks an issue, after
 its campaign locks.
 Only `testing.py` and tests clear the record (`forget_for_harness`), where a test stands in

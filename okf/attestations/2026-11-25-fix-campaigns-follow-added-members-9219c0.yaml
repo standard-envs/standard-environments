@@ -47,3 +47,24 @@
   status: pass
   method: "Reread the edited passages (campaigns.md pinned-list paragraph, custom-benchmarks.md member-edit paragraph, analyze-board.md lock-order paragraph, docs-authoring.md campaigns guide sentence) against _mark_member_boards, follow_added_members and migration 7d41c0e9a5b3; rest of each note not reread"
   details: "An add now reaches a live Community campaign: _mark_member_boards locks pinned campaigns FOR UPDATE and appends missing families as open tiles after the last ordinal; migration 7d41c0e9a5b3 backfills live campaigns once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T17:31:26.954635Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: reread campaigns.md pinned-list paragraph, analyze-board.md lock-order paragraph and custom-benchmarks.md member-edit sentence against _mark_member_boards (adding), follow_queued_jobs/lock_campaigns (withdrawing), follow_added_members and the split backfill; rest of each note not reread"
+  details: "A drop that withdraws carried scores locks those campaigns FOR UPDATE and a pure reorder locks none; a new tile this setup already scored is carried at the next join or reconcile pass; a family already tiled gets no tile for a later-appended version."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T17:31:26.954635Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: reread campaigns.md pinned-list paragraph, analyze-board.md lock-order paragraph and custom-benchmarks.md member-edit sentence against _mark_member_boards (adding), follow_queued_jobs/lock_campaigns (withdrawing), follow_added_members and the split backfill; rest of each note not reread"
+  details: "A drop that withdraws carried scores locks those campaigns FOR UPDATE and a pure reorder locks none; a new tile this setup already scored is carried at the next join or reconcile pass; a family already tiled gets no tile for a later-appended version."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T17:31:26.954635Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: reread campaigns.md pinned-list paragraph, analyze-board.md lock-order paragraph and custom-benchmarks.md member-edit sentence against _mark_member_boards (adding), follow_queued_jobs/lock_campaigns (withdrawing), follow_added_members and the split backfill; rest of each note not reread"
+  details: "A drop that withdraws carried scores locks those campaigns FOR UPDATE and a pure reorder locks none; a new tile this setup already scored is carried at the next join or reconcile pass; a family already tiled gets no tile for a later-appended version."

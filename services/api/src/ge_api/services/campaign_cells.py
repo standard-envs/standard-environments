@@ -294,9 +294,10 @@ async def follow_added_members(
         aliased(Task),
         aliased(CampaignTask),
     )
-    # A tile of any version counts: a finished tile keeps the version it ran on. Review
-    # finding shown invalid: two versions of one family both get tiles, as `_pin` gives
-    # them, and production's custom benchmarks hold no such pair (read 2026-11-25).
+    # A tile of any version counts: a finished tile keeps the version it ran on, and a
+    # family already tiled gets no tile for a version appended later. Review finding
+    # shown invalid: a fresh pin tiles both versions of such a pair, but production's
+    # custom benchmarks hold no two versions of one family (read 2026-11-25).
     tiled = (
         sa.select(tile.task_id)
         .join(tile_task, tile_task.task_id == tile.task_id)

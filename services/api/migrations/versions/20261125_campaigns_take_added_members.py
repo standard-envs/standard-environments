@@ -8,16 +8,22 @@ down_revision = "c3a9e4f1b726"
 branch_labels = None
 depends_on = None
 
-#: One statement: lock the live campaigns in id order, append each member whose task
-#: (org, name) has no tile after the last ordinal in member order, and count them; a
-#: start not yet pinned is skipped, since its `_pin` copies every member.
-BACKFILL = """
+LIVE = "status IN ('starting', 'filling', 'open') AND custom_benchmark_id IS NOT NULL"
+
+#: Benchmarks, then campaigns, lock FOR UPDATE as member writers take them, so the
+#: append's own fresh snapshot reads any version save that committed while it waited.
+LOCKS = (
+    f"""SELECT benchmark_id FROM custom_benchmarks WHERE benchmark_id IN (
+        SELECT custom_benchmark_id FROM campaigns WHERE {LIVE}
+    ) ORDER BY benchmark_id FOR UPDATE""",
+    f"SELECT campaign_id FROM campaigns WHERE {LIVE} ORDER BY campaign_id FOR UPDATE",
+)
+
+#: Each member whose task (org, name) has no tile goes after the last ordinal in member
+#: order, and is counted; a start not yet pinned is skipped, as its `_pin` copies all.
+APPEND = f"""
 WITH live AS (
-    SELECT campaign_id, custom_benchmark_id FROM campaigns
-    WHERE custom_benchmark_id IS NOT NULL
-      AND status IN ('starting', 'filling', 'open')
-    ORDER BY campaign_id
-    FOR UPDATE
+    SELECT campaign_id, custom_benchmark_id FROM campaigns WHERE {LIVE}
 ), added AS (
     INSERT INTO campaign_tasks (campaign_id, task_id, ordinal, task_name, state)
     SELECT live.campaign_id, member.task_id,
@@ -46,10 +52,13 @@ FROM (SELECT campaign_id, count(*) AS count FROM added GROUP BY campaign_id) gro
 WHERE campaigns.campaign_id = grown.campaign_id
 """
 
+BACKFILL = (*LOCKS, APPEND)
+
 
 def upgrade() -> None:
     """Append the missing members to every live Community campaign once."""
-    op.execute(BACKFILL)
+    for statement in BACKFILL:
+        op.execute(statement)
 
 
 def downgrade() -> None:
