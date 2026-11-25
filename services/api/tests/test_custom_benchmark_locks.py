@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -13,6 +14,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     Submission,
@@ -102,6 +105,143 @@ async def test_membership_cannot_change_under_a_comparison_being_prepared(
             )
         await reordering.rollback()
         await preparing.rollback()
+
+
+async def _live_campaign(factory, prefix: str, *, extra: int = 0):
+    """An open campaign whose two tiles are its benchmark's two fork members, and
+    *extra* more of the owner's forks not yet members; the ids, in that order."""
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        forks = [
+            Task(
+                org=OWNER.user_id,
+                name=f"{prefix}-fork-{index}",
+                version=1,
+                digest="sha256:" + uuid4().hex + uuid4().hex,
+                contributor_id=OWNER.user_id,
+                title=f"Fork {index}",
+                forked_from_digest="sha256:" + "d" * 64,
+            )
+            for index in range(2 + extra)
+        ]
+        seed.add_all(forks)
+        await seed.flush()
+        await project_before_locks(seed)
+        benchmark = await create_custom_benchmark(
+            seed,
+            OWNER,
+            BenchmarkFields(
+                name=prefix,
+                description="",
+                domain_keys=("software_computing",),
+                capability_keys=("coding_software_maintenance",),
+                environment_keys=(),
+                tags=(),
+            ),
+        )
+        await append_forks(seed, benchmark, forks[:2])
+        # Published as `set_published` leaves it, since only a published one can start.
+        benchmark.visibility = "public"
+        benchmark.published_at = datetime.now(UTC)
+        benchmark.published_by = OWNER.user_id
+        campaign = Campaign(
+            custom_benchmark_id=benchmark.benchmark_id,
+            started_by=OWNER.user_id,
+            status="open",
+            setup={},
+            harness="claude-code",
+            harness_version="1",
+            provider="anthropic",
+            model=f"{prefix}-model",
+            task_total=2,
+        )
+        seed.add(campaign)
+        await seed.flush()
+        seed.add_all(
+            CampaignTask(
+                campaign_id=campaign.campaign_id,
+                task_id=fork.task_id,
+                ordinal=ordinal,
+                task_name=fork.name,
+                state="open",
+            )
+            for ordinal, fork in enumerate(forks[:2])
+        )
+        await seed.commit()
+    return benchmark.benchmark_id, campaign.campaign_id, [f.task_id for f in forks]
+
+
+async def _hold_join(session, campaign_id: UUID) -> None:
+    """Take the key share `_hold_open` takes for a join's whole transaction."""
+    await session.execute(
+        sa.select(Campaign.campaign_id)
+        .where(Campaign.campaign_id == campaign_id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
+async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) -> None:
+    """Pre-push review 2026-11-25: every member write took its live campaigns FOR
+    UPDATE to append members, so a reorder, which adds none, queued behind joins."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, campaign_id, ids = await _live_campaign(factory, "reordered")
+
+    async with factory() as joining, factory() as reordering:
+        await _hold_join(joining, campaign_id)
+        await reordering.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        # An admin, since only an admin reorders a published benchmark.
+        await set_member_order(reordering, REVIEWER, benchmark_id, ids[::-1], ids)
+        await reordering.rollback()
+        await joining.rollback()
+
+
+async def test_an_add_waits_out_a_join_then_appends_its_tile(isolated_engine) -> None:
+    """Code review, PR 2782: an add that did not wait on a join's key share could grow
+    the pin while that join read it; the add waits, then appends after the join."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, campaign_id, ids = await _live_campaign(factory, "added", extra=1)
+
+    async def append(session) -> None:
+        """Append the third fork as the append route does, under the benchmark lock."""
+        benchmark = await session.get(
+            CustomBenchmark, benchmark_id, with_for_update=True
+        )
+        added = await session.get(Task, ids[2])
+        assert benchmark is not None and added is not None
+        await append_forks(session, benchmark, [added])
+
+    async with factory() as joining, factory() as adding:
+        await _hold_join(joining, campaign_id)
+        # A one-shot deadline in place of watching for the wait (Devin, PR 2782).
+        await adding.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await append(adding)
+        await adding.rollback()
+        await joining.commit()
+    async with factory() as adding:
+        await append(adding)
+        await adding.commit()
+
+    async with factory() as check:
+        tiles = (
+            await check.execute(
+                sa.select(
+                    CampaignTask.ordinal, CampaignTask.task_id, CampaignTask.state
+                )
+                .where(CampaignTask.campaign_id == campaign_id)
+                .order_by(CampaignTask.ordinal)
+            )
+        ).all()
+        total = await check.scalar(
+            sa.select(Campaign.task_total).where(Campaign.campaign_id == campaign_id)
+        )
+    assert [tuple(tile) for tile in tiles] == [
+        (0, ids[0], "open"),
+        (1, ids[1], "open"),
+        (2, ids[2], "open"),
+    ]
+    assert total == 3
 
 
 async def test_a_private_save_takes_the_task_lock_before_the_draft_lock(
