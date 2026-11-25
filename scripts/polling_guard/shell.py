@@ -639,6 +639,11 @@ def shell_commands(source: str) -> list[list[str]]:
             tail = ""
             index += 1
             continue
+        if script.startswith("$((", index):
+            end = _closing(script, index + 1, ")")
+            substitutions.extend(_parameter_commands(script[index + 3 : end]))
+            index = end + 1
+            continue
         if script.startswith("$(", index):
             end = _closing(script, index + 1, ")")
             substitutions.extend(shell_commands(script[index + 2 : end]))
