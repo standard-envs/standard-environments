@@ -61,3 +61,10 @@
   status: pass
   method: "Read the PlacementConfigError sentence against placement.declared_fallback and the ge_worker.service launch handler (nack failure_reason environment_configuration, failure_retryable False). The rest of the note was not re-read."
   details: "declared_fallback raises PlacementConfigError when no configured region sells. Launch nack environment_configuration not retryable."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T20:32:04.831310Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks sentence that _placement_settings applies the same narrowing against gcp_batch_runner._placement_settings, which calls _limit_zones after for_shapes. The rest of the note was not re-read."
+  details: "runner _placement_settings calls _limit_zones. Declared indexes kept. Zones that do not sell the shape are dropped."

@@ -165,13 +165,15 @@ def _ultra_gpus(machine_type: str) -> int | None:
     """GPU count of `a2-ultragpu-Ng`, else None."""
     base = machine_type.partition("+")[0]
     suffix = base.rsplit("-", 1)[-1]
+    digits = suffix[:-1]
     if not (
         base.startswith("a2-ultragpu-")
         and suffix.endswith("g")
-        and suffix[:-1].isdigit()
+        and digits.isascii()
+        and digits.isdigit()
     ):
         return None
-    count = int(suffix[:-1])
+    count = int(digits)
     return count if count >= 1 else None
 
 
