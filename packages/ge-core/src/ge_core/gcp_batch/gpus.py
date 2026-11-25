@@ -1,8 +1,8 @@
 """GPU shapes for the GCP Batch lane: one registry row per GPU type.
 
 A GPU shape is the machine-type string placement already keys everything on,
-with an attached accelerator spelled `+<accelerator>:<count>` (N1). G2 types
-imply their L4s, so their shape is the plain machine type.
+with an attached accelerator spelled `+<accelerator>:<count>` (N1). G2 and A2
+types imply their GPUs, so their shape is the plain machine type.
 """
 
 from __future__ import annotations
@@ -23,11 +23,13 @@ __all__ = [
     "GpuUnavailable",
     "ShapeGpu",
     "attached_shape",
+    "builtin_vcpus",
     "gpu_of",
     "gpu_requests",
     "gpu_shapes",
     "machine_of",
     "task_gpu_requests",
+    "zones_for",
 ]
 
 #: The project-wide cap every GPU in every region draws on.
@@ -57,9 +59,20 @@ class GpuOffering(NamedTuple):
     machine_types: Mapping[int, tuple[str, ...]]
     #: True: Batch takes an `accelerators` block (N1); False: the type implies it (G2).
     attached: bool
+    #: Zones that sell this GPU. Empty: every zone the candidate already lists.
+    zones: tuple[str, ...] = ()
 
 
 _N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
+#: `a2-ultragpu-Ng` sells N GPUs and 12 vCPUs per GPU (GCP machine table).
+_A2_ULTRA_VCPUS_PER_GPU = 12
+_A2_ULTRA_ZONES = (
+    "us-central1-a",
+    "us-central1-c",
+    "us-east4-c",
+    "us-east5-a",
+    "us-east5-b",
+)
 
 #: GPU type -> offering, cheapest first: the order a task without `gpu_types` gets.
 GPU_OFFERINGS: dict[str, GpuOffering] = {
@@ -81,6 +94,19 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
             8: ("g2-standard-96",),
         },
         attached=False,
+    ),
+    "A100-80GB": GpuOffering(
+        accelerator="nvidia-a100-80gb",
+        quota_metric="NVIDIA_A100_80GB_GPUS",
+        preemptible_metric="PREEMPTIBLE_NVIDIA_A100_80GB_GPUS",
+        machine_types={
+            1: ("a2-ultragpu-1g",),
+            2: ("a2-ultragpu-2g",),
+            4: ("a2-ultragpu-4g",),
+            8: ("a2-ultragpu-8g",),
+        },
+        attached=False,
+        zones=_A2_ULTRA_ZONES,
     ),
 }
 
@@ -130,9 +156,39 @@ def gpu_of(shape: str) -> ShapeGpu | None:
     return None
 
 
+def builtin_vcpus(machine_type: str) -> int | None:
+    """vCPUs of `a2-ultragpu-Ng` (12 per GPU), else None."""
+    base = machine_type.partition("+")[0]
+    suffix = base.rsplit("-", 1)[-1]
+    if not (
+        base.startswith("a2-ultragpu-")
+        and suffix.endswith("g")
+        and suffix[:-1].isdigit()
+    ):
+        return None
+    count = int(suffix[:-1])
+    if count < 1:
+        return None
+    return count * _A2_ULTRA_VCPUS_PER_GPU
+
+
 def _vcpus(machine_type: str) -> int:
-    """Registry rows are all `<family>-standard-<vcpus>`."""
+    """vCPUs a registry machine type gives."""
+    found = builtin_vcpus(machine_type)
+    if found is not None:
+        return found
     return int(machine_type.rsplit("-", 1)[1])
+
+
+def zones_for(shapes: list[str]) -> frozenset[str] | None:
+    """Union of offering zones, or None when any shape is unrestricted."""
+    found: set[str] = set()
+    for shape in shapes:
+        gpu = gpu_of(shape)
+        if gpu is None or not gpu.offering.zones:
+            return None
+        found.update(gpu.offering.zones)
+    return frozenset(found)
 
 
 def _canonical(gpu_type: str) -> str | None:

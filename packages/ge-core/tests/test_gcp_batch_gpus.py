@@ -31,9 +31,11 @@ from ge_core.gcp_batch.gpus import (
     task_gpu_requests,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.gcp_batch.machine_types import machine_vcpus, quota_metric_for
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import (
     CapacityClient,
+    PlacementCandidate,
     PlacementConfigError,
     binding_metric,
     eligible_candidates,
@@ -51,6 +53,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "worldauditbench_threejs"
 TASK_TOML = (FIXTURES / "task.toml").read_text()
 T4 = "n1-standard-4+nvidia-tesla-t4:1"
 L4 = "g2-standard-4"
+A100 = "a2-ultragpu-1g"
+A100_GPUS = {"agent": {"count": 1, "types": ["A100-80GB"]}}
 #: What admission writes for a worldauditbench task (`JobSubmission.sandbox_gpus`).
 WORLD_GPUS = {"agent": {"count": 1, "types": ["T4", "L4"]}}
 
@@ -77,7 +81,7 @@ def test_shapes_follow_the_tasks_type_order() -> None:
 
 
 def test_no_declared_types_means_any_small_gpu_t4_first() -> None:
-    assert gpu_shapes(GpuRequest(count=1), vcpus=4) == [T4, L4]
+    assert gpu_shapes(GpuRequest(count=1), vcpus=4) == [T4, L4, A100]
 
 
 def test_unregistered_types_are_skipped_and_none_left_refuses() -> None:
@@ -99,6 +103,58 @@ def test_shapes_read_back_their_gpus() -> None:
     assert l4 is not None and (l4.gpu_type, l4.gpus) == ("L4", 1)
     assert gpu_of("n2-standard-4") is None
     assert machine_of(T4) == "n1-standard-4" and machine_of(L4) == L4
+
+
+@pytest.mark.parametrize("name", ["A100-80GB", "a100-80gb", "nvidia-a100-80gb"])
+def test_a100_80gb_matches_its_names(name: str) -> None:
+    assert gpu_shapes(GpuRequest(count=1, types=(name,)), vcpus=4) == [A100]
+
+
+def test_bare_a100_is_not_the_80gb_offering() -> None:
+    with pytest.raises(GpuUnavailable, match="A100"):
+        gpu_shapes(GpuRequest(count=1, types=("A100",)), vcpus=4)
+
+
+def test_a100_80gb_reads_back_its_shape_quota_and_zones() -> None:
+    gpu = gpu_of(A100)
+    assert gpu is not None
+    assert (gpu.gpu_type, gpu.gpus, gpu.offering.attached) == ("A100-80GB", 1, False)
+    assert gpu.offering.accelerator == "nvidia-a100-80gb"
+    assert gpu.quota_metric("STANDARD") == "NVIDIA_A100_80GB_GPUS"
+    assert gpu.quota_metric("SPOT") == "PREEMPTIBLE_NVIDIA_A100_80GB_GPUS"
+    assert gpu.offering.zones == (
+        "us-central1-a",
+        "us-central1-c",
+        "us-east4-c",
+        "us-east5-a",
+        "us-east5-b",
+    )
+    assert gpu_of("a2-ultragpu-2g") is not None and gpu_of("a2-ultragpu-2g").gpus == 2
+    assert gpu_shapes(GpuRequest(count=2, types=("A100-80GB",)), vcpus=4) == [
+        "a2-ultragpu-2g"
+    ]
+    assert gpu_shapes(GpuRequest(count=4, types=("A100-80GB",)), vcpus=4) == [
+        "a2-ultragpu-4g"
+    ]
+    assert gpu_shapes(GpuRequest(count=8, types=("A100-80GB",)), vcpus=4) == [
+        "a2-ultragpu-8g"
+    ]
+
+
+def test_four_vcpus_place_on_a2_ultragpu_1g() -> None:
+    """1 x A100-80GB is 12 vCPUs. A task that asks for 4 takes that shape."""
+    assert machine_vcpus(A100) == 12
+    assert machine_vcpus("a2-ultragpu-2g") == 24
+    assert machine_vcpus("a2-ultragpu-4g") == 48
+    assert machine_vcpus("a2-ultragpu-8g") == 96
+    assert quota_metric_for(A100) is None
+    assert gpu_shapes(GpuRequest(count=1, types=("A100-80GB",)), vcpus=4) == [A100]
+    assert gpu_shapes(GpuRequest(count=1, types=("A100-80GB",)), vcpus=12) == [A100]
+    settings, requested = phase_placement(_settings(), {"gpus": A100_GPUS})
+    assert requested is None
+    assert settings.machine_type == A100
+    with pytest.raises(GpuUnavailable, match="13 vCPUs"):
+        gpu_shapes(GpuRequest(count=1, types=("A100-80GB",)), vcpus=13)
 
 
 # --- the Batch job spec ----------------------------------------------------------
@@ -150,6 +206,15 @@ def test_l4_job_names_the_g2_type_and_no_accelerator_block() -> None:
     instance = job.allocation_policy.instances[0]
     assert instance.install_gpu_drivers is True
     assert instance.policy.machine_type == "g2-standard-4"
+    assert list(instance.policy.accelerators) == []
+    assert len(job.task_groups[0].task_spec.runnables) == 4
+
+
+def test_a100_job_names_the_a2_type_and_no_accelerator_block() -> None:
+    job = _build(A100)
+    instance = job.allocation_policy.instances[0]
+    assert instance.install_gpu_drivers is True
+    assert instance.policy.machine_type == A100
     assert list(instance.policy.accelerators) == []
     assert len(job.task_groups[0].task_spec.runnables) == 4
 
@@ -436,6 +501,84 @@ def test_a_group_decided_gpu_shape_leads_and_never_sizes_a_cpu_phase() -> None:
     cpu, requested = phase_placement(_settings(), kwargs, "grader")
     assert requested is None
     assert cpu.placements[0].machine_types == ["n2-standard-4", "c2d-standard-4"]
+
+
+def _wide_settings() -> Any:
+    """Home us-east1 plus the regions that sell a2-ultragpu, each with its zones."""
+    rows = (
+        ("us-east1", ["us-east1-b", "us-east1-c", "us-east1-d"], None),
+        (
+            "us-central1",
+            ["us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"],
+            "ge-batch-subnet-us-central1",
+        ),
+        (
+            "us-east4",
+            ["us-east4-a", "us-east4-b", "us-east4-c"],
+            "ge-batch-subnet-us-east4",
+        ),
+        (
+            "us-east5",
+            ["us-east5-a", "us-east5-b", "us-east5-c"],
+            "ge-batch-subnet-us-east5",
+        ),
+    )
+    return batch_settings(
+        machine_type="n2-standard-4",
+        fallback_machine_type="c2d-standard-4",
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=zones,
+                subnetwork=subnetwork,
+                machine_types=["n2-standard-4"],
+            )
+            for region, zones, subnetwork in rows
+        ],
+    )
+
+
+def test_a100_phase_keeps_only_zones_that_sell_a2_ultragpu() -> None:
+    settings, _ = phase_placement(_wide_settings(), {"gpus": A100_GPUS})
+    assert [c.machine_types for c in settings.placements] == [[A100], [A100], [A100]]
+    assert [(c.region, c.zones) for c in settings.placements] == [
+        ("us-central1", ["us-central1-a", "us-central1-c"]),
+        ("us-east4", ["us-east4-c"]),
+        ("us-east5", ["us-east5-a", "us-east5-b"]),
+    ]
+    home, _ = phase_placement(_settings(), {"gpus": A100_GPUS})
+    assert home.machine_type == A100
+    assert home.placements == []
+
+
+def test_t4_and_l4_phases_keep_every_zone() -> None:
+    before = _wide_settings()
+    settings, _ = phase_placement(before, {"gpus": WORLD_GPUS})
+    assert [(c.region, c.zones) for c in settings.placements] == [
+        (c.region, c.zones) for c in before.placements
+    ]
+    assert [c.machine_types for c in settings.placements] == [[T4, L4]] * 4
+
+
+async def test_a100_places_on_its_gpu_quota_not_cpus() -> None:
+    """An exhausted CPUS row does not block A2. The A100-80GB row does."""
+    settings, _ = phase_placement(_wide_settings(), {"gpus": A100_GPUS})
+    capacity = _GpuCapacity()
+    capacity.region["CPUS"] = (24.0, 24.0)
+    capacity.region["NVIDIA_A100_80GB_GPUS"] = (1.0, 0.0)
+    fits = await eligible_candidates(settings, capacity, machine_type=A100, vm_count=3)
+    assert [fit.region for fit in fits] == ["us-central1", "us-east4", "us-east5"]
+    assert fits[0].zones == ["us-central1-a", "us-central1-c"]
+    assert all(fit.available_vm_count == 1 for fit in fits)
+    assert all(
+        fit.pacing is not None and fit.pacing.metric == "NVIDIA_A100_80GB_GPUS"
+        for fit in fits
+    )
+    capacity.region["NVIDIA_A100_80GB_GPUS"] = (0.0, 0.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=A100, vm_count=1)
+        == []
+    )
 
 
 def test_cpu_jobs_place_exactly_as_before() -> None:

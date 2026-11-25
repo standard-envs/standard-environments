@@ -28,6 +28,7 @@ from ge_core.gcp_batch.gpus import (
     gpu_requests,
     gpu_shapes,
     machine_of,
+    zones_for,
 )
 from ge_core.gcp_batch.machine_types import (
     PREEMPTIBLE_METRIC,
@@ -1096,6 +1097,19 @@ def phase_shapes(
     return shapes
 
 
+def _limit_zones(settings: GcpBatchSettings, shapes: list[str]) -> GcpBatchSettings:
+    """Drop zones and regions that do not sell `shapes`. Never leave `zones=[]`."""
+    allowed = zones_for(shapes)
+    if allowed is None:
+        return settings
+    kept = []
+    for candidate in settings.placements:
+        zones = [zone for zone in candidate.zones if zone in allowed]
+        if zones:
+            kept.append(candidate.model_copy(update={"zones": zones}))
+    return settings.model_copy(update={"placements": kept})
+
+
 def phase_placement(
     settings: GcpBatchSettings,
     environment_kwargs: Mapping[str, Any],
@@ -1105,7 +1119,7 @@ def phase_placement(
     its GPU shapes, so it can never land on a CPU type (fail closed)."""
     shapes = phase_shapes(settings, environment_kwargs, phase)
     if shapes:
-        return settings.for_shapes(shapes), None
+        return _limit_zones(settings.for_shapes(shapes), shapes), None
     raw = environment_kwargs.get("machine_type")
     requested = str(raw) if raw else None
     # A GPU group's decided shape never sizes a CPU phase.
