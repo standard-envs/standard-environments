@@ -450,3 +450,104 @@ async def _backfill(session) -> None:
     spec.loader.exec_module(migration)
     for statement in migration.BACKFILL:
         await session.execute(sa.text(statement))
+
+
+async def test_a_batch_add_keeps_member_order_in_the_service_and_the_backfill(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex review, PR 2782: two members appended in one request get tiles in member
+    order after the last ordinal, and the migration's backfill orders them the same."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:4]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    batch = [await session.get(Task, tasks[6]), await session.get(Task, tasks[4])]
+    assert all(task is not None for task in batch)
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={
+            "tasks": [
+                {"task_id": str(task.task_id), "digest": task.digest}
+                for task in batch
+                if task is not None
+            ]
+        },
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    expected = [(4, tasks[6]), (5, tasks[4])]
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells][-2:] == expected
+    # The same two members untiled again, as the backfill found them.
+    campaign_id = UUID(started["campaign_id"])
+    await session.execute(
+        sa.delete(CampaignTask).where(
+            CampaignTask.campaign_id == campaign_id, CampaignTask.ordinal >= 4
+        )
+    )
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == campaign_id)
+        .values(task_total=4)
+    )
+    await _backfill(session)
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells][-2:] == expected
+    campaign = await session.get(Campaign, campaign_id)
+    assert campaign is not None
+    await session.refresh(campaign)
+    assert campaign.task_total == 6
+
+
+async def test_an_add_whose_follow_failed_still_reaches_the_live_campaign(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Codex review, PR 2782: when the follow's savepoint fails, the member edit still
+    commits, and the second pass gives the live campaign its added tile and total."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+    real, calls = campaign_cells.lock_campaigns, [0]
+
+    async def failing(session, campaigns, *, ending=False) -> None:
+        """Fail the follow's first campaign lock, as a lost savepoint would."""
+        calls[0] += 1
+        if calls[0] == 1:
+            raise RuntimeError("lost savepoint")
+        await real(session, campaigns, ending=ending)
+
+    monkeypatch.setattr(campaign_cells, "lock_campaigns", failing)
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    assert calls[0] >= 1
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells][-1] == (6, tasks[6])
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None
+    await session.refresh(campaign)
+    assert campaign.task_total == 7

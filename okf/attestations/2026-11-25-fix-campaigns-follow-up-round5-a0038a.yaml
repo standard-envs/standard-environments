@@ -16,3 +16,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because custom_benchmarks.py changed; searched it for follow_queued_jobs, follow_added_members and _mark_member_boards, found none; did not reread the rest"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-campaigns-follow-up-round5"
+  at: "2026-11-25T19:27:01.597324Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign pin paragraph (~350-357) after the second commit; it changed only comments in _mark_member_boards and replace_owned_tasks, and the note still holds"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-campaigns-follow-up-round5"
+  at: "2026-11-25T19:27:02.822597Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom_benchmarks.py changed again (comments only); searched for _mark_member_boards and replace_owned_tasks, found neither; did not reread the rest"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaigns-follow-up-round5"
+  at: "2026-11-25T19:48:18.412891Z"
+  kind: reread
+  status: pass
+  method: "Reread the pinned-tasks paragraph after campaign_cells.py gained only a comment above follow_added_members; the paragraph's account of the append, its order and the fallback still holds"

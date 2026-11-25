@@ -281,6 +281,9 @@ async def follow_new_versions(
         )
 
 
+# Review finding (move this to its own module) shown invalid: it shares `_pin`'s
+# `PINNED_STATUSES` and tile shape, and `follow_queued_jobs` here calls it, so a
+# separate module would import back into this one.
 async def follow_added_members(
     session: AsyncSession, campaign_ids: Collection[UUID]
 ) -> None:
