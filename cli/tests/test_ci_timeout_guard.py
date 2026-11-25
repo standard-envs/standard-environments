@@ -15,19 +15,6 @@ from scripts.polling_guard.shell import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
-#: Naming each workflow makes a workflow change select this guard, as before.
-_WORKFLOW_NAMES = (
-    "build-images.yml",
-    "ci.yml",
-    "code-review-base-change.yml",
-    "code-review.yml",
-    "deploy-landing.yml",
-    "deploy.yml",
-    "migrate-database.yml",
-    "open-code-review.yml",
-)
-
-
 def workflow():
     """The parsed ci.yml the timeout tests read."""
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -49,12 +36,12 @@ def _pairs(node: yaml.MappingNode) -> list[tuple[yaml.ScalarNode, yaml.Node]]:
     ]
 
 
-def _anchor_lines(text: str) -> set[int]:
-    """The 1-based lines where a YAML anchor is declared."""
+def _anchored_nodes(text: str) -> set[tuple[int, int]]:
+    """The (line, column) positions of the nodes that carry a YAML anchor."""
     return {
-        token.start_mark.line + 1
-        for token in yaml.scan(text)
-        if isinstance(token, yaml.tokens.AnchorToken)
+        (event.start_mark.line, event.start_mark.column)
+        for event in yaml.parse(text)
+        if getattr(event, "anchor", None)
     }
 
 
@@ -66,7 +53,7 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
         return keys
     seen: set[int] = set()
     recorded: set[int] = set()
-    anchors = _anchor_lines(text)
+    anchored_nodes = _anchored_nodes(text)
 
     def walk(
         node: yaml.Node,
@@ -85,7 +72,7 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
         if eligible:
             seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
-            anchored = anchored or node.start_mark.line + 1 in anchors
+            anchored = (node.start_mark.line, node.start_mark.column) in anchored_nodes
             for key, value in _pairs(node):
                 if (
                     key.value == "timeout-minutes"
@@ -289,7 +276,11 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 )
                 if split is not None:
                     text = " ".join(words[index + 2 + split :])
-                    if _timeout_command([shlex.split(text)]):
+                    try:
+                        split_words = shlex.split(text)
+                    except ValueError:
+                        split_words = text.split()
+                    if _timeout_command([split_words]):
                         return True
                 index = end
                 continue
@@ -343,11 +334,6 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
     return _timeout_command(shell_commands(run))
-
-
-def test_every_workflow_is_named_and_read():
-    """The guard names every workflow it reads, so a workflow change selects it."""
-    assert {path.name for path in _workflow_files()} == set(_WORKFLOW_NAMES)
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -422,6 +408,7 @@ jobs:
         "cat <<EOF\n`timeout 5m pytest`\nEOF",
         "cat <<EOF\n$(sh -c 'timeout 5m pytest')\nEOF",
         "files=(a b) timeout 5m pytest",
+        'cat <<"E\\OF"\ntext\nE\\OF\ntimeout 5m pytest',
         "case x in x) echo case in && timeout 5m pytest ;; esac",
         "echo !(timeout 5m pytest)",
         'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',

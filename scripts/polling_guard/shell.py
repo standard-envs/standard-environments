@@ -189,8 +189,17 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
     while offset < len(text):
         char = text[offset]
         if quote:
-            if char == "\\" and quote == '"' and offset + 1 < len(text):
+            if (
+                char == "\\"
+                and quote == '"'
+                and offset + 1 < len(text)
+                and text[offset + 1] in '$`"\\\n'
+            ):
                 word.append(text[offset + 1])
+                offset += 2
+                continue
+            if char == "\\" and quote == '"' and offset + 1 < len(text):
+                word.append(text[offset : offset + 2])
                 offset += 2
                 continue
             if char == quote:
@@ -597,13 +606,18 @@ def _parameter_commands(text: str, *, quoted: bool = False) -> list[list[str]]:
     commands: list[list[str]] = []
     index = 0
     single = False
+    double = False
     while index < len(text):
         char = text[index]
-        if char == "\\":
+        if char == "\\" and not single:
             index += 2
             continue
-        if char == "'" and not quoted:
+        if char == "'" and not quoted and not double:
             single = not single
+            index += 1
+            continue
+        if char == '"' and not quoted and not single:
+            double = not double
             index += 1
             continue
         if single:
