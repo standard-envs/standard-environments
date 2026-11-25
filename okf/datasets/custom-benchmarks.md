@@ -352,7 +352,7 @@ Library and on the Community page, and the same switch inside Start A Campaign p
 benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and every member edit that can add then appends
 the members whose task the campaign has no tile of to each live campaign (`_mark_member_boards`
-calls `follow_added_members`, 2026-11-25). Unpublishing, archiving or
+has `follow_queued_jobs` call `follow_added_members` before it recounts, 2026-11-25). Unpublishing, archiving or
 deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). Removing a member
 (`set_member_order`) reopens, in that commit, every live campaign's carried tile whose trial
 counted only through this benchmark's publication of it, this benchmark's own campaign included

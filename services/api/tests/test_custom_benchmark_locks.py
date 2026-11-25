@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -140,6 +141,10 @@ async def _live_campaign(factory, prefix: str, *, extra: int = 0):
             ),
         )
         await append_forks(seed, benchmark, forks[:2])
+        # Published as `set_published` leaves it, since only a published one can start.
+        benchmark.visibility = "public"
+        benchmark.published_at = datetime.now(UTC)
+        benchmark.published_by = OWNER.user_id
         campaign = Campaign(
             custom_benchmark_id=benchmark.benchmark_id,
             started_by=OWNER.user_id,
@@ -185,7 +190,8 @@ async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) ->
     async with factory() as joining, factory() as reordering:
         await _hold_join(joining, campaign_id)
         await reordering.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
-        await set_member_order(reordering, OWNER, benchmark_id, ids[::-1], ids)
+        # An admin, since only an admin reorders a published benchmark.
+        await set_member_order(reordering, REVIEWER, benchmark_id, ids[::-1], ids)
         await reordering.rollback()
         await joining.rollback()
 
@@ -196,29 +202,25 @@ async def test_an_add_waits_out_a_join_then_appends_its_tile(isolated_engine) ->
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     benchmark_id, campaign_id, ids = await _live_campaign(factory, "added", extra=1)
 
-    async with factory() as joining, factory() as adding, factory() as observer:
-        await _hold_join(joining, campaign_id)
-        pid = await adding.scalar(sa.text("SELECT pg_backend_pid()"))
-        benchmark = await adding.get(
+    async def append(session) -> None:
+        """Append the third fork as the append route does, under the benchmark lock."""
+        benchmark = await session.get(
             CustomBenchmark, benchmark_id, with_for_update=True
         )
-        added = await adding.get(Task, ids[2])
+        added = await session.get(Task, ids[2])
         assert benchmark is not None and added is not None
-        append = asyncio.create_task(append_forks(adding, benchmark, [added]))
-        wait_event = None
-        for _ in range(100):
-            wait_event = await observer.scalar(
-                sa.text(
-                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
-                ).bindparams(pid=pid)
-            )
-            await observer.rollback()
-            if wait_event == "Lock" or append.done():
-                break
-            await asyncio.sleep(0.01)
-        assert wait_event == "Lock", "the add never waited on the join"
+        await append_forks(session, benchmark, [added])
+
+    async with factory() as joining, factory() as adding:
+        await _hold_join(joining, campaign_id)
+        # A one-shot deadline in place of watching for the wait (Devin, PR 2782).
+        await adding.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await append(adding)
+        await adding.rollback()
         await joining.commit()
-        await append
+    async with factory() as adding:
+        await append(adding)
         await adding.commit()
 
     async with factory() as check:

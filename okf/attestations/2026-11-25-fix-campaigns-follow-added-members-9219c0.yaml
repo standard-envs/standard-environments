@@ -75,3 +75,42 @@
   status: pass
   method: "Reread the Campaigns guide lines (58-62) against docs_seed/campaigns.json's Tasks added later row; the row now says a later check rather than five minutes, which the note never stated."
   details: "No note change: the note describes the row's placement, not its carry timing."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:26:03.749648Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community paragraph against follow_queued_jobs (adding) and _mark_member_boards in this diff."
+  details: "Says the append runs inside follow_queued_jobs before the recount, and the caller's fallback."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:26:57.176404Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 350-356 against _mark_member_boards and follow_queued_jobs in this diff."
+  details: "The follow now runs inside follow_queued_jobs before its recount."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:26:58.296794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom_benchmarks.py changed; searched it for _mark_member_boards, follow_queued_jobs and campaign: no mention. The rest was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:28:44.486994Z"
+  kind: reread
+  status: pass
+  method: "Reread line 1449 against follow_queued_jobs(adding) and _mark_member_boards in this diff."
+  details: "The append now runs inside follow_queued_jobs before its recount."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:28:45.568666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed; searched for follow_added_members, follow_queued_jobs and _mark_member_boards: no mention. The rest was not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:28:46.755578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed; searched for follow_added_members, follow_queued_jobs and _mark_member_boards: no mention. The rest was not read."

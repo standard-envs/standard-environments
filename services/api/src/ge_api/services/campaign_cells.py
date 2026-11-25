@@ -1111,9 +1111,10 @@ async def follow_queued_jobs(
     families: Collection[tuple[str, str]] = (),
     *,
     withdrawing: bool = False,
+    adding: bool = False,
 ) -> None:
     """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
-    and withdrawals lock FOR UPDATE."""
+    and withdrawals lock FOR UPDATE, and when *adding* get added members first."""
     if not job_ids and not extra and not families:
         return
     campaigns: set[UUID] = set()
@@ -1130,6 +1131,10 @@ async def follow_queued_jobs(
                 await lock_campaigns(
                     session, campaigns | set(extra), ending=bool(extra) or withdrawing
                 )
+                # Before the recount, so a queued score that finishes the last old tile
+                # cannot complete the campaign on the total the add is about to grow.
+                if adding:
+                    await follow_added_members(session, extra)
                 if campaigns:
                     await recount_campaigns(session, campaigns)
     except LockOrderError:

@@ -10,7 +10,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_campaign_cells import _land
+from test_campaign_cells import _land, _trial
 from test_campaign_outside_scores import _outside
 from test_campaigns_api import ADMIN, _cells, _other_run, _range
 from test_campaigns_custom_api import (
@@ -26,11 +26,14 @@ from ge_api.db.tables import (
     CampaignTask,
     CustomBenchmark,
     CustomBenchmarkTask,
+    JobSubmission,
     Task,
 )
 from ge_api.deps import get_session
 from ge_api.services.campaign_reconcile import reconcile_campaigns
-from ge_api.testing import as_user
+from ge_api.services.custom_benchmarks import _append_members, _mark_member_boards
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.ports.runner import RunStatus
 
 
 async def test_a_member_added_mid_campaign_becomes_its_last_open_tile(
@@ -156,6 +159,61 @@ async def test_an_added_member_its_setup_already_scored_finishes_without_a_run(
 
     tile = (await _cells(session, started["campaign_id"]))[6]
     assert (tile.task_id, tile.state, tile.trial_id) == (tasks[6], "finished", scored)
+
+
+async def test_an_add_that_settles_the_last_queued_score_still_appends_its_tile(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex review 2026-11-25: the add's own follow of a queued score finished the last
+    tile and completed the campaign on its old total, so the added task got no tile."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:2]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    first, second = await _cells(session, started["campaign_id"])
+    await _land(session, await session.get(JobSubmission, first.job_id), reward=0.5)
+    await drain_score_queue(session, rebuild=False)
+    await session.commit()
+    # Landed but not committed, so it stays queued and the add's own follow settles it.
+    job = await session.get(JobSubmission, second.job_id)
+    assert job is not None
+    await _trial(session, job, reward=0.5)
+    job.status = job.terminal_status = RunStatus.SUCCEEDED
+    await session.flush()
+    added, benchmark = (
+        await session.get(Task, tasks[2]),
+        await session.get(CustomBenchmark, UUID(benchmark_id)),
+    )
+    assert added is not None and benchmark is not None
+
+    # The route's earlier commit would drain the score, so the add runs in this session.
+    await _append_members(session, benchmark, [added])
+    await _mark_member_boards(session, benchmark)
+    await session.commit()
+
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.task_id, c.state) for c in cells] == [
+        (tasks[0], "finished"),
+        (tasks[1], "finished"),
+        (tasks[2], "open"),
+    ]
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None
+    await session.refresh(campaign)
+    assert (campaign.status, campaign.task_total) == ("open", 3)
 
 
 async def test_a_start_not_yet_pinned_gets_no_tile_from_an_add(

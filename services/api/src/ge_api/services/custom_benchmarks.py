@@ -807,12 +807,12 @@ async def _mark_member_boards(
     # a reorder or drop adds nothing, so it leaves joins their key shares.
     extra = list(await session.scalars(pinned)) if adding else []
     await follow_queued_jobs(
-        session, projected, extra, families=families, withdrawing=follow
+        session, projected, extra, families=families, withdrawing=follow, adding=adding
     )
     if extra:
-        # FOR UPDATE waits out a join's key share, so no claim reads the pin as it
-        # grows. Review finding shown invalid: no campaign appears between the reads,
-        # since its insert's foreign key waits on the benchmark row held FOR UPDATE.
+        # Again here, for a follow whose savepoint failed; after one that ran, every
+        # family is tiled. Review finding shown invalid: no campaign appears between
+        # the reads, since its insert's foreign key waits on the benchmark row held.
         campaigns = await session.scalars(
             pinned.order_by(Campaign.campaign_id).with_for_update()
         )
