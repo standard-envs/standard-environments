@@ -40,3 +40,10 @@
   status: pass
   method: "Read the whole note against task-format.json's network_mode row, docs_seed.py's loader and test_docs_seed_content.py's _table helper; did not reread the editor or discussion code the note also covers, which this PR does not touch."
   details: "Added the Task format guide's network_mode sentence on allowlisted runs and Antigravity's shared Google API origin, and the test that holds it to the row's added_inference."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T13:55:10.231218Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's Task format sentence against task-format.json and local_runner.py's run_hosts None branch (prebuilt skip, source-build UnsafeModelRoute); the rest of the note was read earlier today and this commit does not touch it."
+  details: "Narrowed the network_mode sentence: hosts are added only when run_hosts knows them."
