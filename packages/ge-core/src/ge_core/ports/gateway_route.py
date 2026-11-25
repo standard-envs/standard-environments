@@ -223,6 +223,8 @@ class LoginModelRegistration:
     output_cost_per_token: float
     cache_read_input_token_cost: float | None = None
     cache_creation_input_token_cost: float | None = None
+    #: Flat fee for one request. None sends no per-request rate.
+    input_cost_per_request: float | None = None
     #: The provider row says this model reads its cache only when marked.
     cache_markers: bool = False
     #: The rule's points. None keeps the boolean's default pair.
@@ -239,6 +241,7 @@ class LoginModelRegistration:
             self.output_cost_per_token,
             self.cache_read_input_token_cost,
             self.cache_creation_input_token_cost,
+            self.input_cost_per_request,
         )
         if any(v is not None and (not isfinite(v) or v < 0) for v in prices):
             raise ValueError("login model prices must be finite and nonnegative")

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
+
 from ge_api.db.tables import JobGatewayRoute
 from ge_api.services.gateway_login_models import _cache_markers, _drop_params
 from ge_core.models.credential import CredentialProvider
@@ -82,6 +84,35 @@ def test_priced_openrouter_google_registers_the_system_point_only() -> None:
     assert payload["litellm_params"]["cache_control_injection_points"] == [
         {"location": "message", "role": "system"}
     ]
+
+
+def test_a_login_entry_registers_the_route_request_fee() -> None:
+    """The gateway entry carries the route's request fee beside its token rates."""
+    from pydantic import SecretStr
+
+    from ge_api.services.gateway_login_models import _login_registration
+    from ge_core.adapters.litellm_proxy import ByokModelRegistration
+
+    route = _route(CredentialProvider.OPENROUTER, "openrouter/openai/gpt-4.1")
+    route.deployment_alias = "ge-login-gpt"
+    route.upstream_model = "openai/gpt-4.1"
+    route.input_cost_per_token = 0.000002
+    route.output_cost_per_token = 0.000008
+    route.request_cost = 5
+    registration = _login_registration(
+        route, api_base="https://openrouter.ai/api/v1", api_key=SecretStr("key")
+    )
+    payload = ByokModelRegistration(
+        alias=registration.alias,
+        upstream_model=registration.upstream_model,
+        api_base=registration.api_base,
+        api_key=registration.api_key,
+        input_cost_per_token=registration.input_cost_per_token,
+        output_cost_per_token=registration.output_cost_per_token,
+        input_cost_per_request=registration.input_cost_per_request,
+    ).payload()
+
+    assert payload["litellm_params"]["input_cost_per_request"] == pytest.approx(5)
 
 
 def test_only_deepseek_entries_drop_the_response_format() -> None:

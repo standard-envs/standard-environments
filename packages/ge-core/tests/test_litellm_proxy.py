@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -722,6 +723,39 @@ async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
     assert models[0].price is not None
     assert str(models[0].price.input_usd_per_token) == "8.5E-8"
     assert models[0].available is True
+
+
+async def test_a_platform_row_request_fee_is_read_back() -> None:
+    """LiteLLM's per-request rate becomes the catalog price's request fee."""
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "model_name": "openrouter/openai/gpt-4.1",
+                        "model_info": {
+                            "ge_platform_provider": "openrouter",
+                            "display_name": "GPT 4.1",
+                            "input_cost_per_token": 0.000002,
+                            "output_cost_per_token": 0.000008,
+                            "input_cost_per_request": 0.01,
+                            "pricing_checked_at": datetime.now(UTC).isoformat(),
+                        },
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        models = await client.platform_models(PLATFORM_GATEWAY_PROVIDERS["openrouter"])
+
+    assert models[0].price is not None
+    assert models[0].price.request_usd == Decimal("0.01")
 
 
 async def test_proxy_marks_expired_platform_registrations_unavailable() -> None:

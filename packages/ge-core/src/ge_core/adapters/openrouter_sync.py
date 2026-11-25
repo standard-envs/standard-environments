@@ -25,6 +25,7 @@ def _pricing_version(price: ModelPrice) -> str:
         price.output_usd_per_token,
         price.input_cache_read_usd_per_token,
         price.input_cache_write_usd_per_token,
+        price.request_usd,
     )
     text = "|".join("" if part is None else format(part, "f") for part in parts)
     return hashlib.sha256(text.encode()).hexdigest()
@@ -73,6 +74,9 @@ def _registration(model: CatalogModel) -> dict[str, object]:
             float(price.input_cache_write_usd_per_token)
             if price.input_cache_write_usd_per_token is not None
             else None
+        ),
+        "input_cost_per_request": (
+            float(price.request_usd) if price.request_usd is not None else None
         ),
     }
     litellm_params: dict[str, object] = {

@@ -669,7 +669,11 @@ OpenRouter attempt helper: the token allowance at the highest of the normal,
 cache-read and cache-write input rates, plus the output rate, plus one request
 fee. Cache prices remain optional because not every provider model publishes
 them. The fee is `job_gateway_routes.request_cost`, so a resubmit rebuilds the
-quote from the stored route. A held pledge stores its trial count on
+quote from the stored route. The login entry sends that fee as LiteLLM's
+`input_cost_per_request` and stores it on `gateway_login_models.request_cost`,
+so a changed fee rewrites the entry. A platform row's `input_cost_per_request`
+is read back into `ModelPrice.request_usd`. CheaperInference's catalog pricing
+object publishes no per-request rate, so its parser leaves `request_usd` unset. A held pledge stores its trial count on
 `ge_own_key_budget` inside `harbor_job_config`, because the stored agent list is
 the unique harnesses and cannot recover a gateway order's target count.
 Paid admission lists the credential's catalog live on every read and decides on

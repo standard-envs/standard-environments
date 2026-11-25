@@ -47,7 +47,32 @@ def test_a_cache_rate_change_changes_the_pricing_version() -> None:
     write = _pricing_version(
         ModelPrice(**base, input_cache_write_usd_per_token=Decimal("0.2"))
     )
-    assert len({plain, read, write}) == 3
+    fee = _pricing_version(ModelPrice(**base, request_usd=Decimal("0.01")))
+    assert len({plain, read, write, fee}) == 4
+
+
+def test_a_request_fee_is_registered_with_the_token_rates() -> None:
+    """A catalog request fee is sent as LiteLLM's per-request rate."""
+    from decimal import Decimal
+
+    from ge_core.adapters.openrouter_sync import _registration
+    from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+    observed = datetime(2026, 11, 7, tzinfo=UTC)
+    model = CatalogModel(
+        provider_model_id="openai/gpt-4.1",
+        harbor_model_name="openrouter/openai/gpt-4.1",
+        display_name="openai/gpt-4.1",
+        price=ModelPrice(
+            input_usd_per_token=Decimal("0.000002"),
+            output_usd_per_token=Decimal("0.000008"),
+            request_usd=Decimal("0.01"),
+            observed_at=observed,
+        ),
+    )
+    info = _registration(model)["model_info"]
+    assert isinstance(info, dict)
+    assert info["input_cost_per_request"] == pytest.approx(0.01)
 
 
 def _stale_openrouter_row() -> dict[str, object]:

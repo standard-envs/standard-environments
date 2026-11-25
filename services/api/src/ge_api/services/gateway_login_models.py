@@ -55,6 +55,7 @@ def _wanted(route: OwnKeyRoute, *, api_base: str, secret_ref: str) -> dict:
         "output_cost_per_token": route.output_cost_per_token,
         "cache_read_input_token_cost": route.cache_read_input_token_cost,
         "cache_creation_input_token_cost": route.cache_creation_input_token_cost,
+        "request_cost": getattr(route, "request_cost", None),
         "cache_markers": _cache_markers(route),
         "drop_params": _drop_params(route),
     }
@@ -99,6 +100,7 @@ def _login_registration(
         output_cost_per_token=route.output_cost_per_token or 0,
         cache_read_input_token_cost=route.cache_read_input_token_cost,
         cache_creation_input_token_cost=route.cache_creation_input_token_cost,
+        input_cost_per_request=getattr(route, "request_cost", None),
         cache_markers=points is not None,
         cache_control_injection_points=None if points is None else tuple(points),
         drop_params=tuple(_drop_params(route) or ()),
