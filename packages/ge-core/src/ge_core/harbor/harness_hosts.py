@@ -185,8 +185,8 @@ def run_hosts(
 def runner_route_hosts(
     harness: str, model_name: str | None, hosts: list[str], *, routed: bool
 ) -> HarnessHosts | None:
-    """The `run_hosts` result whose model hosts are exactly *hosts*, or None when the
-    runner would not have added them; a routed run adds its one endpoint's host."""
+    """Today's `run_hosts` result when *hosts* is its model list, now or before a row's
+    `added_inference`; None when the runner would not add them. Routes add one host."""
     row = harness_hosts(harness)
     if row is None:
         return None
