@@ -19,8 +19,7 @@ LOCKS = (
     f"SELECT campaign_id FROM campaigns WHERE {LIVE} ORDER BY campaign_id FOR UPDATE",
 )
 
-#: Each member whose task (org, name) has no tile goes after the last ordinal in member
-#: order, and is counted; a start not yet pinned is skipped, as its `_pin` copies all.
+#: Each untiled member (by org and name) goes after the last ordinal, in member order.
 #: Review finding shown invalid: re-selecting live campaigns adds none LOCKS missed, as
 #: one reserved since holds no tile until its `_pin` copies every member, so EXISTS
 #: skips it or each family is already tiled; a locked campaign cannot leave `LIVE`.
@@ -49,6 +48,8 @@ WITH live AS (
     )
     RETURNING campaign_id
 )
+-- Review finding shown invalid: every live campaign's total equals its tile count
+-- (read 2026-11-25), so adding the appended count matches `follow_added_members`.
 UPDATE campaigns SET task_total = campaigns.task_total + grown.count,
     updated_at = now()
 FROM (SELECT campaign_id, count(*) AS count FROM added GROUP BY campaign_id) grown
