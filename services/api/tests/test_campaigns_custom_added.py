@@ -8,6 +8,7 @@ import importlib.util
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -508,11 +509,12 @@ async def test_a_batch_add_keeps_member_order_in_the_service_and_the_backfill(
     assert campaign.task_total == 6
 
 
+@pytest.mark.parametrize("failing_step", ["lock_campaigns", "follow_added_members"])
 async def test_an_add_whose_follow_failed_still_reaches_the_live_campaign(
-    client, session, users, fake_catalogs, monkeypatch
+    client, session, users, fake_catalogs, monkeypatch, failing_step
 ) -> None:
-    """Codex review, PR 2782: when the follow's savepoint fails, the member edit still
-    commits, and the second pass gives the live campaign its added tile and total."""
+    """Codex and Greptile reviews: a follow savepoint that fails before or after its add
+    still commits the edit, and the second pass gives the tile and the total."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -526,16 +528,18 @@ async def test_an_add_whose_follow_failed_still_reaches_the_live_campaign(
     started = await _start(client, benchmark_id, run)
     added = await session.get(Task, tasks[6])
     assert added is not None
-    real, calls = campaign_cells.lock_campaigns, [0]
+    real, calls = getattr(campaign_cells, failing_step), [0]
 
-    async def failing(session, campaigns, *, ending=False) -> None:
-        """Fail the follow's first campaign lock, as a lost savepoint would."""
+    async def failing(*args, **kwargs) -> None:
+        """Fail the step's first call (an add after it ran), as lost savepoints do."""
         calls[0] += 1
+        if calls[0] == 1 and failing_step == "lock_campaigns":
+            raise RuntimeError("lost savepoint")
+        await real(*args, **kwargs)
         if calls[0] == 1:
             raise RuntimeError("lost savepoint")
-        await real(session, campaigns, ending=ending)
 
-    monkeypatch.setattr(campaign_cells, "lock_campaigns", failing)
+    monkeypatch.setattr(campaign_cells, failing_step, failing)
 
     appended = await client.post(
         f"/custom-benchmarks/{benchmark_id}/tasks/append",
