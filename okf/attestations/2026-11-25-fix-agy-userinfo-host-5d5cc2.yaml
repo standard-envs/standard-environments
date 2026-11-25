@@ -47,3 +47,10 @@
   status: pass
   method: "Reread the note's Task format sentence against task-format.json and local_runner.py's run_hosts None branch (prebuilt skip, source-build UnsafeModelRoute); the rest of the note was read earlier today and this commit does not touch it."
   details: "Narrowed the network_mode sentence: hosts are added only when run_hosts knows them."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T14:00:11.127783Z"
+  kind: reread
+  status: pass
+  method: "Reread the note's Task format sentence against task-format.json and local_runner.py _render_config (source_image_builds from runner settings or environment_kwargs, refusal independent of network mode); the rest of the note is untouched since this morning's reread."
+  details: "Dropped the source-build refusal from the network_mode row's allowlist sentence."
