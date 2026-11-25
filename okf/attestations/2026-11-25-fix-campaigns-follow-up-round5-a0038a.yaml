@@ -1,0 +1,18 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaigns-follow-up-round5"
+  at: "2026-11-25T19:18:35.796223Z"
+  kind: reread
+  status: pass
+  method: "Reread the pinned-tasks paragraph against _mark_member_boards and follow_queued_jobs after the fallback now runs only when the follow's add did not"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-campaigns-follow-up-round5"
+  at: "2026-11-25T19:19:22.199557Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign pin paragraph (~350-357) against _mark_member_boards; it names the follow_queued_jobs append and no fallback, so it still holds"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-campaigns-follow-up-round5"
+  at: "2026-11-25T19:19:23.283697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom_benchmarks.py changed; searched it for follow_queued_jobs, follow_added_members and _mark_member_boards, found none; did not reread the rest"

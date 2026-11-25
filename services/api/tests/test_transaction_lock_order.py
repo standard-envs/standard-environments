@@ -94,7 +94,7 @@ def _pause_follow(monkeypatch, holder) -> tuple[asyncio.Event, asyncio.Event]:
         if session is holder:
             reached.set()
             await release.wait()
-        await original(session, job_ids, *rest, **named)
+        return await original(session, job_ids, *rest, **named)
 
     monkeypatch.setattr(campaign_cells, "follow_queued_jobs", paused)
     return reached, release

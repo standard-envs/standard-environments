@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.deps import get_session
+from ge_api.services import campaign_cells
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.custom_benchmarks import _append_members, _mark_member_boards
 from ge_api.testing import as_user, drain_score_queue
@@ -179,6 +180,46 @@ async def test_an_add_reaches_every_live_campaign_after_its_own_last_tile(
         assert campaign is not None
         await session.refresh(campaign)
         assert campaign.task_total == tiles
+
+
+async def test_an_add_whose_follow_ran_scans_the_live_campaigns_once(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Devin review, PR 2782: after the follow appended, the fallback scanned the live
+    campaigns again under their locks; it now runs only when the follow failed."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+    scans: list[int] = []
+    real = campaign_cells.follow_added_members
+
+    async def counted(session, campaign_ids) -> None:
+        """Record each scan of the live campaigns, then run it."""
+        scans.append(len(campaign_ids))
+        await real(session, campaign_ids)
+
+    monkeypatch.setattr(campaign_cells, "follow_added_members", counted)
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    assert scans == [1]
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells][-1] == (6, tasks[6])
 
 
 async def test_an_added_member_its_setup_already_scored_finishes_without_a_run(
@@ -372,6 +413,9 @@ async def test_the_backfill_reads_a_version_save_it_waited_on(
         )
         pid = await backfilling.scalar(sa.text("SELECT pg_backend_pid()"))
         backfill = asyncio.create_task(_backfill(backfilling))
+        # Review finding (Codex, polling) shown invalid: Postgres signals no lock wait,
+        # and the bug needs the statement to start before the save commits; a timeout
+        # also passes on the old single statement (Tests rule 8). Bounded, test only.
         wait_event = None
         for _ in range(100):
             wait_event = await observer.scalar(

@@ -1112,12 +1112,13 @@ async def follow_queued_jobs(
     *,
     withdrawing: bool = False,
     adding: bool = False,
-) -> None:
+) -> bool:
     """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
-    and withdrawals lock FOR UPDATE, and when *adding* get added members first."""
+    and withdrawals lock FOR UPDATE, and when *adding* get added members (True)."""
     if not job_ids and not extra and not families:
-        return
+        return False
     campaigns: set[UUID] = set()
+    added = False
     try:
         if job_ids or families:
             async with session.begin_nested():
@@ -1137,6 +1138,7 @@ async def follow_queued_jobs(
                     await follow_added_members(session, extra)
                 if campaigns:
                     await recount_campaigns(session, campaigns)
+            added = adding
     except LockOrderError:
         raise
     except Exception as exc:
@@ -1159,3 +1161,4 @@ async def follow_queued_jobs(
                     family_names=[name for _, name in families],
                 )
             )
+    return added
