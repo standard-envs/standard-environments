@@ -178,6 +178,35 @@ def mask_shell(source: str, *, words: bool = False) -> str:
     return "".join(masked)
 
 
+def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
+    """The delimiter word a line opens at `text`, and whether it was quoted."""
+    word: list[str] = []
+    quoted = False
+    quote = ""
+    offset = 0
+    while offset < len(text) and text[offset] in " \t":
+        offset += 1
+    while offset < len(text):
+        char = text[offset]
+        if char in " \t\r\n;&|<>()":
+            break
+        if char in "'\"":
+            quote = char if not quote else ""
+            quoted = True
+            offset += 1
+            continue
+        if char == "\\":
+            quoted = True
+            offset += 1
+            if offset < len(text):
+                word.append(text[offset])
+                offset += 1
+            continue
+        word.append(char)
+        offset += 1
+    return ("".join(word), quoted) if word else None
+
+
 def heredoc_expansions(source: str) -> str:
     """Retain executable command substitutions in an unquoted here-document."""
     result = ["\n" if char == "\n" else " " for char in source]
@@ -190,8 +219,14 @@ def heredoc_expansions(source: str) -> str:
             end = shell_closing(masked, 1, "(", ")")
             if end == len(masked):
                 break
-            result[offset : offset + end + 1] = masked[: end + 1]
+            result[offset : offset + end + 1] = source[offset : offset + end + 1]
             offset += end + 1
+        elif source[offset] == "`":
+            end = source.find("`", offset + 1)
+            if end < 0:
+                break
+            result[offset : end + 1] = source[offset : end + 1]
+            offset = end + 1
         else:
             offset += 1
     return "".join(result)
@@ -244,11 +279,8 @@ def mask_heredocs(source: str) -> str:
                 continue
             if any(start <= match.start() < end for start, end in arithmetic):
                 continue
-            word = re.match(
-                r"[ \t]*(\\?)(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\2(?=[ \t\r\n;&|<>()]|$)",
-                line[match.end() - line_start :],
-            )
-            if word and not (word[1] and word[2]):
+            word = _heredoc_delimiter(line[match.end() - line_start :])
+            if word:
                 prefix = visible[line_start : match.start()]
                 start = max(prefix.rfind(char) for char in ";&|") + 1
                 executable = bool(
@@ -261,8 +293,8 @@ def mask_heredocs(source: str) -> str:
                 )
                 pending.append(
                     (
-                        word[3],
-                        bool(word[1] or word[2]),
+                        word[0],
+                        word[1],
                         match[0].endswith("-"),
                         executable,
                     )
@@ -553,6 +585,7 @@ def shell_commands(source: str) -> list[list[str]]:
     tail = ""
     case_depth = 0
     case_pattern = False
+    array_depth = 0
     index = 0
 
     def opens_case() -> bool:
@@ -569,6 +602,8 @@ def shell_commands(source: str) -> list[list[str]]:
             return
         text = "".join(word)
         word = []
+        if array_depth:
+            return
         if text == "case" and opens_case():
             case_depth += 1
         elif text == "esac":
@@ -635,6 +670,11 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
                 continue
             if char == ")":
+                if array_depth:
+                    array_depth -= 1
+                    word = []
+                    index += 1
+                    continue
                 if case_pattern:
                     word = []
                     commands[-1] = []
@@ -648,6 +688,13 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
                 continue
             if char == "(":
+                if array_depth or "".join(word).endswith("="):
+                    end_word()
+                    array_depth += 1
+                    word = []
+                    tail = ""
+                    index += 1
+                    continue
                 end_word()
                 if commands[-1]:
                     commands.append([])

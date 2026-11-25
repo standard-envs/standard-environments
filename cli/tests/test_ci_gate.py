@@ -431,6 +431,9 @@ jobs:
         "xargs --replace timeout 5m pytest",
         "uv run --no-sync timeout 5m pytest",
         "bash -lc 'timeout 5m pytest'",
+        "cat <<EOF\n`timeout 5m pytest`\nEOF",
+        "cat <<EOF\n$(sh -c 'timeout 5m pytest')\nEOF",
+        "files=(a b) timeout 5m pytest",
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -463,6 +466,10 @@ jobs:
         "case $s in\n timeout | foo) echo hi ;;\nesac",
         "echo \"${RESULT:-'$(timeout 5m pytest)'}\"",
         'echo "${RESULT:-\\$(timeout 5m pytest)}"',
+        "files=(timeout report.txt)",
+        "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\necho ok",
+        "cat <<E'OF'\ntimeout 5m pytest\nEOF\necho ok",
+        "cat <<'EOF'\n`timeout 5m pytest`\nEOF",
         "echo timeout-minutes",
     ]
     for run in ignored:
