@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_campaign_cells import _land, _trial
 from test_campaign_outside_scores import _outside
@@ -120,6 +121,64 @@ async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
     ]
     campaign = await session.get(Campaign, UUID(started["campaign_id"]))
     assert campaign is not None and campaign.task_total == 7
+
+
+async def test_an_add_reaches_every_live_campaign_after_its_own_last_tile(
+    client, session, users, fake_catalogs
+) -> None:
+    """Code review, PR 2782: two live setups with different tile counts each take the
+    added member after their own last ordinal, and each total grows by one."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    older = await _start(client, benchmark_id, run)
+    # A removed member's tile stays: the older campaign keeps six, the newer pins five.
+    removed = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:5]],
+            "expected_task_ids": [str(task_id) for task_id in tasks[:6]],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert removed.status_code == 200, removed.text
+    newer = await client.post(
+        "/campaigns",
+        json=_range(
+            {**run, "harness_versions": {"codex": "0.155.0"}},
+            0,
+            1,
+            "second",
+            custom_benchmark_id=benchmark_id,
+        ),
+        headers=as_user(USER),
+    )
+    assert newer.status_code == 202, newer.text
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    for started, tiles in ((older, 7), (newer.json(), 6)):
+        cells = await _cells(session, started["campaign_id"])
+        assert [(c.ordinal, c.task_id) for c in cells][-1] == (tiles - 1, tasks[6])
+        assert len(cells) == tiles
+        campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+        assert campaign is not None
+        await session.refresh(campaign)
+        assert campaign.task_total == tiles
 
 
 async def test_an_added_member_its_setup_already_scored_finishes_without_a_run(

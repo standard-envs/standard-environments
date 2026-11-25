@@ -1,6 +1,5 @@
-"""Campaigns on a published custom benchmark: start and join through the real launch
-path, a pinned task list an admin's drop or reorder never moves (adds are in
-`test_campaigns_custom_added.py`), and the close that ends one."""
+"""Campaigns on a published custom benchmark: start and join on the real launch, a pin
+a drop or reorder never moves (adds: `test_campaigns_custom_added.py`), and close."""
 
 from __future__ import annotations
 
