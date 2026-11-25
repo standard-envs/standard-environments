@@ -117,3 +117,10 @@
   status: pass
   method: "Read Library score follow and withdrawal against the shared score source columns, transaction fence and retained ask."
   details: "The same fence covers direct and returned Library winners. The close retains the member families for replay when neither source lock is held."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-25T18:31:02.830557Z"
+  kind: reread
+  status: pass
+  method: "Read the carried-regrade, score-follow and version-pinning sections against follow_carried, follow_new_versions and the outside picker. Verified the two mutation runs and the SQL counts on the terminal follow."
+  details: "The follow refuses the same wrong-round grade in both paths. A cancelled campaign-owned attempt can take a counted outside score on the tile's current version."

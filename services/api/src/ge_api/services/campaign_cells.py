@@ -253,12 +253,11 @@ def open_cell(now: datetime) -> dict[str, Any]:
 
 async def follow_new_versions(
     session: AsyncSession, tiles: Collection[tuple[UUID, UUID]]
-) -> set[tuple[UUID, UUID]]:
-    """Point each open (campaign, task) tile in *tiles* at the newest version of its
-    task its campaign's benchmark holds and return the tile keys after moves."""
+) -> dict[tuple[UUID, UUID], tuple[UUID, UUID]]:
+    """Move open tiles to the newest benchmark version and map old keys to new ones."""
     if not tiles:
-        return set()
-    current_keys = set(tiles)
+        return {}
+    current_keys = {key: key for key in tiles}
     # No campaign lock: a reopen already holds its tile, and a push locks the campaign
     # first; a reopen racing a push's commit follows at that tile's next reopen.
     current, newer, other = aliased(Task), aliased(Task), aliased(CampaignTask)
@@ -321,8 +320,7 @@ async def follow_new_versions(
             .returning(CampaignTask.task_id)
         )
         if (new_task_id := moved.scalar_one_or_none()) is not None:
-            current_keys.remove((campaign_id, task_id))
-            current_keys.add((campaign_id, new_task_id))
+            current_keys[campaign_id, task_id] = (campaign_id, new_task_id)
     return current_keys
 
 
@@ -674,9 +672,8 @@ async def recompute_cells(
             )
             if changes.get("state") == "open":
                 reopened.append((cell.campaign_id, cell.task_id))
-    return {cell.campaign_id for cell in cells}, await follow_new_versions(
-        session, reopened
-    )
+    current_keys = await follow_new_versions(session, reopened)
+    return {cell.campaign_id for cell in cells}, set(current_keys.values())
 
 
 def _tile_keys(pairs: Collection[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
@@ -972,8 +969,11 @@ async def follow_jobs(
             for row in (await session.execute(lost_carries(tiles))).all()
             if (row.campaign_id, row.task_id) not in seen
         ]
+    refused_grades = None
     if carried:
-        refollowed, reopened = await follow_carried(session, carried, now)
+        refollowed, reopened, refused_grades = await follow_carried(
+            session, carried, now
+        )
         moved |= refollowed
         outside |= reopened
     returned = [
@@ -987,31 +987,36 @@ async def follow_jobs(
     if returned:
         moved |= await adopt_returned_locked(session, returned, now)
     if outside:
-        moved |= await adopt_follow_tiles(session, outside)
+        moved |= await adopt_follow_tiles(
+            session, outside, refused_grades=refused_grades
+        )
     return moved
+
+
+def carried_grade_counts(row: Any) -> bool:
+    """Whether the authoritative grade may stay on the carried tile in its round."""
+    # Review finding shown invalid: a tile carried under another judge before
+    # 2026-11-12 reopens only when it is regraded off the campaign's locked judge.
+    # A carry commits with its setup, so every carried tile has a locked judge.
+    return bool(
+        row.graded_trial is not None
+        and row.graded_eligible
+        and row.graded_reward is not None
+        and row.graded_digest == row.held_digest
+        and row.graded_readable
+        and row.graded_lineage
+        and same_judge(row.locked_judge or {}, row.graded_judge)
+    )
 
 
 async def follow_carried(
     session: AsyncSession, rows: Sequence[Any], now: datetime
-) -> tuple[set[UUID], set[tuple[UUID, UUID]]]:
-    """Follow the authoritative grade or reopen the tile if the grade no longer
-    counts, returning touched campaigns and reopened keys after version moves."""
+) -> tuple[set[UUID], set[tuple[UUID, UUID]], dict[tuple[UUID, UUID, UUID], Any]]:
+    """Follow carried grades. Return touched campaigns, reopened keys and refusals."""
     reopened = []
+    refused = []
     for row in rows:
-        # A grade in another round (another lane) or by another judge would split the
-        # campaign's result, and one outside the tile rule may not rest on a tile.
-        # Review finding shown invalid: a tile carried under another judge before
-        # 2026-11-12 reopens only when it is regraded off the campaign's judge, which
-        # the lock means; a carry commits with its setup, so no row here lacks one.
-        counts = (
-            row.graded_trial is not None
-            and row.graded_eligible
-            and row.graded_reward is not None
-            and row.graded_digest == row.held_digest
-            and row.graded_readable
-            and row.graded_lineage
-            and same_judge(row.locked_judge or {}, row.graded_judge)
-        )
+        counts = carried_grade_counts(row)
         await session.execute(
             sa.update(CampaignTask)
             .where(
@@ -1033,10 +1038,15 @@ async def follow_carried(
             )
         )
         if not counts:
-            reopened.append((row.campaign_id, row.task_id))
-    return {row.campaign_id for row in rows}, await follow_new_versions(
-        session, reopened
-    )
+            key = (row.campaign_id, row.task_id)
+            reopened.append(key)
+            if row.graded_trial is not None:
+                refused.append((key, row))
+    current_keys = await follow_new_versions(session, reopened)
+    refused_grades = {
+        (*current_keys[key], row.graded_trial): row for key, row in refused
+    }
+    return {row.campaign_id for row in rows}, set(current_keys.values()), refused_grades
 
 
 def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:

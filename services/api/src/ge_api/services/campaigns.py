@@ -54,6 +54,7 @@ from ge_api.services.campaign_cells import (
     PINNED_STATUSES,
     adopt_returned_locked,
     adopt_returned_tiles_locked,
+    carried_grade_counts,
     carried_tile,
     contributor_ref,
     follow_new_versions,
@@ -1501,6 +1502,7 @@ def _pick_outside_scores(
     starting: _Locked | None = None,
     *,
     follow_session: AsyncSession | None = None,
+    refused_grades: Mapping[tuple[UUID, UUID, UUID], Any] | None = None,
 ) -> dict[UUID, tuple[Campaign, dict[UUID, UUID]]]:
     """Keep the newest version's first score that fits each exact campaign setup."""
     # A fix's own score comes before an earlier version's, then the earliest.
@@ -1537,6 +1539,10 @@ def _pick_outside_scores(
             and same_judge(judge, graded_by)
             and _fits(campaign.harness, options, recorded)
         ):
+            if refused_grades:
+                refused = refused_grades.get((campaign.campaign_id, task_id, trial_id))
+                if refused is not None and not carried_grade_counts(refused):
+                    continue
             if (
                 follow_session is not None
                 and campaign.dataset_id is not None
@@ -1545,6 +1551,8 @@ def _pick_outside_scores(
                 )
             ):
                 # A close without queued scores leaves the source locks to replay.
+                # In the reviewed Community case, the still-published source group
+                # grants trial access even after the task leaves its member list.
                 raise RuntimeError("Library score needs a fenced follow")
             picked[task_id] = trial_id
     return found
@@ -1739,10 +1747,15 @@ async def insert_follow_tiles(
 
 
 async def adopt_follow_tiles(
-    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
+    session: AsyncSession,
+    pairs: Collection[tuple[UUID, UUID]],
+    *,
+    refused_grades: Mapping[tuple[UUID, UUID, UUID], Any] | None = None,
 ) -> set[UUID]:
     """Re-read fitting scores for exact pairs under the follow's campaign holds."""
-    return await _adopt_open_tasks(session, _follow_open_tiles(pairs), follow=True)
+    return await _adopt_open_tasks(
+        session, _follow_open_tiles(pairs), follow=True, refused_grades=refused_grades
+    )
 
 
 async def adopt_scored(
@@ -1797,6 +1810,7 @@ async def _adopt_open_tasks(
     starting: _Locked | None = None,
     skip_locked: bool = False,
     follow: bool = False,
+    refused_grades: Mapping[tuple[UUID, UUID, UUID], Any] | None = None,
 ) -> set[UUID]:
     """Pick and write the same scores for the sweep, admission and score events."""
     rows = [
@@ -1805,7 +1819,10 @@ async def _adopt_open_tasks(
         for row in await session.execute(statement)
     ]
     found = _pick_outside_scores(
-        rows, starting, follow_session=session if follow else None
+        rows,
+        starting,
+        follow_session=session if follow else None,
+        refused_grades=refused_grades,
     )
     filled: set[UUID] = set()
     for _, (campaign, picked) in sorted(found.items()):

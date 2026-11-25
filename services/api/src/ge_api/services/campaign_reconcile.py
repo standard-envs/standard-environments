@@ -122,7 +122,7 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
     ).all()
     if not rows:
         return set()
-    campaigns, _ = await follow_carried(session, rows, now)
+    campaigns, _, _ = await follow_carried(session, rows, now)
     return campaigns
 
 
