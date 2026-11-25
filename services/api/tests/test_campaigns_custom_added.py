@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -555,3 +555,64 @@ async def test_an_add_whose_follow_failed_still_reaches_the_live_campaign(
     assert campaign is not None
     await session.refresh(campaign)
     assert campaign.task_total == 7
+
+
+async def test_a_follow_that_fails_after_its_add_returned_reports_no_add(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Devin review, PR 2785: a recount failing after the add returned rolls the tile
+    back, so the follow reports no add and its caller's fallback runs."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+    # The added member untiled again, so the follow below has it to add.
+    campaign_id = UUID(started["campaign_id"])
+    await session.execute(
+        sa.delete(CampaignTask).where(
+            CampaignTask.campaign_id == campaign_id, CampaignTask.ordinal == 6
+        )
+    )
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == campaign_id)
+        .values(task_total=6)
+    )
+
+    async def moved(*args, **kwargs) -> set[UUID]:
+        """A queued score that moved the live campaign, so the recount runs."""
+        return {campaign_id}
+
+    async def failing(*args, **kwargs) -> None:
+        """Fail the recount after the add returned, as a lost savepoint does."""
+        raise RuntimeError("lost savepoint")
+
+    monkeypatch.setattr(campaign_cells, "follow_jobs", moved)
+    monkeypatch.setattr(campaign_cells, "recount_campaigns", failing)
+
+    result = await campaign_cells.follow_queued_jobs(
+        session, [uuid4()], [campaign_id], adding=True
+    )
+
+    assert result is False
+    cells = await _cells(session, started["campaign_id"])
+    assert [c.ordinal for c in cells][-1] == 5
+    campaign = await session.get(Campaign, campaign_id)
+    assert campaign is not None
+    await session.refresh(campaign)
+    assert campaign.task_total == 6
