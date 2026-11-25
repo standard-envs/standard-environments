@@ -506,10 +506,12 @@ class JobActivities:
     async def wake_due(self) -> float | None:
         """Wake every owned row whose look or due time has come; seconds until the next
         future one, so a row whose wake keeps failing never shortens the sleep."""
+        async with self._service.sessionmaker() as session:
+            now = await session.scalar(sa.select(sa.func.clock_timestamp()))
         for table in WAKE_TABLES:
             due = sa.or_(
-                table.model.look_at <= sa.func.now(),
-                *((table.model.due_at <= sa.func.now(),) if table.due else ()),
+                table.model.look_at <= now,
+                *((table.model.due_at <= now,) if table.due else ()),
             )
             after: Any = None
             while True:
@@ -528,7 +530,7 @@ class JobActivities:
                 after = rows[-1][0]
         futures = [
             sa.select(column.label("at")).where(
-                *table.owned(self._service.deployment), column > sa.func.now()
+                *table.owned(self._service.deployment), column > now
             )
             for table in WAKE_TABLES
             for column in (
@@ -540,10 +542,12 @@ class JobActivities:
             future = sa.union_all(*futures).subquery()
             wait = await session.scalar(
                 sa.select(
-                    sa.func.extract("epoch", sa.func.min(future.c.at) - sa.func.now())
+                    sa.func.extract(
+                        "epoch", sa.func.min(future.c.at) - sa.func.clock_timestamp()
+                    )
                 )
             )
-        return None if wait is None else float(wait)
+        return None if wait is None else max(float(wait), 0.0)
 
     def _looks(self, table: WakeTable = JOBS) -> sa.Select[Any]:
         """Each owned row's keys, look and due time, beside the database clock."""

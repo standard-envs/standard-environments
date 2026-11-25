@@ -76,6 +76,14 @@ async def _look(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
         )
 
 
+async def _db_now(sessions: async_sessionmaker) -> datetime:
+    """Read the database clock, the one the due pass compares against."""
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert now is not None
+    return now
+
+
 async def _due(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
     """The row's committed `due_at`."""
     async with sessions() as session:
@@ -551,9 +559,47 @@ async def test_the_pass_returns_seconds_to_the_next_future_look(sessions) -> Non
     activities = _activities(sessions, client)
     assert await activities.wake_due() is None
 
-    await _row(sessions, look_at=datetime.now(UTC) + timedelta(seconds=7))
+    stamped = await _db_now(sessions) + timedelta(seconds=7)
+    await _row(sessions, look_at=stamped)
+    before = await _db_now(sessions)
     wait = await activities.wake_due()
-    assert wait is not None and 5.0 < wait <= 7.0
+    after = await _db_now(sessions)
+    assert wait is not None and wait > 0
+    assert (
+        (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
+    )
+
+
+async def test_a_look_that_falls_due_during_the_pass_is_still_reported(
+    sessions, monkeypatch
+) -> None:
+    """A look due between the due scan and the future read is reported at zero, so
+    the dispatcher looks again instead of sleeping with nothing to wake it."""
+    job_id = await _row(sessions)
+    activities = _activities(sessions, _Client())
+    wake_rows = activities._wake_rows
+    slowed = False
+
+    async def slow(rows, *args, **kwargs):
+        """After the empty due scan, stamp a look 0.2 s ahead and let it pass."""
+        nonlocal slowed
+        if not rows and not slowed:
+            slowed = True
+            # Review (Devin), shown invalid: the pass reads only the stored look, so one
+            # written here crosses the cutoff as an older deadline would, and a stamp
+            # made at setup is spent by any slow setup (the earlier flake).
+            async with sessions() as session:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .values(look_at=sa.func.clock_timestamp() + timedelta(seconds=0.2))
+                )
+                await session.commit()
+            await asyncio.sleep(0.5)
+        return await wake_rows(rows, *args, **kwargs)
+
+    monkeypatch.setattr(activities, "_wake_rows", slow)
+    assert await activities.wake_due() == 0.0
 
 
 async def test_unowned_and_finished_rows_are_not_woken(sessions) -> None:
@@ -602,11 +648,17 @@ async def test_an_owner_due_time_written_during_a_wake_survives_the_clear(
 
 async def test_a_future_due_time_is_not_woken_and_is_reported(sessions) -> None:
     """A future due time wakes nothing and comes back as the next wait."""
-    job_id = await _row(sessions, due_at=datetime.now(UTC) + timedelta(seconds=7))
+    stamped = await _db_now(sessions) + timedelta(seconds=7)
+    job_id = await _row(sessions, due_at=stamped)
     client = _Client()
+    before = await _db_now(sessions)
     wait = await _activities(sessions, client).wake_due()
+    after = await _db_now(sessions)
     assert client.signals == []
-    assert wait is not None and 5.0 < wait <= 7.0
+    assert wait is not None and wait > 0
+    assert (
+        (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
+    )
     assert await _due(sessions, job_id) is not None
 
 

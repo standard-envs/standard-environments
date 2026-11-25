@@ -1,0 +1,35 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/flake-held-image"
+  at: "2026-11-24T19:33:38.152578Z"
+  kind: reread
+  status: pass
+  method: "Reread the dispatch_wake_due paragraph (lines 383-390) against JobActivities.wake_due in services/worker/src/ge_worker/activities.py and JobDispatcherWorkflow._until_next_look in workflows/dispatcher.py; the rest of the note was not reread."
+  details: "wake_due classifies rows against one clock_timestamp() taken before the due scan; the returned wait comes from a fresh clock, floored at 0."
+- note: "okf/architectures/live-events.md"
+  by: "claude/flake-held-image"
+  at: "2026-11-24T19:33:54.581609Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for wake_due, due pass, due scan, next look and now(): live-events.md mentions wake_due only as the signal for marked sessions (line 1045), worker-loop.md only that the due pass signals a held head at its deadline (line 1339), the ADR not at all. The rest of each note was not read."
+  details: "A wake_due clock change leaves what these passages say true."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/flake-held-image"
+  at: "2026-11-24T19:33:54.581609Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for wake_due, due pass, due scan, next look and now(): live-events.md mentions wake_due only as the signal for marked sessions (line 1045), worker-loop.md only that the due pass signals a held head at its deadline (line 1339), the ADR not at all. The rest of each note was not read."
+  details: "A wake_due clock change leaves what these passages say true."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/flake-held-image"
+  at: "2026-11-24T19:33:54.581609Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for wake_due, due pass, due scan, next look and now(): live-events.md mentions wake_due only as the signal for marked sessions (line 1045), worker-loop.md only that the due pass signals a held head at its deadline (line 1339), the ADR not at all. The rest of each note was not read."
+  details: "A wake_due clock change leaves what these passages say true."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/flake-held-image"
+  at: "2026-11-24T19:36:29.101433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for wake_due, due pass, due scan, next future, clock_timestamp and dispatcher: it names the dispatcher once, about a connection-pool cap (line 194), and nothing about how wake_due reads its clock. The rest was not read."
+  details: "Named only because temporal-orchestration.md changed; the pool-cap passage stays true."
