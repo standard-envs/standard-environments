@@ -337,16 +337,9 @@ async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
         )
     )
     await session.commit()
-    path = Path(__file__).parents[1] / "migrations/versions"
-    spec = importlib.util.spec_from_file_location(
-        "take_added", path / "20261125_campaigns_take_added_members.py"
-    )
-    assert spec is not None and spec.loader is not None
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
 
     for _ in range(2):
-        await session.execute(sa.text(migration.BACKFILL))
+        await session.execute(sa.text(_backfill()))
         await session.commit()
 
     cells = await _cells(session, started["campaign_id"])
@@ -356,6 +349,62 @@ async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
     ]
     campaign = await session.get(Campaign, UUID(started["campaign_id"]))
     assert campaign is not None and campaign.task_total == 7
+
+
+async def test_a_start_not_yet_pinned_gets_no_tile_from_an_add(
+    client, session, users, fake_catalogs
+) -> None:
+    """Pre-push review 2026-11-25: an add that tiled a `starting` campaign before its
+    `_pin` made the pin collide; the add and the backfill leave such a start alone."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    # As `_reserve` commits it: the setup held, no tile pinned yet.
+    starting = Campaign(
+        custom_benchmark_id=UUID(benchmark_id),
+        started_by=ADMIN,
+        status="starting",
+        setup={},
+        harness="claude-code",
+        harness_version="1",
+        provider="anthropic",
+        model="not-yet-pinned",
+        task_total=6,
+    )
+    session.add(starting)
+    await session.commit()
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+    await session.execute(sa.text(_backfill()))
+    await session.commit()
+
+    assert await _cells(session, str(starting.campaign_id)) == []
+
+
+def _backfill() -> str:
+    """The SQL migration 7d41c0e9a5b3 runs, loaded from its file."""
+    path = Path(__file__).parents[1] / "migrations/versions"
+    spec = importlib.util.spec_from_file_location(
+        "take_added", path / "20261125_campaigns_take_added_members.py"
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return str(migration.BACKFILL)
 
 
 async def _push_fix(client, session, tmp_path, task_id: UUID) -> UUID:

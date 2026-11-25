@@ -13,6 +13,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     Submission,
@@ -102,6 +104,82 @@ async def test_membership_cannot_change_under_a_comparison_being_prepared(
             )
         await reordering.rollback()
         await preparing.rollback()
+
+
+async def test_a_reorder_waits_on_no_join_of_a_live_campaign(isolated_engine) -> None:
+    """Pre-push review 2026-11-25: every member write took its live campaigns FOR
+    UPDATE to append members, so a reorder, which adds none, queued behind joins."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        forks = [
+            Task(
+                org=OWNER.user_id,
+                name=f"reorder-fork-{index}",
+                version=1,
+                digest="sha256:" + uuid4().hex + uuid4().hex,
+                contributor_id=OWNER.user_id,
+                title=f"Fork {index}",
+                forked_from_digest="sha256:" + "d" * 64,
+            )
+            for index in range(2)
+        ]
+        seed.add_all(forks)
+        await seed.flush()
+        await project_before_locks(seed)
+        benchmark = await create_custom_benchmark(
+            seed,
+            OWNER,
+            BenchmarkFields(
+                name="reordered",
+                description="",
+                domain_keys=("software_computing",),
+                capability_keys=("coding_software_maintenance",),
+                environment_keys=(),
+                tags=(),
+            ),
+        )
+        await append_forks(seed, benchmark, forks)
+        campaign = Campaign(
+            custom_benchmark_id=benchmark.benchmark_id,
+            started_by=OWNER.user_id,
+            status="open",
+            setup={},
+            harness="claude-code",
+            harness_version="1",
+            provider="anthropic",
+            model="reorder-model",
+            task_total=2,
+        )
+        seed.add(campaign)
+        await seed.flush()
+        seed.add_all(
+            CampaignTask(
+                campaign_id=campaign.campaign_id,
+                task_id=fork.task_id,
+                ordinal=ordinal,
+                task_name=fork.name,
+                state="open",
+            )
+            for ordinal, fork in enumerate(forks)
+        )
+        await seed.commit()
+    ids = [fork.task_id for fork in forks]
+
+    async with factory() as joining, factory() as reordering:
+        # The key share `_hold_open` takes for a join's whole transaction.
+        await joining.execute(
+            sa.select(Campaign.campaign_id)
+            .where(Campaign.campaign_id == campaign.campaign_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        await reordering.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        await set_member_order(
+            reordering, OWNER, benchmark.benchmark_id, ids[::-1], ids
+        )
+        await reordering.rollback()
+        await joining.rollback()
 
 
 async def test_a_private_save_takes_the_task_lock_before_the_draft_lock(

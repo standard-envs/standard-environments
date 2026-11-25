@@ -673,7 +673,7 @@ async def set_member_order(
     dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    await _mark_member_boards(session, benchmark, dropped, follow=True)
+    await _mark_member_boards(session, benchmark, dropped, follow=True, adding=False)
     return benchmark
 
 
@@ -774,9 +774,10 @@ async def _mark_member_boards(
     changed: Iterable[UUID] = (),
     *,
     follow: bool = False,
+    adding: bool = True,
 ) -> None:
-    """Mark the stored boards that compare the member list, after it changed, and give
-    live campaigns its added members; with *follow* changed members' carries follow."""
+    """Mark the boards that compare the member list, after it changed, and when *adding*
+    give live campaigns its added members; with *follow* changed carries follow."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
     # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
     # in this commit. Local: the leaderboard imports this.
@@ -802,19 +803,20 @@ async def _mark_member_boards(
         Campaign.custom_benchmark_id == benchmark.benchmark_id,
         Campaign.status.in_(PINNED_STATUSES),
     )
-    # Passed as *extra* so they lock FOR UPDATE at once, as a repoint's campaigns do.
+    # Passed as *extra* so they lock FOR UPDATE at once, as a repoint's campaigns do;
+    # a reorder or drop adds nothing, so it leaves joins their key shares.
+    extra = list(await session.scalars(pinned)) if adding else []
     await follow_queued_jobs(
-        session,
-        projected,
-        list(await session.scalars(pinned)),
-        families=families,
-        withdrawing=follow,
+        session, projected, extra, families=families, withdrawing=follow
     )
-    # FOR UPDATE waits out a join's key share, so no claim reads the pin as it grows.
-    campaigns = await session.scalars(
-        pinned.order_by(Campaign.campaign_id).with_for_update()
-    )
-    await follow_added_members(session, list(campaigns))
+    if extra:
+        # FOR UPDATE waits out a join's key share, so no claim reads the pin as it
+        # grows. Review finding shown invalid: no campaign appears between the reads,
+        # since its insert's foreign key waits on the benchmark row held FOR UPDATE.
+        campaigns = await session.scalars(
+            pinned.order_by(Campaign.campaign_id).with_for_update()
+        )
+        await follow_added_members(session, list(campaigns))
     await follow_comparisons(session, projected)
 
 

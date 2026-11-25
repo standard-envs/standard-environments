@@ -9,7 +9,8 @@ branch_labels = None
 depends_on = None
 
 #: One statement: lock the live campaigns in id order, append each member whose task
-#: (org, name) has no tile after the last ordinal in member order, and count them.
+#: (org, name) has no tile after the last ordinal in member order, and count them; a
+#: start not yet pinned is skipped, since its `_pin` copies every member.
 BACKFILL = """
 WITH live AS (
     SELECT campaign_id, custom_benchmark_id FROM campaigns
@@ -29,7 +30,9 @@ WITH live AS (
       ON member.benchmark_id = live.custom_benchmark_id
     JOIN tasks task
       ON task.task_id = member.task_id AND task.digest = member.task_digest
-    WHERE NOT EXISTS (
+    WHERE EXISTS (
+        SELECT 1 FROM campaign_tasks pinned WHERE pinned.campaign_id = live.campaign_id
+    ) AND NOT EXISTS (
         SELECT 1 FROM campaign_tasks tile
         JOIN tasks tiled ON tiled.task_id = tile.task_id
         WHERE tile.campaign_id = live.campaign_id
