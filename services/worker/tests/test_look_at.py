@@ -585,9 +585,8 @@ async def test_a_look_that_falls_due_during_the_pass_is_still_reported(
         nonlocal slowed
         if not rows and not slowed:
             slowed = True
-            # Review (Devin), shown invalid: the pass reads only the stored look, so one
-            # written here crosses the cutoff as an older deadline would, and a stamp
-            # made at setup is spent by any slow setup (the earlier flake).
+            # Stamp the look after the due scan so setup time cannot consume the
+            # interval before it falls due.
             async with sessions() as session:
                 await session.execute(
                     sa.update(JobSubmission)
