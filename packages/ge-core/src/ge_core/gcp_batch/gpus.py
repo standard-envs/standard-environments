@@ -97,6 +97,9 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         },
         attached=False,
     ),
+    # Review finding shown invalid (PR 2784): task-format.json names no GPU
+    # offering, so A100-80GB is not a missing row beside T4 or L4. Those names
+    # are absent there too. This dict is the placement registry, not that guide.
     "A100-80GB": GpuOffering(
         accelerator="nvidia-a100-80gb",
         quota_metric="NVIDIA_A100_80GB_GPUS",

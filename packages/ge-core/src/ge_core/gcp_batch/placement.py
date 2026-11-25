@@ -93,6 +93,7 @@ __all__ = [
     "machine_memory_mb",
     "machine_vcpus",
     "phase_placement",
+    "declared_fallback",
     "QuotaRowAbsent",
     "phase_shapes",
     "quota_metric_for",
@@ -814,6 +815,8 @@ async def eligible_candidates(
     async def check(
         index: int, candidate: PlacementCandidate
     ) -> EligibleCandidate | None:
+        if not _region_sells(candidate, machine_type):
+            return None  # a later region keeps this index (PR 2784)
         siblings = by_lead[leads[index]]
         if not siblings:
             return None  # no type of this candidate's CPU family holds any sibling
@@ -987,6 +990,8 @@ async def binding_metric(
         zip(settings.placements, tried, strict=True)
     ):
         for machine_type in shapes:
+            if not _region_sells(candidate, machine_type):
+                continue
             cpu = cpu_settings if _gpu_of(machine_type) is not None else None
             # Zero means no sibling fits alone: the row refusing the smallest binds.
             siblings = launches(
@@ -1097,8 +1102,30 @@ def phase_shapes(
     return shapes
 
 
+def _region_sells(candidate: PlacementCandidate, machine_type: str) -> bool:
+    """True when `machine_type` is unrestricted or this region is on its zone list."""
+    allowed = zones_for([machine_type])
+    if not allowed:
+        return True
+    if candidate.zones:
+        return any(zone in allowed for zone in candidate.zones)
+    prefix = f"{candidate.region}-"
+    return any(zone.startswith(prefix) for zone in allowed)
+
+
+def declared_fallback(
+    settings: GcpBatchSettings, requested: str | None, vm_count: int
+) -> EligibleCandidate:
+    """First declared candidate that sells `requested`, else `PlacementConfigError`."""
+    for index, candidate in enumerate(settings.placements):
+        machine_type = try_list(candidate, requested)[0]
+        if _region_sells(candidate, machine_type):
+            return as_eligible(index, candidate, machine_type, vm_count)
+    raise PlacementConfigError("no configured region sells the requested shape")
+
+
 def _limit_zones(settings: GcpBatchSettings, shapes: list[str]) -> GcpBatchSettings:
-    """Drop zones and regions that do not sell `shapes`. Never leave `zones=[]`."""
+    """Narrow zones to what `shapes` sell. Keep each candidate's declared index."""
     allowed = zones_for(shapes)
     if not allowed:
         return settings
@@ -1109,8 +1136,9 @@ def _limit_zones(settings: GcpBatchSettings, shapes: list[str]) -> GcpBatchSetti
         else:
             prefix = f"{candidate.region}-"
             zones = [zone for zone in allowed if zone.startswith(prefix)]
-        if zones:
-            kept.append(candidate.model_copy(update={"zones": zones}))
+        kept.append(
+            candidate.model_copy(update={"zones": zones}) if zones else candidate
+        )
     return settings.model_copy(update={"placements": kept})
 
 

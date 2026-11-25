@@ -252,8 +252,10 @@ from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.manifest import GRADER_PEAK
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
+    PlacementConfigError,
     as_eligible,
     binding_metric,
+    declared_fallback,
     group_eligible_candidates,
     phase_placement,
     quota_paced_payload,
@@ -1959,10 +1961,7 @@ class JobService:
         )
         if eligible:
             return eligible[0]
-        first = settings.placements[0]
-        return as_eligible(
-            0, first, try_list(first, requested_machine_type)[0], vm_count
-        )
+        return declared_fallback(settings, requested_machine_type, vm_count)
 
     def _runner_for(
         self, job: JobSubmission, *, session: AsyncSession | None = None
@@ -2655,6 +2654,15 @@ class JobService:
                 failure_reason="runner_image_preparation_failed",
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
+            )
+            return job
+        except PlacementConfigError as exc:
+            await self._nack(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_configuration",
+                failure_retryable=False,
             )
             return job
         except PlacementDecisionUnresolvable as exc:

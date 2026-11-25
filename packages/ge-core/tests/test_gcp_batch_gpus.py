@@ -38,6 +38,7 @@ from ge_core.gcp_batch.placement import (
     PlacementCandidate,
     PlacementConfigError,
     binding_metric,
+    declared_fallback,
     eligible_candidates,
     phase_placement,
 )
@@ -559,21 +560,56 @@ def test_a100_region_level_candidate_takes_zones_in_that_region() -> None:
     )
     placed, _ = phase_placement(settings, {"gpus": A100_GPUS})
     assert [(c.region, c.zones) for c in placed.placements] == [
-        ("us-east4", ["us-east4-c"])
+        ("us-east4", ["us-east4-c"]),
+        ("us-east1", []),
     ]
 
 
 def test_a100_phase_keeps_only_zones_that_sell_a2_ultragpu() -> None:
     settings, _ = phase_placement(_wide_settings(), {"gpus": A100_GPUS})
-    assert [c.machine_types for c in settings.placements] == [[A100], [A100], [A100]]
+    assert [c.machine_types for c in settings.placements] == [[A100]] * 4
     assert [(c.region, c.zones) for c in settings.placements] == [
+        ("us-east1", ["us-east1-b", "us-east1-c", "us-east1-d"]),
         ("us-central1", ["us-central1-a", "us-central1-c"]),
         ("us-east4", ["us-east4-c"]),
         ("us-east5", ["us-east5-a", "us-east5-b"]),
     ]
     home, _ = phase_placement(_settings(), {"gpus": A100_GPUS})
     assert home.machine_type == A100
-    assert home.placements == []
+    assert [c.region for c in home.placements] == ["us-east1"]
+    with pytest.raises(PlacementConfigError, match="no configured region"):
+        declared_fallback(home, None, 1)
+
+
+async def test_a100_keeps_a_later_regions_declared_index() -> None:
+    """us-east1 stays at 0. The A100 candidate remains index 1, on n2."""
+    settings = batch_settings(
+        machine_type="e2-standard-4",
+        fallback_machine_type=None,
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a", "us-east4-b", "us-east4-c"],
+                subnetwork="ge-batch-subnet-us-east4",
+                machine_types=["n2-standard-4"],
+            ),
+        ],
+    )
+    placed, _ = phase_placement(settings, {"gpus": A100_GPUS})
+    assert [c.region for c in placed.placements] == ["us-east1", "us-east4"]
+    capacity = _GpuCapacity()
+    capacity.region["NVIDIA_A100_80GB_GPUS"] = (1.0, 0.0)
+    fits = await eligible_candidates(
+        placed, capacity, machine_type=A100, vm_count=1, cpu_settings=settings
+    )
+    assert [(fit.index, fit.region) for fit in fits] == [(1, "us-east4")]
+    fallback = declared_fallback(placed, A100, 1)
+    assert (fallback.index, fallback.region) == (1, "us-east4")
 
 
 def test_t4_and_l4_phases_keep_every_zone() -> None:

@@ -763,6 +763,9 @@ full pass whose re-ranked answer offered nothing untried. A job the group's
 decision told "zero wave" tried no position, so when its own `binding_metric`
 read then finds quota and an offered zone, it waits for the next poll instead of
 refusing, since a group can flip between zero and paced waves as VMs finish.
+When no configured region sells the requested shape, `declared_fallback`
+(`ge_core.gcp_batch.placement`) raises `PlacementConfigError` and the launch
+nack is `environment_configuration`, not retryable (`ge_worker.service`).
 A reservation insert
 that fails with `QUOTA_EXCEEDED` (every observed one names `CPUS_ALL_REGIONS`)
 or `INTERNAL_ERROR` is classified by `_probe`'s `_INSERT_FAILURE_MARKS`
