@@ -1,0 +1,20 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "sonnet/eq/score-drain-verdict-rows"
+  at: "2026-11-24T21:26:59.117752Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the Measured verdicts section against the diff of comparison_verdicts.py (follow_comparisons passes nowait, measure_comparison, _stored, _checked_groups, _key_share_groups, measure_owed's shared helper) and added the paragraph on the nowait key share; read reconcile_comparisons and measure_owed for the no-family claim. Ran on the fixed source: test_comparison_asks.py, 23 passed, including the guard and the keep-rows test; the guard is red on the unfixed source."
+  details: "Retraction: Retracted: this reread concluded measure_owed holds no family when it inserts; it does hold them, after its groups. The 21:53 reread replaces it."
+- note: "okf/architectures/analyze-board.md"
+  by: "sonnet/eq/score-drain-verdict-rows"
+  at: "2026-11-24T21:27:46.128580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for follow_comparisons, measure_comparison and comparison_verdicts (lines 161, 687, 1202) and read those paragraphs against the diff: a failed measure still leaves a comparison_asks row, and a paused run still counts as unsettled. Did not read the rest of the note."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "sonnet/eq/score-drain-verdict-rows"
+  at: "2026-11-24T21:53:22.018162Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Measured verdicts paragraph on the nowait key share against comparison_verdicts.py: follow_comparisons passes nowait, measure_comparison takes FOR KEY SHARE NOWAIT only on _checked_groups, measure_owed key-shares its groups (line 523) before lock_families (line 525), reconcile_comparisons calls no lock helper itself. Did not read reconcile_campaigns, which runs before it in the worker's sweep. Corrected the measure_owed sentence after a review finding. Ran no test: the change is prose."
+  details: "Corrected the measure_owed sentence: the worker takes its families, after its groups."

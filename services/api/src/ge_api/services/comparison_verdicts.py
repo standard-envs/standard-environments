@@ -356,26 +356,52 @@ async def _move_issue(
     issue.state = IssueState.RESOLVED if gained else IssueState.OPEN
 
 
-async def _reward_result(
-    session: AsyncSession, comparison_id: UUID
-) -> set[tuple[UUID, str, int]]:
-    """Each sibling's stored mean-reward verdict and tasks, none before the first."""
+async def _stored(session: AsyncSession, comparison_id: UUID) -> Sequence[sa.Row[Any]]:
+    """The comparison's stored rows as (group, measure, baseline, verdict, tasks)."""
     stored = await session.execute(
         sa.select(
             ComparisonVerdict.group_id,
+            ComparisonVerdict.measure,
+            ComparisonVerdict.baseline_group_id,
             ComparisonVerdict.verdict,
             ComparisonVerdict.tasks,
-        ).where(
-            ComparisonVerdict.comparison_id == comparison_id,
-            ComparisonVerdict.measure == REWARD_MEASURE.key,
-        )
+        ).where(ComparisonVerdict.comparison_id == comparison_id)
     )
-    return {(group, str(verdict), tasks) for group, verdict, tasks in stored}
+    return stored.all()
 
 
-async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool:
-    """Write a settled comparison's verdicts, moving its issue if the result changed;
-    False while a job is still going. A regrade or retry recomputes in place."""
+def _checked_groups(
+    rows: Sequence[Mapping[str, Any]], stored: Sequence[sa.Row[Any]]
+) -> set[UUID]:
+    """The groups Postgres FK-checks on upserting *rows*: both of a row whose key is not
+    stored or whose stored baseline differs, none of a row rewriting a stored key."""
+    baselines = {(group, measure): base for group, measure, base, _, _ in stored}
+    return {
+        group
+        for row in rows
+        if baselines.get((row["group_id"], row["measure"])) != row["baseline_group_id"]
+        for group in (row["group_id"], row["baseline_group_id"])
+    }
+
+
+async def _key_share_groups(
+    session: AsyncSession, groups: Collection[UUID], *, nowait: bool = False
+) -> None:
+    """Key-share *groups* in id order, as a verdict insert's FK check does; *nowait*
+    fails on a FOR UPDATE holder instead of waiting."""
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(RunGroup.group_id == sa.any_(uuid_array(sorted(groups))))
+        .order_by(RunGroup.group_id)
+        .with_for_update(read=True, key_share=True, nowait=nowait)
+    )
+
+
+async def measure_comparison(
+    session: AsyncSession, comparison_id: UUID, *, nowait: bool = False
+) -> bool:
+    """Write a settled comparison's verdicts in place, moving its issue if the result
+    changed; False while a job is still going. *nowait*: see `_key_share_groups`."""
     groups = await _siblings(session, comparison_id)
     # Review note (PR 1368): settled means ingested. `unsettled` reads public status,
     # final only after `ingest_job_result` commits; `terminal_status` lands earlier.
@@ -388,7 +414,16 @@ async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool
         for row in rows
         if row["measure"] == REWARD_MEASURE.key
     }
-    changed = result != await _reward_result(session, comparison_id)
+    stored = await _stored(session, comparison_id)
+    changed = result != {
+        (group, str(verdict), tasks)
+        for group, measure, _, verdict, tasks in stored
+        if measure == REWARD_MEASURE.key
+    }
+    # Lock only the groups the upsert FK-checks; a rewrite of stored keys checks none.
+    # Rows another drain deletes after the read leave the set empty: the window is open.
+    if nowait and (checked := _checked_groups(rows, stored)):
+        await _key_share_groups(session, checked, nowait=True)
     statement = insert(ComparisonVerdict).values(
         [{**row, "comparison_id": comparison_id} for row in rows]
     )
@@ -483,12 +518,7 @@ async def measure_owed(
     groups = {group for owed_id in owed for group in await _siblings(session, owed_id)}
     # Rows before families (`lock_order.STAGES`): a verdict insert key-shares its
     # groups, so an operator retry's FOR UPDATE on one waits here, before the families.
-    await session.execute(
-        sa.select(RunGroup.group_id)
-        .where(RunGroup.group_id == sa.any_(uuid_array(sorted(groups))))
-        .order_by(RunGroup.group_id)
-        .with_for_update(read=True, key_share=True)
-    )
+    await _key_share_groups(session, groups)
     # Locked first, so a score committing meanwhile is measured after, not before.
     await lock_families(session, await run_families(session, groups))
     failed: list[UUID] = []
@@ -520,12 +550,12 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
         )
         await ask_for_comparisons(session, job_ids=job_ids)
         return
-    # The verdict insert key-shares the groups and did not wait on the operator retry:
-    # test_a_regrade_drain_and_the_operator_retry_finish_without_deadlock.
+    # A new verdict row key-shares its groups, and waiting there on an operator retry
+    # closes a cycle through this drain's families, so `nowait` fails it and asks.
     for comparison_id in comparisons:
         try:
             async with session.begin_nested():
-                await measure_comparison(session, comparison_id)
+                await measure_comparison(session, comparison_id, nowait=True)
         except LockOrderError:
             raise
         except Exception as exc:
@@ -534,6 +564,9 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
                 comparison_id,
                 type(exc).__name__,
             )
+            # Review note: a refused lock deletes the rows like any failed measure, on
+            # purpose: the drain follows scores that just moved, so kept rows would show
+            # stale verdicts until the ask re-measures.
             async with session.begin_nested():
                 await session.execute(
                     sa.delete(ComparisonVerdict).where(
