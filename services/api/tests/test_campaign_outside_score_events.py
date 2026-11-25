@@ -467,6 +467,36 @@ async def test_registering_a_fork_return_carries_its_existing_score(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
+async def test_a_fork_scored_after_registration_fills_its_live_parent_tile(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """The fork's first score commit reaches its parent through an earlier return."""
+    started, parent = await _library(client, session, fake_catalogs, count=2)
+    key = (UUID(started["campaign_id"]), parent.task_id)
+    fork = await _fork(session, parent)
+    await _register_fork_return(client, monkeypatch, fork.task_id, defer=False)
+    returned = await session.get_one(TaskRunReturn, fork.task_id)
+    assert (returned.parent_org, returned.parent_name) == (parent.org, parent.name)
+    assert (await _fresh_campaign(session, started)).status == "filling"
+    assert await session.get(CampaignTask, key) is None
+    assert not (await session.scalars(sa.select(CampaignFollowAsk))).all()
+
+    job = await _plain_job(session, fork.task_id, by=CURATOR)
+    trial = await _land(session, job, reward=0.5)
+    await _score_kept(session, trial.trial_id)
+
+    tile = await session.get(CampaignTask, key, populate_existing=True)
+    assert tile is not None, "fork score commit did not carry its registered return"
+    assert (tile.ordinal, tile.state, tile.trial_id, tile.group_id, tile.reward) == (
+        1,
+        "finished",
+        trial.trial_id,
+        None,
+        0.5,
+    )
+    assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
 async def test_wrong_judge_regrade_adopts_the_alternate_outside_score_immediately(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:

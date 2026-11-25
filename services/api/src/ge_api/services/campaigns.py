@@ -1684,6 +1684,8 @@ async def prepare_library_follow_tiles(
         ).execution_options(populate_existing=True)
     )
     prepared: dict[tuple[UUID, UUID], dict[str, Any]] = {}
+    # Review: the reads follow main's per-campaign carry. The production figure
+    # of 184 in the campaigns note is scored tasks in one campaign.
     for campaign_id, (campaign, picked) in _pick_outside_scores(
         list(rows), follow_session=session
     ).items():
