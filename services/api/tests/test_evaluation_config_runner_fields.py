@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from ge_api.services.evaluation_config import evaluation_config
-from ge_core.harbor.harness_hosts import runner_route_hosts
+from ge_core.harbor.harness_hosts import run_hosts, runner_route_hosts
 from ge_core.harbor.host_companions import COMPANIONS
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
@@ -110,6 +110,20 @@ def test_a_changed_live_mount_setting_leaves_the_run_unresolved(mounting) -> Non
     assert _safe_environment(environment) == expected
     kwargs["auto_mounting"] = mounting
     assert _safe_environment(environment) is None
+
+
+def test_a_routed_agy_run_before_and_after_its_userinfo_host_resolves_alike() -> None:
+    """A gateway-routed agy list stored before www.googleapis.com joined resolves to
+    the same hosts as one stored after, with the gateway host kept in both."""
+    model = "antigravity/gemini-4-argon"
+    today = run_hosts("antigravity-cli", model, ("https://gateway.example",))
+    assert today is not None and "www.googleapis.com" in today.inference
+    after = list(today.inference)
+    before = [host for host in after if host != "www.googleapis.com"]
+
+    derived = runner_route_hosts("antigravity-cli", model, before, routed=True)
+    assert derived is not None and "gateway.example" in derived.inference
+    assert derived == runner_route_hosts("antigravity-cli", model, after, routed=True)
 
 
 def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
