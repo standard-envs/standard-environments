@@ -1,0 +1,49 @@
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T19:39:32.324951Z"
+  kind: reread
+  status: pass
+  method: "Read the local-lane stream paragraph (the folder watch, the 503 refusal and the new opening sentences, about lines 575-600) against resolve_trial_stream, unleased_events and the two new tests in test_trial_stream.py. Did not re-read the rest of the note (migrations, listener, batching, heartbeat and Zero sections)."
+  details: "Added: opening a stream loads the job row without its collections (raiseload) and reads meta.json on a thread; six statements for a running local job opened by trial id; no meta.json read on the event loop."
+- note: "okf/architectures/in-app-docs.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T19:39:35.324185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed. Searched in-app-docs.md for live-events, trial stream, trial_stream, resolve_trial, meta.json, raiseload, selectin, read_meta and statement; the only hit is the live-events.md entry in its frontmatter sources. Did not read the rest of the note."
+  details: "No note text changes: live-events.md gained a sentence on how a stream is opened; no in-app guide is user-visible-affected."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T20:52:17.391622Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-596) after adding the model-route and recheck sentences, against resolve_trial_stream, may_continue_trial_stream, relay_final_trajectory, build_run_scrubber and credential_scrubber, and the three new tests. Did not re-read the rest of the note."
+  details: "Added: a model route adds no statements to opening a stream; each authorization recheck loads the job row without its collections and takes five statements for an owner; the closing scrubber reloads the row whole because it reads credentials and gateway_route."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T21:01:20.622868Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-598) after rewording the counts to at most six and at most five and rewrapping one long line, against test_a_stream_loads_none_of_the_jobs_seven_eager_collections, test_a_model_routed_stream_loads_no_route_rows and the recheck test. Did not re-read the rest of the note."
+  details: "Wording only: the counts are stated as at most, matching the assertions; no behavior claim added."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T21:10:11.184699Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-602) against may_continue_trial_stream, _may_read_job_stream, resolve_trial_stream and the router's reauthorize and trial_stream_subjects after scoping the six and five statement counts to the job's submitter and naming the shared reader's grant lookup and the reauthorize subject reads. Did not re-read the rest of the note."
+  details: "Wording only, answering a PR review finding: the counts name what the tests measure; the shared reader lookup and the subject reads are read from the code, not measured by these tests."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T21:26:39.664299Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-603) against test_trial_stream_queries.py, where the four named tests now live, and against resolve_trial_stream, may_continue_trial_stream and the router's reauthorize. Did not re-read the rest of the note."
+  details: "Names the module the tests moved to; the counts and the scope sentences are unchanged from the previous record."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T22:19:00.903052Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-604) against resolve_trial_stream, _may_read_job_stream (the draft branch that resolves the draft revision and get_draft) and may_continue_trial_stream (the draft branch that calls get_draft). Did not re-read the rest of the note."
+  details: "Wording only, answering a PR review finding: the six and five statement counts are stated for job streams, and a draft stream is named as outside both."

@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, raiseload
 
 from ge_api.db.tables import (
     DraftQualityCheckRun,
@@ -307,7 +307,13 @@ async def may_continue_trial_stream(
 ) -> bool:
     """Recheck mutable sharing and immutable execution privacy while streaming."""
     if resolved.draft_id is None:
-        job = await session.get(JobSubmission, resolved.job_id, populate_existing=True)
+        # Fresh row, still no collections: the privacy checks read only its columns.
+        job = await session.get(
+            JobSubmission,
+            resolved.job_id,
+            populate_existing=True,
+            options=[raiseload("*")],
+        )
         if job is None:
             return False
         trial = (
@@ -601,7 +607,8 @@ async def resolve_trial_stream(
             return None
         job_id, trial_name = trial.job_id, _live_name(trial)
 
-    job = await session.get(JobSubmission, job_id)
+    # No stream step reads a job collection, so none is loaded; each load costs a query.
+    job = await session.get(JobSubmission, job_id, options=[raiseload("*")])
     if job is None or job.output_dir is None:
         return None
     authorized, draft_id, task_id = await _may_read_job_stream(
@@ -685,7 +692,9 @@ async def resolve_trial_stream(
         trial_dir = safe_trial_directory(located.local, trial_name)
     except (OSError, ValueError):
         return None
-    meta = read_meta(trial_dir)
+    # Only the `meta.json` content read goes to a thread; the folder checks before it
+    # (`is_dir`, `is_file`, `resolve`) are metadata calls and stay inline.
+    meta = await asyncio.to_thread(read_meta, trial_dir)
     if (
         meta is None
         or meta.stream_ref != make_stream_ref(job_id, trial_name)

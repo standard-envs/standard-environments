@@ -585,7 +585,21 @@ or an editor demotion reaches an open stream. A source with no trigger (campaign
 security approval) is caught by the check before the next delivery: an idle stream may outlive such
 a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
-is refused with 503 before any read. The local-lane stream waits on the native file watcher and
+is refused with 503 before any read. Opening a stream loads the job row without its collections
+(`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
+adds none. It reads `meta.json` on a thread. A running local job opened by trial id takes at most
+six statements from `resolve_trial_stream` to the first `read_steps` for the job's submitter, and no
+`meta.json` read runs on the event loop (all in `test_trial_stream_queries.py`:
+`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
+`test_a_model_routed_stream_loads_no_route_rows`,
+`test_opening_a_local_stream_reads_meta_json_off_the_event_loop`). Each authorization recheck
+loads the row the same way: `may_continue_trial_stream` takes at most five statements for the
+submitter (`test_the_authorization_recheck_loads_none_of_the_jobs_collections`). A shared reader
+adds one grant lookup to the open and to each recheck. A draft stream is outside both counts: its
+open resolves the draft revision, and its recheck calls `get_draft` instead of reloading the job.
+The router's `reauthorize` also runs `trial_stream_subjects` on connect and on authorization hints;
+this change did not touch those reads. The closing scrubber reloads the row whole because it reads
+`credentials` and `gateway_route`. The local-lane stream waits on the native file watcher and
 `job:<id>`. The watcher is one flat (`recursive=False`) watch over the trial's live folder
 (`.ge-live`, which holds `meta.json` and `steps.jsonl`) and over the run folder's parent, filtered
 to the run folder itself (`local_run_folder`). The worker removes the run folder after the ship and
