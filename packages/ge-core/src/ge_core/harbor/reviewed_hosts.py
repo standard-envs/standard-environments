@@ -44,6 +44,9 @@ class HarnessHosts:
     setup: tuple[str, ...]
     inference: tuple[str, ...]
     installers: tuple[str, ...] = ()
+    #: Inference hosts that joined after trials ran without them; such a trial's stored
+    #: list is still the one the runner added, so it stays comparable.
+    added_inference: tuple[str, ...] = ()
 
 
 _NODE_SETUP_HOSTS = (
@@ -92,6 +95,7 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
                 "accounts.google.com",
                 "lh3.googleusercontent.com",
             ),
+            added_inference=("www.googleapis.com",),
         ),
         "gemini-cli": HarnessHosts(
             setup=_NODE_SETUP_HOSTS,

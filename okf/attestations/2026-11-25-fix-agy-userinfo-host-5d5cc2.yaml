@@ -12,3 +12,17 @@
   status: unknown
   method: "Dependency-only: named by test_harness_setup_feedback.py. Read its egress paragraph (Every task derives setup/run egress ...): it says execution admits sign-in hosts without listing any, so one more agy sign-in host leaves it true. The rest of the note was not read"
   details: "No Skill2Env behavior changed; one agy inference host added"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T13:33:53.499999Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Controls the runner sets for itself are not identity' paragraph against runner_route_hosts, _same_inference and HarnessHosts.added_inference; ran test_evaluation_config_runner_fields.py (the production agy fixture resolves, and with and without www.googleapis.com gives one identity). The rest of the note was not re-read"
+  details: "A model host list recorded before a host in added_inference joined still matches the row"
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T13:33:54.497314Z"
+  kind: reread
+  status: pass
+  method: "Re-read the host paragraph again after adding the added_inference sentence, against reviewed_hosts.py and runner_route_hosts; later sections not re-read"
+  details: "Names added_inference, which keeps trials stored without the new agy host comparable"

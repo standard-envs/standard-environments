@@ -65,6 +65,19 @@ def test_runner_hosts_are_not_part_of_the_identity() -> None:
     assert derived == _own_sign_in(bare, CredentialProvider.ANTHROPIC)
 
 
+def test_an_agy_run_before_and_after_its_userinfo_host_has_one_identity() -> None:
+    """2026-11-25: agy's row gained www.googleapis.com; trials stored without it and
+    new ones with it are the same run, so neither drops out of comparisons."""
+    before = _payload("antigravity_byo_oauth")
+    after = deepcopy(before)
+    hosts = after["config"]["agent"]["extra_allowed_hosts"]
+    hosts.insert(hosts.index("oauth2.googleapis.com") + 1, "www.googleapis.com")
+
+    derived = _own_sign_in(before, CredentialProvider.ANTIGRAVITY)
+    assert derived is not None
+    assert derived == _own_sign_in(after, CredentialProvider.ANTIGRAVITY)
+
+
 @pytest.mark.parametrize("where", ["agent", "environment"])
 def test_a_host_the_runner_would_not_add_leaves_the_run_unresolved(where: str) -> None:
     """A host the runner would not derive is a user change; the run is not compared."""

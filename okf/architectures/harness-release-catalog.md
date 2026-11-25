@@ -46,7 +46,9 @@ Codex, Gemini CLI, Antigravity CLI, Grok Build and Cursor CLI have one. Cursor's
 host is `api2.cursor.sh`, measured from a signed-in `agent models` on 2026-11-16.
 Antigravity's sign-in eligibility check reads `www.googleapis.com/oauth2/v2/userinfo`
 before its first model call; every allowlisted RandomBench task failed on it with EOF on
-2026-11-24, and the host joined agy's inference list on 2026-11-25. The proxy matches
+2026-11-24, and the host joined agy's inference list on 2026-11-25. The row also names it in
+`added_inference`, so a trial stored without it still compares as the same run
+(`runner_route_hosts`). The proxy matches
 hosts, not paths, so an allowlisted agy run can also reach the rest of that shared Google
 API origin, Cloud Storage's JSON API included. Setup hosts add to what
 `harness_hosts` derives, and inference hosts are opened beside the run's route; a vendor CLI
