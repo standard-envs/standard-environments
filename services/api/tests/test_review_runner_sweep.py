@@ -148,12 +148,12 @@ async def test_a_vm_launched_while_the_pass_reads_github_is_left_alone(app_key) 
     assert batch.pool and batch.deleted == []
 
 
-@pytest.mark.parametrize(("offset", "deleted"), [(-1, True), (1, False)])
+@pytest.mark.parametrize(("offset", "deleted"), [(-1, True), (0, False), (1, False)])
 async def test_a_vm_created_after_the_pass_began_is_left_alone(
     app_key, offset, deleted
 ) -> None:
-    """A delivery can create a VM while Batch is still listing; one created after the
-    pass began is kept although no read lists its runner, one created before is not."""
+    """A delivery can create a VM while Batch is still listing; one created at or after
+    the pass began is kept though no read lists its runner, one made before is not."""
     pem, _ = app_key
     batch = FakeBatch()
     vm = replace(_vm(4244, state=QUEUED), create_time=NOW + timedelta(seconds=offset))
