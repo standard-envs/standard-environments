@@ -350,7 +350,9 @@ one domain and one capability select. A card, here and under My benchmarks, show
 domain and every capability, joined by commas. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
 benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
-A campaign on a published benchmark pins its members at start, and unpublishing, archiving or
+A campaign on a published benchmark pins its members at start, and every member edit then appends
+the members whose task the campaign has no tile of to each live campaign (`_mark_member_boards`
+calls `follow_added_members`, 2026-11-25). Unpublishing, archiving or
 deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). Removing a member
 (`set_member_order`) reopens, in that commit, every live campaign's carried tile whose trial
 counted only through this benchmark's publication of it, this benchmark's own campaign included

@@ -281,6 +281,84 @@ async def follow_new_versions(
         )
 
 
+async def follow_added_members(
+    session: AsyncSession, campaign_ids: Collection[UUID]
+) -> None:
+    """Append, open and in member order after the last tile, each member whose task a
+    pinned campaign holds no tile of, and count them in its task total."""
+    if not campaign_ids:
+        return
+    member, tile, tile_task, last_tile = (
+        aliased(Task),
+        aliased(CampaignTask),
+        aliased(Task),
+        aliased(CampaignTask),
+    )
+    # A tile of any version counts: a finished tile keeps the version it ran on.
+    tiled = (
+        sa.select(tile.task_id)
+        .join(tile_task, tile_task.task_id == tile.task_id)
+        .where(
+            tile.campaign_id == Campaign.campaign_id,
+            tile_task.org == member.org,
+            tile_task.name == member.name,
+        )
+        .exists()
+    )
+    # Appended past the last ordinal, so ranges and replayed pieces keep theirs.
+    last = (
+        sa.select(sa.func.coalesce(sa.func.max(last_tile.ordinal), -1))
+        .where(last_tile.campaign_id == Campaign.campaign_id)
+        .scalar_subquery()
+    )
+    place = sa.func.row_number().over(
+        partition_by=Campaign.campaign_id, order_by=CustomBenchmarkTask.ordinal
+    )
+    added = await session.scalars(
+        sa.insert(CampaignTask)
+        .from_select(
+            ["campaign_id", "task_id", "ordinal", "task_name", "state"],
+            sa.select(
+                Campaign.campaign_id,
+                CustomBenchmarkTask.task_id,
+                last + place,
+                member.name,
+                sa.literal("open"),
+            )
+            .select_from(Campaign)
+            .join(
+                CustomBenchmarkTask,
+                CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id,
+            )
+            .join(
+                member,
+                sa.and_(
+                    member.task_id == CustomBenchmarkTask.task_id,
+                    member.digest == CustomBenchmarkTask.task_digest,
+                ),
+            )
+            .where(
+                Campaign.campaign_id == sa.any_(uuid_array(campaign_ids)),
+                Campaign.status.in_(PINNED_STATUSES),
+                ~tiled,
+            ),
+        )
+        .returning(CampaignTask.campaign_id)
+    )
+    grown = set(added)
+    if grown:
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == sa.any_(uuid_array(grown)))
+            .values(
+                task_total=sa.select(sa.func.count())
+                .where(CampaignTask.campaign_id == Campaign.campaign_id)
+                .scalar_subquery(),
+                updated_at=sa.func.now(),
+            )
+        )
+
+
 def _returned(attempts: _Attempts, now: datetime) -> dict[str, Any]:
     """An open cell with why the task came back."""
     return {

@@ -1,10 +1,13 @@
 """Campaigns on a published custom benchmark: start and join through the real launch
-path, a pinned task list an admin's edit never moves, and the close that ends one."""
+path, a pinned task list an admin's drop or reorder never moves but an add grows, and
+the close that ends one."""
 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -260,6 +263,99 @@ async def test_a_join_runs_the_pinned_tasks_after_an_admin_edits_the_benchmark(
     assert groups[0].dataset_manifest_digest == groups[1].dataset_manifest_digest
     removed = await client.get(f"/tasks/{tasks[5]}", headers=as_user(OTHER))
     assert removed.status_code == 404, removed.text
+
+
+async def test_a_member_added_mid_campaign_becomes_its_last_open_tile(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-11-25: RandomBench's added tasks never reached its open campaigns. An added
+    member is appended as an open tile and a join runs it; a reorder adds no tile."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+    reordered = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in reversed(tasks)],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert reordered.status_code == 200, reordered.text
+
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id) for c in cells] == list(enumerate(tasks))
+    assert [c.state for c in cells] == ["claimed"] * 2 + ["open"] * 5
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None and campaign.task_total == 7
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 6, 6, "join"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    assert (joined.json()["claimed"], joined.json()["last_ordinal"]) == (1, 6)
+
+
+async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-11-25: six live RandomBench campaigns lacked the members added after they
+    started. The migration appends each one once; a second run adds nothing."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(CustomBenchmarkTask.task_id == tasks[6])
+    )
+    await session.commit()
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+    # Written as a member was before the follow existed: no campaign tile.
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=UUID(benchmark_id),
+            ordinal=6,
+            task_id=added.task_id,
+            task_digest=added.digest,
+        )
+    )
+    await session.commit()
+    path = Path(__file__).parents[1] / "migrations/versions"
+    spec = importlib.util.spec_from_file_location(
+        "take_added", path / "20261125_campaigns_take_added_members.py"
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    for _ in range(2):
+        await session.execute(sa.text(migration.BACKFILL))
+        await session.commit()
+
+    cells = await _cells(session, started["campaign_id"])
+    assert [(c.ordinal, c.task_id, c.state) for c in cells][5:] == [
+        (5, tasks[5], "open"),
+        (6, tasks[6], "open"),
+    ]
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None and campaign.task_total == 7
 
 
 async def _push_fix(client, session, tmp_path, task_id: UUID) -> UUID:

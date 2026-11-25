@@ -775,13 +775,17 @@ async def _mark_member_boards(
     *,
     follow: bool = False,
 ) -> None:
-    """Mark the stored boards that compare the member list, after it changed; with
-    *follow* the changed members' carries follow too, as a task change's do."""
+    """Mark the stored boards that compare the member list, after it changed, and give
+    live campaigns its added members; with *follow* changed members' carries follow."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
     # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
     # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards
-    from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.campaign_cells import (
+        PINNED_STATUSES,
+        follow_added_members,
+        follow_queued_jobs,
+    )
     from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.score_projection import project_before_locks
 
@@ -794,9 +798,23 @@ async def _mark_member_boards(
     await mark_member_boards(session, benchmark, members)
     if follow:
         families |= set(members.values())
-    await follow_queued_jobs(
-        session, projected, (), families=families, withdrawing=follow
+    pinned = sa.select(Campaign.campaign_id).where(
+        Campaign.custom_benchmark_id == benchmark.benchmark_id,
+        Campaign.status.in_(PINNED_STATUSES),
     )
+    # Passed as *extra* so they lock FOR UPDATE at once, as a repoint's campaigns do.
+    await follow_queued_jobs(
+        session,
+        projected,
+        list(await session.scalars(pinned)),
+        families=families,
+        withdrawing=follow,
+    )
+    # FOR UPDATE waits out a join's key share, so no claim reads the pin as it grows.
+    campaigns = await session.scalars(
+        pinned.order_by(Campaign.campaign_id).with_for_update()
+    )
+    await follow_added_members(session, list(campaigns))
     await follow_comparisons(session, projected)
 
 

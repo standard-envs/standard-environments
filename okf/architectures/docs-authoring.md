@@ -58,6 +58,8 @@ context targets bind to the guide that explains them, and `DOCS_TARGETS` names t
 The Campaigns guide explains when an expired pledge quote is checked again
 and when that task returns to the board. Its Start or join section also gives the
 15-minute recovery window for interrupted starts and claims without a run.
+Its rules table has a Tasks added later row: a task added to a Community benchmark joins its live
+campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
 The Evaluations guide's fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and

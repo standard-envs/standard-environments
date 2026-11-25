@@ -1,0 +1,49 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:14.085902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for campaign, _mark_member_boards, 'member edit' and append"
+  details: "Named because custom-benchmarks.md changed. benchmark-builder.md line 141 (forks projected before append_forks/set_member_order mark) and skill2env-authoring.md lines 836/865 (append pins exact owned versions) still hold; the README has no match. Rest of each note not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:14.085902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for campaign, _mark_member_boards, 'member edit' and append"
+  details: "Named because custom-benchmarks.md changed. benchmark-builder.md line 141 (forks projected before append_forks/set_member_order mark) and skill2env-authoring.md lines 836/865 (append pins exact owned versions) still hold; the README has no match. Rest of each note not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:14.085902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for campaign, _mark_member_boards, 'member edit' and append"
+  details: "Named because custom-benchmarks.md changed. benchmark-builder.md line 141 (forks projected before append_forks/set_member_order mark) and skill2env-authoring.md lines 836/865 (append pins exact owned versions) still hold; the README has no match. Rest of each note not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:15.132811Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (campaigns.md pinned-list paragraph, custom-benchmarks.md member-edit paragraph, analyze-board.md lock-order paragraph, docs-authoring.md campaigns guide sentence) against _mark_member_boards, follow_added_members and migration 7d41c0e9a5b3; rest of each note not reread"
+  details: "An add now reaches a live Community campaign: _mark_member_boards locks pinned campaigns FOR UPDATE and appends missing families as open tiles after the last ordinal; migration 7d41c0e9a5b3 backfills live campaigns once."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:15.132811Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (campaigns.md pinned-list paragraph, custom-benchmarks.md member-edit paragraph, analyze-board.md lock-order paragraph, docs-authoring.md campaigns guide sentence) against _mark_member_boards, follow_added_members and migration 7d41c0e9a5b3; rest of each note not reread"
+  details: "An add now reaches a live Community campaign: _mark_member_boards locks pinned campaigns FOR UPDATE and appends missing families as open tiles after the last ordinal; migration 7d41c0e9a5b3 backfills live campaigns once."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:15.132811Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (campaigns.md pinned-list paragraph, custom-benchmarks.md member-edit paragraph, analyze-board.md lock-order paragraph, docs-authoring.md campaigns guide sentence) against _mark_member_boards, follow_added_members and migration 7d41c0e9a5b3; rest of each note not reread"
+  details: "An add now reaches a live Community campaign: _mark_member_boards locks pinned campaigns FOR UPDATE and appends missing families as open tiles after the last ordinal; migration 7d41c0e9a5b3 backfills live campaigns once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/campaigns-follow-added-members"
+  at: "2026-11-25T16:29:15.132811Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (campaigns.md pinned-list paragraph, custom-benchmarks.md member-edit paragraph, analyze-board.md lock-order paragraph, docs-authoring.md campaigns guide sentence) against _mark_member_boards, follow_added_members and migration 7d41c0e9a5b3; rest of each note not reread"
+  details: "An add now reaches a live Community campaign: _mark_member_boards locks pinned campaigns FOR UPDATE and appends missing families as open tiles after the last ordinal; migration 7d41c0e9a5b3 backfills live campaigns once."
