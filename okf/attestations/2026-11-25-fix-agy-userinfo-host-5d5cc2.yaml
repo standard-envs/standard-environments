@@ -1,0 +1,14 @@
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T13:23:36.389373Z"
+  kind: reread
+  status: pass
+  method: "Re-read the host paragraph (Release rows carry no hosts ... offline verifier) against reviewed_hosts.py's antigravity-cli row and the new test in test_harness_setup_feedback.py; the release table and later sections were not re-read"
+  details: "Antigravity's inference row gains www.googleapis.com for its userinfo eligibility check; the note names the shared-origin exposure"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T13:23:37.435620Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by test_harness_setup_feedback.py. Read its egress paragraph (Every task derives setup/run egress ...): it says execution admits sign-in hosts without listing any, so one more agy sign-in host leaves it true. The rest of the note was not read"
+  details: "No Skill2Env behavior changed; one agy inference host added"

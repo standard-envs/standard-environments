@@ -82,11 +82,13 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
                 "storage.googleapis.com",
             ),
             installers=("antigravity.google",),
-            # Sign-in fetches the account picture before any model call.
+            # Sign-in fetches the account picture, and its eligibility check reads
+            # www.googleapis.com/oauth2/v2/userinfo, before any model call (2026-11-24).
             inference=(
                 "cloudcode-pa.googleapis.com",
                 "daily-cloudcode-pa.googleapis.com",
                 "oauth2.googleapis.com",
+                "www.googleapis.com",
                 "accounts.google.com",
                 "lh3.googleusercontent.com",
             ),

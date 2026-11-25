@@ -51,6 +51,7 @@
       "cloudcode-pa.googleapis.com",
       "daily-cloudcode-pa.googleapis.com",
       "oauth2.googleapis.com",
+      "www.googleapis.com",
       "accounts.google.com",
       "lh3.googleusercontent.com"
     ],
