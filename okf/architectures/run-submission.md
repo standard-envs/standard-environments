@@ -3522,8 +3522,8 @@ existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.
 For a held own-key campaign job, submission stores estimate inputs in
 `ge_own_key_budget` inside the existing `harbor_job_config`, including the
-trial count. A pledge stored before that field still replays when a resubmit
-only adds it. Only a quote fresh
+trial count. A join replay returns its existing group, including a legacy pledge
+without that field, without comparing child job configs. Only a quote fresh
 at submission and expired by campaign fire is eligible, while the route remains
 unminted and unreleased. Before minting, the worker refreshes on the original
 account, adds one fresh request fee per stored trial, and checks the estimate

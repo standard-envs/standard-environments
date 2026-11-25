@@ -2032,6 +2032,42 @@ async def test_a_cold_open_join_refreshes_before_claim_and_replay_keeps_its_quot
     ) == original_quote
 
 
+async def test_a_legacy_held_pledge_replays_its_campaign_group(
+    client, api_app, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A legacy held budget without trial_count replays without rewriting it."""
+    case = await _aged_anthropic_campaign(
+        client, api_app, session, fake_catalogs, tmp_path
+    )
+    started = await _start(client, case.dataset_id, case.run, last=0)
+    join_url = f"/campaigns/{started['campaign_id']}/joins"
+    body = _range(case.run, 1, 1, "legacy-held-join")
+    joined = await client.post(join_url, json=body, headers=as_user(USER))
+    assert joined.status_code == 202, joined.text
+    cells = await _cells(session, started["campaign_id"])
+    cell = next(
+        cell for cell in cells if str(cell.group_id) == joined.json()["group_id"]
+    )
+    job_id = cell.job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    config = dict(job.harbor_job_config)
+    budget = dict(config[OWN_KEY_BUDGET_CONFIG_KEY])
+    budget.pop("trial_count")
+    config[OWN_KEY_BUDGET_CONFIG_KEY] = budget
+    job.harbor_job_config = config
+    await session.commit()
+
+    replay = await client.post(join_url, json=body, headers=as_user(USER))
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == joined.json()["group_id"]
+    session.expire_all()
+    stored = await session.get(JobSubmission, job_id)
+    assert stored is not None
+    assert stored.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] == budget
+
+
 async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minutes(
     client, api_app, session, users, fake_catalogs, tmp_path, monkeypatch
 ) -> None:

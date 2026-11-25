@@ -68,6 +68,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     OwnKeyPrice,
     admit_own_key_price,
+    own_key_request_cost,
     validate_models_for_selected_credential,
 )
 from ge_api.services.task_tree import TaskFileNotFound
@@ -1354,13 +1355,11 @@ def _own_key_route(
         deployment_alias=login_deployment_alias(
             credential.credential_id, upstream_model
         ),
+        request_cost_known=True,
         **route_price(price),
     )
 
 
-# Shown invalid: request_cost stays off this dict. Plugin-run routes unpack it
-# and have no column. The job route writes the fee after this call, from the
-# catalog price the quote used.
 def route_price(price: OwnKeyPrice) -> dict[str, Any]:
     """The route columns a fresh *price* sets: what the run's key bills at, and the
     stored key that price was admitted for."""
@@ -1370,6 +1369,7 @@ def route_price(price: OwnKeyPrice) -> dict[str, Any]:
         "output_cost_per_token": price.output_cost_per_token,
         "cache_read_input_token_cost": price.cache_read_input_token_cost,
         "cache_creation_input_token_cost": price.cache_creation_input_token_cost,
+        "request_cost": own_key_request_cost(price.model.price),
         "catalog_endpoint": price.catalog_endpoint,
         "catalog_observed_at": price.catalog_observed_at,
     }

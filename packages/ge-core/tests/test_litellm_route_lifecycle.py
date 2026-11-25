@@ -757,7 +757,9 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
             ),
             secrets=LocalFileSecretStore(tmp_path / "secrets"),
         )
-        await lifecycle.register_login_model(_login_registration())
+        await lifecycle.register_login_model(
+            replace(_login_registration(), input_cost_per_request=0.01)
+        )
         await lifecycle.forget_login_model(LOGIN_ENTRY)
 
     assert [path for path, _ in calls] == [
@@ -772,6 +774,7 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
     assert entry["litellm_params"]["api_key"] == "ci-private-key"
     assert entry["litellm_params"]["cache_read_input_token_cost"] == 0.00000001
     assert entry["litellm_params"]["cache_creation_input_token_cost"] == 0.00000002
+    assert entry["litellm_params"]["input_cost_per_request"] == 0.01
     assert json.loads(calls[2][1]) == {"id": LOGIN_ENTRY}
 
 

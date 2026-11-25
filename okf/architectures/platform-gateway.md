@@ -451,8 +451,8 @@ Only a held campaign pledge whose own-key quote was fresh at submission and
 expired by `fired_at` can be repriced; the route must still be unminted and
 unreleased. New jobs store `ge_own_key_budget` in the existing
 `harbor_job_config`, with the base estimate, total token allowance,
-additional estimate and trial count. A pledge stored before that field still
-replays when a resubmit only adds it. The worker closes its read transaction
+additional estimate and trial count. A campaign join replay returns its existing
+group, including a legacy pledge without that field. The worker closes its read transaction
 before fetching a fresh quote from the original account. The reprice reads
 the fresh catalog's request fee and that stored trial count, one fee per
 trial, through the same attempt helper as admission. It writes the fresh fee
@@ -669,7 +669,10 @@ OpenRouter attempt helper: the token allowance at the highest of the normal,
 cache-read and cache-write input rates, plus the output rate, plus one request
 fee. Cache prices remain optional because not every provider model publishes
 them. The fee is `job_gateway_routes.request_cost`, so a resubmit rebuilds the
-quote from the stored route. The login entry sends that fee as LiteLLM's
+quote from the stored route. Plugin and judge routes freeze and refresh the same
+fee, so their shared login entry cannot erase a job route's price. When a fee
+disappears the entry is deleted before re-registration. A plugin or judge route
+created before fees were recorded refreshes before its next registration. The login entry sends that fee as LiteLLM's
 `input_cost_per_request` and stores it on `gateway_login_models.request_cost`,
 so a changed fee rewrites the entry. A platform row's `input_cost_per_request`
 is read back into `ModelPrice.request_usd`. CheaperInference's catalog pricing

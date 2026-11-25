@@ -840,6 +840,7 @@ async def activate_gateway(
     # A stale price, or a key replaced since it was priced, is admitted again.
     if (
         replaced
+        or not route.request_cost_known
         or route.catalog_observed_at is None
         or not cheaperinference_price_is_fresh(route.catalog_observed_at)
     ):
@@ -912,6 +913,7 @@ async def _reprice(
         raise PluginRunUnavailable(str(exc)) from exc
     for name, value in route_price(price).items():
         setattr(route, name, value)
+    route.request_cost_known = True
 
 
 def plugin_gateway_route(route: PluginRunGatewayRoute) -> GatewayRoute:

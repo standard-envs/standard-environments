@@ -2569,6 +2569,8 @@ async def test_an_own_key_route_registers_on_its_providers_upstream(
 
 def _own_key_price(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Stand in for the provider's live catalog; returns the model ids asked about."""
+    from ge_core.ports.model_gateway import CatalogModel
+
     asked: list[str] = []
 
     async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
@@ -2582,7 +2584,11 @@ def _own_key_price(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             cache_creation_input_token_cost=None,
             catalog_endpoint="https://api.anthropic.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
-            model=None,  # type: ignore[arg-type]
+            model=CatalogModel(
+                provider_model_id=model_id,
+                harbor_model_name=f"anthropic/{model_id}",
+                display_name=model_id,
+            ),
         )
 
     monkeypatch.setattr("ge_api.services.plugin_runs.admit_own_key_price", price)
@@ -9005,6 +9011,69 @@ async def test_a_cache_price_that_went_away_recreates_the_login_entry(
     assert lifecycle.registered[1].cache_read_input_token_cost is None
     row = await session.get(GatewayLoginModel, alias)
     assert row is not None and row.cache_read_input_token_cost is None
+
+
+async def test_a_request_fee_that_went_away_recreates_the_login_entry(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An omitted fee must not leave the previous fee on the shared entry."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-request-fee"
+    )
+    priced, unpriced = (_own_key_job(lifecycle, credential) for _ in range(2))
+    priced.gateway_route.request_cost = 0.01
+    session.add_all([priced, unpriced])
+    await session.flush()
+    await service._gateway_runtime(session, priced)
+    await service._gateway_runtime(session, unpriced)
+    alias = lifecycle.registered[0].alias
+    assert lifecycle.forgotten == [alias]
+    assert lifecycle.registered[1].input_cost_per_request is None
+    row = await session.get(GatewayLoginModel, alias)
+    assert row is not None and row.request_cost is None
+
+
+async def test_job_and_plugin_share_a_login_entry_with_the_same_request_fee(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A plugin route keeps the same fee on an entry already used by a job."""
+    from pydantic import SecretStr
+
+    from ge_api.services.gateway_login_models import ensure_login_model
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-shared-request-fee"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.gateway_route.request_cost = 0.01
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    source = job.gateway_route
+    route = PluginRunGatewayRoute(
+        deployment_alias=source.deployment_alias,
+        credential_id=source.credential_id,
+        credential_secret_ref=source.credential_secret_ref,
+        upstream_model=source.upstream_model,
+        gateway_id=source.gateway_id,
+        model=source.model,
+        provider=source.provider,
+        input_cost_per_token=source.input_cost_per_token,
+        output_cost_per_token=source.output_cost_per_token,
+        cache_read_input_token_cost=source.cache_read_input_token_cost,
+        cache_creation_input_token_cost=source.cache_creation_input_token_cost,
+        request_cost=0.01,
+    )
+    changed = await ensure_login_model(
+        session,
+        lifecycle,
+        route=route,
+        api_base=lifecycle.registered[0].api_base,
+        api_key=SecretStr("key"),
+    )
+    assert not changed
+    assert len(lifecycle.registered) == 1
+    assert lifecycle.forgotten == []
 
 
 @pytest.mark.parametrize("score", [0.0, 0.5])

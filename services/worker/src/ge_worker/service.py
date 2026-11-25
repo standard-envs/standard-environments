@@ -1246,9 +1246,6 @@ class JobService:
                 if approved_quote is not None:
                     for field, value in route_price(approved_quote.price).items():
                         setattr(row, field, value)
-                    row.request_cost = own_key_request_cost(
-                        approved_quote.price.model.price
-                    )
                     job.estimated_usd = approved_quote.estimated_usd
                 # The login's entry is written only when its key or price changed.
                 await ensure_login_model(

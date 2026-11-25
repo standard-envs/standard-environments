@@ -419,6 +419,11 @@ class PluginRunGatewayRoute(Base):
     output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    request_cost: Mapped[float | None] = mapped_column(sa.Float)
+    #: Legacy routes must refresh before their first fee-aware registration.
+    request_cost_known: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
     catalog_observed_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     created_at: Mapped[datetime] = created_at()

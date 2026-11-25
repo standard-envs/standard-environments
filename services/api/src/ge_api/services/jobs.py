@@ -4185,24 +4185,8 @@ def _incompatible_active_fields(
         gateway_model=(gateway_route_fanout or (None, None))[0],
         upstream_model=(gateway_route_fanout or (None, None))[1],
     )
-    # A pledge stored before trial_count still matches a resubmit whose only
-    # addition is that field. A budget that already recorded it still compares.
-    active_budget = active_fanout.get(OWN_KEY_BUDGET_CONFIG_KEY)
-    fresh_budget = fresh_fanout.get(OWN_KEY_BUDGET_CONFIG_KEY)
-    if (
-        isinstance(active_budget, dict)
-        and "trial_count" not in active_budget
-        and isinstance(fresh_budget, dict)
-        and "trial_count" in fresh_budget
-    ):
-        fresh_fanout = {
-            **fresh_fanout,
-            OWN_KEY_BUDGET_CONFIG_KEY: {
-                key: value
-                for key, value in fresh_budget.items()
-                if key != "trial_count"
-            },
-        }
+    # Campaign replays return their group before job submission; standalone
+    # active-job comparisons do not need a special case for held pledges.
     if active_fanout != fresh_fanout:
         fields.append("agents/models/task fanout")
     if active.environment != environment:
