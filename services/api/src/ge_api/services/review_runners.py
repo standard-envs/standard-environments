@@ -714,7 +714,10 @@ async def relaunch_waiting(
             runner = vm.name.rsplit("/", 1)[1]
             live = vm.state in LIVE_STATES and vm.state != CANCELLATION_IN_PROGRESS
             ours = vm.labels.get(INSTALLATION_LABEL) == str(installation)
-            if not (live and ours) or names is None or runner in names:
+            # A delivery can create a VM while Batch lists, before GitHub lists its
+            # runner, so a VM made after the pass began is left for a later pass.
+            late = vm.create_time is not None and vm.create_time >= now
+            if not (live and ours) or late or names is None or runner in names:
                 continue
             # A runner leaving mid-read shifts later pages, so every repository is asked
             # for the name too; one listing it, or a failed read, keeps the VM.

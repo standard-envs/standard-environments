@@ -4,6 +4,8 @@ read lists its runner or fails."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -144,6 +146,24 @@ async def test_a_vm_launched_while_the_pass_reads_github_is_left_alone(app_key) 
         assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
     assert batch.pool and batch.deleted == []
+
+
+@pytest.mark.parametrize(("offset", "deleted"), [(-1, True), (1, False)])
+async def test_a_vm_created_after_the_pass_began_is_left_alone(
+    app_key, offset, deleted
+) -> None:
+    """A delivery can create a VM while Batch is still listing; one created after the
+    pass began is kept although no read lists its runner, one created before is not."""
+    pem, _ = app_key
+    batch = FakeBatch()
+    vm = replace(_vm(4244, state=QUEUED), create_time=NOW + timedelta(seconds=offset))
+    batch.pool = [vm]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(Estate())) as client:
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == ([vm.name] if deleted else [])
 
 
 async def test_a_vm_the_sweep_deleted_is_not_deleted_again_by_relaunch() -> None:
