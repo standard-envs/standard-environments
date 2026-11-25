@@ -118,34 +118,196 @@ def _workflow_files() -> list[Path]:
     )
 
 
-def _timeout_caps(document: dict) -> list[str]:
-    """Every `timeout-minutes` key a workflow sets, from its parsed jobs and steps."""
-    caps: list[str] = []
-    for name, job in (document.get("jobs") or {}).items():
-        if not isinstance(job, dict):
+def _pairs(node: yaml.MappingNode) -> list[tuple[yaml.ScalarNode, yaml.Node]]:
+    """A mapping node's scalar keys with their value nodes."""
+    return [
+        (key, value) for key, value in node.value if isinstance(key, yaml.ScalarNode)
+    ]
+
+
+def _timeout_keys(text: str) -> list[tuple[str, int]]:
+    """Every `timeout-minutes` key a workflow sets: its job name and 1-based line."""
+    root = yaml.compose(text)
+    keys: list[tuple[str, int]] = []
+    if not isinstance(root, yaml.MappingNode):
+        return keys
+    for key, jobs in _pairs(root):
+        if key.value != "jobs" or not isinstance(jobs, yaml.MappingNode):
             continue
-        if "timeout-minutes" in job:
-            caps.append(name)
-        for step in job.get("steps") or ():
-            if isinstance(step, dict) and "timeout-minutes" in step:
-                caps.append(name)
-    return caps
+        for name, job in _pairs(jobs):
+            if not isinstance(job, yaml.MappingNode):
+                continue
+            for child, value in _pairs(job):
+                if child.value == "timeout-minutes":
+                    keys.append((name.value, child.start_mark.line + 1))
+                elif child.value == "steps" and isinstance(value, yaml.SequenceNode):
+                    for step in value.value:
+                        if not isinstance(step, yaml.MappingNode):
+                            continue
+                        for step_key, _ in _pairs(step):
+                            if step_key.value == "timeout-minutes":
+                                keys.append((name.value, step_key.start_mark.line + 1))
+    return keys
 
 
-def _shell_timeout(run: str) -> bool:
-    """A command position whose first word is `timeout`: a line start or after a
-    separator. Quoted separators are a known limit of this line matcher."""
-    for line in run.splitlines():
-        for command in re.split(r"&&|\|\||[;|]", line):
-            if re.match(r"^\s*timeout\s", command):
+def _undocumented_caps(text: str) -> list[tuple[str, int]]:
+    """The timeout keys that lack their own dated incident note (Code rule 12)."""
+    lines = text.splitlines()
+    missing: list[tuple[str, int]] = []
+    for job, number in _timeout_keys(text):
+        above: list[str] = []
+        for row in reversed(lines[: number - 1]):
+            if not row.strip().startswith("#"):
+                break
+            above.append(row.strip())
+        dated = any(re.search(r"20\d\d-\d\d-\d\d", row) for row in above)
+        reason = any(
+            re.search(r"incident|measured|trial|failure|failed", row, re.I)
+            and not re.search(r"no\s+incident|not\s+recorded", row, re.I)
+            for row in above
+        )
+        if not (dated and reason):
+            missing.append((job, number))
+    return missing
+
+
+_SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
+_SHELL_PREFIXES = {"command", "env", "exec", "nohup", "sudo"}
+_SHELL_PREFIX_OPTIONS = {"-u", "-g", "-p", "-U", "-C", "-h", "-r", "-t"}
+_SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _closing_paren(script: str, opener: int) -> int:
+    """The index of the `)` closing the group opened at `opener`."""
+    depth = 1
+    quote = ""
+    index = opener + 1
+    while index < len(script):
+        char = script[index]
+        if char == "\\":
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return len(script)
+
+
+def _commands(script: str) -> list[list[str]]:
+    """The words of each command a shell script runs: quoting, comments, line
+    continuations and substitutions read, the control operators split."""
+    commands: list[list[str]] = [[]]
+    substitutions: list[list[str]] = []
+    word: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(script):
+        char = script[index]
+        if quote == "'":
+            if char == "'":
+                quote = ""
+            else:
+                word.append(char)
+            index += 1
+            continue
+        if char == "\\":
+            if not script.startswith("\\\n", index):
+                word.append(script[index + 1 : index + 2])
+            index += 2
+            continue
+        if char == '"':
+            quote = "" if quote else '"'
+            index += 1
+            continue
+        if char == "'":
+            quote = "'"
+            index += 1
+            continue
+        if script.startswith("$(", index):
+            end = _closing_paren(script, index + 1)
+            substitutions.extend(_commands(script[index + 2 : end]))
+            index = end + 1
+            continue
+        if char == "`":
+            end = script.find("`", index + 1)
+            end = len(script) if end < 0 else end
+            substitutions.extend(_commands(script[index + 1 : end]))
+            index = end + 1
+            continue
+        if char == "#" and not word:
+            newline = script.find("\n", index)
+            index = len(script) if newline < 0 else newline
+            continue
+        if char in ")}":
+            if word:
+                commands[-1].append("".join(word))
+                word = []
+            if commands[-1]:
+                commands.append([])
+            index += 1
+            continue
+        if char in "({" and not word:
+            if commands[-1]:
+                commands.append([])
+            index += 1
+            continue
+        if char.isspace() or char in ";&|":
+            if word:
+                commands[-1].append("".join(word))
+                word = []
+            if (char in ";&|" or char == "\n") and commands[-1]:
+                commands.append([])
+            index += 1
+            continue
+        word.append(char)
+        index += 1
+    if word:
+        commands[-1].append("".join(word))
+    return [command for command in commands + substitutions if command]
+
+
+def _timeout_command(commands: list[list[str]]) -> bool:
+    """Whether a command's first real word is `timeout`."""
+    for words in commands:
+        index = 0
+        while index < len(words):
+            word = words[index]
+            if _SHELL_ASSIGNMENT.match(word) or word in _SHELL_KEYWORDS:
+                index += 1
+                continue
+            if word == "for":
+                index += 2
+                continue
+            if word in _SHELL_PREFIXES:
+                index += 1
+                while index < len(words) and words[index].startswith("-"):
+                    index += 2 if words[index] in _SHELL_PREFIX_OPTIONS else 1
+                continue
+            if word == "timeout":
                 return True
+            break
     return False
 
 
+def _shell_timeout(run: str) -> bool:
+    """A command position whose first word is `timeout`, wherever the shell runs it."""
+    return _timeout_command(_commands(run))
+
+
 def test_the_timeout_matchers_see_every_form():
-    """The YAML parse closes every key form; the shell matcher reads command lines."""
-    parsed = yaml.safe_load(
-        """
+    """The YAML parse closes every key form; the shell matcher reads commands."""
+    document = """
 jobs:
   plain:
     timeout-minutes: 5
@@ -159,42 +321,88 @@ jobs:
       - timeout-minutes: 5
         run: echo
 """
+    keys = _timeout_keys(document)
+    assert [job for job, _ in keys] == ["plain", "quoted", "ordered", "ordered"]
+    assert [line for _, line in keys] == [4, 8, 11, 12]
+    detected = [
+        "timeout 5m pytest",
+        "if true; then\n timeout 5m pytest\nfi",
+        "if true; then timeout 5m pytest; fi",
+        "echo start && timeout 5m pytest",
+        "echo ready & timeout 5m pytest",
+        "echo ready |& timeout 5m pytest",
+        "env timeout 5m pytest",
+        "FOO=1 BAR=2 timeout 5m pytest",
+        'echo "$(sleep 1 && timeout 5m pytest)"',
+        "while true; do timeout 5m pytest; done",
+        "sudo -u root timeout 5m pytest",
+        "(timeout 5m pytest)",
+        '"timeout" 5m pytest',
+        "# Don't let it hang\ntimeout 5m pytest\n# Don't hide the status",
+    ]
+    for run in detected:
+        assert _shell_timeout(run), run
+    ignored = [
+        "echo 'timeout 5m pytest'",
+        "echo 'example; timeout 5m pytest'",
+        'echo "a quoted \\"timeout\\" word"',
+        "# timeout 5m pytest",
+        "# 2026-11-24 incident: timeout 5m pytest",
+        "echo hello \\\n  timeout 5m pytest",
+        "echo '$(timeout 5m pytest)'",
+        "echo ${timeout}",
+        "echo timeout-minutes",
+    ]
+    for run in ignored:
+        assert not _shell_timeout(run), run
+
+
+def test_a_flow_style_job_key_is_read():
+    """A job written as a flow mapping still carries its key and line."""
+    document = (
+        "jobs: {build: {runs-on: x, timeout-minutes: 5, steps: [{run: 'echo ok'}]}}\n"
     )
-    assert _timeout_caps(parsed) == ["plain", "quoted", "ordered", "ordered"]
-    assert _shell_timeout("timeout 5m pytest")
-    assert _shell_timeout("if true; then\n timeout 5m pytest\nfi")
-    assert _shell_timeout("echo start && timeout 5m pytest")
-    assert not _shell_timeout("echo 'timeout 5m pytest'")
+    assert _timeout_keys(document) == [("build", 1)]
+    assert _undocumented_caps(document) == [("build", 1)]
+
+
+def test_a_dated_note_must_sit_beside_its_own_timeout():
+    """A dated note elsewhere in the workflow cannot vouch for another key."""
+    document = """
+jobs:
+  build:
+    timeout-minutes: 5
+    steps:
+      - run: |
+          # 2026-11-24 measured: a trial ran 40 minutes
+          echo timeout-minutes
+"""
+    assert _timeout_keys(document) == [("build", 4)]
+    assert _undocumented_caps(document) == [("build", 4)]
+
+
+def test_a_dated_incident_beside_the_key_passes():
+    """A key with its own dated note is the one form Code rule 12 allows."""
+    document = """
+jobs:
+  build:
+    # 2026-11-24 incident: the job hung for 40 minutes
+    timeout-minutes: 5
+    steps: []
+"""
+    assert _undocumented_caps(document) == []
 
 
 def test_every_workflow_timeout_has_a_dated_incident():
     """Code rule 12: a job or step timeout needs a dated comment beside it; the
     per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
     for path in _workflow_files():
-        lines = path.read_text().splitlines()
-        caps = _timeout_caps(yaml.safe_load(path.read_text()))
-        located = 0
-        for index, line in enumerate(lines):
-            if "timeout-minutes" not in line:
-                continue
-            above: list[str] = []
-            for row in reversed(lines[:index]):
-                if not row.strip() or not row.strip().startswith("#"):
-                    break
-                above.append(row.strip())
-            if not above or not any(
-                re.search(r"20\d\d-\d\d-\d\d", row) for row in above
-            ):
-                continue
-            assert any(
-                re.search(r"incident|measured|trial|failure|failed", row, re.I)
-                and not re.search(r"no\s+incident|not\s+recorded", row, re.I)
-                for row in above
-            ), (path.name, line.strip())
-            located += 1
-        assert located >= len(caps), (path.name, caps)
+        undocumented = _undocumented_caps(path.read_text())
+        assert not undocumented, (path.name, undocumented)
     runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
-    bound_minutes = int(re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)[1])
+    bound = re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)
+    assert bound, "review_runners.py names the runner's bound"
+    bound_minutes = int(bound[1])
     for review in ("code-review.yml", "open-code-review.yml"):
         for job in yaml.safe_load((ROOT / ".github/workflows" / review).read_text())[
             "jobs"
