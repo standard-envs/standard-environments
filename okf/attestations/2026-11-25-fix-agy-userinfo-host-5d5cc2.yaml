@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the host paragraph again after adding the added_inference sentence, against reviewed_hosts.py and runner_route_hosts; later sections not re-read"
   details: "Names added_inference, which keeps trials stored without the new agy host comparable"
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/agy-userinfo-host"
+  at: "2026-11-25T13:35:33.962112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed. Searched the survey with rg -i 'run-outcome-classification|host|identity|comparab|runner': it cites that note only for the reward contract (line 30, a task's reward is a mean from 0 to 1); the edited paragraph is about runner host lists in run identity, which the survey never mentions. The rest of the survey was not read"
+  details: "No reward-contract change; one sentence on agy host lists added to run identity"
