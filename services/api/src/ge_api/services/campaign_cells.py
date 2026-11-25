@@ -1107,6 +1107,9 @@ async def recount_campaigns(
                 session.add(CampaignFollowAsk(job_ids=[], campaign_ids=[campaign_id]))
 
 
+# Review finding (fold *withdrawing* and *adding* into one mode) shown invalid: they
+# are independent, as a withdrawal changes `follow_jobs` and an add appends tiles, so
+# one edit that drops and adds members on a published benchmark needs both.
 async def follow_queued_jobs(
     session: AsyncSession,
     job_ids: Collection[UUID],
