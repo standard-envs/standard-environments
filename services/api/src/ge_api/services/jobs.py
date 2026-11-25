@@ -4582,8 +4582,11 @@ async def submit_task_job(
             if not redirected:
                 raise
     if redirected and gateway_intent is not None and submitted_by is not None:
+        # Kept in this module: the redirect's facts are registry data
+        # (provider_support.py) and its sibling launch routes already submit from
+        # here, so a split would scatter one launch decision across files.
         redirect_agents = list(dict.fromkeys(t.harness for t in normalized_targets))
-        redirect_usd = _launch_estimate_usd(
+        _base_usd, redirect_usd, _judge_usd = _launch_estimate_usd(
             gateway_intent,
             agents=redirect_agents,
             models=models,
@@ -4593,21 +4596,30 @@ async def submit_task_job(
             blended_usd_per_million_tokens=blended_usd_per_million_tokens,
             trial_count=n_attempts * len(normalized_targets),
             judge_selector=judge_selector,
-        )[1]
+        )
         direct_replay = (
             replay_active is not None and replay_active.gateway_route is None
         )
+        gateway_replay = (
+            replay_active is not None and replay_active.gateway_route is not None
+        )
         if (
             direct_replay
+            or gateway_intent.judge_model is not None
             or (gateway_intent.request_usd or 0.0) > 0
             or not (
-                await meter.check_ceiling(
-                    user_id=submitted_by, estimated_usd=redirect_usd
-                )
-            ).allowed
+                gateway_replay
+                or (
+                    await meter.check_ceiling(
+                        user_id=submitted_by, estimated_usd=redirect_usd
+                    )
+                ).allowed
+            )
         ):
-            # Direct replays as it started, prices a per-request charge the route's
-            # budget omits, and may fit where the higher own-key quote does not.
+            # Direct when a direct job replays, a gateway judge's refusal must stand
+            # (TM-26), a per-request charge is unpriced, or the own-key quote fails.
+            # A gateway replay reuses its stored quote (request_usd unset); a stale
+            # quote makes the intent differ from the job, a 409 with or without this.
             gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.

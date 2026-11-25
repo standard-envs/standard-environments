@@ -1366,12 +1366,16 @@ budget prices tokens only, and the stored route keeps no such charge to replay),
 lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
 mirrors the worker's launch check, so local Docker is never held back), the own-key budget
 (`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
-ceiling, an active direct job of the same order is still running (it is replayed as it
-started, never refused as a changed gateway intent; if that job ends before the
-submission lock the order runs direct as before, and a gateway job another request
-started in that window makes a retriable 409), or `_litellm_byok_intent` refuses it
-(no fresh price, a platform-billed judge, an unrunnable key): `submit_task_job` then drops
-the redirect and runs the order direct. A run
+ceiling (an active gateway job of the same order skips that check: the order is answered
+with that running job, which starts no new spend), an active direct job of the same order
+is still running (it is replayed as it started, never refused as a changed gateway intent;
+if that job ends before the submission lock the order runs direct as before, and a gateway
+job another request started in that window makes a retriable 409), the order names a judge
+the gateway serves (self-hosted or CheaperInference: the redirect would put the judge's
+alias on the agent's key, the TM-26 exposure, where the direct route refuses such an order),
+or `_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an unrunnable
+key): `submit_task_job` then drops the redirect and runs the order direct, so the direct
+route's refusal text stands. A run
 group's aggregate ceiling check still sums each job's stored estimate, so several redirected
 jobs can pass one by one and fail together where direct jobs would pass; that case is left
 open.

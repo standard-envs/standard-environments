@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -19,14 +20,21 @@ from test_jobs_api import (  # noqa: F401  (task is a fixture)
     task,
 )
 
-from ge_api.db.tables import JobGatewayRoute, JobModelRoute, UserCredential
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobModelRoute,
+    JobSubmission,
+    UserCredential,
+)
 from ge_api.deps import get_harness_registry
 from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import JobSubmissionRefused, _own_key_gateway_model
 from ge_api.services.sandbox import gateway_when_reachable
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
+from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
@@ -301,6 +309,54 @@ async def test_an_active_direct_run_is_replayed_not_refused_after_the_switch_on(
     assert again.json()["job_id"] == first.json()["job_id"]
 
 
+async def test_an_active_gateway_replay_is_answered_when_the_balance_drops(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A resent order returns its running gateway job: no 409, no second job."""
+    credential = await _own_key(api_app, session, tmp_path)
+    order = (client, task, credential, [("goose", MODEL)])
+    first = await _submit(*order, agent_options={"reasoning_effort": "high"})
+    assert first.status_code == 202, first.text
+    gateway, _ = await _routes(session, first)
+    assert gateway is not None
+    services = api_app.state.services
+    # api_app is function-scoped, so this meter swap ends with the test.
+    meter = MeterSettings(default_max_job_usd=0.5)
+    api_app.state.services = replace(services, meter=NoopCostMeter(meter))
+
+    again = await _submit(*order, agent_options={"reasoning_effort": "high"})
+
+    assert again.status_code == 202, again.text
+    assert again.json()["job_id"] == first.json()["job_id"]
+    for table in (JobSubmission, JobGatewayRoute):
+        count = sa.select(sa.func.count()).select_from(table)
+        assert await session.scalar(count) == 1
+
+
+async def test_a_platform_billed_judge_keeps_the_direct_refusal_under_the_redirect(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The redirect adds no refusal and keeps the direct route's refusal text."""
+    credential = await _own_key(api_app, session, tmp_path)
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+        env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+    )
+
+    assert response.status_code == 409, response.text
+    assert (
+        "the CheaperInference judge rides the run's platform gateway" in response.text
+    )
+    for table in (JobSubmission, JobGatewayRoute):
+        count = sa.select(sa.func.count()).select_from(table)
+        assert await session.scalar(count) == 0
+
+
 async def test_a_level_the_gateway_catalog_does_not_list_stays_direct(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -442,3 +498,24 @@ def test_every_harness_of_the_order_must_carry_the_named_option() -> None:
     assert model_for("goose", options=effort) is not None
     assert model_for("goose", "cline-cli", options=effort) is None
     assert model_for("goose", "cline-cli") is not None
+
+
+def test_an_order_naming_a_model_effort_is_not_taken() -> None:
+    """The route's stored plan keeps no model_effort, so such an order runs direct."""
+    credential = UserCredential(
+        user_id="dev-contributor", provider=CredentialProvider.OPENROUTER
+    )
+
+    def model_for(model_effort: str | None) -> str | None:
+        """The gateway model chosen for a goose order naming this model effort."""
+        return _own_key_gateway_model(
+            [ModelTarget("goose", MODEL)],
+            credential,
+            cast(HarnessRegistryView, _AnyPlan()),
+            submitted_by="dev-contributor",
+            model_effort=model_effort,
+            agent_options={"reasoning_effort": "high"},
+        )
+
+    assert model_for(None) is not None
+    assert model_for("high") is None

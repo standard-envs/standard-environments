@@ -3569,8 +3569,10 @@ unless a cloud lane cannot dial it (the worker's launch rule; local Docker is no
 on the submitter's own OpenRouter key, one model, one registry plan, no `model_effort` and
 only launch options every CLI carries and the gateway catalog lists for the model, takes the
 own-key route with no `gateway` field. Anything else stays on the direct route, and so does
-an order `_litellm_byok_intent` refuses or whose own-key budget fails the spend ceiling
-(checked before the redirect is kept): the redirect never adds a refusal. On a gateway
+an order that names a judge the gateway serves (self-hosted or CheaperInference), one
+`_litellm_byok_intent` refuses, or one whose own-key budget fails the spend ceiling (checked
+before the redirect is kept; an active gateway job of the same order is answered without it):
+the redirect never adds a refusal and never changes the direct route's refusal. On a gateway
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
