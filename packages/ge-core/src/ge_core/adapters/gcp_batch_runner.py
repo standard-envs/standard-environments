@@ -91,6 +91,7 @@ from ge_core.gcp_batch.placement import (
     PlacementCandidate,
     PlacementConfigError,
     _limit_zones,
+    _region_sells,
     as_eligible,
     binding_metric,
     eligible_candidates,
@@ -1498,6 +1499,7 @@ class GcpBatchRunner:
                 out[machine_type] = {
                     index: as_eligible(index, c, machine_type)
                     for index, c in enumerate(s.placements)
+                    if _region_sells(c, machine_type)
                 }
                 continue
             found = await eligible_candidates(

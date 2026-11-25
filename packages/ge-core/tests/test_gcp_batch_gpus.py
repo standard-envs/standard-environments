@@ -178,6 +178,23 @@ def test_a2_ultragpu_rejects_an_unregistered_count() -> None:
         machine_vcpus("a2-ultragpu-3g")
 
 
+def test_a_superscript_accelerator_count_is_a_placement_config_error() -> None:
+    """A superscript attached count is PlacementConfigError, not ValueError."""
+    settings = batch_settings(
+        machine_type="n2-standard-4",
+        fallback_machine_type=None,
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                machine_types=["n1-standard-4+nvidia-tesla-t4:\u00b2"],
+            )
+        ],
+    )
+    with pytest.raises(PlacementConfigError, match="no GPU count"):
+        declared_fallback(settings, None, 1)
+
+
 def test_a_malformed_accelerator_is_a_placement_config_error() -> None:
     """An unregistered accelerator is PlacementConfigError."""
     settings = batch_settings(
@@ -679,6 +696,19 @@ def test_declared_fallback_uses_a_later_shape_the_region_sells() -> None:
     )
     chosen = declared_fallback(placed, None, 1)
     assert (chosen.region, chosen.machine_type) == ("us-east1", L4)
+
+
+async def test_no_capacity_client_skips_a_region_that_does_not_sell_a100() -> None:
+    """No capacity client still omits a region that does not sell A100-80GB."""
+    settings, _ = phase_placement(_wide_settings(), {"gpus": A100_GPUS})
+    runner = GcpBatchRunner.__new__(GcpBatchRunner)
+    found = await runner._eligible(
+        SimpleNamespace(capacity=None), [A100], settings=settings
+    )
+    regions = [settings.placements[i].region for i in found[A100]]
+    assert "us-east1" not in regions
+    assert "us-central1" in regions
+    assert "us-east4" in regions
 
 
 def test_runner_placement_settings_narrow_a100_zones() -> None:

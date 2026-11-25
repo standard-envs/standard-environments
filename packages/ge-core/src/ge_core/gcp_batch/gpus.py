@@ -147,7 +147,9 @@ def gpu_of(shape: str) -> ShapeGpu | None:
         accelerator, _, raw_count = attached.partition(":")
         for gpu_type, offering in GPU_OFFERINGS.items():
             if offering.attached and offering.accelerator == accelerator:
-                count = int(raw_count) if raw_count.isdigit() else 0
+                count = (
+                    int(raw_count) if raw_count.isascii() and raw_count.isdigit() else 0
+                )
                 if count < 1:
                     raise GpuUnavailable(f"shape {shape!r} names no GPU count")
                 return ShapeGpu(gpu_type, offering, count)
@@ -161,6 +163,8 @@ def gpu_of(shape: str) -> ShapeGpu | None:
     return None
 
 
+# Review asked to derive the count from gpu_of. Invalid. The count is returned
+# only when the base is a registered A100-80GB machine type.
 def _ultra_gpus(machine_type: str) -> int | None:
     """GPU count of a registered `a2-ultragpu-Ng`, else None."""
     base = machine_type.partition("+")[0]
