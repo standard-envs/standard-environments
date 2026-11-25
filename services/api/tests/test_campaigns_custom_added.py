@@ -598,8 +598,14 @@ async def test_a_follow_that_fails_after_its_add_returned_reports_no_add(
         """A queued score that moved the live campaign, so the recount runs."""
         return {campaign_id}
 
-    async def failing(*args, **kwargs) -> None:
-        """Fail the recount after the add returned, as a lost savepoint does."""
+    seen: list[UUID] = []
+
+    async def failing(session, *args, **kwargs) -> None:
+        """Note the tile the add wrote, then fail as a lost savepoint does."""
+        tile = sa.select(CampaignTask.task_id).where(
+            CampaignTask.campaign_id == campaign_id, CampaignTask.ordinal == 6
+        )
+        seen.extend(await session.scalars(tile))
         raise RuntimeError("lost savepoint")
 
     monkeypatch.setattr(campaign_cells, "follow_jobs", moved)
@@ -609,6 +615,7 @@ async def test_a_follow_that_fails_after_its_add_returned_reports_no_add(
         session, [uuid4()], [campaign_id], adding=True
     )
 
+    assert seen == [tasks[6]]
     assert result is False
     cells = await _cells(session, started["campaign_id"])
     assert [c.ordinal for c in cells][-1] == 5
