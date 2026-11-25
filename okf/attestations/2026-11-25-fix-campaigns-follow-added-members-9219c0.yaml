@@ -68,3 +68,10 @@
   status: pass
   method: "Review round 1: reread campaigns.md pinned-list paragraph, analyze-board.md lock-order paragraph and custom-benchmarks.md member-edit sentence against _mark_member_boards (adding), follow_queued_jobs/lock_campaigns (withdrawing), follow_added_members and the split backfill; rest of each note not reread"
   details: "A drop that withdraws carried scores locks those campaigns FOR UPDATE and a pure reorder locks none; a new tile this setup already scored is carried at the next join or reconcile pass; a family already tiled gets no tile for a later-appended version."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-campaigns-follow-added-members"
+  at: "2026-11-25T18:12:42.385827Z"
+  kind: reread
+  status: pass
+  method: "Reread the Campaigns guide lines (58-62) against docs_seed/campaigns.json's Tasks added later row; the row now says a later check rather than five minutes, which the note never stated."
+  details: "No note change: the note describes the row's placement, not its carry timing."

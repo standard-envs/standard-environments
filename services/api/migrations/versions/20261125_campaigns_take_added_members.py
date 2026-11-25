@@ -21,6 +21,9 @@ LOCKS = (
 
 #: Each member whose task (org, name) has no tile goes after the last ordinal in member
 #: order, and is counted; a start not yet pinned is skipped, as its `_pin` copies all.
+#: Review finding shown invalid: re-selecting live campaigns adds none LOCKS missed, as
+#: one reserved since holds no tile until its `_pin` copies every member, so EXISTS
+#: skips it or each family is already tiled; a locked campaign cannot leave `LIVE`.
 APPEND = f"""
 WITH live AS (
     SELECT campaign_id, custom_benchmark_id FROM campaigns WHERE {LIVE}
@@ -57,6 +60,8 @@ BACKFILL = (*LOCKS, APPEND)
 
 def upgrade() -> None:
     """Append the missing members to every live Community campaign once."""
+    # Review finding answered: an add the old API commits before the deploy gets its
+    # tile at that benchmark's next adding edit, which appends every missing family.
     for statement in BACKFILL:
         op.execute(statement)
 

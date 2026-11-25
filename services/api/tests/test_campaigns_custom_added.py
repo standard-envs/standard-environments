@@ -10,6 +10,8 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_campaign_cells import _land
+from test_campaign_outside_scores import _outside
 from test_campaigns_api import ADMIN, _cells, _other_run, _range
 from test_campaigns_custom_api import (
     _community,
@@ -27,6 +29,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.deps import get_session
+from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.testing import as_user
 
 
@@ -116,6 +119,45 @@ async def test_the_backfill_appends_a_member_its_live_campaign_was_never_given(
     assert campaign is not None and campaign.task_total == 7
 
 
+async def test_an_added_member_its_setup_already_scored_finishes_without_a_run(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex review 2026-11-25: a task this setup scored in the benchmark before it was
+    added again gets an open tile, and the sweep finishes it on that score."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=7)
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[6]]
+    )
+    scored = (await _land(session, job, reward=0.5)).trial_id
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:6]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run)
+    added = await session.get(Task, tasks[6])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+    assert [
+        (c.ordinal, c.task_id, c.state)
+        for c in await _cells(session, started["campaign_id"])
+    ][6:] == [(6, tasks[6], "open")]
+    await reconcile_campaigns(session)
+
+    tile = (await _cells(session, started["campaign_id"]))[6]
+    assert (tile.task_id, tile.state, tile.trial_id) == (tasks[6], "finished", scored)
+
+
 async def test_a_start_not_yet_pinned_gets_no_tile_from_an_add(
     client, session, users, fake_catalogs
 ) -> None:
@@ -190,6 +232,11 @@ async def test_the_backfill_reads_a_version_save_it_waited_on(
                 CampaignTask.task_id.in_([old.task_id, fixed]),
             )
         )
+        await seed.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(task_total=Campaign.task_total - 1)
+        )
         await seed.commit()
 
     async with factory() as saving, factory() as backfilling, factory() as observer:
@@ -226,7 +273,9 @@ async def test_the_backfill_reads_a_version_save_it_waited_on(
 
     async with factory() as check:
         cells = await _cells(check, started["campaign_id"])
+        campaign = await check.get(Campaign, UUID(started["campaign_id"]))
     assert [(c.ordinal, c.task_id) for c in cells][-1] == (5, fixed)
+    assert campaign is not None and campaign.task_total == 6
 
 
 async def _backfill(session) -> None:
