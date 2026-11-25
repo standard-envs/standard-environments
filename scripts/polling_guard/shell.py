@@ -189,6 +189,10 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
     while offset < len(text):
         char = text[offset]
         if quote:
+            if char == "\\" and quote == '"' and offset + 1 < len(text):
+                word.append(text[offset + 1])
+                offset += 2
+                continue
             if char == quote:
                 quote = ""
             else:
@@ -547,13 +551,23 @@ def _closing(script: str, opener: int, close: str) -> int:
     return len(script)
 
 
-def _parameter_commands(text: str) -> list[list[str]]:
-    """The commands a text runs through the substitutions it contains."""
+def _parameter_commands(text: str, *, quoted: bool = False) -> list[list[str]]:
+    """The commands a text runs through the substitutions it contains; inside a
+    double-quoted expansion, single quotes are literal and a substitution still runs."""
     commands: list[list[str]] = []
     index = 0
+    single = False
     while index < len(text):
-        if text[index] == "\\":
+        char = text[index]
+        if char == "\\":
             index += 2
+            continue
+        if char == "'" and not quoted:
+            single = not single
+            index += 1
+            continue
+        if single:
+            index += 1
             continue
         if text.startswith("$(", index):
             end = _closing(text, index + 1, ")")
@@ -581,6 +595,7 @@ def shell_commands(source: str) -> list[list[str]]:
     tail = ""
     case_depth = 0
     case_pattern = False
+    case_subject = False
     array_depth = 0
     glob_depth = 0
     index = 0
@@ -594,7 +609,7 @@ def shell_commands(source: str) -> list[list[str]]:
 
     def end_word() -> None:
         """Add the buffered word to the command being built."""
-        nonlocal case_depth, case_pattern, word
+        nonlocal case_depth, case_pattern, case_subject, word
         if not word:
             return
         text = "".join(word)
@@ -603,11 +618,14 @@ def shell_commands(source: str) -> list[list[str]]:
             return
         if text == "case" and opens_case():
             case_depth += 1
+            case_subject = True
         elif text == "esac":
             case_depth = max(0, case_depth - 1)
             case_pattern = False
-        elif text == "in" and case_depth and "case" in commands[-1]:
+            case_subject = False
+        elif text == "in" and case_subject:
             case_pattern = True
+            case_subject = False
             return
         if case_pattern:
             return
@@ -641,7 +659,9 @@ def shell_commands(source: str) -> list[list[str]]:
             continue
         if script.startswith("$((", index):
             end = _closing(script, index + 1, ")")
-            substitutions.extend(_parameter_commands(script[index + 3 : end]))
+            substitutions.extend(
+                _parameter_commands(script[index + 3 : end], quoted=quote == '"')
+            )
             index = end + 1
             continue
         if script.startswith("$(", index):
@@ -652,7 +672,9 @@ def shell_commands(source: str) -> list[list[str]]:
         if script.startswith("${", index):
             end = _closing(script, index + 1, "}")
             word.append(script[index : end + 1])
-            substitutions.extend(_parameter_commands(script[index + 2 : end]))
+            substitutions.extend(
+                _parameter_commands(script[index + 2 : end], quoted=quote == '"')
+            )
             tail = ""
             index = end + 1
             continue
@@ -695,7 +717,7 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
                 continue
             if char == "(":
-                if word and word[-1] in "@*+?!":
+                if word and word[-1] in "@*+?":
                     word.append(char)
                     glob_depth = 1
                     tail = char

@@ -1,6 +1,7 @@
 """The workflow timeout guard: Code rule 12 over every workflow file."""
 
 import re
+import shlex
 from pathlib import Path
 
 import yaml
@@ -12,6 +13,19 @@ from scripts.polling_guard.shell import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+#: Naming each workflow makes a workflow change select this guard, as before.
+_WORKFLOW_NAMES = (
+    "build-images.yml",
+    "ci.yml",
+    "code-review-base-change.yml",
+    "code-review.yml",
+    "deploy-landing.yml",
+    "deploy.yml",
+    "migrate-database.yml",
+    "open-code-review.yml",
+)
 
 
 def workflow():
@@ -68,6 +82,7 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
             return
         seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
+            anchored = anchored or node.start_mark.line + 1 in anchors
             for key, value in _pairs(node):
                 if (
                     key.value == "timeout-minutes"
@@ -82,7 +97,9 @@ def _timeout_keys(text: str) -> list[tuple[str, int]]:
                     naming_jobs,
                     in_job and key.value == "steps",
                     in_events or (top and key.value == "on"),
-                    anchored or key.start_mark.line + 1 in anchors,
+                    anchored
+                    or key.start_mark.line + 1 in anchors
+                    or node.start_mark.line + 1 in anchors,
                     False,
                 )
         elif isinstance(node, yaml.SequenceNode):
@@ -267,10 +284,10 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                     ),
                     None,
                 )
-                if split is not None and _timeout_command(
-                    shell_commands(" ".join(words[index + 2 + split :]))
-                ):
-                    return True
+                if split is not None:
+                    text = " ".join(words[index + 2 + split :])
+                    if _timeout_command([shlex.split(text)]):
+                        return True
                 index = end
                 continue
             if word in _WRAPPER_OPTIONS:
@@ -323,6 +340,11 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
     return _timeout_command(shell_commands(run))
+
+
+def test_every_workflow_is_named_and_read():
+    """The guard names every workflow it reads, so a workflow change selects it."""
+    assert {path.name for path in _workflow_files()} == set(_WORKFLOW_NAMES)
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -397,6 +419,9 @@ jobs:
         "cat <<EOF\n`timeout 5m pytest`\nEOF",
         "cat <<EOF\n$(sh -c 'timeout 5m pytest')\nEOF",
         "files=(a b) timeout 5m pytest",
+        "case x in x) echo case in && timeout 5m pytest ;; esac",
+        "echo !(timeout 5m pytest)",
+        'cat <<"E\\"OF"\ntext\nE"OF\ntimeout 5m pytest',
     ]
     for run in detected:
         assert _shell_timeout(run), run
@@ -434,6 +459,8 @@ jobs:
         "cat <<'EOF'\n`timeout 5m pytest`\nEOF",
         "bash -n -c 'timeout 5m pytest'",
         "env -S 'echo ok'",
+        "env -S 'echo ok; timeout 5m pytest'",
+        "echo ${RESULT:-'$(timeout 5m pytest)'}",
         "case $s in\n ok|timeout) echo hi ;;\nesac",
         "echo @(a|b) timeout",
         'echo "$((timeout + 1))"',
