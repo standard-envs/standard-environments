@@ -264,7 +264,10 @@ def mask_heredocs(source: str) -> str:
                 line = lines[index]
                 index += 1
                 text = line.rstrip("\r\n")
-                if (text.lstrip("\t") if strip_tabs else text) == delimiter:
+                if (text.lstrip("\t") if strip_tabs else text) in {
+                    delimiter,
+                    "$" + delimiter,
+                }:
                     break
                 body.append(line)
             content = "".join(body)

@@ -1,0 +1,7 @@
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2763-followup"
+  at: "2026-11-25T22:57:29.691680Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the quoted-word, brace, continuation, case-depth and glob fixes; ran the guard samples and the polling guard's shell/common/python/policy tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "The command-position reader's boundaries are attributed to it alone; shell_sites keeps its own."
