@@ -1100,11 +1100,15 @@ def phase_shapes(
 def _limit_zones(settings: GcpBatchSettings, shapes: list[str]) -> GcpBatchSettings:
     """Drop zones and regions that do not sell `shapes`. Never leave `zones=[]`."""
     allowed = zones_for(shapes)
-    if allowed is None:
+    if not allowed:
         return settings
     kept = []
     for candidate in settings.placements:
-        zones = [zone for zone in candidate.zones if zone in allowed]
+        if candidate.zones:
+            zones = [zone for zone in candidate.zones if zone in allowed]
+        else:
+            prefix = f"{candidate.region}-"
+            zones = [zone for zone in allowed if zone.startswith(prefix)]
         if zones:
             kept.append(candidate.model_copy(update={"zones": zones}))
     return settings.model_copy(update={"placements": kept})

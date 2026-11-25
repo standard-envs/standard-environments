@@ -23,6 +23,7 @@ __all__ = [
     "GpuUnavailable",
     "ShapeGpu",
     "attached_shape",
+    "builtin_memory_mib",
     "builtin_vcpus",
     "gpu_of",
     "gpu_requests",
@@ -64,8 +65,9 @@ class GpuOffering(NamedTuple):
 
 
 _N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
-#: `a2-ultragpu-Ng` sells N GPUs and 12 vCPUs per GPU (GCP machine table).
+#: `a2-ultragpu-Ng` sells N GPUs, 12 vCPUs and 170 GiB per GPU (GCP machine table).
 _A2_ULTRA_VCPUS_PER_GPU = 12
+_A2_ULTRA_MEMORY_MIB_PER_GPU = 170 * 1024
 _A2_ULTRA_ZONES = (
     "us-central1-a",
     "us-central1-c",
@@ -156,8 +158,8 @@ def gpu_of(shape: str) -> ShapeGpu | None:
     return None
 
 
-def builtin_vcpus(machine_type: str) -> int | None:
-    """vCPUs of `a2-ultragpu-Ng` (12 per GPU), else None."""
+def _ultra_gpus(machine_type: str) -> int | None:
+    """GPU count of `a2-ultragpu-Ng`, else None."""
     base = machine_type.partition("+")[0]
     suffix = base.rsplit("-", 1)[-1]
     if not (
@@ -167,9 +169,19 @@ def builtin_vcpus(machine_type: str) -> int | None:
     ):
         return None
     count = int(suffix[:-1])
-    if count < 1:
-        return None
-    return count * _A2_ULTRA_VCPUS_PER_GPU
+    return count if count >= 1 else None
+
+
+def builtin_vcpus(machine_type: str) -> int | None:
+    """vCPUs of `a2-ultragpu-Ng` (12 per GPU), else None."""
+    count = _ultra_gpus(machine_type)
+    return None if count is None else count * _A2_ULTRA_VCPUS_PER_GPU
+
+
+def builtin_memory_mib(machine_type: str) -> int | None:
+    """Host MiB of `a2-ultragpu-Ng` (170 GiB per GPU), else None."""
+    count = _ultra_gpus(machine_type)
+    return None if count is None else count * _A2_ULTRA_MEMORY_MIB_PER_GPU
 
 
 def _vcpus(machine_type: str) -> int:
@@ -180,15 +192,19 @@ def _vcpus(machine_type: str) -> int:
     return int(machine_type.rsplit("-", 1)[1])
 
 
-def zones_for(shapes: list[str]) -> frozenset[str] | None:
+def zones_for(shapes: list[str]) -> tuple[str, ...] | None:
     """Union of offering zones, or None when any shape is unrestricted."""
-    found: set[str] = set()
+    found: list[str] = []
+    seen: set[str] = set()
     for shape in shapes:
         gpu = gpu_of(shape)
         if gpu is None or not gpu.offering.zones:
             return None
-        found.update(gpu.offering.zones)
-    return frozenset(found)
+        for zone in gpu.offering.zones:
+            if zone not in seen:
+                seen.add(zone)
+                found.append(zone)
+    return tuple(found)
 
 
 def _canonical(gpu_type: str) -> str | None:

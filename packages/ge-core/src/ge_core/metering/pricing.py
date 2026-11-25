@@ -19,6 +19,7 @@ FAMILY_SKU: dict[str, str] = {
     "e2": "E2",
     "n1": "N1 Predefined",
     "g2": "G2",
+    "a2": "A2",
     "n2": "N2",
     "n2d": "N2D AMD",
     "c2d": "C2D AMD",

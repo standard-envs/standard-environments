@@ -538,6 +538,31 @@ def _wide_settings() -> Any:
     )
 
 
+def test_a100_region_level_candidate_takes_zones_in_that_region() -> None:
+    """A candidate with no zones is region-level. It keeps the A2 zones there."""
+    settings = batch_settings(
+        machine_type="n2-standard-4",
+        fallback_machine_type=None,
+        placements=[
+            PlacementCandidate(
+                region="us-east4",
+                zones=[],
+                subnetwork="ge-batch-subnet-us-east4",
+                machine_types=["n2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east1",
+                zones=[],
+                machine_types=["n2-standard-4"],
+            ),
+        ],
+    )
+    placed, _ = phase_placement(settings, {"gpus": A100_GPUS})
+    assert [(c.region, c.zones) for c in placed.placements] == [
+        ("us-east4", ["us-east4-c"])
+    ]
+
+
 def test_a100_phase_keeps_only_zones_that_sell_a2_ultragpu() -> None:
     settings, _ = phase_placement(_wide_settings(), {"gpus": A100_GPUS})
     assert [c.machine_types for c in settings.placements] == [[A100], [A100], [A100]]

@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from ge_core.gcp_batch.gpus import (
     GpuRequest,
     GpuUnavailable,
+    builtin_memory_mib,
     builtin_vcpus,
     gpu_of,
     gpu_shapes,
@@ -128,6 +129,9 @@ def machine_shape(machine_type: str) -> MachineShape | None:
             return MachineShape(vcpus, machine_memory_mb(base))
         except PlacementConfigError:
             return None
+    memory = builtin_memory_mib(base)
+    if memory is not None:
+        return MachineShape(vcpus, memory)
     family, _, rest = base.partition("-")
     ratio = MEMORY_MIB_PER_VCPU.get((family, rest.partition("-")[0]))
     return MachineShape(vcpus, vcpus * ratio) if ratio is not None else None

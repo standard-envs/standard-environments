@@ -5,3 +5,10 @@
   status: pass
   method: "Read the GPU tasks section against gcp_batch/gpus.py GPU_OFFERINGS, builtin_vcpus, zones_for, machine_types.QUOTA_METRIC_BY_FAMILY a2 None, and placement._limit_zones. The rest of the note was not re-read."
   details: "A100-80GB a2-ultragpu-1g/2g/4g/8g 12 vCPUs per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. NVIDIA_A100_80GB_GPUS PREEMPTIBLE_NVIDIA_A100_80GB_GPUS. Granted 0 on 2026-11-25."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:38:35.162615Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks section against gpus.py GPU_OFFERINGS, builtin_vcpus, builtin_memory_mib, zones_for, machine_types.machine_shape, QUOTA_METRIC_BY_FAMILY a2 None, pricing.FAMILY_SKU a2, and placement._limit_zones region expansion. The rest of the note was not re-read."
+  details: "A100-80GB a2-ultragpu-1g/2g/4g/8g. 12 vCPUs and 170 GiB per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. Region-level candidates take those zones. FAMILY_SKU a2. NVIDIA_A100_80GB_GPUS. Granted 0."
