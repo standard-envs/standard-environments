@@ -99,9 +99,9 @@ nightly window this ADR first set.
 7. **The VM pulls its release.** Deploy writes `release.json` (commit, digests, Alembic
    head) to a private bucket with a generation precondition. The VM polls it every 30 s
    with its own read-only identity and reports the generation it applied as a guest
-   attribute. The deployer can write that bucket, read the report and the VM's metadata, and since 2026-10-11 set the
-   in-app plugin job's image (`plugin_run.tf`), reading the `ge` image repository to do
-   so (2026-10-12). Since 2026-10-26 it reads the Zero VM's metadata and report, and
+   attribute. The deployer can write that bucket, read the report and the VM's metadata, and since 2026-10-12 set the
+   in-app plugin job's image, acting as the plugin-run account (`plugin_run.tf`, #827),
+   and read the `ge` image repository to do so (#854). Since 2026-10-26 it reads the Zero VM's metadata and report, and
    Deploy writes `zero.json` beside `release.json`. Since 2026-10-30 it also sets the
    `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
    2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
