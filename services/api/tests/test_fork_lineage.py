@@ -258,7 +258,12 @@ async def test_a_build_reads_a_lost_version_members_files_once(
         session, bundle_storage, OWNER, first.task_id, to_version=2
     )
     await _removed(session, first)
-    tools, list_id = await _replied(session, bundle_storage, chat, [parents[0], newer])
+    picks = [parents[0], newer]
+    tools, later = await _replied(session, bundle_storage, chat, picks)
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, list_id = await _replied(
+        session, bundle_storage, chat, picks, settles=conflict["member_digest"]
+    )
     reads: list[UUID] = []
     judged = fork_lineage.holds_origin_files
 
