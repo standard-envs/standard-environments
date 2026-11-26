@@ -254,14 +254,19 @@ function harnessReason(
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
   if (cards > 0) {
+    if (!pickHarnessVersions || !row?.harnessVersions || cards >= MAX_COMPARED_VERSIONS) {
+      return "already selected";
+    }
     // A kept pick outside the live list also counts when adding a comparison card.
-    const listed = row?.harnessVersions?.versions ?? [];
-    const releases = listed.length
-      ? new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]).size
-      : 0;
-    return pickHarnessVersions && cards < Math.min(releases, MAX_COMPARED_VERSIONS)
-      ? undefined
-      : "already selected";
+    const listed = row.harnessVersions.versions;
+    if (listed.length === 0) {
+      // A successful exact read is enough to open another card for a recorded release.
+      return own.some((target) => target.harnessVersion && cardRow(targetRows, target))
+        ? undefined
+        : "already selected";
+    }
+    const releases = new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]);
+    return cards < releases.size ? undefined : "already selected";
   }
   if (!row) return undefined;
   const credentialId = targets[0]?.credentialId;

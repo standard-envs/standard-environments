@@ -394,6 +394,9 @@ function BenchmarkRunLauncherIntent({
   const credentialSnapshot = judge.vaultCredentials;
   // A comparison's caps are its total; the server splits them across versions.
   const comparedVersions = siblingRunGroups(targets).length;
+  const comparesSkills = Boolean(skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1);
+  const runsPerGroup = promptArms || comparesSkills ? 2 : 1;
+  const comparedRuns = runsPerGroup * (runsPerGroup === 2 ? Math.max(comparedVersions, 1) : comparedVersions);
   // A pick that turns runnable again can take a page's subset past the cap.
   const overCap =
     taskSelection?.mode === "subset" && taskSelection.taskIds.length > MAX_SUBSET_TASKS
@@ -408,6 +411,14 @@ function BenchmarkRunLauncherIntent({
           comparedVersions - 2
         } to launch.`
       : null;
+  const campaignTargetWithoutVersion = campaign && !locked
+    ? targets.find((target) => !resolvedHarnessVersion(roster, target))
+    : undefined;
+  const campaignVersionRefusal = campaignTargetWithoutVersion
+    ? cardRow(roster, campaignTargetWithoutVersion)?.harnessVersions
+      ? "Choose a cataloged harness release to start the campaign."
+      : "Choose a harness that offers version picking to start a campaign."
+    : null;
   const refusal =
     (campaign && targets.some((target) => !target.credentialId)
       ? "A campaign runs on your own API key or sign-in."
@@ -418,9 +429,7 @@ function BenchmarkRunLauncherIntent({
       : null) ??
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
-    (campaign && !locked && targets.some((target) => !resolvedHarnessVersion(roster, target))
-      ? "Choose a cataloged harness release to start the campaign."
-      : null) ??
+    campaignVersionRefusal ??
     siblingDuplicateRefusal(roster, targets) ??
     (chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
       .map((group) =>
@@ -491,12 +500,6 @@ function BenchmarkRunLauncherIntent({
     (hasSubscriptionTarget && subscriptionDefaultMaxConcurrency
       ? String(subscriptionDefaultMaxConcurrency)
       : "");
-  // A prompt comparison adds the image's-skills run, and each run needs one slot.
-  const comparedRuns = promptArms
-    ? 2 * Math.max(comparedVersions, 1)
-    : skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1
-      ? 2
-      : comparedVersions;
   const maxConcurrencyRefusal =
     maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
@@ -712,8 +715,6 @@ function BenchmarkRunLauncherIntent({
     /** *run* with the chosen skill overlay's id, or unchanged for the image's skills. */
     const overlaid = (run: SubmitRunGroupInput["run"]) =>
       skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : useActiveSkill ? { ...run, useActiveSkill: true } : run;
-    // A prompt comparison runs one version twice: the image's skills, then the overlay.
-    const comparesPrompts = skillOverlay.compare && skillOverlay.overlayId && launches.length === 1;
     const requests = promptArms
       ? launches.flatMap((run) => [
           promptArms.committedOverlayId
@@ -725,7 +726,7 @@ function BenchmarkRunLauncherIntent({
             taskDrafts: promptArms.taskDrafts,
           },
         ])
-      : comparesPrompts
+      : comparesSkills
         ? [launches[0]!, overlaid(launches[0]!)]
         : launches.map(overlaid);
     // Review note (PR 1368): `origin` stays out on purpose. A retry after a lost response must
@@ -808,7 +809,7 @@ function BenchmarkRunLauncherIntent({
       onLaunched?.(created);
       setLaunchNotice(
         created.length > 1
-          ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
+          ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesSkills ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
           : null,
       );
     } catch (cause) {
@@ -834,7 +835,6 @@ function BenchmarkRunLauncherIntent({
     }
   }
 
-  const runsPerGroup = promptArms || (skillOverlay.compare && skillOverlay.overlayId && comparedVersions === 1) ? 2 : 1;
   const refusedVersionIndex = error instanceof HarnessVersionRequestError
     ? harnessVersionRefusalIndex(error.refusal, roster, targets, runsPerGroup)
     : -1;

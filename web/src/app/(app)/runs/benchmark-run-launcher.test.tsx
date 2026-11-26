@@ -1193,6 +1193,55 @@ describe("BenchmarkRunLauncher", () => {
     ));
   });
 
+  it("explains the campaign refusal when the harness cannot pick a release", async () => {
+    const { row } = stubCodexVersionRoster();
+    stubAgentRoster({ items: [{ ...row, harnessVersions: undefined }] });
+    const submit = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+      campaign: { setup: null, action: "Start campaign", intent: "start", submit },
+    });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
+    expect(await screen.findByText("Choose a harness that offers version picking to start a campaign.")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "codex version" })).not.toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Start campaign" });
+    expect(start).toBeDisabled();
+    await user.click(start);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("compares two recorded releases when the live suggestions are empty", async () => {
+    const { row } = stubCodexVersionRoster();
+    stubAgentRoster({
+      items: [{ ...row, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+    });
+    const compare = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
+    const harnesses = await screen.findByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harnesses, "codex");
+    await typeHarnessVersion(user, await screen.findByRole("combobox", { name: "codex version" }), "0.155.0");
+    await waitFor(() => expect(within(harnesses).getByRole("option", { name: "codex" })).toBeEnabled());
+    await user.selectOptions(harnesses, "codex");
+    await waitFor(() => expect(screen.getAllByRole("combobox", { name: "codex version" })).toHaveLength(2));
+    const fields = screen.getAllByRole("combobox", { name: "codex version" });
+    const launch = screen.getByRole("button", { name: "Launch run group" });
+    expect(await screen.findByText("Choose a cataloged release on each codex comparison card.")).toBeVisible();
+    expect(launch).toBeDisabled();
+    await typeHarnessVersion(user, fields[1]!, "0.154.0");
+    await waitFor(() => expect(launch).toBeEnabled());
+    await user.click(launch);
+    await waitFor(() => expect(compare.mock.calls[0]?.[0].runs.map((run) => run.harnessVersions))
+      .toEqual([{ codex: "0.155.0" }, { codex: "0.154.0" }]));
+  });
+
   it.each(["0.155.0", "0.155.999"])(
     "submits a typed harness version %s and surfaces a catalog refusal on its card",
     async (version) => {

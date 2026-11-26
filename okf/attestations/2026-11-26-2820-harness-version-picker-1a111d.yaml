@@ -278,3 +278,17 @@
   status: pass
   method: "Read Joining against the launcher refusal and Start campaign disabled conditions. The rest of the architecture was outside this verification."
   details: "Campaign start now blocks on an unresolved version in the client before submit."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T20:11:47.014732Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against the launch refusal, Start campaign button and the campaign adapter regression. The rest of the architecture was outside this verification."
+  details: "Documented the guidance for a harness that lacks the Version picker."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T20:11:48.583988Z"
+  kind: reread
+  status: pass
+  method: "Read Harness versions against harnessReason, siblingDuplicateRefusal, resolvedHarnessVersion, and the launcher tests. The rest of the schema was outside this verification."
+  details: "Clarified when a run can stay unpinned and when two recorded releases can be compared."

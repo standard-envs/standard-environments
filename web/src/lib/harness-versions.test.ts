@@ -90,8 +90,8 @@ describe("siblingDuplicateRefusal", () => {
     const empty = { ...codex, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } };
     const blank = target("codex");
     const pinned = target("codex", { harnessVersion: "0.155.0" });
-    expect(siblingDuplicateRefusal([empty], [blank, pinned])).toMatch(/cannot pick a version/);
-    expect(siblingDuplicateRefusal([empty], [pinned, blank])).toMatch(/cannot pick a version/);
+    expect(siblingDuplicateRefusal([empty], [blank, pinned])).toMatch(/choose a cataloged release/i);
+    expect(siblingDuplicateRefusal([empty], [pinned, blank])).toMatch(/choose a cataloged release/i);
   });
 
   it("refuses a blank pick beside an explicit pick of the same newest release", () => {
@@ -140,14 +140,14 @@ describe("siblingDuplicateRefusal", () => {
     expect(siblingDuplicateRefusal([five], cards.slice(0, 4))).toBeNull();
   });
 
-  it("treats an empty release list as unpickable (Codex, PR 491)", () => {
+  it("requires explicit pins on both comparison cards when the live list is empty", () => {
     const empty = {
       name: "codex",
       harnessVersions: { versions: [], newestVersion: null, syncedAt: null },
     } as unknown as AgentRosterEntry;
     expect(
       siblingDuplicateRefusal([empty], [target("codex"), target("codex", { providerModelId: "x/y" })]),
-    ).toMatch(/cannot pick a version/);
+    ).toMatch(/choose a cataloged release/i);
   });
 });
 

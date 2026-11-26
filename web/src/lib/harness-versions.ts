@@ -177,6 +177,9 @@ export function siblingDuplicateRefusal(
     const pinned = version !== undefined;
     const previousPin = pinnedByHarness.get(target.harness);
     if (previousPin !== undefined && (!previousPin || !pinned)) {
+      if (roster.some((entry) => entry.name === target.harness && entry.harnessVersions)) {
+        return `Choose a cataloged release on each ${target.harness} comparison card.`;
+      }
       return `${target.harness} cannot pick a version, so a second card would repeat the first.`;
     }
     pinnedByHarness.set(target.harness, pinned);

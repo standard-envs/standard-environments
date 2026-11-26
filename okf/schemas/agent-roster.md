@@ -660,7 +660,9 @@ identity; unresolved evidence remains explicitly unresolved.
 
 When a version-specific model read returns 422, the launcher uses the harness's unversioned row to keep the fields editable and shows the refusal under Version. Launch stays disabled until the exact row loads for a corrected pick.
 
-A picker with no live suggestions still accepts an exact cataloged version, including a recorded withdrawn release. An empty field with no live release submits without a pin.
+A picker with no live suggestions still accepts an exact cataloged version, including a recorded withdrawn release. An ordinary run can leave Version blank and submit without a pin when no live release exists. A campaign start requires an exact cataloged release in that case.
+
+After the roster accepts a recorded release, the launcher can add a comparison card for another recorded release even when the live list is empty. Each card needs a valid pin before launch.
 
 The per-agent endpoint validates every exact release against the same catalog rule as launch before reading models. This also applies to harnesses that share one model list across releases. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.
 

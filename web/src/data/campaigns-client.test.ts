@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HarnessVersionRequestError } from "./client";
 import {
   CampaignDuplicateError,
   CampaignHeldError,
@@ -36,6 +37,35 @@ function claimingFetch() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("launchCampaignRange", () => {
+  it("carries a refused release from the campaign start response to its picker", async () => {
+    const message = "Choose a release recorded for Codex.";
+    const fetcher = vi.fn(async () => Response.json({
+      detail: message,
+      harness_version_refusal: {
+        code: "uncataloged_harness_version",
+        harness: "codex",
+        version: "9.9.9",
+      },
+    }, { status: 409 }));
+    vi.stubGlobal("fetch", fetcher);
+
+    const start = launchCampaignRange({
+      target: { source: { kind: "dataset", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 0,
+      idempotencyKey: "key",
+      run: { ...RUN, harnessVersions: { codex: "9.9.9" } },
+    });
+
+    await expect(start).rejects.toBeInstanceOf(HarnessVersionRequestError);
+    await expect(start).rejects.toMatchObject({
+      message,
+      status: 409,
+      refusal: { harness: "codex", version: "9.9.9" },
+    });
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith("/api/ge/campaigns", expect.any(Object));
+  });
+
   it("posts a 1,200-task range as three joins under one key per piece", async () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
