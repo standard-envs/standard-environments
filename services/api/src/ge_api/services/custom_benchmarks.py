@@ -196,6 +196,8 @@ async def load_owned(
     benchmark_id: UUID,
     *,
     for_update: bool = False,
+    # Callers pass at most one lock flag as true; publishing passes these two as
+    # complements, so the branch order below never picks between two asked modes.
     for_no_key_update: bool = False,
     for_share: bool = False,
     edit: bool | None = None,

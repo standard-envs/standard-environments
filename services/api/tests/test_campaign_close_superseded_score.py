@@ -88,9 +88,8 @@ async def _print_waiters(factory) -> None:
 async def _scene(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path, stored=False
 ):
-    """A tile carried from the member's second version, whose only publication is the
-    holder's, with a public first version's score as the alternate to adopt; *stored*
-    first gives the holder a stored board row through a real committed projection."""
+    """A tile carried from the member's second version, published only by the holder,
+    with a public first version's score to adopt; *stored* commits a holder's board."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     wakes = _count_wakes(monkeypatch)
     async with factory() as seed:
@@ -245,6 +244,10 @@ async def test_a_close_adopting_a_score_a_regrade_replaces_leaves_the_tile_open(
                 if not regrader.done():
                     await _print_waiters(scene.factory)
                     await asyncio.wait({regrader}, timeout=9)
+                # Review finding shown invalid: with the close's owner fence removed the
+                # regrade does not wait (`regrader_done_after_6s = True`) and this leg
+                # fails at its final assert, finished != open; the final tile state
+                # alone catches a close committing the superseded score.
                 proceed.set()
                 await asyncio.wait_for(closer, 30)
             else:
