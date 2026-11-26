@@ -389,7 +389,7 @@ async def test_a_benchmark_deleted_before_the_judge_store_locks_is_not_stored_in
             plain,
             benchmark_id,
         )
-        await _delete_benchmark(client, benchmark_id)
+        await asyncio.wait_for(_delete_benchmark(client, benchmark_id), 60)
         release.set()
         rebuilt = await asyncio.wait_for(holding, 60)
     finally:
