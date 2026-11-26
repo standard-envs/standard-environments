@@ -805,9 +805,22 @@ def _system_design_page() -> tuple[str, list[tuple[str, str]], list[_Tag], float
         if name == "div" and "scroll" in attrs.get("class", "").split()
     ]
     end = next(at for at in range(start, len(tags)) if tags[at][0] == "/svg")
-    view = re.fullmatch(r"0 0 ([\d.]+) [\d.]+", tags[start][1].get("viewbox", ""))
+    # SVG separates the viewBox numbers with spaces, newlines or commas.
+    view = re.fullmatch(
+        r"\s*0[\s,]+0[\s,]+([\d.]+)[\s,]+[\d.]+\s*", tags[start][1].get("viewbox", "")
+    )
     assert tags[start][0] == "svg" and view is not None, tags[start]
     return page, rules, tags[start + 1 : end], float(view[1])
+
+
+def test_okf_page_tags_read_past_a_quoted_greater_than() -> None:
+    """A `>` inside a quoted attribute value ends no tag, so the attributes after it
+    still reach the system design page tests."""
+    tags = _page_tags('<text data-note="a > b" class="lbl" x="4">judge</text>')
+    assert tags == [
+        ("text", {"data-note": "a > b", "class": "lbl", "x": "4"}, "judge"),
+        ("/text", {}, ""),
+    ]
 
 
 def test_okf_system_design_map_fits_its_wrapper() -> None:
