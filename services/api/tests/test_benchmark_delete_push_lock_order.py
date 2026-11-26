@@ -23,7 +23,12 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.services import bundles, owned_run_deletion
+from ge_api.services import (
+    benchmark_deletion,
+    bundles,
+    harbor_dataset_publish,
+    owned_run_deletion,
+)
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.market import CredentialSource
@@ -273,36 +278,13 @@ async def test_a_trial_landing_after_the_identity_locks_refuses_the_delete(
         transport=transport, base_url="http://testserver"
     ) as http:
         scene = await _scene(http, factory, bundle_storage, tmp_path)
-        principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-        root = write_bundle(tmp_path / uuid4().hex, name=f"acme/late-{uuid4().hex}")
-        async with factory() as seed:
-            late = (
-                await ingest_bundle(seed, bundle_storage, principal, root, layered=True)
-            ).task
-            await seed.commit()
+        land = await _late_trial(factory, scene, bundle_storage, tmp_path)
         eligible = owned_run_deletion._eligible
 
         async def late_trial(session, owner_id, ids, *, lock=False, **named):
             """A late ingest adds a trial on another task to the previewed run."""
             if lock:
-                async with factory() as ingest:
-                    ingest.add(
-                        Trial(
-                            trial_id=uuid4(),
-                            job_id=scene.job_id,
-                            trial_name=f"trial-{uuid4().hex[:8]}",
-                            task_id=late.task_id,
-                            task_name=late.name,
-                            task_digest=late.digest,
-                            agent_name="codex",
-                            model_name="model-a",
-                            model_provider="openai",
-                            submitted_by=OWNER,
-                            credential_source=CredentialSource.UNKNOWN,
-                            harbor_payload={},
-                        )
-                    )
-                    await ingest.commit()
+                await land()
             return await eligible(session, owner_id, ids, lock=lock, **named)
 
         monkeypatch.setattr(owned_run_deletion, "_eligible", late_trial)
@@ -312,6 +294,71 @@ async def test_a_trial_landing_after_the_identity_locks_refuses_the_delete(
     async with factory() as check:
         benchmark = await check.get(CustomBenchmark, scene.benchmark_id)
         assert benchmark is not None and benchmark.deletion_started_at is None
+
+
+async def test_a_trial_landing_before_the_benchmark_row_lock_refuses_the_delete(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """An identity added between the confirm's identity locks and its benchmark row
+    refuses at the run delete's read, instead of locking under the benchmark row."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        scene = await _scene(http, factory, bundle_storage, tmp_path)
+        land = await _late_trial(factory, scene, bundle_storage, tmp_path)
+        deletable = benchmark_deletion._deletable
+        calls: list[object] = []
+
+        async def late_trial(session, principal, benchmark_id):
+            """The trial lands just before the confirm's first benchmark row lock."""
+            if not calls:
+                await land()
+            calls.append(benchmark_id)
+            return await deletable(session, principal, benchmark_id)
+
+        monkeypatch.setattr(benchmark_deletion, "_deletable", late_trial)
+        deleted = await _confirm(http, scene)
+    assert deleted.status_code == 409, deleted.text
+    assert "preview again" in deleted.text
+    async with factory() as check:
+        job = await check.get(JobSubmission, scene.job_id)
+        assert job is not None and job.purged_at is None
+
+
+async def _late_trial(factory, scene: Scene, bundle_storage, tmp_path):
+    """Ingest another task now; the call returned adds its trial to the run."""
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    root = write_bundle(tmp_path / uuid4().hex, name=f"acme/late-{uuid4().hex}")
+    async with factory() as seed:
+        late = (
+            await ingest_bundle(seed, bundle_storage, principal, root, layered=True)
+        ).task
+        await seed.commit()
+
+    async def land() -> None:
+        """Commit a trial on the late task to the previewed run."""
+        async with factory() as ingest:
+            ingest.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=scene.job_id,
+                    trial_name=f"trial-{uuid4().hex[:8]}",
+                    task_id=late.task_id,
+                    task_name=late.name,
+                    task_digest=late.digest,
+                    agent_name="codex",
+                    model_name="model-a",
+                    model_provider="openai",
+                    submitted_by=OWNER,
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={},
+                )
+            )
+            await ingest.commit()
+
+    return land
 
 
 async def _delete_runs(http, scene: Scene) -> httpx.Response:
@@ -399,4 +446,43 @@ async def test_run_identities_lock_in_the_org_then_name_order_lock_versions_uses
 
     monkeypatch.setattr(owned_run_deletion, "lock_task_identity", record)
     await owned_run_deletion.lock_job_identities(Rows(), [uuid4()])  # type: ignore[arg-type]
+    assert locked == [("acme", "b"), ("acme-east", "a")]
+
+
+async def test_dataset_publication_locks_identities_in_the_order_run_deletes_use(
+    monkeypatch,
+):
+    """A publication covering `acme/b` and `acme-east/a` asks for them by org first,
+    as a run delete does, so the two never take the pair in opposite orders."""
+    locked: list[tuple[str, str]] = []
+
+    async def record(_session, org, name):
+        """Note the order identities are asked for."""
+        locked.append((org, name))
+
+    async def other_lock(*_args):
+        """The publication's dataset and component keys are not under test."""
+
+    def task(name: str) -> object:
+        """A validated task carrying only its Harbor name."""
+        return type("Task", (), {"record": type("Record", (), {"harbor_name": name})})
+
+    revision = type("Revision", (), {"kind": "git", "value": "abc"})
+    dataset = type(
+        "Dataset", (), {"name": "d", "version": "1", "source_revision": revision}
+    )
+    validated = type(
+        "Validated",
+        (),
+        {
+            "manifest": type("Manifest", (), {"dataset": dataset}),
+            "tasks": [task("acme-east/a"), task("acme/b")],
+            "components": [],
+        },
+    )
+    monkeypatch.setattr(harbor_dataset_publish, "lock_task_identity", record)
+    monkeypatch.setattr(harbor_dataset_publish, "lock_publication_identity", other_lock)
+    monkeypatch.setattr(harbor_dataset_publish, "_advisory_lock", other_lock)
+    monkeypatch.setattr(harbor_dataset_publish, "_legacy_content_hash", lambda _v: "h")
+    await harbor_dataset_publish._lock_publication_identities(None, validated)  # type: ignore[arg-type]
     assert locked == [("acme", "b"), ("acme-east", "a")]

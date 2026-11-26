@@ -338,7 +338,11 @@ async def _lock_publication_identities(
         f"ge:legacy-dataset:{dataset.name}:{dataset.version}"
         f":{_legacy_content_hash(validated)}",
     )
-    for task in sorted(validated.tasks, key=lambda value: value.record.harbor_name):
+    # (org, name) order, as every other identity locker takes them: `acme-east/a`
+    # sorts before `acme/b` as one string but after it by org.
+    for task in sorted(
+        validated.tasks, key=lambda value: value.record.harbor_name.partition("/")[::2]
+    ):
         org, separator, name = task.record.harbor_name.partition("/")
         if separator != "/" or not org or not name:
             raise PublicationRefused("task_identity_conflict", kind="task")

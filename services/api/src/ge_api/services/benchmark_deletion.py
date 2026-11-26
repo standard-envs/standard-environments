@@ -260,8 +260,9 @@ async def delete_benchmark(
     # Review (headless Sonnet, this PR) invalid: locking before `_deletable`'s check
     # needs a token scoped to this benchmark's owner, which only that owner or an admin
     # previewing for them can hold; any other caller's token matches no row here.
+    held = None
     if previewer is not None:
-        await lock_job_identities(
+        held = await lock_job_identities(
             session, await preview_job_ids(session, preview_token, owner_id=previewer)
         )
     benchmark, _ = await _deletable(session, principal, benchmark_id)
@@ -289,6 +290,8 @@ async def delete_benchmark(
         # runs, so it can only confirm a benchmark the caller may delete and that has
         # no runs left, which that benchmark's own preview would freeze empty too.
         within_job_ids=own_runs,
+        # A trial landing after the lock above refuses there, not under the row lock.
+        held_identities=held,
     )
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]

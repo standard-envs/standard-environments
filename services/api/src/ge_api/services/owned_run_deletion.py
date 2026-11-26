@@ -362,13 +362,16 @@ async def delete_owned_runs(
     requested_by: str | None = None,
     submitters: Collection[str] = (),
     within_job_ids: set[UUID] | None = None,
+    held_identities: set[tuple[str, str]] | None = None,
 ) -> dict:
     """Delete the previewed runs' outputs but keep task CAS and job tombstones; the
-    keywords bound the preview and its runs, and name who the audit credits."""
+    keywords bound the preview, its runs and identities, and name the audit's credit."""
     # Identities before the token row, as a benchmark confirm takes them before its
     # benchmark row, so two confirms of one token wait on each other, never deadlock.
     held = await lock_job_identities(
-        session, await preview_job_ids(session, token, owner_id=owner_id)
+        session,
+        await preview_job_ids(session, token, owner_id=owner_id),
+        within=held_identities,
     )
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
