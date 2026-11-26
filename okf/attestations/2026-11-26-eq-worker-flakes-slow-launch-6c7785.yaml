@@ -1,0 +1,14 @@
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/worker-flakes-slow-launch"
+  at: "2026-11-26T14:33:02.446558Z"
+  kind: reread
+  status: pass
+  method: "Read the new closing paragraph against test_slow_launch_cancellation_is_attempted_only_once_in_the_tick in services/worker/tests/test_durability.py (the asyncio.wait race of started and tick, the FOR UPDATE NOWAIT select, wait_for under HANG_GUARD_S, the finally block that awaits the tick) and against JobService.claim_and_launch in ge_worker/service.py: the last commit is at line 2638, only reads follow, and runner.submit runs at 2649, so no row lock is held there. Checked the LockNotAvailableError and TimeoutError claims against the E2 run outputs (fix3.out, main1.out to main3.out). Did not re-read the earlier paragraphs of the note against the worker code or the rollback and gcpbatch ref fixtures; they are unchanged."
+  details: "Slow-launch cancel test (2026-11-26): added one closing paragraph for test_slow_launch_cancellation_is_attempted_only_once_in_the_tick, whose three 5 s waits now end on events or a NOWAIT select. No other sentence in the note changed."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/worker-flakes-slow-launch"
+  at: "2026-11-26T14:36:00.055302Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revised closing paragraph against the test body in services/worker/tests/test_durability.py after the review: the asyncio.wait race of started and tick, assert started.done() with its message, the FOR UPDATE NOWAIT select, wait_for under HANG_GUARD_S, and the finally block whose await tick re-raises the tick's exception and suppresses only CancelledError. Did not re-read the earlier paragraphs of the note; they are unchanged."
+  details: "Review fix (2026-11-26): the paragraph now says the assertion message appears whenever the tick ends first or HANG_GUARD_S runs out, and that a tick that ended with an exception raises it from the finally block in the assertion's place."
