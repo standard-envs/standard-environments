@@ -1167,9 +1167,14 @@ async def rerun_credential(
     role: CredentialRole,
     agents: Sequence[str] = (),
     task_default_judge: bool = False,
+    judge_id: UUID | None = None,
 ) -> UUID:
     """A new run's key for *role*: its stored one while that runs, else the one the
     launcher picks among the owner's keys of its provider (`preferred_credential`)."""
+    # Review finding shown invalid: the run form fills the judge key with this same
+    # default-or-only pick (`selectPreferredCredential`, run-setup.tsx), and this only
+    # replaces a key the run named, with its owner's own key of that provider; a run
+    # that named no judge key still names none.
     stored = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -1201,6 +1206,8 @@ async def rerun_credential(
         if credential.provider is stored.provider
         and credential_health(credential) in RUNNABLE_HEALTH
         and takes_role(credential)
+        # The run's judge key is never an agent candidate, as in auto-selection.
+        and credential.credential_id != judge_id
     ]
     picked = preferred_credential(candidates)
     if picked is not None:

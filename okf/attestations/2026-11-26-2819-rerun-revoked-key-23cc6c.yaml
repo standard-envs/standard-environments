@@ -75,3 +75,10 @@
   status: pass
   method: "Read only the Run again paragraphs edited here against rerun_credential (services/credentials.py) and _keys_now (services/run_group_reruns.py); test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked, test_a_rerun_whose_judge_key_was_revoked_names_the_settings_fix and test_use_latest_version_rejoins_on_the_only_key_left_once_its_key_was_revoked failed before the change and pass after; test_a_rerun_keeps_its_judge_key_while_that_key_still_works passes on both. The rest of each note was not re-read."
   details: "Run again (#2819, 2026-11-26): a rerun keeps a runnable stored key and replaces a revoked or expired one with the launch form's default-or-only pick for that role and provider, else 409 naming the role and the Settings fix."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:55:29.600953Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Run again key sentences against _keys_now (judge resolved first, its key passed as judge_id) and rerun_credential's candidate filter, and against rerun_request's key_error, raised in checked_selection after the unsettled and newer-version refusals; test_use_latest_version_never_moves_the_agent_onto_the_judge_key and test_a_rerun_gives_its_own_refusal_before_a_key_nothing_replaces failed on 8704c1665 and pass now, test_a_retried_rerun_replays_after_its_replacement_key_was_revoked and test_a_compared_rerun_judges_every_sibling_on_the_replacement_key pass on both. The rest of the note was not re-read."
+  details: "Run again keys (review round on 8704c1665): the agent's replacement never takes the run's judge key, each comparison sibling is swapped, and the key refusal follows the rerun's own refusals while a retried key still replays."

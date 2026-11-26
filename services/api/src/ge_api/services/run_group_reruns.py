@@ -122,12 +122,16 @@ async def rerun_request(
     position = siblings.index(group)
     launch_error: RunGroupRefused | RunGroupForbidden | None = None
     try:
-        runs = [
-            await _keys_now(session, run, principal)
-            for run in stored_launch_runs(group, siblings, principal)
-        ]
+        runs = stored_launch_runs(group, siblings, principal)
     except (RunGroupRefused, RunGroupForbidden) as exc:
         launch_error, runs = exc, []
+    # A key nothing can replace is refused after the rerun's own refusals, where the
+    # launch refused it before (#2819); replays and pricing then read the stored runs.
+    key_error: RunGroupRefused | None = None
+    try:
+        runs = [await _keys_now(session, run, principal) for run in runs]
+    except RunGroupRefused as exc:
+        key_error = exc
     key = _rerun_key(source, idempotency_key, scope, newer_task_id)
     # A replay belongs to this source. A first launch may sit under any key it chose.
     keyed = [key if group.comparison_id is None else f"{key}:{position}"]
@@ -162,20 +166,30 @@ async def rerun_request(
         """Pick the current runnable tasks or give the rerun's existing refusal."""
         if launch_error is not None:
             raise launch_error
+        picked: (
+            RunGroupSubmitRequest
+            | CampaignRejoin
+            | RunGroupAllSelection
+            | RunGroupSubsetSelection
+        )
         if newer:
             # Only settled failures qualify, so the rest of the run may still be going.
             # Review finding shown invalid: Retry failed pressed as well is a second run
             # the user asked for, on the old version; once it starts, its slot is no
             # longer failed, so it is not offered here.
-            return await _newer_versions_request(
+            picked = await _newer_versions_request(
                 session, group, principal, key, runs[0], newer_task_id
             )
-        if await unsettled(session, [sibling.group_id for sibling in siblings]):
+        elif await unsettled(session, [sibling.group_id for sibling in siblings]):
             raise RunGroupRefused(
                 "this run is still going, or may yet retry a failed task; run it again "
                 "once every task has finished"
             )
-        return await _rerun_selection(session, group, principal)
+        else:
+            picked = await _rerun_selection(session, group, principal)
+        if key_error is not None:
+            raise key_error
+        return picked
 
     def group_request(
         selection: RunGroupAllSelection | RunGroupSubsetSelection,
@@ -323,9 +337,10 @@ async def _keys_now(
     )
     keys: dict[str, UUID] = {}
     try:
+        # The judge goes first, since the agent's pick leaves out the judge's key.
         for field, role, stored in (
-            ("credential_id", CredentialRole.AGENT, run.credential_id),
             ("judge_credential_id", CredentialRole.JUDGE, run.judge_credential_id),
+            ("credential_id", CredentialRole.AGENT, run.credential_id),
         ):
             if stored is not None:
                 keys[field] = await rerun_credential(
@@ -335,6 +350,11 @@ async def _keys_now(
                     role=role,
                     agents=agents,
                     task_default_judge=names_no_judge_selector(run.env.as_mapping()),
+                    judge_id=(
+                        keys.get("judge_credential_id", run.judge_credential_id)
+                        if role is CredentialRole.AGENT
+                        else None
+                    ),
                 )
     except CredentialUnusable as exc:
         raise RunGroupRefused(str(exc)) from exc

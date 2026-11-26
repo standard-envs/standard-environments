@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from run_groups_api_support import _comparison, _versioned_codex_launch
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_group_void_rerun import _api_trial
 from test_jobs_api import _with_anthropic_byok, _with_gateway_registry
@@ -30,6 +31,7 @@ from ge_api.db.tables import (
     Task,
     TaskShare,
     User,
+    UserCredential,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
@@ -2223,9 +2225,27 @@ async def _anthropic_key(client, label: str) -> str:
     return created.json()["credential_id"]
 
 
-async def _judged_run_whose_key_left(client, session) -> dict:
+async def _key_gone(client, session, credential_id: str, gone: str) -> None:
+    """Revoke the owner's key in Settings, or let it pass its expiry."""
+    if gone == "expired":
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == UUID(credential_id))
+            .values(expires_at=await database_now(session) - timedelta(days=1))
+        )
+        await session.commit()
+        return
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=as_user(OWNER)
+    )
+    assert revoked.status_code == 200, revoked.text
+
+
+async def _judged_run_whose_key_left(
+    client, session, *, gone: str = "revoked", finished: bool = True, moved: bool = True
+) -> dict:
     """A one-task run judged on a key the launcher picked, its task failed and moved,
-    and that key revoked since (#2819)."""
+    and that key gone since (#2819); *finished* and *moved* stop it short of either."""
     judge = await _anthropic_key(client, "yahoo_api")
     benchmark_id, [task] = await _custom_benchmark(session, count=1)
     body = _request(benchmark_id, {"mode": "all"}, "judged-first")
@@ -2233,24 +2253,24 @@ async def _judged_run_whose_key_left(client, session) -> dict:
     created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert created.status_code == 202, created.text
     first = created.json()
-    await _finish(session, first)
-    await _fail(session, (await _jobs(first))[task.task_id])
-    await _repoint(session, task)
-    revoked = await client.delete(
-        f"/settings/credentials/{judge}", headers=as_user(OWNER)
-    )
-    assert revoked.status_code == 200, revoked.text
+    if finished:
+        await _finish(session, first)
+        await _fail(session, (await _jobs(first))[task.task_id])
+    if moved:
+        await _repoint(session, task)
+    await _key_gone(client, session, judge, gone)
     return first
 
 
+@pytest.mark.parametrize("gone", ["revoked", "expired"])
 @pytest.mark.parametrize("scope", ["all", "newer_versions"])
 @pytest.mark.parametrize("others", ["sole", "default"])
 async def test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked(
-    client, session, users, scope: str, others: str
+    client, session, users, scope: str, others: str, gone: str
 ) -> None:
-    """A rerun whose judge key was revoked judges on the owner's only key of that
-    provider, or their default one, as the launcher picks a judge key."""
-    first = await _judged_run_whose_key_left(client, session)
+    """A rerun whose judge key was revoked or expired judges on the owner's only key
+    of that provider, or their default one, as the launcher picks a judge key."""
+    first = await _judged_run_whose_key_left(client, session, gone=gone)
     picked = await _anthropic_key(client, "picked")
     if others == "default":
         await _anthropic_key(client, "passed_over")
@@ -2318,3 +2338,96 @@ async def test_a_rerun_keeps_its_judge_key_while_that_key_still_works(
     stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
     assert stored is not None and stored.launch_request is not None
     assert stored.launch_request["run"]["judge_credential_id"] == kept
+
+
+@pytest.mark.parametrize(
+    ("scope", "finished", "reason"),
+    [
+        ("all", False, "this run is still going"),
+        ("newer_versions", True, "no failed task of this run has a newer version"),
+    ],
+    ids=["still-going", "nothing-moved"],
+)
+async def test_a_rerun_gives_its_own_refusal_before_a_key_nothing_replaces(
+    client, session, users, scope: str, finished: bool, reason: str
+) -> None:
+    """A rerun that could not start anyway says so first, as the launch did before;
+    the key refusal would send the user to Settings for nothing."""
+    first = await _judged_run_whose_key_left(
+        client, session, finished=finished, moved=False
+    )
+
+    refused = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "judged-own-refusal", "scope": scope},
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith(reason), refused.text
+
+
+async def test_a_retried_rerun_replays_after_its_replacement_key_was_revoked(
+    client, session, users
+) -> None:
+    """A retry of a rerun that started on a replacement key returns that rerun, even
+    once the replacement is revoked too and no key could start a new one."""
+    first = await _judged_run_whose_key_left(client, session)
+    picked = await _anthropic_key(client, "picked")
+    again = await _rerun(client, first, "judged-replay")
+    assert again.status_code == 202, again.text
+    await _key_gone(client, session, picked, "revoked")
+
+    replayed = await _rerun(client, first, "judged-replay")
+
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["group_id"] == again.json()["group_id"]
+
+
+async def test_a_compared_rerun_judges_every_sibling_on_the_replacement_key(
+    client, session, users, fake_catalogs
+) -> None:
+    """Each compared run's revoked judge key is replaced on its own, so the whole
+    comparison of two codex releases reruns on the owner's only key left."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=1
+    )
+    judge = await _anthropic_key(client, "yahoo_api")
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "judged-compared",
+            *(
+                {"harness_versions": {"codex": version}, "judge_credential_id": judge}
+                for version in ("0.156.1", "0.155.0")
+            ),
+        ),
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 202, created.text
+    source = created.json()
+    for sibling in source["groups"]:
+        await _finish(session, sibling)
+    await _key_gone(client, session, judge, "revoked")
+    picked = await _anthropic_key(client, "picked")
+
+    again = await _rerun(client, source["groups"][0], "judged-compared-again")
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    siblings = list(
+        await session.scalars(
+            sa.select(RunGroup).where(
+                RunGroup.comparison_id == UUID(again.json()["comparison_id"])
+            )
+        )
+    )
+    assert len(siblings) == 2
+    assert [
+        (
+            group.launch_request["run"]["judge_credential_id"],
+            str(group.judge_credential_id),
+        )
+        for group in siblings
+    ] == [(picked, picked)] * 2
