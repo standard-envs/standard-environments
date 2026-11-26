@@ -1,4 +1,5 @@
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { HarnessVersionRefusal } from "@/data/client";
 
 /** Versions one comparison holds; POST /run-groups/comparisons refuses more. */
 export const MAX_COMPARED_VERSIONS = 4;
@@ -150,22 +151,18 @@ export function resolvedHarnessVersion(
 
 /** Locate the target named by a launch's catalog refusal. */
 export function harnessVersionRefusalIndex(
-  error: string,
+  { harness, version, comparisonRun }: HarnessVersionRefusal,
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
   runsPerGroup = 1,
 ): number {
-  const comparison = /^compared version (\d+): /.exec(error);
-  const attemptedGroup = comparison
-    ? siblingRunGroups(targets)[Math.floor((Number(comparison[1]) - 1) / runsPerGroup)]
+  const attemptedGroup = comparisonRun !== undefined
+    ? siblingRunGroups(targets)[Math.floor((comparisonRun - 1) / runsPerGroup)]
     : targets;
   if (!attemptedGroup) return -1;
-  const detail = error.slice(comparison?.[0].length ?? 0);
-  return targets.findIndex((target) => {
-    const version = resolvedHarnessVersion(roster, target);
-    return attemptedGroup.includes(target) && version !== undefined &&
-      detail === `'${version}' is not a cataloged ${target.harness} release`;
-  });
+  return targets.findIndex((target) =>
+    attemptedGroup.includes(target) && target.harness === harness &&
+    resolvedHarnessVersion(roster, target) === version);
 }
 
 /** Refuse two cards that would run the same harness, route, model and release. */

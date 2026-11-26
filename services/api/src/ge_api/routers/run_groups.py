@@ -64,7 +64,10 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     read_credential,
 )
-from ge_api.services.harness_releases import freeze_launch_versions
+from ge_api.services.harness_releases import (
+    UncatalogedHarnessVersion,
+    freeze_launch_versions,
+)
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
@@ -212,9 +215,10 @@ async def read_run_group_lane_readiness(
 
 
 @contextmanager
-def http_refusals(prefix: str = "") -> Iterator[None]:
+def http_refusals(*, comparison_run: int | None = None) -> Iterator[None]:
     """Map a launch refusal to the status the single-group route has always sent;
-    `prefix` names the compared version a comparison refusal came from."""
+    `comparison_run` is the one-based position of a refused comparison run."""
+    prefix = f"compared version {comparison_run}: " if comparison_run else ""
     try:
         yield
     except RunGroupNotFound as exc:
@@ -231,8 +235,20 @@ def http_refusals(prefix: str = "") -> Iterator[None]:
         CredentialSelectionAmbiguous,
         CredentialUnusable,
     ) as exc:
+        message = f"{prefix}{exc}"
+        detail: str | dict[str, str | int] = message
+        release = exc.__cause__
+        if isinstance(release, UncatalogedHarnessVersion):
+            detail = {
+                "code": "uncataloged_harness_version",
+                "harness": release.harness,
+                "version": release.version,
+                "message": message,
+            }
+            if comparison_run is not None:
+                detail["comparison_run"] = comparison_run
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=f"{prefix}{exc}"
+            status_code=status.HTTP_409_CONFLICT, detail=detail
         ) from exc
     except RunGroupForbidden as exc:
         raise HTTPException(
@@ -794,7 +810,7 @@ async def submit_comparison(
         requested = {
             harness: newest[harness] for harness in harnesses if harness in newest
         } | dict(sibling.run.harness_versions)
-        with http_refusals(f"compared version {index}: "):
+        with http_refusals(comparison_run=index):
             versions = await freeze_launch_versions(
                 session,
                 targets=harnesses,
@@ -905,7 +921,7 @@ async def submit_comparison(
     for index, (sibling, entry, versions, resolved) in enumerate(
         zip(siblings, prepared, frozen, resolved_arms, strict=True), start=1
     ):
-        with http_refusals(f"compared version {index}: "):
+        with http_refusals(comparison_run=index):
             group, children = await _fan_out_group(
                 session=session,
                 principal=principal,

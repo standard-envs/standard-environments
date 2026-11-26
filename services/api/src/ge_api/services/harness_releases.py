@@ -25,6 +25,7 @@ from ge_core.harbor.harness_releases import (
 
 __all__ = [
     "HarnessVersionRefused",
+    "UncatalogedHarnessVersion",
     "freeze_harness_versions",
     "HarnessSyncOutcome",
     "HarnessSyncReport",
@@ -247,6 +248,15 @@ class HarnessVersionRefused(ValueError):
     """A harness version pick the catalog or the feature switch does not allow."""
 
 
+class UncatalogedHarnessVersion(HarnessVersionRefused):
+    """A specific harness/version pair the release catalog cannot admit."""
+
+    def __init__(self, harness: str, version: str) -> None:
+        super().__init__(f"{version!r} is not a cataloged {harness} release")
+        self.harness = harness
+        self.version = version
+
+
 async def freeze_harness_versions(
     session: AsyncSession,
     *,
@@ -282,9 +292,7 @@ async def freeze_harness_versions(
                 frozen[harness] = newest.version
             continue
         if not row.admits(pick) or not await is_cataloged(session, harness, pick):
-            raise HarnessVersionRefused(
-                f"{pick!r} is not a cataloged {harness} release"
-            )
+            raise UncatalogedHarnessVersion(harness, pick)
         frozen[harness] = pick
     return frozen
 

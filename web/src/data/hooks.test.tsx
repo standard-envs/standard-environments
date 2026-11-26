@@ -4668,6 +4668,26 @@ describe("usePickerRoster", () => {
     ]);
   });
 
+  it("reports a refused version without reading a fallback row for consumers of the roster", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    const refusal = new api.ApiRequestError("codex has no release '9.9.9'", 422);
+    const models = vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name, _signal, version) => {
+      if (version) throw refusal;
+      return row(name, ["openai/gpt-5.4"]) as never;
+    });
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const { result } = renderHook(
+      () => usePickerRoster("dev-contributor", [{ harness: "codex", harnessVersion: "9.9.9" }]),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.rowErrors.get("codex@9.9.9")).toBe(refusal));
+    expect(models.mock.calls.map(([, , version]) => version)).toEqual(["9.9.9"]);
+  });
+
   it("names each card's native sign-in on its row read, and a new sign-in reads again (#1784)", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
       verdicts: [verdict("codex"), verdict("goose")],

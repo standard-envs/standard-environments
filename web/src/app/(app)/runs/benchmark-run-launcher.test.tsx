@@ -1165,13 +1165,20 @@ describe("BenchmarkRunLauncher", () => {
   it.each(["0.155.0", "0.155.999"])(
     "submits a typed harness version %s and surfaces a catalog refusal on its card",
     async (version) => {
-      const detail = "'0.155.999' is not a cataloged codex release";
+      const detail = "Choose a release recorded for Codex.";
       stubCodexVersionRoster();
       const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
       if (version === "0.155.0") {
         submit.mockResolvedValue(runGroup());
       } else {
-        submit.mockRejectedValue(new api.ApiRequestError(detail, 409));
+        submit.mockRejectedValue(api.launchRequestError({
+          detail: {
+            code: "uncataloged_harness_version",
+            harness: "codex",
+            version,
+            message: detail,
+          },
+        }, 409, "Run group"));
       }
       const user = userEvent.setup();
       await renderLauncher(DATASET_ID, "dev-contributor", true, {
@@ -1237,9 +1244,17 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     stubCodexVersionRoster();
-    const detail = "compared version 2: '0.155.0' is not a cataloged codex release";
+    const detail = "Codex release 0.155.0 is unavailable for this comparison.";
     const compare = vi.spyOn(runGroupsApi, "submitComparison");
-    if (refused) compare.mockRejectedValue(new api.ApiRequestError(detail, 409));
+    if (refused) compare.mockRejectedValue(api.launchRequestError({
+      detail: {
+        code: "uncataloged_harness_version",
+        harness: "codex",
+        version: "0.155.0",
+        comparison_run: 2,
+        message: detail,
+      },
+    }, 409, "Run group"));
     else compare.mockResolvedValue(comparisonOf(2));
     const single = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();

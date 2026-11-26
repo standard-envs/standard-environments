@@ -77,11 +77,11 @@ describe("harnessVersionRefusalIndex", () => {
       target("claude-code"),
       target("codex", { harnessVersion: "0.156.1", providerModelId: "openai/gpt-5.5" }),
     ];
-    const detail = "'0.156.1' is not a cataloged codex release";
-    expect(harnessVersionRefusalIndex(`compared version 2: ${detail}`, roster, targets)).toBe(2);
-    expect(harnessVersionRefusalIndex(`compared version 1: ${detail}`, roster, targets)).toBe(0);
-    expect(harnessVersionRefusalIndex(`compared version 4: ${detail}`, roster, targets, 2)).toBe(2);
-    expect(harnessVersionRefusalIndex(`compared version 2: ${detail}`, roster, targets, 2)).toBe(0);
+    const detail = { harness: "codex", version: "0.156.1" };
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 2 }, roster, targets)).toBe(2);
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 1 }, roster, targets)).toBe(0);
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 4 }, roster, targets, 2)).toBe(2);
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 2 }, roster, targets, 2)).toBe(0);
   });
 });
 
@@ -191,6 +191,11 @@ describe("harnessVersionsFor", () => {
     };
     const recorded = target("codex", { harnessVersion: "0.140.0" });
     expect(harnessVersionsFor([empty], [recorded])).toEqual({ codex: "0.140.0" });
+  });
+
+  it("leaves an untouched card unpinned when the versionable harness has no live releases", () => {
+    const empty = { ...codex, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } };
+    expect(harnessVersionsFor([empty], [target("codex")])).toEqual({});
   });
 });
 

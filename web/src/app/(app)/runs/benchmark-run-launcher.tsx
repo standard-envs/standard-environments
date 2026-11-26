@@ -26,8 +26,8 @@ import {
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
-import { ApiRequestError, type CredentialModelListing } from "@/data/client";
-import { queryKeys, useCorpusTasks, usePickerRoster, useVault } from "@/data/hooks";
+import { ApiRequestError, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
+import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,
@@ -282,6 +282,7 @@ function BenchmarkRunLauncherIntent({
     locked ? [seedTarget(locked)] : (draft?.targets ?? []),
   );
   const agents = usePickerRoster(devUserId, rawTargets);
+  const versionFallbackRows = useVersionFallbackRows(devUserId, rawTargets, agents.rowErrors);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
@@ -347,7 +348,7 @@ function BenchmarkRunLauncherIntent({
   }, [isSubmitting, onLaunchingChange]);
   // An unmounted launcher can no longer report its outcome, so it releases the lock.
   useEffect(() => () => onLaunchingChange?.(false), [onLaunchingChange]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   // The key of the last unsettled launch, reused only for that exact request.
@@ -812,7 +813,7 @@ function BenchmarkRunLauncherIntent({
         writePendingLaunch(pendingSlot, null);
       }
       if (stale()) return;
-      setError(cause instanceof Error ? cause.message : "Run group launch failed");
+      setError(cause instanceof Error ? cause : new Error("Run group launch failed"));
     } finally {
       if (created.length > 0) {
         void Promise.all([
@@ -830,7 +831,9 @@ function BenchmarkRunLauncherIntent({
   }
 
   const runsPerGroup = promptArms || (skillOverlay.compare && skillOverlay.overlayId && comparedVersions === 1) ? 2 : 1;
-  const refusedVersionIndex = error ? harnessVersionRefusalIndex(error, roster, targets, runsPerGroup) : -1;
+  const refusedVersionIndex = error instanceof HarnessVersionRequestError
+    ? harnessVersionRefusalIndex(error.refusal, roster, targets, runsPerGroup)
+    : -1;
 
   return (
     <section className="border-b border-border-soft p-3.5" aria-label="Launch benchmark">
@@ -966,7 +969,7 @@ function BenchmarkRunLauncherIntent({
               agents={agents.verdicts}
               rows={pickerRows}
               rowErrors={agents.rowErrors}
-              versionFallbackRows={agents.versionFallbackRows}
+              versionFallbackRows={versionFallbackRows}
               unreadable={agents.unreadable}
               targets={targets}
               onTargetsChange={(next, keysChosen) =>
@@ -986,7 +989,7 @@ function BenchmarkRunLauncherIntent({
               onCredentialListingsChange={setCredentialListings}
               pickHarnessVersions
               harnessVersionError={error && refusedVersionIndex >= 0
-                ? { index: refusedVersionIndex, message: error }
+                ? { index: refusedVersionIndex, message: error.message }
                 : undefined}
               maxTargets={campaign ? 1 : undefined}
               ownRoutesOnly={Boolean(campaign)}
@@ -1251,7 +1254,7 @@ function BenchmarkRunLauncherIntent({
       ) : null}
       {error && refusedVersionIndex < 0 ? (
         <p role="alert" className="mb-2 font-mono text-[11px] text-err">
-          {error}
+          {error.message}
         </p>
       ) : null}
       {launched ? (
