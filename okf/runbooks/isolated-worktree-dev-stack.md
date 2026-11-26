@@ -475,7 +475,9 @@ and launch, and a Task QA chat's launch read the expiry out of the stored token
 and refresh within its lead (`SubscriptionRefresh.preflight_lead`, one hour for
 Codex, five for Grok). A Codex job's submit and launch add the run's declared
 duration to that hour (`run_lead`, on because the Codex row sets `covers_run`),
-so the token outlives the run; plugin runs and Task QA use the lead alone.
+so a token due to expire before the run ends plus that hour is refreshed first.
+Nothing then checks that the new token lasts that long. Plugin runs and Task QA
+use the lead alone.
 Two reads that launch nothing refresh as well: a CLI
 model listing refreshes a sign-in due within an hour (`REFRESH_LEAD` in
 `cli_model_listing.py`), and a credential usage read refreshes one only once it
