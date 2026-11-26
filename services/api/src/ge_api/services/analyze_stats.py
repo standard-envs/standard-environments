@@ -1343,7 +1343,7 @@ async def _refresh_group(
         # A saved group with no page keeps one blank row, emptied in place: an INSERT
         # would key-share its benchmark while this step holds the group lock.
         if not built and saved is not None and kept:
-            await _blank_board(writer, kept.pop("", None) or kept.pop(min(kept)))
+            await _blank_board(writer, kept.pop("" if "" in kept else min(kept)))
         # Delete a partition the group no longer has, or every row of an unsaved group;
         # the rows' delete trigger removes their parts.
         for stored_row in kept.values():
