@@ -70,3 +70,15 @@ the blocking runner's `started` event, never on elapsed time. Admission commits
 both slot claims before any launch starts, so once `started` fires a second
 `admit()` that returns proves the capacity lock is free. The 60 second bounds
 are hang guards: a regression blocks on the lock rather than running slowly.
+
+`test_slow_launch_cancellation_is_attempted_only_once_in_the_tick` also ends
+each wait on an event. It races the runner's `started` event against the tick
+itself. A tick that dies before `runner.submit` fails the test with its own
+error, and a tick that has not reached `runner.submit` when `HANG_GUARD_S` runs
+out fails it with "runner.submit was not reached". The cancelling session then
+selects the job row with `FOR UPDATE NOWAIT`. The worker holds no row lock
+across `runner.submit`, so the select answers at once, and a lock held there
+fails the test with `LockNotAvailableError` on `job_submissions`. After
+`release.set()` the test awaits the tick under `HANG_GUARD_S` again. Both 60
+second bounds are hang guards: a slow worker fails this test only after 60
+seconds. The worker code is unchanged.
