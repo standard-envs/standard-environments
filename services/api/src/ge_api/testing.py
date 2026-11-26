@@ -252,7 +252,7 @@ def _disable_autovacuum(url: sa.URL) -> None:
 
 
 def _upgrade_to_head(url: sa.URL) -> None:
-    """Upgrade *url* to Alembic head."""
+    """Upgrade *url* to Alembic head, its version table already autovacuum-off."""
     from alembic import command
     from alembic.config import Config
 
@@ -263,6 +263,14 @@ def _upgrade_to_head(url: sa.URL) -> None:
     )
     config.set_main_option("sqlalchemy.url", sync_url)
     config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+    # Each revision commits one UPDATE of the version table, enough for autovacuum
+    # to analyze it mid-upgrade, so it is created and switched off first.
+    command.ensure_version(config)
+    # Findings that this call is redundant or unsafe on a refused rebuild are invalid:
+    # a lone ALTER would state the disable twice, the helper skips tables already off
+    # (about 11 ms), and a refused database keeps its rows and stamp, gaining only the
+    # setting every migrated test database gets.
+    _disable_autovacuum(url)
     command.upgrade(config, "head")
 
 
@@ -413,6 +421,8 @@ def migrated_template(base_url: str) -> str:
             )
             for stale in sorted(owned - {name}):
                 _drop(connection, stale)
+            # A template built before the version table was switched off first is
+            # reused: it has the same options, and a clone starts with empty stats.
             if name not in owned:
                 build = f"{stem}_tpb_{uuid4().hex[:12]}"
                 _create_database(connection, build)

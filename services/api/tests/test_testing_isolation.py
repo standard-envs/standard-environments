@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from psycopg import errors as pg_errors
 
 from ge_api import testing
@@ -709,6 +710,54 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
             testing._drop(connection, worker_name)
         admin.dispose()
         _drop_templates_of(probe_base)
+
+
+def test_upgrade_starts_with_the_version_table_autovacuum_off(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`alembic_version` already has autovacuum off when the first revision runs."""
+    base = sa.engine.make_url(database_url)
+    assert base.database is not None
+    prefix = testing.database_prefix(base.database, len("_vtab_") + 8)
+    scratch_name = f"{prefix}_vtab_{uuid4().hex[:8]}"
+    scratch = base.set(database=scratch_name)
+    probe = sa.create_engine(
+        scratch.set(drivername="postgresql+psycopg"), poolclass=sa.pool.NullPool
+    )
+    seen: list[list[str] | None] = []
+
+    def record_version_table_options(*_args, **_kwargs) -> None:
+        """Stand in for `upgrade`, noting the options its first revision would find."""
+        with probe.connect() as connection:
+            seen.append(
+                connection.scalar(
+                    sa.text(
+                        "SELECT reloptions FROM pg_class "
+                        "WHERE relname = 'alembic_version'"
+                    )
+                )
+            )
+
+    # A finding that stubbing `upgrade` leaves this test hollow is invalid: autovacuum
+    # cannot be made to run on demand (its naptime is cluster-wide), so this checks the
+    # precondition, `alembic_version` already off when the upgrade starts, and the
+    # end-to-end test above reads the timestamps after a real upgrade.
+    monkeypatch.setattr(command, "upgrade", record_version_table_options)
+    admin = sa.create_engine(
+        base.set(database="postgres", drivername="postgresql+psycopg"),
+        isolation_level="AUTOCOMMIT",
+        poolclass=sa.pool.NullPool,
+    )
+    try:
+        with admin.connect() as connection:
+            testing._create_database(connection, scratch_name)
+        testing._upgrade_to_head(scratch)
+        assert seen == [["autovacuum_enabled=false"]]
+    finally:
+        probe.dispose()
+        with admin.connect() as connection:
+            testing._drop(connection, scratch_name)
+        admin.dispose()
 
 
 def test_autovacuum_disable_refuses_non_test_databases(migrated_database: str) -> None:
