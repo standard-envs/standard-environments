@@ -938,7 +938,10 @@ left out, also when the name's newest member is one the run ran too (it stands f
 itself only), and the rerun is refused only when none is left. A run that stored
 credentials, was given one it did not name (`agent_credential_id`,
 `judge_credential_id` on the group), or ran its submitter's task drafts is rerun by
-its submitter only (403 for anyone else), and none is rerun while a task of it, or of a comparison sibling, has no final
+its submitter only (403 for anyone else). A stored key that was revoked or expired since
+is replaced by the key the launch form would pick now for that role, or the rerun is
+refused (409) naming the role and the Settings fix (run-submission.md's Run again
+section, #2819). None is rerun while a task of it, or of a comparison sibling, has no final
 status yet (the runner's terminal status lands before results are ingested) or awaits
 the automatic retry decision (409). A trial's standalone regrade is not awaited: it
 runs no agent. A stored launch that named `task_drafts` names them again, so it is

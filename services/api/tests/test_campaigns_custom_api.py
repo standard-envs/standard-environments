@@ -452,6 +452,36 @@ async def test_use_latest_version_rejoins_the_campaign_on_the_moved_tile(
     assert await _newer_ids(client, started["group_id"]) == []
 
 
+async def test_use_latest_version_rejoins_on_the_only_key_left_once_its_key_was_revoked(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """#2819: the join's own key was revoked since, so the rejoin runs on the
+    contributor's only other key of that provider, as the launcher picks one."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    await _fail_and_return(session, UUID(started["group_id"]))
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+    revoked = await client.delete(
+        f"/settings/credentials/{run['credential_id']}", headers=as_user(USER)
+    )
+    assert revoked.status_code == 200, revoked.text
+    replacement = await _own_api_key(client, session, USER)
+
+    rerun = await client.post(
+        f"/run-groups/{started['group_id']}/rerun",
+        json={"idempotency_key": "latest-on-replacement", "scope": "newer_versions"},
+        headers=as_user(USER),
+    )
+
+    assert rerun.status_code == 202, rerun.text
+    assert [child["task_id"] for child in rerun.json()["children"]] == [str(pushed)]
+    session.expire_all()
+    group = await session.get(RunGroup, UUID(rerun.json()["group_id"]))
+    assert group is not None and group.launch_request is not None
+    assert group.launch_request["run"]["credential_id"] == replacement
+    assert str(group.agent_credential_id) == replacement
+
+
 async def test_a_moved_tile_someone_else_took_is_not_offered_again(
     client, session, users, fake_catalogs, tmp_path
 ) -> None:

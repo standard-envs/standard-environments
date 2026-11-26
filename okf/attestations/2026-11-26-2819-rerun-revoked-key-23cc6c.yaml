@@ -1,0 +1,77 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:39:59.580411Z"
+  kind: reread
+  status: pass
+  method: "Read only the Run again paragraphs edited here against rerun_credential (services/credentials.py) and _keys_now (services/run_group_reruns.py); test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked, test_a_rerun_whose_judge_key_was_revoked_names_the_settings_fix and test_use_latest_version_rejoins_on_the_only_key_left_once_its_key_was_revoked failed before the change and pass after; test_a_rerun_keeps_its_judge_key_while_that_key_still_works passes on both. The rest of each note was not re-read."
+  details: "Run again (#2819, 2026-11-26): a rerun keeps a runnable stored key and replaces a revoked or expired one with the launch form's default-or-only pick for that role and provider, else 409 naming the role and the Settings fix."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:39:59.580411Z"
+  kind: reread
+  status: pass
+  method: "Read only the Run again paragraphs edited here against rerun_credential (services/credentials.py) and _keys_now (services/run_group_reruns.py); test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked, test_a_rerun_whose_judge_key_was_revoked_names_the_settings_fix and test_use_latest_version_rejoins_on_the_only_key_left_once_its_key_was_revoked failed before the change and pass after; test_a_rerun_keeps_its_judge_key_while_that_key_still_works passes on both. The rest of each note was not re-read."
+  details: "Run again (#2819, 2026-11-26): a rerun keeps a runnable stored key and replaces a revoked or expired one with the launch form's default-or-only pick for that role and provider, else 409 naming the role and the Settings fix."

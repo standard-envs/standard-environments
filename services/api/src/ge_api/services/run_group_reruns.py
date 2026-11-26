@@ -33,6 +33,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services.campaigns import campaign_launch_key, held_claims
+from ge_api.services.credentials import CredentialUnusable, rerun_credential
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
@@ -46,7 +47,9 @@ from ge_api.services.run_groups import (
     can_read_run_group,
     select_tasks,
 )
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
+from ge_core.task_judge import names_no_judge_selector
 
 
 @dataclass(frozen=True)
@@ -119,7 +122,10 @@ async def rerun_request(
     position = siblings.index(group)
     launch_error: RunGroupRefused | RunGroupForbidden | None = None
     try:
-        runs = stored_launch_runs(group, siblings, principal)
+        runs = [
+            await _keys_now(session, run, principal)
+            for run in stored_launch_runs(group, siblings, principal)
+        ]
     except (RunGroupRefused, RunGroupForbidden) as exc:
         launch_error, runs = exc, []
     key = _rerun_key(source, idempotency_key, scope, newer_task_id)
@@ -303,6 +309,36 @@ async def _newer_versions_request(
         ),
         only=frozenset(moved),
     )
+
+
+async def _keys_now(
+    session: AsyncSession, run: RunGroupLaunchRequest, principal: Principal
+) -> RunGroupLaunchRequest:
+    """*run* with each stored key that no longer runs swapped for the one the launcher
+    would pick now (#2819); refused, naming the role and fix, when no key can."""
+    agents = (
+        list(dict.fromkeys(target.harness for target in run.targets))
+        if run.targets
+        else run.agents
+    )
+    keys: dict[str, UUID] = {}
+    try:
+        for field, role, stored in (
+            ("credential_id", CredentialRole.AGENT, run.credential_id),
+            ("judge_credential_id", CredentialRole.JUDGE, run.judge_credential_id),
+        ):
+            if stored is not None:
+                keys[field] = await rerun_credential(
+                    session,
+                    credential_id=stored,
+                    user_id=principal.user_id,
+                    role=role,
+                    agents=agents,
+                    task_default_judge=names_no_judge_selector(run.env.as_mapping()),
+                )
+    except CredentialUnusable as exc:
+        raise RunGroupRefused(str(exc)) from exc
+    return run.model_copy(update=keys)
 
 
 async def require_rerun_of(

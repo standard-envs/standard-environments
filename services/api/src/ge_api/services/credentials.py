@@ -178,6 +178,7 @@ __all__ = [
     "refresh_subscription_credential_if_due",
     "reject_duplicate_credential",
     "register_credential",
+    "rerun_credential",
     "validate_credential_material",
     "rename_credential",
     "replace_credential_secret",
@@ -1156,6 +1157,65 @@ async def reresolve_for_retry(
                 "Saved credentials and defaults do not authorize replacement."
             )
     return list(bindings)
+
+
+async def rerun_credential(
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    role: CredentialRole,
+    agents: Sequence[str] = (),
+    task_default_judge: bool = False,
+) -> UUID:
+    """A new run's key for *role*: its stored one while that runs, else the one the
+    launcher picks among the owner's keys of its provider (`preferred_credential`)."""
+    stored = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    health = credential_health(stored)
+    if health in RUNNABLE_HEALTH:
+        return credential_id
+    needing = [agent for agent in agents if agent not in SPENDLESS_AGENTS]
+    requirements = credential_requirements_for_agents(needing)
+
+    def takes_role(credential: UserCredential) -> bool:
+        """Whether a launch takes *credential* for *role*: `serves_judge` for the
+        judge, the agents' credential requirements for the agent."""
+        if _starts_machines(credential):
+            return False
+        if role is CredentialRole.JUDGE:
+            return serves_judge(
+                credential.provider, credential.kind, task_default=task_default_judge
+            )
+        return all(
+            requirement is not None
+            and credential.provider is requirement[0]
+            and credential.kind in requirement[1]
+            for requirement in requirements
+        )
+
+    candidates = [
+        credential
+        for credential in await list_credentials(session, user_id=user_id)
+        if credential.provider is stored.provider
+        and credential_health(credential) in RUNNABLE_HEALTH
+        and takes_role(credential)
+    ]
+    picked = preferred_credential(candidates)
+    if picked is not None:
+        return picked.credential_id
+    provider = stored.provider.value
+    fix = (
+        f"several of your other {provider} keys could replace it: mark one as the "
+        "default in Settings"
+        if candidates
+        else f"none of your other {provider} keys can replace it: add one in Settings"
+    )
+    raise CredentialUnusable(
+        f"{unusable_reason(stored, health)}; it was this run's {role.value} key, and "
+        f"{fix}, then try again"
+    )
 
 
 async def select_credentials_for_job(

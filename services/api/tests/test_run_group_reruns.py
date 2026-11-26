@@ -2205,3 +2205,116 @@ async def test_use_latest_version_moves_a_settled_failure_while_the_run_goes_on(
         "this run is still going, or may yet retry a failed task; run it again "
         "once every task has finished"
     )
+
+
+async def _anthropic_key(client, label: str) -> str:
+    """Store an Anthropic API key for the owner, as Settings does; return its id."""
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": label,
+            "secret": "sk-ant-api03-" + label.ljust(8, "x") * 6,
+        },
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["credential_id"]
+
+
+async def _judged_run_whose_key_left(client, session) -> dict:
+    """A one-task run judged on a key the launcher picked, its task failed and moved,
+    and that key revoked since (#2819)."""
+    judge = await _anthropic_key(client, "yahoo_api")
+    benchmark_id, [task] = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "judged-first")
+    body["run"] = {**body["run"], "judge_credential_id": judge}
+    created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert created.status_code == 202, created.text
+    first = created.json()
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[task.task_id])
+    await _repoint(session, task)
+    revoked = await client.delete(
+        f"/settings/credentials/{judge}", headers=as_user(OWNER)
+    )
+    assert revoked.status_code == 200, revoked.text
+    return first
+
+
+@pytest.mark.parametrize("scope", ["all", "newer_versions"])
+@pytest.mark.parametrize("others", ["sole", "default"])
+async def test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked(
+    client, session, users, scope: str, others: str
+) -> None:
+    """A rerun whose judge key was revoked judges on the owner's only key of that
+    provider, or their default one, as the launcher picks a judge key."""
+    first = await _judged_run_whose_key_left(client, session)
+    picked = await _anthropic_key(client, "picked")
+    if others == "default":
+        await _anthropic_key(client, "passed_over")
+        marked = await client.put(
+            f"/settings/credentials/{picked}/default", headers=as_user(OWNER)
+        )
+        assert marked.status_code == 200, marked.text
+
+    again = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "judged-again", "scope": scope},
+        headers=as_user(OWNER),
+    )
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    assert stored.launch_request["run"]["judge_credential_id"] == picked
+    assert str(stored.judge_credential_id) == picked
+
+
+@pytest.mark.parametrize("spares", [0, 2])
+async def test_a_rerun_whose_judge_key_was_revoked_names_the_settings_fix(
+    client, session, users, spares: int
+) -> None:
+    """With no key to stand in, or several and no default, the refusal says the
+    revoked key was the judge's and what to do in Settings."""
+    first = await _judged_run_whose_key_left(client, session)
+    for spare in range(spares):
+        await _anthropic_key(client, f"spare_{spare}")
+
+    refused = await _use_latest(client, first, "judged-refused")
+
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail.startswith("credential 'yahoo_api' was revoked at"), detail
+    assert "this run's judge key" in detail
+    assert ("mark one" in detail and "default" in detail) == (spares == 2), detail
+    assert ("add one" in detail) == (spares == 0), detail
+    assert "Settings" in detail
+
+
+async def test_a_rerun_keeps_its_judge_key_while_that_key_still_works(
+    client, session, users
+) -> None:
+    """A newer default never moves a rerun off a stored judge key that still works."""
+    kept = await _anthropic_key(client, "kept")
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "kept-first")
+    body["run"] = {**body["run"], "judge_credential_id": kept}
+    created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert created.status_code == 202, created.text
+    first = created.json()
+    await _finish(session, first)
+    newer = await _anthropic_key(client, "newer_default")
+    marked = await client.put(
+        f"/settings/credentials/{newer}/default", headers=as_user(OWNER)
+    )
+    assert marked.status_code == 200, marked.text
+
+    again = await _rerun(client, first, "kept-again")
+
+    assert again.status_code == 202, again.text
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    assert stored.launch_request["run"]["judge_credential_id"] == kept
