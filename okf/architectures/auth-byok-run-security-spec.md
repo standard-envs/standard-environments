@@ -46,9 +46,7 @@ depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 implements: []
 supersedes: []
-covers:
-  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
-  - "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+covers: []
 ---
 
 # Draft Specification: Identity, BYOK, and Run Credential Security
@@ -105,7 +103,7 @@ Implemented:
 - Run-group retries keep the original credential binding and refuse when it is unusable: `reresolve_for_retry` and `CredentialUnusable` in `services/api/src/ge_api/services/credentials.py`.
 - Per-request credential replacement on a single-job retry: `AgentRetryRequest.credential_id` and `judge_credential_id` in `services/api/src/ge_api/schemas.py`, applied by `retry_agent_job` in `services/api/src/ge_api/services/jobs.py`.
 - The owner's keys or a caller's own key per agent route: a route is the caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok` on the API, `isByokRoute` on the web). The `funding_route` column (CHECK `funding_route_coherent`) and `AgentModelRouteRead.funding_route` in `services/api/src/ge_api/services/agents.py` are still written and sent, and a clone copies the source's value, but no decision reads it; a later release drops the column, the CHECK and the field (#1581).
-- Credential use is recorded by the worker: `record_credential_use` in `services/worker/src/ge_worker/plugin_runs.py` and `task_qa.py`.
+- Credential use is recorded by `record_credential_use` in `services/api/src/ge_api/services/credentials.py`. The worker reaches it through `resolve_gateway_api_key` and `resolve_task_secrets` (`service.py`) and `claim_credential_use` (`plugin_runs.py`, `task_qa.py`).
 
 Changed since this list (2026-11-16): `record_credential_use` writes `last_used_at` only when the stored time is missing or older than `LAST_USED_WINDOW` (five minutes), in the UPDATE's own WHERE, so a stamp that finds it recent asks for no row lock of its own, while one whose committed time is due can wait behind a transaction holding the row; `resolve_for_run`, `resolve_gateway_api_key` and `resolve_task_secrets` stamp through it too (`stamp_last_used` in `services/api/src/ge_api/services/last_used.py`, shared with platform API keys). A gateway launch still holds the row `FOR UPDATE` for its whole transaction (`_read_credential_for_update`), so it takes that lock whether or not its stamp writes. The worker launches that read the vault after their stamp (`plugin_runs.py`, `task_qa.py`) call `claim_credential_use` instead: it takes the credential's admission scope shared, so a revoke or edit in flight commits first and launches never queue on each other, refuses a credential whose health is no longer runnable before it stamps, and returns the row's current `secret_ref`, which the launch reads instead of the one it captured before waiting.
 
@@ -136,10 +134,14 @@ runnable it raises `CredentialUnusable`. Saved credentials and defaults do not
 authorize replacement; the user reconnects the credential in Settings or
 explicitly selects one for a new run.
 
-A per-job retry can carry a different credential, but only one the request names.
-`POST /jobs/{job_id}/retry-agent` takes `AgentRetryRequest.credential_id` and
-`judge_credential_id`, and `retry_agent_job` prefers them over the source
-bindings; the trial grading retry takes `GradingRetryRequest.judge_credential_id`.
+A per-job retry of a job outside a run group can carry a different credential, but only
+one the request names. `POST /jobs/{job_id}/retry-agent` takes
+`AgentRetryRequest.credential_id` and `judge_credential_id`, and `retry_agent_job`
+prefers them over the source bindings; a run-group job refuses both and reruns on the
+run's own credentials. The trial grading retry has no run-group rule: `retry_grading_job`
+takes `GradingRetryRequest.judge_credential_id` for any trial it may regrade, grouped or
+not. Without one, the graded job's own submitter inherits its judge key, unless the judge
+rides the platform gateway.
 
 Implicit substitution on retry is therefore gone, while explicit per-request
 replacement exists without the approved replacement receipt this draft requires.
@@ -221,15 +223,22 @@ of run authority blocks new resolution. `principal_for` must rehydrate server-ow
 active status and permissions; no fabricated default principal may authorize work.
 
 **ID-06.** GE-local revocations are checked on new sensitive requests/resolutions.
-Shared invalidation follows committed state; the existing one-second cache fail-safe
-is retained for resource streams. Provider-originated suspension events are
+Shared invalidation follows committed state. The live stream (`/live/stream`) checks a
+resource at subscribe and revalidates owner and operator subjects on events, and Zero
+re-checks each viewer's allow list every five seconds (`AUTH_RECHECK_SECONDS` in
+`services/zero/src/auth-recheck.ts`). Provider-originated suspension events are
 authenticated/idempotent and reconciled. Lost events may leave a window bounded by
 the verified token/session policy; do not advertise universal instantaneous logout.
 
-The implemented profile-completion gate applies to OIDC HTTP requests for all execution
-lanes, including API-key callers. Accounts can still read their identity and read or save
-Profile; other authenticated application routes require first name, last name and LinkedIn.
-This gate does not alter `principal_for` authority for already queued work. Local development
+The implemented profile-completion gate (`require_complete_profile` in
+`services/api/src/ge_api/deps.py`) applies to OIDC HTTP requests, API-key callers included.
+An account without a first and last name can still read: `GET`, `HEAD` and `OPTIONS`; the
+four `POST`s in `_READ_POSTS`, two lookups (`/runs/by-tasks`, `/custom-benchmarks/match`)
+and two that mint read tokens (`/sync/token`, Zero's five-minute replica-only token, and
+`/blog/draft-access`, an admin's or dev's twelve-hour draft token); and its identity and
+Profile, which it can also save.
+Every other write is refused with a 403. LinkedIn, GitHub and website are optional. This
+gate does not alter `principal_for` authority for already queued work. Local development
 fixtures are exempt. Profile fields do not grant roles or capabilities.
 
 ## 5. Credential model and registration
@@ -633,9 +642,9 @@ The `dev` role (migration 470a1b2c3d4e) carries the owner's admin reach: `Princi
 
 Unless a local `dev_header` fixture is in use (`may_spend_owner_keys`), a non-owner operator-retries only run groups they launched: replacements run on the group submitter's credentials, so a dev's admin reach never spends another user's keys.
 
-## Skill2Env integration (2026-10-01)
+## Skill2Env integration (removed 2026-11-21)
 
-Skill2Env admission checks the saved native Codex credential owner, health, stored CLI model listing, and requested reasoning effort. Local generation receives only that credential; the separate validation process receives none. Native login rotation compares against the admitted vault bytes, preserving concurrent replacement. Source snapshots and candidate manifests contain no login material. Hosted enablement still requires live isolation proof.
+Skill2Env was removed on 2026-11-21 (#2571), with its native Codex credential admission and its credential-free validation process. Its generated-task tables, privacy triggers and receipts remain until the tables are dropped, and the receipts still gate launches: `_require_generated_validation` in `sandbox.py` refuses a generated task version with no exact Skill2Env receipt, and with revalidation gone an edited version cannot get one. See [Skill2Env private task conversion](skill2env-authoring.md).
 
 ## In-app plugin runs spend the launcher's or an admin's credential (2026-10-11)
 

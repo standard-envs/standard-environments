@@ -30,8 +30,6 @@ related:
   - "okf/architectures/two-vm-gcp-batch.md"
 depends_on: []
 covers:
-  # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
-  - "docs/source-build-network.md"
   - "packages/ge-core/tests/test_task_image_build.py"
 implements: []
 supersedes: []
@@ -209,16 +207,19 @@ credential stores become host-specific helpers; unrelated credentials and proxy
 settings are excluded. Before every recipe or image-only import, GCP source builds
 refresh the VM access token for the exact registry already authorized by the runner
 when that host is also an approved platform dependency. Refresh uses the fixed
-metadata endpoint without environment proxies or redirects; cleanup needs no token.
-A phase outside GCP (only the retired AWS Batch lane, until 2026-10-02) keeps its
-cloud identity in the trusted phase process. When an approved dependency uses the
-bootstrap registry origin, that process maintains an owner-private expiring
-pull-token file outside uploaded artifacts. Each recipe or
+metadata endpoint without environment proxies or redirects, with a ten-second timeout;
+cleanup needs no token.
+A phase can also refresh repository pull tokens through a private expiring file, but
+`run_phase` opens that channel only when it is given a `source_build_token_source`. The
+shipped phase entry point passes none, and the AWS Batch lane that used it retired on
+2026-10-02, so no deployed lane opens it today. When it is open and an approved
+dependency uses the bootstrap registry origin, the trusted phase process maintains an
+owner-private expiring pull-token file outside uploaded artifacts. Each recipe or
 image-only import reads a fresh, exact-host token into its private Docker config.
 Renewal failure retires the file and cancels Harbor with a failed phase receipt;
-submit failure, cancellation, and normal completion remove the channel. Refresh
-requests have a ten-second transport timeout and a sixty-second mint deadline.
-Shared, scratch, and public-only source phases do not create a token channel.
+submit failure, cancellation, and normal completion remove the channel. A mint has a
+sixty-second deadline. Shared, scratch, and public-only source phases do not create a
+token channel.
 Local builds retain their existing scoped authentication behavior.
 Authenticated third-party registries outside that platform
 origin have no source-build credential grant. The trusted Docker endpoint and TLS

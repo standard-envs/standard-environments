@@ -514,10 +514,16 @@ eligible requests that miss each fetch and store, and the advisory lock below ke
 the newest list. Plugin runs and Harbor checks
 read the row when first needed and, on a miss, fetch live without storing,
 once per check, so a plugin run fetches once per role. They are not primed, because
-their callers lock rows before the check (a Harbor check its task or draft, a watched
-board's launch its group and watch). A prime would have to run before that lock in both
-Harbor check routes and all four plugin-run callers. On a miss their fetch holds the transaction their earlier reads
-opened, as it did before ticket 37. Own-key task and run-group
+their transaction is already open before the check (a Harbor check has locked its task
+or draft). A prime would have to run before that in both
+Harbor check routes and all three plugin-run callers (analysis, refinement and event
+launches). On a miss their fetch holds the transaction their earlier reads
+opened, as it did before ticket 37. The own-key route price frozen for a plugin run's
+agent and judge (`freeze_gateway_route`, `freeze_judge_route`) and for a Task QA chat
+session (`task_qa.create_session`, after it flushes the session row) never reads the
+row: `admit_own_key_price` gets no snapshot reader there, so a model only OpenRouter
+prices borrows that price from a live admission fetch inside the open transaction,
+and a prime would not change it. Own-key task and run-group
 pricing borrows from the same stored snapshot when the credential's listing has no
 launch-fresh price for the exact model. A price keeps its own observation time and
 must be under 24 hours old both at admission and at launch. A job checks its task
@@ -859,9 +865,9 @@ other deployments ("Previously served model id(s) … are also no longer being s
 the same way and logged as a warning with the gateway's text under the same rule, so a degraded pod stays visible. A per-job BYOK route (`ByokModelRegistration`) stays strict: Harbor launches against it at once and
 no earlier live copy exists, so its saved-not-live answer still raises.
 
-## Skill2Env integration (2026-10-01)
+## Skill2Env integration (removed 2026-11-21)
 
-The new Skill2Env worker branch dispatches a dedicated GCP conversion purpose with an owner-selected native credential. It does not allocate a gateway route or virtual key. Ordinary benchmark gateway admission, runtime origins, and cleanup retain their existing paths.
+Skill2Env was removed on 2026-11-21 (#2571), with its GCP conversion purpose and owner-selected native credential. It never allocated a gateway route or virtual key, so gateway admission, runtime origins and cleanup were unchanged by its removal. See [Skill2Env private task conversion](skill2env-authoring.md).
 
 
 ## OpenRouter launch effort (2026-10-12)

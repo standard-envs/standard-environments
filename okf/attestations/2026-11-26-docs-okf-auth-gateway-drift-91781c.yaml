@@ -1,0 +1,25 @@
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/docs/okf-auth-gateway-drift"
+  at: "2026-11-26T13:24:19.765068Z"
+  kind: reread
+  status: unknown
+  method: "Whole note read top to bottom against the code. Sections stating current behavior (credential use, retries, ID-06 invalidation, profile gate, owner-key spend, plugin runs, KMS/local secret store, last_used window) were checked against services/api, ge-core adapters, the worker and services/zero. The forward-looking design text in the later numbered sections (threat model, acceptance wording) has no code to compare and was read for stale present-tense claims only. verified:, timestamp, stale_after and the 'Implementation status (2026-11-02)' heading were not touched. A Sonnet subagent did the read against origin/main; Claude reviewed the diff and re-checked require_complete_profile, AUTH_RECHECK_SECONDS, the cancel copy in run-groups-table.tsx and source_build_token_source."
+  details: "Retraction: Retracted: review round 1 found three passages that reread had not caught (the grading retry's run-group rule, the gate's token-minting POSTs, the Skill2Env receipt gate), so the note was not confirmed in full."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/docs/okf-auth-gateway-drift"
+  at: "2026-11-26T13:24:21.021383Z"
+  kind: reread
+  status: pass
+  method: "Whole note (119 lines) read. Names, paths, PR numbers (D03 PR #522), ADR-0010 and the credential_source categories (ge_core/models/market.py CredentialSource) were checked against the repo; review prose is a record of design judgments and was not re-derived beyond that. A Sonnet subagent did the read against origin/main; Claude reviewed the diff and re-checked require_complete_profile, AUTH_RECHECK_SECONDS, the cancel copy in run-groups-table.tsx and source_build_token_source."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/docs/okf-auth-gateway-drift"
+  at: "2026-11-26T13:24:22.164227Z"
+  kind: reread
+  status: pass
+  method: "Whole note (321 lines) read. Checked against web/src/app/auth/sign-in/page.tsx, the credential-vault module and ge_core/credentials/usage.py (Check usage), ge_core/models/task_secrets.py and runs-table.tsx (task secrets), and run-groups-table.tsx (cancel copy). Remaining UI wording was compared only where a page file was found. A Sonnet subagent did the read against origin/main; Claude reviewed the diff and re-checked require_complete_profile, AUTH_RECHECK_SECONDS, the cancel copy in run-groups-table.tsx and source_build_token_source."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/docs/okf-auth-gateway-drift"
+  at: "2026-11-26T13:24:23.359022Z"
+  kind: reread
+  status: pass
+  method: "Whole note read against harbor/source_network.py, host_companions.py, reviewed_hosts.py, source_client.py, image_build.py, gcp_batch/runner.py, gcp_batch/manifest.py, source_token_channel.py, images/batch-runner/Dockerfile (BUILDX_VERSION=v0.36.1) and scripts/build_egress_sidecar_image.py. The Docker/Harbor validation narrative and the rollout notes describe past test runs and were not re-run. A Sonnet subagent did the read against origin/main; Claude reviewed the diff and re-checked require_complete_profile, AUTH_RECHECK_SECONDS, the cancel copy in run-groups-table.tsx and source_build_token_source."
