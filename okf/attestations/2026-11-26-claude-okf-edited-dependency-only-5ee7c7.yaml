@@ -1,0 +1,14 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/okf-edited-dependency-only"
+  at: "2026-11-26T16:22:45.632174Z"
+  kind: reread
+  status: pass
+  method: "Read the attestation paragraph's impact sentences, the added one included, against impact.py check_impact (added records, attested, edited_dependency_only, ImpactReport.is_current) and cli.py impact_cmd's red line for each edited note. The rest of the note was not re-read."
+  details: "Attestations: impact fails a dependency-only record the PR adds for a note the PR also edits."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/okf-edited-dependency-only"
+  at: "2026-11-26T16:22:47.207296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because cli.py changed; the change is one new line per edited note in impact_cmd's output. Searched the note for impact and dependency: it says only that note impact stays about notes, and graph export is unchanged. The rest of the note was not read."
+  details: "cli.py: impact output only."

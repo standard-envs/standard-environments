@@ -120,6 +120,14 @@ def impact_cmd(
         for item in report.missing_updates:
             concepts = ", ".join(item.concept_paths)
             console.print(f"[red]{item.source_path}[/red] requires: {concepts}")
+        for note in report.edited_dependency_only:
+            console.print(
+                f"{note}: edited here, so a dependency-only record does not apply;"
+                " remove the dependency-only record (the edit already counts), then"
+                " stamp a reread if you read the note",
+                style="red",
+                markup=False,
+            )
         if report.is_current:
             console.print("[bold green]PASSED[/bold green]")
         else:

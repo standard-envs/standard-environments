@@ -52,10 +52,18 @@ class ImpactReport:
     missing_updates: tuple[MissingConceptUpdate, ...]
     required_unmapped_paths: tuple[str, ...] = ()
     excluded_paths: tuple[str, ...] = ()
+    #: Notes the PR edits that a dependency-only record it adds also names.
+    edited_dependency_only: tuple[str, ...] = ()
 
     @property
     def is_current(self) -> bool:
-        return not self.missing_updates and not self.required_unmapped_paths
+        """Whether every covered change updated a note and no new dependency-only
+        record names a note the PR edits."""
+        return (
+            not self.missing_updates
+            and not self.required_unmapped_paths
+            and not self.edited_dependency_only
+        )
 
 
 @dataclass(frozen=True)
@@ -450,12 +458,29 @@ def check_impact(
     # A note a record the PR adds names counts as updated, as an edit to it does.
     changed_files = {(workspace / path).resolve() for path in attestation_files}
     held = _base_records(workspace, merge_base, folder) if changed_files else set()
-    attested = frozenset(
-        record.note
+    added = [
+        record
         for record in load_attestations(target)[0]
         if (target.parent / record.source_file).resolve() in changed_files
         and _record_key(record) not in held
-        and (record.kind == "dependency-only" or record.status in CONFIRMING)
+    ]
+    attested = frozenset(
+        record.note
+        for record in added
+        if record.kind == "dependency-only" or record.status in CONFIRMING
+    )
+    # A dependency-only record is for a note named only through what it depends on.
+    # Review finding shown invalid: a deleted or whitespace-edited note is in `changed`,
+    # so removing the record clears this failure; a deleted note's covered sources still
+    # need their coverage re-homed, as they did before this rule.
+    edited_dependency_only = tuple(
+        sorted(
+            {
+                record.note
+                for record in added
+                if record.kind == "dependency-only" and record.note in changed
+            }
+        )
     )
     changed_concepts = frozenset(path for path in changed if path in known_concepts) | (
         attested & known_concepts
@@ -544,4 +569,5 @@ def check_impact(
         missing_updates=tuple(missing),
         required_unmapped_paths=required_unmapped,
         excluded_paths=excluded,
+        edited_dependency_only=edited_dependency_only,
     )

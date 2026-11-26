@@ -46,6 +46,12 @@ so one retraction can target the whole batch.
 Date-only and timezone-free `at` values mean UTC. Retraction refuses files with
 comments, extra fields, or other non-CLI formatting so it cannot discard that content.
 Unknown rereads remain visible but do not confirm the note or satisfy impact coverage.
+`ge-okf impact` fails a dependency-only record added since `--base` for a note also
+edited since `--base`. It compares `--base` with the working tree, uncommitted and untracked
+files included, so the default `HEAD^` sees the last commit plus local changes, and
+`--base origin/main` (as `make contracts-okf` runs it) sees the whole branch. The edit
+already counts, so remove the record, then stamp a reread if you read the note; a reread
+beside the record still fails.
 
 ## Critical coverage and freshness comparison
 
