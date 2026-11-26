@@ -1,0 +1,18 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/docs/okf-improvement-loop-drift"
+  at: "2026-11-26T16:11:51.381596Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because prompt-workspaces.md and ge-analyze-implementation.md changed. Searched each note for previous-recommendations, known issue, do_not_raise, next analysis, Use recommendations, previous_analysis, run_prior and the measured line: none repeats a changed claim. Not re-read in full; the improvement-loop audit read task-qa.md Refining from an issue and Prompt changes, task-qa-comparisons.md, and analyze-board.md Run ends and New trials against the code and found no drift."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/docs/okf-improvement-loop-drift"
+  at: "2026-11-26T16:11:51.381596Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because prompt-workspaces.md and ge-analyze-implementation.md changed. Searched each note for previous-recommendations, known issue, do_not_raise, next analysis, Use recommendations, previous_analysis, run_prior and the measured line: none repeats a changed claim. Not re-read in full; the improvement-loop audit read task-qa.md Refining from an issue and Prompt changes, task-qa-comparisons.md, and analyze-board.md Run ends and New trials against the code and found no drift."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/docs/okf-improvement-loop-drift"
+  at: "2026-11-26T16:11:51.381596Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because prompt-workspaces.md and ge-analyze-implementation.md changed. Searched each note for previous-recommendations, known issue, do_not_raise, next analysis, Use recommendations, previous_analysis, run_prior and the measured line: none repeats a changed claim. Not re-read in full; the improvement-loop audit read task-qa.md Refining from an issue and Prompt changes, task-qa-comparisons.md, and analyze-board.md Run ends and New trials against the code and found no drift."
