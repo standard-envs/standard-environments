@@ -113,6 +113,7 @@ lists each pinned harness's other user-facing options and values as `user_facing
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
 The Agent section also explains choosing or typing Version, the newest-release default, the catalog check, and the campaign join's pinned version.
+When there are no live suggestions, it tells the reader to enter a cataloged release on the first card, select the same harness again after the release loads, and pin each comparison card before launch. `test_run_setup_explains_comparisons_without_live_releases` checks those instructions.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
 harnesses offer `disable web search`, with the values and default it states.
 `test_run_setup_names_the_unrouted_saved_key_refusal` checks that the Agent paragraph gives Run's words for a key

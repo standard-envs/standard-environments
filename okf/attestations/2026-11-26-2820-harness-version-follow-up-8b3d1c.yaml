@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-11-26T20:55:11.182510Z"
+  kind: reread
+  status: pass
+  method: "Read the harness versions section against the selector, picker, launcher gate and the recorded-release comparison test. The rest of the note was outside this check."
+  details: "Replaced roster-window wording with the exact picker, empty-list comparison and pin rules."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T20:55:12.855969Z"
+  kind: reread
+  status: pass
+  method: "Read the Agent guide paragraph and guide test against the empty-list comparison path. The rest of the note was outside this check."
+  details: "Recorded the new instructions for comparing cataloged versions when live suggestions are empty."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-11-26T21:20:39.260885Z"
+  kind: reread
+  status: pass
+  method: "Read the version hint paragraph against the shared picker, its accessible-description tests and launcher refusal assertions. The rest of the note was outside this check."
+  details: "Recorded how Version associates the empty-field hint and refusal with the input."

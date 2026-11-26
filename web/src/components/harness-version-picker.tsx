@@ -2,25 +2,34 @@ import { useId, useState } from "react";
 
 import type { HarnessVersions } from "@/contracts";
 
+// Review #2845: Code rule 2 requires docstrings on functions, methods and classes.
+const requiredVersionHint = {
+  campaign: "Enter a cataloged release to start the campaign.",
+  comparison: "Enter a cataloged release for this comparison card.",
+};
+
 /** The harness CLI release on one card; untouched, it shows the newest, which the launch pins. */
 export function HarnessVersionPicker({
   harness,
   versions,
   value,
   error,
-  requiresPin = false,
+  pinRequiredFor,
   onChange,
 }: {
   harness: string;
   versions: HarnessVersions;
   value: string | undefined;
   error?: string;
-  requiresPin?: boolean;
+  pinRequiredFor?: keyof typeof requiredVersionHint;
   onChange: (version: string | undefined) => void;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const newest = versions.newestVersion ?? versions.versions[0];
+  const hintId = versions.versions.length === 0 && !value ? `${id}-hint` : undefined;
+  const errorId = error ? `${id}-error` : undefined;
+  const description = [errorId, hintId].filter(Boolean).join(" ");
   const synced = versions.syncedAt
     ? new Date(versions.syncedAt).toLocaleString()
     : null;
@@ -45,7 +54,7 @@ export function HarnessVersionPicker({
         list={`${id}-releases`}
         aria-label={`${harness} version`}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={description || undefined}
         autoComplete="off"
         spellCheck={false}
         className="h-7 w-full max-w-48 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
@@ -75,15 +84,15 @@ export function HarnessVersionPicker({
       <datalist id={`${id}-releases`}>
         {versions.versions.map((version) => <option key={version} value={version} />)}
       </datalist>
-      {versions.versions.length === 0 && !value ? (
-        <span className="font-mono text-[11px] text-muted">
-          {requiresPin
-            ? "Enter a cataloged release to start the campaign."
+      {hintId ? (
+        <span id={hintId} className="font-mono text-[11px] text-muted">
+          {pinRequiredFor
+            ? requiredVersionHint[pinRequiredFor]
             : "Release list unavailable. The launch chooses the version."}
         </span>
       ) : null}
       {error ? (
-        <span id={`${id}-error`} role="alert" className="font-mono text-[11px] text-err">
+        <span id={errorId} role="alert" className="font-mono text-[11px] text-err">
           {error}
         </span>
       ) : null}

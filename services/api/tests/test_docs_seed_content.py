@@ -630,6 +630,14 @@ def test_run_setup_describes_the_free_text_model_field():
     assert "refuses a name containing sk-" in text
 
 
+def test_run_setup_explains_comparisons_without_live_releases():
+    """Run setup explains comparing recorded releases with no live suggestions."""
+    text = _inline(_block("run-setup", "run-setup-agent-harness-version")["content"])
+    assert "type a cataloged release on the first card" in text
+    assert "select the same harness again" in text
+    assert "Each comparison card needs a cataloged release" in text
+
+
 def test_run_setup_names_the_unrouted_saved_key_refusal():
     """The run-setup guide names Run's refusal for a saved key no route reaches, and
     when it applies, beside the removed-key refusal (PR 2700 r4)."""
