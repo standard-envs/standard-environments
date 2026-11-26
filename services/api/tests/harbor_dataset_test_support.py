@@ -88,6 +88,7 @@ from ge_api.services.harbor_dataset_publish import (
 )
 from ge_api.services.image_spec import directory_digest
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
+from ge_api.services.lock_order import forget_for_harness
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -765,6 +766,8 @@ def session_scope_for(session: AsyncSession) -> SessionScope:
         async with session.begin_nested():
             yield session
         await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+        # A commit ends the transaction's lock stages, so the next publish starts anew.
+        forget_for_harness(session)
 
     return scope
 

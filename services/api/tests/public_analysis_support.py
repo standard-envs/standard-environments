@@ -39,6 +39,7 @@ from ge_api.services.leaderboard_model_groups import (
     read_model_settings,
     write_model_settings,
 )
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.public_benchmarks import refresh_listed
 from ge_api.services.score_projection import project_pending
 from ge_api.testing import drain_score_queue
@@ -227,6 +228,8 @@ async def _pass(session, listing, benchmark) -> None:
     # The test never commits, so the pass's first commit would project its scores, and
     # that commit builds the setups, which then miss the marks those scores make.
     await project_pending(session)
+    # That commit ends the transaction's lock stages, as the next request starts anew.
+    forget_for_harness(session)
     await rebuild_owner(_sessions(session), "benchmark", benchmark.benchmark_id)
     await refresh_listed(_sessions(session), benchmark.benchmark_id)
     await session.refresh(listing)
