@@ -498,6 +498,8 @@ async def _answered(
     except sa.exc.InterfaceError as error:
         # Sent whole, not counted first; okf/architectures/analyze-board.md ("When a
         # board is marked") gives why and how many builders asyncpg refuses.
+        # Review finding answered: one arm cannot pass the limit alone, as its keys bind
+        # as three arrays (`unnest` above) however many families its groups list.
         if len(arms) == 1 or not _too_many_binds(error):
             raise
     half = len(arms) // 2
