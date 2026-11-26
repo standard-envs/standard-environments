@@ -148,8 +148,9 @@ The panel sits on the SE Analyze workspace of `BenchmarkAnalyze` for custom benc
 datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
 and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
 list. A report reads `ready` before the worker keeps its findings; keeping them notifies the report's
-`analysis:` live subject, which the panel subscribes to, so the list re-reads once they are written. The API stages every open and resolved issue on its tasks for the next analysis, which owes none a verdict
-and, from run-analysis 0.21.0, reads none; no cap is set, since none has been measured as a problem.
+`analysis:` live subject, which the panel subscribes to, so the list re-reads once they are written. The API stages a launch's issues for the next analysis as "Findings and issues" above says (known issues,
+with dismissed and same-run issues under `do_not_raise`); that analysis owes none a verdict and, from
+run-analysis 0.21.0, reads none. No cap is set, since none has been measured as a problem.
 
 ## Measured verdicts (2026-11-01)
 
