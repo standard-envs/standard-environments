@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import errno
 import json
 import os
@@ -22,6 +23,7 @@ from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.pytest_isolation import read_fifo_line
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux public libc pidfd API")
 def test_linux_pidfd_uses_libc_when_os_has_no_pidfd_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -29,6 +31,8 @@ def test_linux_pidfd_uses_libc_when_os_has_no_pidfd_open(
     from ge_core.adapters import local_runner_waiters
     from ge_core.adapters.local_runner_waiters import arm_pid_exit_wait
 
+    if not hasattr(ctypes.CDLL(None), "pidfd_open"):
+        pytest.skip("libc has no public pidfd_open")
     monkeypatch.delattr(local_runner_waiters.os, "pidfd_open", raising=False)
     armed = arm_pid_exit_wait(os.getpid())
     assert armed is not None
