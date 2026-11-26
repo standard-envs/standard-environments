@@ -245,10 +245,10 @@ def _timeout_command(commands: list[list[str]]) -> bool:
     for words in commands:
         index = 0
         while index < len(words):
-            word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+            word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ").strip()
             if _REDIRECT_OPERATOR.match(word) or _REDIRECT_TARGET.match(word):
                 index += 1
-                if re.search(r"(?:<|>)+$", word):
+                if word.endswith(("<", ">", "&")):
                     index += 1
                 continue
             if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
@@ -400,6 +400,10 @@ jobs:
         "exec -a $'ci' timeout 5m pytest",
         "X=$'a'\"b\" timeout 5m pytest",
         ">$'a'2> log timeout 5m pytest",
+        "2>& 1 timeout 5m pytest",
+        ">& build.log timeout 5m pytest",
+        "<& 0 timeout 5m pytest",
+        "timeout${TIMEOUT_SUFFIX:-}",
         "> $'build.log' timeout 5m pytest",
         "X=\"a\"$'b' timeout 5m pytest",
         "printf %s $$$$'a\\'; timeout 5m pytest",
