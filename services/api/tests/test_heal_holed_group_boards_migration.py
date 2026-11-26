@@ -1,6 +1,7 @@
 """The heal revision gives each saved benchmark group with no board row the row a drain
 would insert, unmarked, and leaves a group that has a row of any partition as it is."""
 
+import asyncio
 from pathlib import Path
 from runpy import run_path
 from uuid import UUID, uuid4
@@ -8,12 +9,16 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from alembic import command
 from migration_seed import insert_migration_row
+from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import Session
 from test_benchmark_share_queue_migration import _benchmark
+from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_migrations import _alembic_config
 from test_replacement_failure_messages_migration import _seed_user
 from test_task_share_queue_migration import _task
 
+from ge_api.schemas import LeaderboardComparisonGroup
+from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.testing import temporary_migrated_database
 
 BEFORE = "4562dbcff2e7"
@@ -41,7 +46,9 @@ def _group(session: Session, benchmark: UUID, position: int) -> UUID:
         custom_benchmark_id=benchmark,
         kind="benchmark",
         position=position,
-        definition={},
+        definition=LeaderboardComparisonGroup(
+            group_id=group, name=f"Group {position + 1}"
+        ).model_dump(mode="json"),
     )
     return group
 
@@ -123,6 +130,14 @@ def test_the_upgrade_inserts_the_missing_row_of_each_saved_group_and_nothing_els
                     ),
                     {"ids": healed},
                 )
+                stored = connection.scalars(
+                    sa.text(
+                        "SELECT definition FROM leaderboard_groups"
+                        " WHERE custom_benchmark_id = :b ORDER BY position"
+                    ),
+                    {"b": ids["saved"]},
+                ).all()
+            assert ids["holed"] in {g.group_id for g in saved_groups(list(stored))}
             assert set(after) - set(before) == {
                 (ids["saved"], ids["holed"], ""),
                 (ids["legacy_holed"], LEGACY, ""),
@@ -132,5 +147,54 @@ def test_the_upgrade_inserts_the_missing_row_of_each_saved_group_and_nothing_els
             assert not parts
             with engine.begin() as connection:
                 assert connection.execute(sa.text(HEAL)).rowcount == 0
+        finally:
+            engine.dispose()
+
+
+async def _heal_during_delete(url: str, engine, benchmark: UUID) -> int:
+    """Run `HEAL` while another connection holds an uncommitted delete of *benchmark*,
+    commit it once the heal waits on it, and return the rows the heal inserted."""
+    watcher = create_async_engine(url, isolation_level="AUTOCOMMIT")
+    delete, heal = engine.connect(), engine.connect()
+    pending = None
+    try:
+        pid = heal.scalar(sa.text("SELECT pg_backend_pid()"))
+        delete.execute(
+            sa.text("DELETE FROM custom_benchmarks WHERE benchmark_id = :b"),
+            {"b": benchmark},
+        )
+        pending = asyncio.create_task(
+            asyncio.to_thread(lambda: heal.execute(sa.text(HEAL)).rowcount)
+        )
+        async with watcher.connect() as watch:
+            await _wait_locked(watch, pid, pending)
+        delete.commit()
+        healed = await pending
+        heal.commit()
+        return healed
+    finally:
+        delete.rollback()
+        if pending is not None:
+            await asyncio.gather(pending, return_exceptions=True)
+        delete.close()
+        heal.close()
+        await watcher.dispose()
+
+
+def test_the_heal_waits_for_a_benchmark_delete_and_skips_that_benchmark(
+    database_url,
+) -> None:
+    """A delete in flight when the heal runs ends first: the heal waits on it and skips
+    that benchmark instead of failing the migrate stage on a key that is gone."""
+    with temporary_migrated_database(database_url, purpose="heal-delete") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            ids = _seed(engine)
+            healed = asyncio.run(_heal_during_delete(url, engine, ids["saved"]))
+            with engine.connect() as connection:
+                keys = {(b, g, p) for b, g, p, _ in connection.execute(sa.text(BOARDS))}
+            assert healed == 1
+            assert (ids["legacy_holed"], LEGACY, "") in keys
+            assert not [key for key in keys if key[0] == ids["saved"]]
         finally:
             engine.dispose()

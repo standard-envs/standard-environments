@@ -12,8 +12,8 @@ depends_on = None
 # legacy row, since its first grade's drain would insert it, which is the deadlock this
 # closes; `_renumber_groups` (analyze_stats.py:1514) deletes it if the benchmark later
 # saves groups.
-#: The row `_held_boards` inserts for a group with no board, left unmarked, for each
-#: stored group and the all-zero legacy group of a benchmark with none, in id order.
+#: The unmarked row `_held_boards` inserts for each stored or legacy group with none, in
+#: id order, key-sharing its benchmark first so a concurrent delete ends first or waits.
 HEAL = (
     "INSERT INTO analyze_group_stats"
     " (benchmark_id, group_id, partition_id, trial_ids, run_group_ids)"
@@ -23,9 +23,10 @@ HEAL = (
     " UNION ALL SELECT b.benchmark_id, '00000000-0000-0000-0000-000000000000'::uuid"
     " FROM custom_benchmarks b WHERE NOT EXISTS (SELECT 1 FROM leaderboard_groups l"
     " WHERE l.custom_benchmark_id = b.benchmark_id)) g"
+    " JOIN custom_benchmarks k ON k.benchmark_id = g.benchmark_id"
     " WHERE NOT EXISTS (SELECT 1 FROM analyze_group_stats s"
     " WHERE s.benchmark_id = g.benchmark_id AND s.group_id = g.group_id)"
-    " ORDER BY g.benchmark_id, g.group_id ON CONFLICT DO NOTHING"
+    " ORDER BY g.benchmark_id, g.group_id FOR KEY SHARE OF k ON CONFLICT DO NOTHING"
 )
 
 
