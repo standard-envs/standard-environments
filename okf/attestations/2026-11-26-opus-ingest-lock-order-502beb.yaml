@@ -1,25 +1,25 @@
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/opus-ingest-lock-order"
-  at: "2026-11-26T12:43:40.850971Z"
+  at: "2026-11-26T13:23:23.447853Z"
   kind: reread
   status: pass
-  method: "Re-read the Locks bullet of the run-delete confirm (line 974) against ingest.ingest_dataset on this head: the entries --limit keeps are sorted by (org, name) after select_digest_sample is drawn over manifest order, each carrying its sampled flag; _ingest_one_task -> ingest_bundle -> index_prepared_bundle takes one lock_task_identity per new version, held until the commit_every batch commits; bundles.lock_task_identities sorts the same (org, name) tuples. test_ingest_lock_order.py fails both orders on main (run-1 red.out:75, :1203)."
-  details: "The Locks bullet now names the legacy directory import as taking identities in (org, name) order, with the sample still drawn over manifest order, and what it did before."
+  method: "Re-read the Locks bullet of the run-delete confirm (custom-benchmarks.md:974) against this head: ingest.ingest_dataset calls bundles.lock_task_identities over each commit_every batch's manifest names (the whole selection without one) before indexing that batch in manifest order; lock_task_identities takes sorted (org, name) advisory xact locks, the order harbor_dataset_publish._lock_publication_identities takes; index_prepared_bundle's own lock_task_identity and orgs.org_refusal's _lock_org come after, so no identity is waited on while the org lock is held. test_ingest_lock_order.py's two witnesses fail on main's ingest.py (run-4 main.out:93, 40P01=1)."
+  details: "The Locks bullet now says the legacy import locks each batch's identities up front, before the org lock, and indexes in manifest order; it no longer describes a sort or a sample drawn before one."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/opus-ingest-lock-order"
-  at: "2026-11-26T12:43:41.800343Z"
+  at: "2026-11-26T13:23:24.946801Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (one sentence in the run-delete Locks bullet on the legacy import's identity order). Searched the note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order and legacy import; the only hit is benchmark-builder.md:141 on the builder's own lock_built_benchmark order, which this change does not touch. The rest of the note was not read."
-- note: "okf/architectures/benchmark-builder.md"
-  by: "claude/opus-ingest-lock-order"
-  at: "2026-11-26T12:43:42.748433Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (one sentence in the run-delete Locks bullet on the legacy import's identity order). Searched the note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order and legacy import; the only hit is benchmark-builder.md:141 on the builder's own lock_built_benchmark order, which this change does not touch. The rest of the note was not read."
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (the run-delete Locks bullet's sentence on how the legacy directory import takes task identities). Searched this note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order, legacy import, org_refusal, _lock_org and bundle upload; no term has a hit. The rest of the note was not read."
 - note: "okf/research/randombench-hardening-2026-11/README.md"
   by: "claude/opus-ingest-lock-order"
-  at: "2026-11-26T12:43:43.715572Z"
+  at: "2026-11-26T13:23:26.333376Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (one sentence in the run-delete Locks bullet on the legacy import's identity order). Searched the note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order and legacy import; the only hit is benchmark-builder.md:141 on the builder's own lock_built_benchmark order, which this change does not touch. The rest of the note was not read."
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (the run-delete Locks bullet's sentence on how the legacy directory import takes task identities). Searched this note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order, legacy import, org_refusal, _lock_org and bundle upload; no term has a hit. The rest of the note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T13:23:27.854107Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (the run-delete Locks bullet's sentence on how the legacy directory import takes task identities). Searched this note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order, legacy import, org_refusal, _lock_org and bundle upload; the one hit is :141, the builder's own lock_built_benchmark taking fork names through bundles.lock_task_identities, which this change does not touch. The rest of the note was not read."

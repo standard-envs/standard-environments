@@ -180,6 +180,7 @@ from ge_api.services.bundles import (
     TaskOrgRefused,
     harbor_content_digest,
     ingest_bundle,
+    lock_task_identities,
     parse_bundle,
 )
 from ge_api.services.fork_run_returns import revalidate_returns
@@ -603,14 +604,11 @@ async def ingest_dataset(
     )
     report.verify_all = verify_all
     report.sampled = len(sample)
-    # Indexed in (org, name) order, the order lock_task_identities takes, so a batch
-    # never deadlocks a sorted caller; the sample is drawn over manifest order first.
-    # Keyed on the manifest name, which Harbor writes from each bundle's task.toml; a
-    # mismatch only weakens the order for that entry (review finding, 2026-11-26).
-    ordered = sorted(
-        ((entry, index in sample) for index, entry in enumerate(selected)),
-        key=lambda pair: tuple(pair[0].qualified_name.partition("/")[::2]),
-    )
+    # Each batch locks its identities in (org, name) order before any org lock, as
+    # harbor_dataset_publish does, so it deadlocks no sorted caller or bundle upload.
+    # Keyed on manifest names, which Harbor writes from each task.toml; a hand-edited
+    # name only takes its own lock out of order, and no data is corrupted.
+    batch = commit_every or len(selected)
 
     # The build context first, so every image row can point at the source that
     # produces it rather than being backfilled afterwards.
@@ -652,7 +650,18 @@ async def ingest_dataset(
     )
 
     try:
-        for index, (entry, sampled) in enumerate(ordered, start=1):
+        for index, entry in enumerate(selected, start=1):
+            if not dry_run and (index - 1) % batch == 0:
+                await lock_task_identities(
+                    session,
+                    (
+                        (org, name)
+                        for org, _, name in (
+                            e.qualified_name.partition("/")
+                            for e in selected[index - 1 : index - 1 + batch]
+                        )
+                    ),
+                )
             outcome = await _ingest_one_task(
                 session,
                 storage,
@@ -663,7 +672,7 @@ async def ingest_dataset(
                 provenance=provenance,
                 images=images,
                 allow_digest_drift=allow_digest_drift,
-                verify_digest=sampled,
+                verify_digest=(index - 1) in sample,
                 layered=layered,
             )
             report.outcomes.append(outcome)
