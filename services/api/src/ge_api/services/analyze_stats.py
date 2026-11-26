@@ -1113,14 +1113,15 @@ async def _take(session: AsyncSession, key: str) -> None:
     )
 
 
-async def _share_benchmark(session: AsyncSession, benchmark_id: UUID) -> None:
+async def _share_benchmark(session: AsyncSession, benchmark_id: UUID) -> bool:
     """Key-share the benchmark's row before any of its board rows, as an editor takes
-    it first, so a store never waits on the row while holding one of them."""
-    await session.execute(
+    it first; whether the row exists, held now against a delete until commit."""
+    found = await session.scalar(
         sa.select(CustomBenchmark.benchmark_id)
         .where(CustomBenchmark.benchmark_id == benchmark_id)
         .with_for_update(read=True, key_share=True)
     )
+    return found is not None
 
 
 async def _lock_group(
@@ -1271,7 +1272,10 @@ async def _refresh_group(
         )
 
     async def store(writer: AsyncSession) -> None:
-        """Replace the group's stored partitions with the computed ones."""
+        """Replace the group's stored partitions with the computed ones, unless the
+        benchmark was deleted after the compute."""
+        if not await _share_benchmark(writer, benchmark.benchmark_id):
+            return
         kept = await _stored_partitions(writer, benchmark.benchmark_id, group.group_id)
         unbuilt = {row.board_id for row in kept.values()} - await built_boards(
             writer, [row.board_id for row in kept.values()]
@@ -2702,7 +2706,10 @@ async def _read_stored_rounds(
 async def _write_stored_rounds(
     session: AsyncSession, benchmark_id: UUID, written: StoredRoundsWrite
 ) -> None:
-    """Replace the benchmark's stored rounds with the ones read."""
+    """Replace the benchmark's stored rounds with the ones read, unless it was deleted
+    after the read; its row is key-shared first, as the board steps take it."""
+    if not await _share_benchmark(session, benchmark_id):
+        return
     await session.execute(
         sa.delete(StoredBenchmarkRounds).where(
             StoredBenchmarkRounds.benchmark_id == benchmark_id
