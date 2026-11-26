@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_benchmark_share_grant_owner_board import (
     EMAIL,
     SetupStop,
@@ -22,7 +23,15 @@ from test_share_grant_owner_board import _means, _reads
 from test_stored_leaderboard_page import _body
 
 from ge_api.db.tables import CustomBenchmarkTask, Task, User
-from ge_api.testing import as_user, build_benchmark_boards, drain_score_queue
+from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.lock_order import _family_key, forget_for_harness, lock_families
+from ge_api.services.score_projection import project_pending, project_queued
+from ge_api.testing import (
+    as_user,
+    build_benchmark_boards,
+    drain_score_queue,
+    worker_sessions,
+)
 from ge_core.models.task import TaskVisibility
 
 
@@ -101,9 +110,14 @@ async def _built(client, session, monkeypatch, benchmark):
 
 
 async def _after_add(client, session, monkeypatch, benchmark, label):
-    """Drain, then read stored and live; live must now count a regrade, and the stored
-    page must equal it."""
+    """Drain, then compare the stored page with live."""
     await drain_score_queue(session)
+    await _stored_is_live(client, monkeypatch, benchmark, label)
+
+
+async def _stored_is_live(client, monkeypatch, benchmark, label):
+    """Read stored and live; live must now count a regrade, and the stored page must
+    equal it."""
     stored, live = await _reads(client, monkeypatch, benchmark)
     if not _means(live):
         raise SetupStop(f"the add does not make a regrade count: {_means(live)}")
@@ -161,6 +175,38 @@ async def test_an_append_to_a_published_benchmark_reaches_every_stored_board(
     await _built(client, session, monkeypatch, benchmark)
     await _append(client, lender, ADMIN, [successor])
     await _after_add(client, session, monkeypatch, benchmark, "public add")
+
+
+async def test_a_contended_append_still_reaches_the_stored_board(
+    client, session, users, engine, monkeypatch
+):
+    """A family held past the lock timeout leaves the append's rows to the start pass,
+    after which the rebuilt stored board equals live."""
+    benchmark, [successor] = await _scene(session, STRANGER)
+    lender = await _holder(session, STRANGER)
+    await _share_with_owner(client, session, lender)
+    await _built(client, session, monkeypatch, benchmark)
+    family = (successor.org, successor.name)
+    async with async_sessionmaker(engine)() as holding:
+        await lock_families(holding, [family])
+        held = await session.scalar(
+            sa.text("SELECT NOT pg_try_advisory_xact_lock(hashtext(:key))").bindparams(
+                key=_family_key(family)
+            )
+        )
+        if not held:
+            raise SetupStop("the family key is not held against the append's session")
+        # A one-shot deadline in place of watching for the wait.
+        await session.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        await _append(client, lender, STRANGER, [successor])
+        forget_for_harness(session)  # stands in for the route's commit
+        await project_pending(session)  # the commit's projection, losing its wait
+        await holding.rollback()
+    forget_for_harness(session)
+    await project_queued(worker_sessions(session))  # the start pass
+    await session.flush()
+    await rebuild_all_marked(worker_sessions(session))
+    await _stored_is_live(client, monkeypatch, benchmark, "contended add")
 
 
 async def test_removing_a_member_from_a_shared_benchmark_leaves_the_stored_board_live(

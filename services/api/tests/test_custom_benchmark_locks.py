@@ -294,32 +294,24 @@ async def _shared_benchmark(factory, prefix: str):
     return benchmark.benchmark_id, forks[1]
 
 
-async def test_an_append_to_a_shared_benchmark_asks_the_family_after_its_row(
+async def test_an_append_to_a_shared_benchmark_commits_while_its_family_is_held(
     isolated_engine,
 ) -> None:
-    """An append of an existing version to a shared benchmark asks its family after the
-    benchmark's row, so it waits on a held family, then appends and commits."""
+    """An append to a shared benchmark commits while its family is held; the projection
+    that loses the wait leaves its rows for the family's next change."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     benchmark_id, spare = await _shared_benchmark(factory, "shared-add")
     family = (spare.org, spare.name)
-
-    async def append(session) -> None:
-        """Append the spare fork as the append route does, then commit."""
-        await append_owned_tasks(
-            session, OWNER, benchmark_id, [(spare.task_id, spare.digest)]
-        )
-        await session.commit()
 
     async with factory() as projecting, factory() as adding:
         await lock_families(projecting, [family])
         # A one-shot deadline in place of watching for the wait.
         await adding.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
-        with pytest.raises(DBAPIError, match="lock timeout"):
-            await append(adding)
-        await adding.rollback()
+        await append_owned_tasks(
+            adding, OWNER, benchmark_id, [(spare.task_id, spare.digest)]
+        )
+        await adding.commit()
         await projecting.commit()
-    async with factory() as adding:
-        await append(adding)
 
     async with factory() as check:
         members = await check.scalar(
