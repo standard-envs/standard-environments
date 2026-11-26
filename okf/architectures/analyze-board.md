@@ -338,10 +338,11 @@ the commit (see "Marks and the rebuild"). The writers:
   queues nothing; each only closes a publication, and nothing reopens an archive or
   delete. A stored page covering a trial its reader can no longer open fails
   `viewer_may_read_stored_page` (`stored_leaderboard.py`) and the read answers live
-  until another mark rebuilds the board. The migration queues every member family of
+  until another mark rebuilds the board. A dataset group's Analyze board has no such gate
+  (see the dataset-group sentence below). The migration queues every member family of
   each benchmark public at the time, as added rows, a one-time repair for boards a past
-  publish left stale. Adding or
-  removing a member of a published or shared benchmark has no trigger yet.
+  publish left stale. Adding or removing a member of a published or shared benchmark has
+  no trigger yet.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
@@ -584,8 +585,9 @@ A dataset group's board is calculated again when:
   to `shared` (`set_visibility` refuses no dataset member), after which a share
   (`grant_share`) can give the creator read access again, so a grant stores the board
   and a revoke drops it; a grant on a benchmark holding that member (`grant_benchmark`)
-  stores it too, and its revoke queues nothing, so the stored row stays until the
-  member's family is next marked, and `_checked_dataset` (group ownership and trial
+  or that benchmark's publish stores it too, and neither its revoke nor an unpublish
+  queues anything, so the stored row stays until the member's family is next marked,
+  and `_checked_dataset` (group ownership and trial
   access, not member access) keeps serving it to the creator meanwhile. A public group
   is scored without a viewer, and a read
   without one sees only `benchmark` tasks, so a share does not move it; this comes from

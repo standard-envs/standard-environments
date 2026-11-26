@@ -33,3 +33,10 @@
   status: pass
   method: "Reread on the branch rebased onto e263c7a436: the 'A benchmark is published' bullet (lines 328-341) and the queued_by_insert sentence (lines 272-275), against 20261126_benchmark_publish_marks_boards.py (PUBLISHED joins new_score_rows and old_score_rows, new 'public' and old not; COLUMNS visibility; third trigger argument 'true'; ADDED changes only the flag to COALESCE(TG_ARGV[2]::boolean, TG_OP = 'INSERT'); QUEUE_PUBLIC inserts queued_by_insert true), score_projection._removes and project_pending's bulk deferral. Checked that the bullet sits after #2828's grant-only share bullet, which this branch leaves as e263c7a436 wrote it. Not read: the rest of the note."
   details: "Restamp after the noslop wording edits and the rebase onto #2828's e263c7a436: the publish bullet's facts are unchanged, now after the grant-only share bullet."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-admin-publish-owner-boards"
+  at: "2026-11-26T16:43:36.012899Z"
+  kind: reread
+  status: pass
+  method: "Reread on the branch restacked onto 9e63617267: the 'A benchmark is published' bullet (lines 330-345), its new sentence that a dataset group's Analyze board has no such gate, and the dataset-group sentence (lines 584-594), against analyze_stats._checked_dataset (:3976: readable_group, then authorize_trial_set over the stored and judge trial ids, no member-access check), set_published in benchmark_publishing.py (the only writer of visibility), public_member in task_access.py, and the publish trigger in 20261126_benchmark_publish_marks_boards.py (an unpublish queues nothing). Not read: the rest of the note."
+  details: "The publish bullet says a dataset group's Analyze board has no stored-page gate, and the dataset-group sentence names a benchmark's publish beside its grant and an unpublish beside its revoke: neither queues, so the stored row stays until the family is next marked."
