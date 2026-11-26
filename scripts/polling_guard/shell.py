@@ -168,6 +168,10 @@ def mask_shell(source: str, *, words: bool = False) -> str:
                 if source[end] == "'":
                     break
                 end += 1
+            if words:
+                for position in range(offset + 1, min(end, len(source))):
+                    if source[position] == "\n":
+                        masked[position] = " "
             offset = end + 1
             continue
         elif quote:
@@ -263,6 +267,8 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
     offset = 0
     while offset < len(text) and text[offset] in " \t":
         offset += 1
+    if text.startswith("\\\n", offset):
+        return ("", True, False)
     while offset < len(text):
         char = text[offset]
         if quote:

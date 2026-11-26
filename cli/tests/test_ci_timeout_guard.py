@@ -567,11 +567,17 @@ def test_a_here_document_escape_the_guard_cannot_read_is_refused():
         "cat <<$'\\U00000045OF'\ntext\nEOF\ntimeout 5m pytest\n",
         "cat <<$'E\\c'\ntext\nX\ntimeout 5m pytest\n",
         "cat <<$'\\zEOF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'\\x00'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\x80'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\200'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\x'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<\\\n$'\\cIEOF'\ntext\nX\ntimeout 5m pytest\n",
     ):
         assert unreadable_heredocs(run) == [1], run
     for run in (
         "cat <<$'E\\'OF'\ntext\nE'OF\ntimeout 5m pytest\n",
         "cat <<$'\\105OF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'\\x7f'\ntext\n\x7f\ntimeout 5m pytest\n",
     ):
         assert unreadable_heredocs(run) == [], run
 
@@ -582,13 +588,18 @@ def test_every_workflow_timeout_has_a_dated_incident():
     for path in _workflow_files():
         undocumented = _undocumented_caps(path.read_text())
         assert not undocumented, (path.name, undocumented)
-        unreadable = unreadable_heredocs(path.read_text())
-        assert not unreadable, (
-            path.name,
-            unreadable,
-            "a here-document delimiter uses an escape the guard does not decode; "
-            "use a plain delimiter",
-        )
+        document = yaml.safe_load(path.read_text())
+        for job, definition in document["jobs"].items():
+            for step in definition.get("steps") or ():
+                unreadable = unreadable_heredocs(step.get("run") or "")
+                assert not unreadable, (
+                    path.name,
+                    job,
+                    step.get("name") or "step",
+                    unreadable,
+                    "a here-document delimiter uses an escape the guard does "
+                    "not decode; use a plain delimiter",
+                )
     runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
     bound = re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)
     assert bound, "review_runners.py names the runner's bound"
