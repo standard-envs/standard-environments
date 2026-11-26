@@ -751,6 +751,48 @@ def test_okf_graph_html_snapshot_is_committed_not_ignored() -> None:
     assert 'id="okf-graph-data"' in (repo / snapshot).read_text(encoding="utf-8")
 
 
+def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
+    """The system design map draws no label under 12px, and each box that scrolls
+    sideways takes keyboard focus under its own section heading's name."""
+    repo = Path(__file__).parents[2]
+    page = (repo / "okf/diagrams/system-design.html").read_text(encoding="utf-8")
+    rules = re.findall(r"^\s*([^{}@\n]+?)\s*\{([^{}]*)\}", page, re.MULTILINE)
+    # A viewBox unit draws at 1px or more only while the map never narrows below it.
+    view = re.search(r'class="scroll"[^>]*>\s*<svg viewBox="0 0 ([\d.]+)', page)
+    assert view is not None
+    (fit,) = [body for selector, body in rules if selector == ".scroll svg"]
+    min_width = re.search(r"min-width:\s*([\d.]+)px", fit)
+    assert min_width is not None and float(min_width[1]) >= float(view[1])
+    labels = re.findall(r"<text\b([^>]*)>", page[view.end() : page.index("</svg>")])
+    assert labels
+    for attrs in labels:
+        names = re.search(r'class="([^"]+)"', attrs)
+        assert names is not None and "font-size" not in attrs and "style=" not in attrs
+        sizes = [
+            float(size)
+            for selector, body in rules
+            if re.fullmatch(r"(\.[\w-]+)+", selector)
+            and set(selector[1:].split(".")) <= set(names[1].split())
+            for size in re.findall(r"font-size:\s*([\d.]+)px", body)
+        ]
+        assert sizes and min(sizes) >= 12, attrs
+    # Safari leaves a scroll box out of the tab order unless it carries tabindex.
+    ids = set(re.findall(r'\bid="([^"]+)"', page))
+    scrollers = [
+        selector[1:]
+        for selector, body in rules
+        if re.fullmatch(r"\.[\w-]+", selector) and "overflow-x: auto" in body
+    ]
+    assert scrollers
+    for name in scrollers:
+        boxes = re.findall(rf'<div class="{name}"([^>]*)>', page)
+        assert boxes, name
+        for attrs in boxes:
+            heading = re.search(r'aria-labelledby="([^"]+)"', attrs)
+            assert 'tabindex="0"' in attrs and 'role="region"' in attrs, name
+            assert heading is not None and heading[1] in ids, name
+
+
 def test_full_python_suite_excludes_machine_local_markers() -> None:
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(["make", "-n", "test-py"], cwd=repo, text=True)
