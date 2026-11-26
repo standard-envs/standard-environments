@@ -608,6 +608,7 @@ def test_a_here_document_escape_the_guard_cannot_read_is_refused():
         "cat <<$'\\x7f'\ntext\n\x7f\ntimeout 5m pytest\n",
     ):
         assert unreadable_heredocs(run) == [], run
+    assert _shell_timeout("cat <<$'\\x7f'\ntext\n\x7f\ntimeout 5m pytest\n")
 
 
 def test_every_workflow_timeout_has_a_dated_incident():
