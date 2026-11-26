@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot/gcp-0.ofh40iuy3727"
+  at: "2026-11-26T18:40:22.514209Z"
+  kind: reread
+  status: pass
+  method: "Partial re-read of the edited passage only: main-vm.md's GE bill line jumped bullet in Alerts, and compute-usage-metering.md's jump-report paragraph of The bill from the Spot text onward. Checked the bullet's claims against the triage's log read of the 18:33Z pass (three lines, their days, costs and averages), against infra/control-plane/dev/alerting.tf (the policy matches the jump phrase), against infra/gcpbatch/poc.auto.tfvars (region us-east1), and against packages/ge-core/src/ge_core/gcp_batch/gpus.py for the zones of the A100 offerings. The log figures come from the triage's log read and the cause was not verified: no billing export, Batch placement or Artifact Registry traffic data was readable. The rest of each note was not re-read."
+  details: "Added the 2026-11-26 firing of the GE bill line jumped alert to the runbook bullet, and the same three lines with the unconfirmed A100 candidate cause to the jump paragraph."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/bot/gcp-0.ofh40iuy3727"
+  at: "2026-11-26T18:40:22.514209Z"
+  kind: reread
+  status: pass
+  method: "Partial re-read of the edited passage only: main-vm.md's GE bill line jumped bullet in Alerts, and compute-usage-metering.md's jump-report paragraph of The bill from the Spot text onward. Checked the bullet's claims against the triage's log read of the 18:33Z pass (three lines, their days, costs and averages), against infra/control-plane/dev/alerting.tf (the policy matches the jump phrase), against infra/gcpbatch/poc.auto.tfvars (region us-east1), and against packages/ge-core/src/ge_core/gcp_batch/gpus.py for the zones of the A100 offerings. The log figures come from the triage's log read and the cause was not verified: no billing export, Batch placement or Artifact Registry traffic data was readable. The rest of each note was not re-read."
+  details: "Added the 2026-11-26 firing of the GE bill line jumped alert to the runbook bullet, and the same three lines with the unconfirmed A100 candidate cause to the jump paragraph."
