@@ -178,6 +178,55 @@ def mask_shell(source: str, *, words: bool = False) -> str:
     return "".join(masked)
 
 
+def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
+    """The delimiter word a line opens at `text`, and whether it was quoted."""
+    word: list[str] = []
+    quoted = False
+    quote = ""
+    offset = 0
+    while offset < len(text) and text[offset] in " \t":
+        offset += 1
+    while offset < len(text):
+        char = text[offset]
+        if quote:
+            if (
+                char == "\\"
+                and quote == '"'
+                and offset + 1 < len(text)
+                and text[offset + 1] in '$`"\\\n'
+            ):
+                word.append(text[offset + 1])
+                offset += 2
+                continue
+            if char == "\\" and quote == '"' and offset + 1 < len(text):
+                word.append(text[offset : offset + 2])
+                offset += 2
+                continue
+            if char == quote:
+                quote = ""
+            else:
+                word.append(char)
+            offset += 1
+            continue
+        if char in "'\"":
+            quote = char
+            quoted = True
+            offset += 1
+            continue
+        if char in " \t\r\n;&|<>()":
+            break
+        if char == "\\":
+            quoted = True
+            offset += 1
+            if offset < len(text):
+                word.append(text[offset])
+                offset += 1
+            continue
+        word.append(char)
+        offset += 1
+    return ("".join(word), quoted) if word or quoted else None
+
+
 def heredoc_expansions(source: str) -> str:
     """Retain executable command substitutions in an unquoted here-document."""
     result = ["\n" if char == "\n" else " " for char in source]
@@ -244,11 +293,8 @@ def mask_heredocs(source: str) -> str:
                 continue
             if any(start <= match.start() < end for start, end in arithmetic):
                 continue
-            word = re.match(
-                r"[ \t]*(\\?)(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\2(?=[ \t\r\n;&|<>()]|$)",
-                line[match.end() - line_start :],
-            )
-            if word and not (word[1] and word[2]):
+            word = _heredoc_delimiter(line[match.end() - line_start :])
+            if word:
                 prefix = visible[line_start : match.start()]
                 start = max(prefix.rfind(char) for char in ";&|") + 1
                 executable = bool(
@@ -261,8 +307,8 @@ def mask_heredocs(source: str) -> str:
                 )
                 pending.append(
                     (
-                        word[3],
-                        bool(word[1] or word[2]),
+                        word[0],
+                        word[1],
                         match[0].endswith("-"),
                         executable,
                     )
@@ -475,3 +521,116 @@ def python_sites(path: str, source: str) -> Counter[Site]:
     for owner, literal in scan.shell_literals:
         sites.update(shell_sites(path, literal, owner))
     return sites
+
+
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
+SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+# Substitutions, case patterns, [[ ... ]], arithmetic and a nested shell's -c string
+# are not command positions: caps there need manual review, as the runbook says.
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
+SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def shell_commands(source: str) -> list[list[str]]:
+    """The words of each command at a step script's own command positions, split at
+    lines, `;`, `&` and `|`, with quoted data and here-document bodies masked."""
+
+    def first_word(words: list[str]) -> bool:
+        """Whether no real command word has been read yet."""
+        return all(
+            SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS for word in words
+        )
+
+    masked = mask_shell(mask_heredocs(source))
+    commands: list[list[str]] = [[]]
+    word: list[str] = []
+    conditional = False
+    in_case = False
+    tail = ""
+    index = 0
+    while index < len(masked):
+        char = masked[index]
+        if char == "\\" and index + 1 < len(masked):
+            word.append(masked[index + 1])
+            tail = ""
+            index += 2
+            continue
+        if conditional:
+            if char == "]" and masked.startswith("]]", index):
+                word.append("]]")
+                conditional = False
+                index += 2
+                continue
+            word.append(char)
+            index += 1
+            continue
+        if char == "(" and masked.startswith("((", index):
+            word.append("((")
+            tail = "("
+            index += 2
+            continue
+        if char == "[" and masked.startswith("[[", index) and not word:
+            word.append("[[")
+            index += 2
+            continue
+        if char == "&" and (tail in {"<", ">"} or masked.startswith("&>", index)):
+            word.append(char)
+            tail = "&"
+            index += 1
+            continue
+        if char == "(" and not word:
+            if commands[-1]:
+                commands.append([])
+            tail = ""
+            index += 1
+            continue
+        if char.isspace():
+            if word:
+                text = "".join(word)
+                word = []
+                if in_case:
+                    in_case = text != "esac"
+                elif text == "case" and first_word(commands[-1]):
+                    in_case = True
+                elif text == "[[" and first_word(commands[-1]):
+                    conditional = True
+                else:
+                    commands[-1].append(text)
+            if char == "\n" and commands[-1]:
+                commands.append([])
+            tail = ""
+            index += 1
+            continue
+        if char in ";&|":
+            if word:
+                text = "".join(word)
+                word = []
+                if in_case:
+                    in_case = text != "esac"
+                elif text == "case" and first_word(commands[-1]):
+                    in_case = True
+                elif text == "[[" and first_word(commands[-1]):
+                    conditional = True
+                else:
+                    commands[-1].append(text)
+            if commands[-1]:
+                commands.append([])
+            tail = ""
+            index += 1
+            continue
+        word.append(char)
+        tail = char
+        index += 1
+    if word:
+        text = "".join(word)
+        if in_case:
+            in_case = text != "esac"
+        elif text == "case" and first_word(commands[-1]):
+            in_case = True
+        elif text == "[[" and first_word(commands[-1]):
+            conditional = True
+        else:
+            commands[-1].append(text)
+    return [command for command in commands if command]

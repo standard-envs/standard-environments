@@ -27,10 +27,12 @@ Physical line continuations and quoted newlines retain command context; arithmet
 `for` headers accept compact spelling and a directly following `do`.
 
 Quoted arguments, parameter-expansion data and heredoc data are masked while executable
-command substitutions and supported shell-stdin heredocs remain visible. Literal YAML
-command blocks start separate quoting contexts so metadata cannot quote later commands.
-Literal path-qualified sh and bash commands can consume stdin heredocs; single-quote,
-double-quote and simple backslash-quoted delimiters suppress heredoc expansion.
+command substitutions and supported shell-stdin heredocs remain visible. An unquoted
+here-document body retains its backtick and `$()` substitutions as the raw text a shell
+would run; any quoting in the delimiter word (`<<'E.O.F'`, `<<E'OF'`) suppresses that
+expansion. Literal YAML command blocks start separate quoting contexts so metadata cannot
+quote later commands. Literal path-qualified sh and bash commands can consume stdin
+heredocs.
 Literal `env` prefixes recognize `-i`, `--ignore-environment`, `-u NAME`,
 `--unset NAME`, their attached unset forms, and `--`; other option grammars and dynamic
 operands require manual review.
@@ -45,8 +47,10 @@ These helpers supply candidates to `scripts/polling_guard/inventory.py`, which c
 every scanner for the push check in `okf/runbooks/pre-push-reviews.md`. Python string
 literals other than docstrings, and JavaScript template literals, are scanned as embedded shell. A missing candidate does not prove the absence
 of polling; dynamic syntax and unsupported shell grammar require manual review.
-Backtick substitutions, concatenated quoted command words and process substitutions
-remain manual review boundaries.
+`shell_commands` reads a step script's own command positions for the CI timeout guard in
+`cli/tests/test_ci_timeout_guard.py`; substitutions, `case ... esac` blocks, `[[ ... ]]`
+conditions and nested shell strings are manual-review boundaries for both readers. Backtick substitutions, concatenated quoted
+command words and process substitutions remain manual review boundaries for `shell_sites`.
 Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
 operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.
 Raw indented YAML block scalars require decoding before shell scanning. Multiple stdin
