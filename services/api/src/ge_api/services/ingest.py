@@ -603,6 +603,12 @@ async def ingest_dataset(
     )
     report.verify_all = verify_all
     report.sampled = len(sample)
+    # Indexed in (org, name) order, the order lock_task_identities takes, so a batch
+    # never deadlocks a sorted caller; the sample is drawn over manifest order first.
+    ordered = sorted(
+        ((entry, index in sample) for index, entry in enumerate(selected)),
+        key=lambda pair: tuple(pair[0].qualified_name.partition("/")[::2]),
+    )
 
     # The build context first, so every image row can point at the source that
     # produces it rather than being backfilled afterwards.
@@ -644,7 +650,7 @@ async def ingest_dataset(
     )
 
     try:
-        for index, entry in enumerate(selected, start=1):
+        for index, (entry, sampled) in enumerate(ordered, start=1):
             outcome = await _ingest_one_task(
                 session,
                 storage,
@@ -655,7 +661,7 @@ async def ingest_dataset(
                 provenance=provenance,
                 images=images,
                 allow_digest_drift=allow_digest_drift,
-                verify_digest=(index - 1) in sample,
+                verify_digest=sampled,
                 layered=layered,
             )
             report.outcomes.append(outcome)
