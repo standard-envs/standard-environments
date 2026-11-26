@@ -50,3 +50,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:01:11.885363Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for task_id, the tasks table, gen_random_uuid, sentinels and per-row inserts; read lines 415-430 (the current-task index revision) against tasks.py. The rest of the 544 lines was not read."
+  details: "tasks.task_id gains a client uuid4 default and insert_sentinel; its server default and DDL are unchanged, so the note's index claims stand."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:01:14.174786Z"
+  kind: reread
+  status: pass
+  method: "Read 'Test polling families' (lines 1218-1232), which names test_harbor_dataset_import.py, against the PR's diff of that file; searched the diff for while, sleep, wait and is_set. The rest of the 1,246 lines was not read."
+  details: "The changed late-index-failure test wraps index_prepared_bundles and adds no loop, so the polling-family entry is unchanged."

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
@@ -159,8 +159,14 @@ class TaskTaxonomyClassificationRun(Base):
         ),
     )
 
+    # A client-made sentinel key lets a publish's runs go in as one INSERT returning
+    # their rows, not one INSERT per run (14,042 for one publish on 2026-11-26).
     classification_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+        sa.Uuid,
+        primary_key=True,
+        default=uuid4,
+        server_default=sa.func.gen_random_uuid(),
+        insert_sentinel=True,
     )
     task_id: Mapped[UUID] = mapped_column(
         sa.Uuid,

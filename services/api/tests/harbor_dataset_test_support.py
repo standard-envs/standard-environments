@@ -1949,10 +1949,9 @@ def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
 
     Wraps the session rather than reading `pg_locks`, because the claim is
     about *order* and the catalog view only ever shows the set a transaction
-    currently holds. Both lock helpers -- this module's `_advisory_lock` and
-    `bundles.lock_task_identity` -- issue one `pg_advisory_xact_lock` with
-    exactly one bind parameter, so the parameter value is the key, whichever
-    of the two spellings the statement came from.
+    currently holds. This module's `_advisory_lock` binds its one key as a
+    parameter, and `lock_order.lock_keys` binds its keys as one array in lock
+    order, so the keys are read from whichever of the two the statement holds.
 
     **Both `execute` and `scalar` are wrapped, and that is not belt-and-
     braces.** `AsyncSession.scalars` routes through `AsyncSession.execute`,
@@ -1990,6 +1989,11 @@ def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
         bound = args[0] if args else kwargs.get("params")
         if isinstance(bound, dict):
             recorder.keys.extend(str(value) for value in bound.values())
+            return
+        # `lock_keys` binds its keys as one array in the statement, in lock order.
+        for value in statement.compile().params.values():
+            if isinstance(value, list):
+                recorder.keys.extend(str(key) for key in value)
 
     async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
         note(statement, args, kwargs)

@@ -55,6 +55,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pathspec
 import sqlalchemy as sa
@@ -966,8 +967,10 @@ async def _supersede(session: AsyncSession, tasks: Sequence[Task]) -> None:
         ).label("version"),
         sa.func.unnest(uuid_array(task.task_id for task in tasks)).label("task_id"),
     ).subquery()
-    carried = dict(
-        (
+    # A comprehension, since `dict(result)` takes a Result's `keys()` for a mapping's.
+    carried = {
+        task_id: follow_origin
+        for task_id, follow_origin in (
             await session.execute(
                 sa.update(Task)
                 .where(
@@ -980,10 +983,10 @@ async def _supersede(session: AsyncSession, tasks: Sequence[Task]) -> None:
                 .execution_options(synchronize_session=False)
             )
         ).tuples()
-    )
+    }
     # The UPDATE refreshed no loaded object, so `set_committed_value` updates the ones
     # the session holds; one not loaded, or expired, reads the column on next access.
-    successor = {
+    successor: dict[tuple[object, ...], UUID] = {
         (task.org, task.name, task.version - 1): task.task_id for task in tasks
     }
     for loaded in list(session.identity_map.values()):
