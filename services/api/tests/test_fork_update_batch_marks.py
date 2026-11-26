@@ -30,6 +30,7 @@ from ge_api.services.analyze_parts import DATA, DEFINITION, SCORE, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.analyze_stats import mark_member_boards_batch
 from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.testing import drain_score_queue
 from ge_core.ports.identity import Principal, Role
 
@@ -424,6 +425,7 @@ async def test_batch_marks_visit_each_saved_definition_a_fixed_number_of_times(
     """Four times the saved groups visit four times their stored definitions, and only
     the group over the changed family is marked, at either size."""
     few = await _member_visits(session, monkeypatch, 10)
+    forget_for_harness(session)  # stands in for the first batch's commit
     many = await _member_visits(session, monkeypatch, 40)
     assert few >= 10
     assert many <= 4 * few, (few, many)

@@ -380,11 +380,11 @@ async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind
 async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     session, users
 ):
-    """A family held by 800 contributors' saved groups, past the binds asyncpg sends in
-    one statement, still projects on the same connection and marks the last holder."""
+    """A family held by 1,000 contributors' saved groups, past the binds asyncpg sends
+    in one statement, still projects on one connection and marks the last holder."""
     _, tasks = await _bench(session, 1)
     await _public(session, tasks)
-    holders = [await _holder(session, tasks, True) for _ in range(800)]
+    holders = [await _holder(session, tasks, True) for _ in range(1000)]
     connection = (await session.connection()).sync_connection
     before = connection.connection.dbapi_connection
     refused: list[str] = []
@@ -403,7 +403,7 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     finally:
         sa.event.remove(connection.engine, "handle_error", note)
     assert any("query arguments cannot exceed" in error for error in refused), (
-        "800 builders no longer exceed asyncpg's bind limit; raise the count",
+        "1,000 builders no longer exceed asyncpg's bind limit; raise the count",
         refused,
     )
     failed = sa.select(sa.func.count()).where(ScoreRefreshQueue.failed_at.is_not(None))
