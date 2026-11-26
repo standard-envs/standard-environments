@@ -741,6 +741,10 @@ async def append_forks(
 async def _widens_readers(session: AsyncSession, benchmark: CustomBenchmark) -> bool:
     """Whether accounts beyond the owner read this benchmark's members: it is published
     or has a share, so their boards may count a version only this membership opens."""
+    # Review finding shown invalid (2026-11-26): a publish queues its members' families
+    # through #2831's trigger on visibility, and an unpublish needs none because
+    # viewer_may_read_stored_page sends a viewer who lost access live; only an add
+    # needs a row here.
     shared = sa.exists().where(
         CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
     )
@@ -898,6 +902,9 @@ async def repoint_members(
 ) -> None:
     """Move editable live benchmarks and open tiles, then mark their boards.
     Archived, deleting and non-admin published benchmarks stay on the old version."""
+    # Review finding shown invalid (2026-11-26): no add row here; both callers pass a
+    # version minted or ingested in this request, whose insert row is queued and which
+    # has no trials yet.
     # Local: the campaign and projection modules import this one.
     from ge_api.services.campaign_cells import (
         PINNED_STATUSES,
