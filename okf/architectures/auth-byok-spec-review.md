@@ -114,4 +114,4 @@ The implementation plan's execution ledger records progress; T01–T23 define fu
 
 ## Skill2Env owner flow (removed 2026-11-21)
 
-Skill2Env was removed on 2026-11-21 (#2571), with its native generation credential channel and credential-free validation VM. Only its generated-task tables and receipts remain, until the tables are dropped; see [Skill2Env private task conversion](skill2env-authoring.md).
+Skill2Env was removed on 2026-11-21 (#2571), with its native generation credential channel and credential-free validation VM. Its generated-task tables, privacy triggers and receipts remain until the tables are dropped, and the receipts still gate launches: `_require_generated_validation` in `sandbox.py` refuses a generated task version with no exact Skill2Env receipt, which an edited version can no longer get. See [Skill2Env private task conversion](skill2env-authoring.md).

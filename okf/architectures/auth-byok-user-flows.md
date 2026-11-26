@@ -296,7 +296,7 @@ Every page asks a signed-out visitor to sign in; the visitor browsing of benchma
 
 ## Skill2Env owner flow (removed 2026-11-21)
 
-Skill2Env was removed on 2026-11-21 (#2571). My Tasks lost its source preview and native Codex credential selector, and the tasks it already generated open as ordinary private tasks. See [Skill2Env private task conversion](skill2env-authoring.md).
+Skill2Env was removed on 2026-11-21 (#2571). My Tasks lost its source preview and native Codex credential selector, and the tasks it already generated still open as private tasks, but a committed edit of one cannot run, because its launch needs a Skill2Env receipt that revalidation used to renew. See [Skill2Env private task conversion](skill2env-authoring.md).
 
 ## Check usage in Settings (2026-11-05, stored answers and admin keys 2026-11-11)
 
