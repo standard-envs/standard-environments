@@ -8,7 +8,7 @@ import json
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -114,6 +114,15 @@ class BuildLock:
     files: dict[UUID, bool]
 
 
+class _Listing(Protocol):
+    """The fields of a stored list `_missing` reads, from the row or the lock's
+    projection of it."""
+
+    changes: list[dict[str, Any]]
+    experiment: dict[str, Any]
+    result: dict[str, Any]
+
+
 async def lock_built_benchmark(
     db: AsyncSession,
     principal: Principal,
@@ -176,6 +185,10 @@ async def _lock_build_parents(
         return BuildLock(frozenset(), files)
     built = conversation.built_benchmark_id
     live = await _member_rows(db, built) if built is not None else {}
+    # Review finding shown invalid (PR 2801): the build reruns `_missing` and the fork
+    # names under these locks on purpose, the reread that ends a race in the 422. Files
+    # are carried (`BuildLock.files`); batching the serial name queries is a performance
+    # change that waits on a measured baseline.
     _, missing = await _missing(db, principal, storage, listing, live, files)
     pending = missing[:FORK_BATCH_LIMIT]
     rows = (
@@ -215,7 +228,7 @@ async def _missing(
     db: AsyncSession,
     principal: Principal,
     storage: ObjectStorage,
-    listing: Any,
+    listing: _Listing,
     live: dict[UUID, sa.Row[Any]],
     files: dict[UUID, bool] | None = None,
 ) -> tuple[dict[str, Any], list[UUID]]:

@@ -506,9 +506,8 @@ async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothin
 async def test_a_build_after_a_parallel_build_locks_the_benchmark_it_made(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
-    """Two builds of one list in one message: the second waits on the first's
-    identities, then must lock the benchmark the first made before its session row,
-    or a list shown meanwhile, which takes that benchmark first, deadlocks with it."""
+    """Two builds of one list in one message: the second waits on the first, then locks
+    the benchmark the first made before its session row, or a shown list deadlocks."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(
