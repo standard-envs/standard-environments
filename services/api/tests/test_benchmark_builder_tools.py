@@ -1744,6 +1744,7 @@ async def _named_like(session, storage, tmp_path, task: Task, org: str) -> Task:
             CanonicalDatasetTask.task_id == task.task_id
         )
     )
+    assert row is not None
     last = await session.scalar(
         sa.select(sa.func.max(CanonicalDatasetTask.ordinal)).where(
             CanonicalDatasetTask.dataset_id == row.dataset_id

@@ -258,6 +258,9 @@ async def test_a_build_reads_a_lost_version_members_files_once(
     head = first
     if edited:
         head = await _pushed_edit(session, bundle_storage, tmp_path, first)
+        # Review finding shown invalid: `_built` lists a 2-pick build's members by
+        # ordinal, so `first` holds the last one (1); after its delete `_added` counts
+        # 1 member and writes ordinal 1, which is free again.
         await session.execute(
             sa.delete(CustomBenchmarkTask).where(
                 CustomBenchmarkTask.task_id == first.task_id

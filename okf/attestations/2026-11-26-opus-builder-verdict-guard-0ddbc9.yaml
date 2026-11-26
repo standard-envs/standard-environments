@@ -1,0 +1,25 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-builder-verdict-guard"
+  at: "2026-11-26T10:21:41.947785Z"
+  kind: reread
+  status: pass
+  method: "Reread benchmark-builder.md lines 140-155 (build locks, _missing, BuildLock.files, ForkSetChanged) against benchmark_builder_tools._lock_build_parents and fork_lineage.unedited_forks, and the two tests named; other lines not reread"
+  details: "Added: a stale pick's planned fork name stays locked so a live namesake renamed -fork forks inside the lock; the read-once file verdict holds for an edited member too."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/opus-builder-verdict-guard"
+  at: "2026-11-26T10:22:42.332686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md changed. Searched each for stale, namesake, fork name, fork_names, lock_built, BuildLock, holds_origin, file verdict and read-once; the only hit is catalog-search-bakeoff:95 (ripgrep reads), unrelated to the build lock or file verdicts. The notes were not reread."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/opus-builder-verdict-guard"
+  at: "2026-11-26T10:22:42.332686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md changed. Searched each for stale, namesake, fork name, fork_names, lock_built, BuildLock, holds_origin, file verdict and read-once; the only hit is catalog-search-bakeoff:95 (ripgrep reads), unrelated to the build lock or file verdicts. The notes were not reread."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/opus-builder-verdict-guard"
+  at: "2026-11-26T10:22:42.332686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md changed. Searched each for stale, namesake, fork name, fork_names, lock_built, BuildLock, holds_origin, file verdict and read-once; the only hit is catalog-search-bakeoff:95 (ripgrep reads), unrelated to the build lock or file verdicts. The notes were not reread."
