@@ -1364,26 +1364,25 @@ async def test_late_index_failure_rolls_back_all_publication_rows(
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls = 0
-    real_index = publisher_module.index_prepared_bundle
+    indexed: list[IngestResult] = []
+    real_index = publisher_module.index_prepared_bundles
 
-    async def fail_after_final_index(*args: object, **kwargs: object) -> IngestResult:
-        nonlocal calls
-        result = await real_index(*args, **kwargs)
-        calls += 1
-        if calls == 2:
-            raise sa.exc.SQLAlchemyError("injected final index failure")
-        return result
+    async def fail_after_final_index(
+        *args: object, **kwargs: object
+    ) -> list[IngestResult]:
+        """Index every task, then fail before the publication commits."""
+        indexed.extend(await real_index(*args, **kwargs))
+        raise sa.exc.SQLAlchemyError("injected final index failure")
 
     monkeypatch.setattr(
-        publisher_module, "index_prepared_bundle", fail_after_final_index
+        publisher_module, "index_prepared_bundles", fail_after_final_index
     )
     publisher = publisher_factory(valid_storage())
 
     with pytest.raises(sa.exc.SQLAlchemyError, match="injected final index failure"):
         await publisher.publish(canonical_two_task_import)
 
-    assert calls == 2
+    assert len(indexed) == 2
     assert await canonical_publication_count(session) == 0
     assert await imported_task_count(session) == 0
 

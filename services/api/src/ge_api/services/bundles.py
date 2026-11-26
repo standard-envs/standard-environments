@@ -59,7 +59,7 @@ from typing import Any
 import pathspec
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.attributes import instance_state, set_committed_value
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import Task, TaskDraft, ValidityGateResult
@@ -987,9 +987,11 @@ async def _supersede(session: AsyncSession, tasks: Sequence[Task]) -> None:
         (task.org, task.name, task.version - 1): task.task_id for task in tasks
     }
     for loaded in list(session.identity_map.values()):
-        held = sa.inspect(loaded).dict
+        if not isinstance(loaded, Task):
+            continue
+        held = instance_state(loaded).dict
         key = (held.get("org"), held.get("name"), held.get("version"))
-        if isinstance(loaded, Task) and key in successor:
+        if key in successor:
             set_committed_value(loaded, "superseded_by_task_id", successor[key])
     for task in tasks:
         if (

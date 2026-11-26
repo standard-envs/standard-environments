@@ -116,7 +116,11 @@ async def lock_keys(
     given; *extended* hashes with `hashtextextended` instead of `hashtext`."""
     if not keys:
         return
-    keyed = sa.func.unnest(text_array(keys)).table_valued("k", with_ordinality="n")
+    keyed = (
+        sa.func.unnest(text_array(keys))
+        .table_valued("k", with_ordinality="n")
+        .render_derived()
+    )
     # OFFSET 0 keeps the sorted subquery unflattened, and Postgres evaluates volatile
     # target-list calls after the sort, so the locks are taken in exactly this order.
     ordered = (
