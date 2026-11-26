@@ -316,7 +316,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                         index += 2 if current in _WRAPPER_OPTIONS["env"] else 1
                     elif SHELL_ASSIGNMENT.match(current) or (
                         words[index][:1] in {QUOTED, PARAM}
-                        and not current.replace("$", "")
+                        and not current.replace("$", "").replace("`", "")
                     ):
                         assigned = True
                         index += 1
