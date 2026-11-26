@@ -442,6 +442,9 @@ async def test_a_driver_error_other_than_the_bind_limit_is_sent_once():
     cause = asyncpg.exceptions.InterfaceError(
         "cannot perform operation: another operation is in progress"
     )
+    # Review finding answered: this is the chain SQLAlchemy's `_handle_exception` raises
+    # (`raise translated from error`), and the 1,000-builder test above sends a real
+    # refused union through that path, so a change to the wrapping turns that test red.
     orig = AsyncAdapt_asyncpg_dbapi.InterfaceError(f"{type(cause)}: {cause}")
     orig.__cause__ = cause
     refused = sa.exc.InterfaceError("SELECT", None, orig)
