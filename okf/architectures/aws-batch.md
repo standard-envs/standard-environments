@@ -71,4 +71,4 @@ returned as a Harbor `ec2` host lane on 2026-10-02, which was retired on 2026-10
 
 ## Skill2Env integration (2026-10-01)
 
-The runner factory registers Skill2Env as a purpose-specific runner for its configured backend; another lane cannot run that job. The shared image builder adds a dedicated `skill2env` target and repository while preserving the AWS target and toolchain contract. Hosted Skill2Env remains disabled pending separate GCP acceptance.
+The runner factory registered Skill2Env as a purpose-specific runner for its configured backend, and the shared image builder added a `skill2env` target and repository. Skill2Env was removed on 2026-11-21 (#2571): the factory and the GCP Batch runner register nothing for it, and the image builder has no `skill2env` provider or Dockerfile target. See [Skill2Env](skill2env-authoring.md).

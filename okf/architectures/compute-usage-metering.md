@@ -321,9 +321,9 @@ Every Batch VM started for a user carries the label `ge-user`, that user's `User
 Google's own billing tools can show spend by user without these books. `BatchJobRequest.user_id`
 is the one place it is set. `GoogleBatchClient` writes it as `USER_LABEL` on the job and its
 allocation policy, and Batch copies allocation labels onto each VM and disk. Trial phases take
-the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), skill2env phases the
-request's `owner_id`, and `gcpbatch`-lane plugin runs their launcher, whom their usage attempt
-also names (the credential owner pays only the model gateway's tokens). The value is the UUID,
+the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), and `gcpbatch`-lane
+plugin runs take their launcher, whom their usage attempt also names (the credential owner
+pays only the model gateway's tokens). The value is the UUID,
 never an email: label values cannot hold `@` or `.`, and the export would carry personal data.
 An id outside `[a-z0-9_-]{1,63}` (only a CLI-made id can be) is left off with a warning. That
 is the ASCII part of Google's label rule, which also allows international lowercase letters;
@@ -331,8 +331,7 @@ they are not attempted, because Batch refuses the whole job over a label it reje
 VM ran for and does not apply "Who pays": a preempted attempt these books give the platform
 still carries its user. The rollout cutoff differs by lane. A trial carries it only when it was
 submitted after this shipped, because a trial handle saved before has no `submitted_by` and its
-later phases start unlabelled. A skill2env conversion in flight at deploy labels each phase it
-launches afterwards, because the owner comes from the request it stored at submit.
+later phases start unlabelled.
 
 No test reaches Google, so the first labelled job after deploy is the proof:
 `gcloud batch jobs describe` shows `ge-user` on the job, `gcloud compute instances describe` and

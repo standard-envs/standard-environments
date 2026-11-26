@@ -104,7 +104,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
     |   |   1. Pulls task bundle from CAS (SHA-256)                      |   |
     |   |   2. Starts Agent Container (<dataset>-env:<version>)          |   |
     |   |   3. Injects Agent Credential (e.g. AGY / Claude OAuth)        |   |
-    |   |   4. Streams trajectory & agent actions via SSE                |   |
+    |   |   4. Pushes live step batches to its job's live/ prefix in GCS |   |
     |   |   5. Collects explicitly declared artifacts (e.g. /workdir)    |   |
     |   +-------------------------------+--------------------------------+   |
     |                                   |                                    |
@@ -126,7 +126,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
     |   |   3. Injects Judge Credentials (e.g. REWARDKIT_JUDGE)          |   |
     |   |   4. Executes tests/test.sh calling RewardKit                  |   |
     |   |   5. Emits CTRF reward.json & reward-details.json              |   |
-    |   |   6. Signs output with _ge_evidence_authority="batch_attested" |   |
+    |   |   6. Writes done.json; ingestion grants batch_attested         |   |
     |   +----------------------------------------------------------------+   |
      ========================================================================
 ```
@@ -134,7 +134,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 ## Core Execution Lifecycle
 
 ### Phase 1: The Agent Virtual Machine
-1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415). Since 2026-11-14 (#1785) a named disk replaces that default as the floor of the derived disk below, so the VM gets the larger of the named disk and what the task needs; before, it replaced the derived disk even when smaller. The settled disk is stored as `GcpBatchHandle.boot_disk_gb` (the job's own disk travels as `job_submissions.sandbox_disk_gib`), and both phases' Batch requests and the runner's `SSD_TOTAL_GB` placement fit read it; retries keep the source job's disk. Since 2026-11-14 (#1890) the worker's group-sizing path counts the same disk, and since 2026-11-16 (#1898) each sibling's own: `GcpBatchRunner.launch_need(spec)` runs `submit`'s own shape rule and returns the agent phase's need and the settled disk, which the worker stores once per child job in `job_launch_needs` and sums per quota row (`worker-loop.md`, "Run-group placement waves"). A sibling with no kept need (its shape refused, or a read fallen back) counts on the group's type at the deciding job's disk: the disk its handle names on a re-pick (`handle_boot_disk`), its kept need's on the seed, else its `disk_gb`; a refused one's `submit` then refuses it with the reason. Before, the seed counted every sibling at the seeding job's derived disk (`launch_boot_disk`) and the re-pick every sibling at the deciding job's handle disk. A baked image must be baked at or below the disk it will boot on. With `GcpBatchSettings.external_ip` (`GE_GCPBATCH__EXTERNAL_IP`, off by default, on in the deployment since 2026-11-10) the VM takes a temporary public address and its traffic skips Cloud NAT; it then draws one address from the region's `IN_USE_ADDRESSES` row, which the same placement fit counts. Ingress is denied by the VPC either way, and Skill2Env's phase VMs follow the same setting.
+1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415). Since 2026-11-14 (#1785) a named disk replaces that default as the floor of the derived disk below, so the VM gets the larger of the named disk and what the task needs; before, it replaced the derived disk even when smaller. The settled disk is stored as `GcpBatchHandle.boot_disk_gb` (the job's own disk travels as `job_submissions.sandbox_disk_gib`), and both phases' Batch requests and the runner's `SSD_TOTAL_GB` placement fit read it; retries keep the source job's disk. Since 2026-11-14 (#1890) the worker's group-sizing path counts the same disk, and since 2026-11-16 (#1898) each sibling's own: `GcpBatchRunner.launch_need(spec)` runs `submit`'s own shape rule and returns the agent phase's need and the settled disk, which the worker stores once per child job in `job_launch_needs` and sums per quota row (`worker-loop.md`, "Run-group placement waves"). A sibling with no kept need (its shape refused, or a read fallen back) counts on the group's type at the deciding job's disk: the disk its handle names on a re-pick (`handle_boot_disk`), its kept need's on the seed, else its `disk_gb`; a refused one's `submit` then refuses it with the reason. Before, the seed counted every sibling at the seeding job's derived disk (`launch_boot_disk`) and the re-pick every sibling at the deciding job's handle disk. A baked image must be baked at or below the disk it will boot on. With `GcpBatchSettings.external_ip` (`GE_GCPBATCH__EXTERNAL_IP`, off by default, on in the deployment since 2026-11-10) the VM takes a temporary public address and its traffic skips Cloud NAT; it then draws one address from the region's `IN_USE_ADDRESSES` row, which the same placement fit counts. Ingress is denied by the VPC either way.
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes, four times when the
    task's separate verifier environment is built on the grader VM, + declared
@@ -495,7 +495,7 @@ New Batch launches pass `GE_BATCH_SECRET_VERSION`, a Secret Manager reference.
 The trusted runner fetches the role payload after startup; Batch receives no
 resolved secret environment value to print in its Docker command log. Agent,
 grader and regrade launches share this transport. Older payload environment
-input remains accepted during rollout. Skill2Env generation uses the same reader.
+input remains accepted during rollout.
 
 
 1. **Role credential delivery**: the runner projects agent and verifier credentials into their respective environments; a shared verifier grades in the agent container, and the trusted host receives both roles' payload.
@@ -548,7 +548,8 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
 5. **A VM token cannot delete or alter a stored run tree under `sha256/`; `jobs/` is mutable shared scratch (454)**: `infra/gcpbatch/main.tf` grants the
    runner identity `objectViewer` on the bucket, `objectCreator` only under `sha256/` (trees are
    uploaded with `if_generation_match=0`, never overwritten) and `objectAdmin` only under
-   `jobs/`, `skill2env/generation/` and `skill2env/validation/`,
+   `jobs/`, `skill2env/generation/` and `skill2env/validation/` (the last two outlive the
+   removed Skill2Env conversion, which was their only writer),
    the live scratch it does rewrite (`live/harbor.log.tail`, `live/<trial>/meta.json`,
    `done.json`). Reading is unconditional because GCS evaluates `objects.list` on the bucket, and
    `LiveRelayPush._highest_sequence` lists `jobs/<job>/<phase>/live/<trial>/batches/` to resume
@@ -1075,10 +1076,6 @@ list covered only the regions the settings name, so the reconcile counted that j
 `BatchPluginJobs.executions`, the look for plugin runs on Batch, reads each wanted job by name
 the same way.
 
-## Skill2Env client sharing
+## Skill2Env (removed)
 
-`GcpBatchRunner.client_channels()` delegates to the existing `_c()` method so purpose-specific Skill2Env phase runners can use the estate's client bundle. The registered owner still controls lazy acquisition, transport recovery and closure. This accessor supplies neither phase admission nor hosted acceptance; ordinary agent/grader placement and credential scoping retain their existing paths.
-
-## Skill2Env authoring jobs
-
-Local `skill2env_generate` jobs use Docker and separate generation and validation processes through the existing worker lifecycle. Only generation receives native Codex auth. The optional GCP adapter supports distinct phase identities and fresh instances, but this plugin provisions no cloud resources and hosted acceptance is deferred. See [Skill2Env](skill2env-authoring.md).
+Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-authoring.md)), and no phase runner uses the Batch adapter for it. `GcpBatchRunner.client_channels()`, which shared the estate's client bundle with such runners, stays and only tests call it.
