@@ -11,6 +11,8 @@ from dataclasses import dataclass, replace
 from ge_core.gcp_batch.gpus import (
     GpuRequest,
     GpuUnavailable,
+    builtin_memory_mib,
+    builtin_vcpus,
     gpu_of,
     gpu_shapes,
     machine_of,
@@ -24,7 +26,7 @@ class PlacementConfigError(ValueError):
 
 
 #: Family prefix -> regional CPU quota metric (KTD10). Add a row, never a branch.
-#: None: the family draws on no CPU row; its GPU rows bind it (G2, per GCP).
+#: None: the family draws on no CPU row; its GPU rows bind it (G2, A2).
 QUOTA_METRIC_BY_FAMILY: dict[str, str | None] = {
     "e2": "CPUS",
     "n1": "CPUS",
@@ -36,6 +38,7 @@ QUOTA_METRIC_BY_FAMILY: dict[str, str | None] = {
     "c2d": "C2D_CPUS",
     "c3": "C3_CPUS",
     "g2": None,
+    "a2": None,
 }
 #: Spot capacity is one regional pool regardless of family.
 PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
@@ -75,6 +78,9 @@ def machine_vcpus(machine_type: str) -> int:
     machine_type = machine_of(machine_type)
     if machine_type in SHARED_CORE_VCPUS:
         return SHARED_CORE_VCPUS[machine_type]
+    built_in = builtin_vcpus(machine_type)
+    if built_in is not None:
+        return built_in
     parts = machine_type.split("-")
     if "custom" in parts:
         index = parts.index("custom") + 1
@@ -123,6 +129,9 @@ def machine_shape(machine_type: str) -> MachineShape | None:
             return MachineShape(vcpus, machine_memory_mb(base))
         except PlacementConfigError:
             return None
+    memory = builtin_memory_mib(base)
+    if memory is not None:
+        return MachineShape(vcpus, memory)
     family, _, rest = base.partition("-")
     ratio = MEMORY_MIB_PER_VCPU.get((family, rest.partition("-")[0]))
     return MachineShape(vcpus, vcpus * ratio) if ratio is not None else None

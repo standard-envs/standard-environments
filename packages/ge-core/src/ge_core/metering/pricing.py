@@ -19,6 +19,10 @@ FAMILY_SKU: dict[str, str] = {
     "e2": "E2",
     "n1": "N1 Predefined",
     "g2": "G2",
+    # Review finding shown invalid (PR 2784): the 2026-10-18 probe names n1 and g2
+    # only. A2 core and RAM use that G2 form. An unmatched prefix leaves the attempt
+    # unpriced, as compute-usage-metering says. Spot adds SPOT_PREFIX to this row.
+    "a2": "A2",
     "n2": "N2",
     "n2d": "N2D AMD",
     "c2d": "C2D AMD",

@@ -48,6 +48,7 @@ from ge_core.gcp_batch.placement import (
     PlacementCandidate,
     eligible_candidates,
     is_zero_wave,
+    phase_placement,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.models.review import ReviewState
@@ -1688,6 +1689,187 @@ async def test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types(
         "g2-standard-4",
     ]
     assert all(s.environment_kwargs["gpus"] == gpus for s in runner.submissions)
+
+
+def _east1_only() -> GcpBatchSettings:
+    """One home-region candidate. It sells L4 and does not sell A100-80GB."""
+    return GcpBatchSettings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            )
+        ]
+    )
+
+
+def _spec(job: JobSubmission) -> JobSpec:
+    """The launch spec `_with_placement_candidate` reads, without a submit."""
+    return JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        environment="gcpbatch",
+        environment_kwargs=dict(job.environment_kwargs),
+    )
+
+
+async def _solo(session: AsyncSession, gpu_types: list[str] | None) -> JobSubmission:
+    """A gcpbatch job with no run group. Optional GPU types are the agent's."""
+    job = await store.enqueue(
+        session, harbor_job_config={"n_attempts": 1}, environment="gcpbatch"
+    )
+    job.sandbox_project_id = "p"
+    job.sandbox_region = "us-east1"
+    if gpu_types is not None:
+        session.add(
+            JobSandboxGpu(
+                job_id=job.job_id, phase="agent", count=1, gpu_types=gpu_types
+            )
+        )
+    await session.commit()
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    return job
+
+
+async def test_a_solo_l4_agent_and_a100_grader_keeps_the_estate_floor(
+    session, users
+) -> None:
+    """Agent L4 and grader A100-80GB. us-east1 sells L4; machine_type stays unset."""
+    job = await _solo(session, None)
+    session.add_all(
+        [
+            JobSandboxGpu(job_id=job.job_id, phase="agent", count=2, gpu_types=["L4"]),
+            JobSandboxGpu(
+                job_id=job.job_id, phase="grader", count=1, gpu_types=["A100-80GB"]
+            ),
+        ]
+    )
+    await session.commit()
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, _east1_only())
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
+    assert placed.environment_kwargs["placement_candidate_index"] == 0
+    assert "machine_type" not in placed.environment_kwargs
+    graded, _ = phase_placement(_east1_only(), placed.environment_kwargs, "grader")
+    assert graded.machine_type == "a2-ultragpu-1g"
+
+
+async def test_a_solo_regrade_does_not_require_the_agent_gpu(session, users) -> None:
+    """A regrade places the grader. An unsold agent GPU does not fail it."""
+    source = await store.enqueue(
+        session, harbor_job_config={"n_attempts": 1}, environment="gcpbatch"
+    )
+    job = await _solo(session, ["A100-80GB"])
+    job.source_agent_job_id = source.job_id
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, _east1_only())
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
+    assert placed.environment_kwargs["placement_candidate_index"] == 0
+    assert "machine_type" not in placed.environment_kwargs
+
+
+async def test_a_capacity_less_a100_group_skips_a_non_seller(session, users) -> None:
+    """us-south1 does not sell A100-80GB. The pick after us-central1 is us-east5."""
+    job = await _solo(session, ["A100-80GB"])
+    settings = GcpBatchSettings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a", "us-east4-b", "us-east4-c"],
+                subnetwork="ge-batch-subnet-us-east4",
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-central1",
+                zones=["us-central1-a", "us-central1-b", "us-central1-c"],
+                subnetwork="ge-batch-subnet-us-central1",
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-south1",
+                zones=["us-south1-a", "us-south1-b", "us-south1-c"],
+                subnetwork="ge-batch-subnet-us-south1",
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east5",
+                zones=["us-east5-a", "us-east5-b", "us-east5-c"],
+                subnetwork="ge-batch-subnet-us-east5",
+                machine_types=["e2-standard-4"],
+            ),
+        ]
+    )
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, settings)
+    fitted, metric, *_rest = await service._group_eligible_from(job, runner)(3, 1)
+    assert metric is None
+    assert fitted is not None and fitted.index == 4 and fitted.region == "us-east5"
+
+
+async def test_a_solo_a100_uses_a_later_seller(session, users) -> None:
+    """us-east1 does not sell A100-80GB. The solo index is the later seller."""
+    job = await _solo(session, ["A100-80GB"])
+    settings = GcpBatchSettings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-c"],
+                subnetwork="ge-batch-subnet-us-east4",
+                machine_types=["n2-standard-4"],
+            ),
+        ]
+    )
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, settings)
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
+    assert placed.environment_kwargs["placement_candidate_index"] == 1
+    assert "machine_type" not in placed.environment_kwargs
+
+
+async def test_a_solo_cpu_job_does_not_pin_a_machine_type(session, users) -> None:
+    """A solo CPU job stays at index 0 and does not name a machine type."""
+    job = await _solo(session, None)
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, _east1_only())
+    placed = await service._with_placement_candidate(session, job, runner, _spec(job))
+    assert placed.environment_kwargs["placement_candidate_index"] == 0
+    assert "machine_type" not in placed.environment_kwargs
+
+
+async def test_an_a100_group_with_no_seller_fails_before_submit(session, users) -> None:
+    """A100-80GB in us-east1 only fails as environment_configuration."""
+    _, [job] = await _seed_group(session, count=1)
+    session.add(
+        JobSandboxGpu(
+            job_id=job.job_id, phase="agent", count=1, gpu_types=["A100-80GB"]
+        )
+    )
+    await session.commit()
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, _east1_only())
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    await session.commit()
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "environment_configuration"
+    assert job.failure_retryable is False
+    assert job.attempts == 0
+    assert runner.submissions == []
 
 
 async def test_a_mixed_group_never_hands_a_sibling_a_shape_of_the_other_class(

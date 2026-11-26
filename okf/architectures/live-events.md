@@ -995,7 +995,8 @@ authorization and durable evidence rules.
    any row whose adoption raised, reusing already-armed live supervisor waiters) to arm
    kernel exit waiters (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS, implemented
    in `local_runner_waiters.py`) before the dead-pid check on live supervisors, closing the
-   just-opened exit handle when that check raises. Separate
+   just-opened exit handle when that check raises. uv's CPython has no `os.pidfd_open`, so
+   that Linux open goes through libc. Separate
    supervisor and runtime registrations, each fenced by the job's launch epoch (an object
    `clear_job` drops, so a retired job leaves no per-job entry), keep kernel-confirmed
    supervisor exit proof across `_status_sync` even when a runtime waiter arms

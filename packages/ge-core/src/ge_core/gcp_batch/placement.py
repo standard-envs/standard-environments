@@ -28,6 +28,7 @@ from ge_core.gcp_batch.gpus import (
     gpu_requests,
     gpu_shapes,
     machine_of,
+    zones_for,
 )
 from ge_core.gcp_batch.machine_types import (
     PREEMPTIBLE_METRIC,
@@ -92,6 +93,7 @@ __all__ = [
     "machine_memory_mb",
     "machine_vcpus",
     "phase_placement",
+    "declared_fallback",
     "QuotaRowAbsent",
     "phase_shapes",
     "quota_metric_for",
@@ -813,6 +815,8 @@ async def eligible_candidates(
     async def check(
         index: int, candidate: PlacementCandidate
     ) -> EligibleCandidate | None:
+        if not _region_sells(candidate, machine_type):
+            return None  # a non-seller stays, so later indexes do not move
         siblings = by_lead[leads[index]]
         if not siblings:
             return None  # no type of this candidate's CPU family holds any sibling
@@ -932,8 +936,8 @@ async def global_pacing_holds(
     requested_machine_type: str | None,
     group_size: int,
 ) -> bool:
-    """True while `CPUS_ALL_REGIONS` admits the whole paced group under no shape
-    the runner may place (frXXq, frd5b); a failed read stays conservative."""
+    """True while `CPUS_ALL_REGIONS` admits no CPU shape the runner may place.
+    A GPU-only family does not draw that row; a failed read stays conservative."""
     shapes = {
         t for c in settings.placements for t in try_list(c, requested_machine_type)
     }
@@ -942,8 +946,13 @@ async def global_pacing_holds(
         shapes &= offered  # frips: an unoffered fallback cannot release the hold
     if not shapes:
         return True
+    cpu_shapes = {shape for shape in shapes if quota_metric_for(shape) is not None}
+    if not cpu_shapes:
+        return False
     try:
-        fit = await _global_metric_fit(capacity, min(machine_vcpus(t) for t in shapes))
+        fit = await _global_metric_fit(
+            capacity, min(machine_vcpus(shape) for shape in cpu_shapes)
+        )
     except _CapacityReadFailed:
         return True  # conservative on a transient read
     return fit is not None and fit.fit < max(group_size, 1)
@@ -986,6 +995,8 @@ async def binding_metric(
         zip(settings.placements, tried, strict=True)
     ):
         for machine_type in shapes:
+            if not _region_sells(candidate, machine_type):
+                continue
             cpu = cpu_settings if _gpu_of(machine_type) is not None else None
             # Zero means no sibling fits alone: the row refusing the smallest binds.
             siblings = launches(
@@ -1096,6 +1107,54 @@ def phase_shapes(
     return shapes
 
 
+def _zones_for(shapes: list[str]) -> tuple[str, ...] | None:
+    """`zones_for`, with a malformed GPU shape as `PlacementConfigError`."""
+    try:
+        return zones_for(shapes)
+    except GpuUnavailable as exc:
+        raise PlacementConfigError(str(exc)) from None
+
+
+def _region_sells(candidate: PlacementCandidate, machine_type: str) -> bool:
+    """True when `machine_type` is unrestricted or this region is on its zone list."""
+    allowed = _zones_for([machine_type])
+    if not allowed:
+        return True
+    if candidate.zones:
+        return any(zone in allowed for zone in candidate.zones)
+    prefix = f"{candidate.region}-"
+    return any(zone.startswith(prefix) for zone in allowed)
+
+
+def declared_fallback(
+    settings: GcpBatchSettings, requested: str | None, vm_count: int
+) -> EligibleCandidate:
+    """First shape a configured region sells, else `PlacementConfigError`."""
+    for index, candidate in enumerate(settings.placements):
+        for machine_type in try_list(candidate, requested):
+            if _region_sells(candidate, machine_type):
+                return as_eligible(index, candidate, machine_type, vm_count)
+    raise PlacementConfigError("no configured region sells the requested shape")
+
+
+def _limit_zones(settings: GcpBatchSettings, shapes: list[str]) -> GcpBatchSettings:
+    """Narrow zones to what `shapes` sell. Keep each candidate's declared index."""
+    allowed = _zones_for(shapes)
+    if not allowed:
+        return settings
+    kept = []
+    for candidate in settings.placements:
+        if candidate.zones:
+            zones = [zone for zone in candidate.zones if zone in allowed]
+        else:
+            prefix = f"{candidate.region}-"
+            zones = [zone for zone in allowed if zone.startswith(prefix)]
+        kept.append(
+            candidate.model_copy(update={"zones": zones}) if zones else candidate
+        )
+    return settings.model_copy(update={"placements": kept})
+
+
 def phase_placement(
     settings: GcpBatchSettings,
     environment_kwargs: Mapping[str, Any],
@@ -1105,7 +1164,7 @@ def phase_placement(
     its GPU shapes, so it can never land on a CPU type (fail closed)."""
     shapes = phase_shapes(settings, environment_kwargs, phase)
     if shapes:
-        return settings.for_shapes(shapes), None
+        return _limit_zones(settings.for_shapes(shapes), shapes), None
     raw = environment_kwargs.get("machine_type")
     requested = str(raw) if raw else None
     # A GPU group's decided shape never sizes a CPU phase.

@@ -728,7 +728,8 @@ re-ranks away from that candidate. A stale report, naming a candidate the
 decision has already left, moves nothing. A hold already held, or a queued job
 with capacity in hand, is never released to follow a backward move. Without a
 capacity client the observer keeps the older declared-order rule: forward only,
-following the runner's own start (R4). The non-reserving path (reserve_first off,
+following the runner's own start (R4). A stall's forward step skips a region that
+does not sell the shape. The non-reserving path (reserve_first off,
 or SPOT) records no marks, and `_next_target` still walks declared order forward.
 
 The GCP Batch stall-mover (`GcpBatchRunner._request_advance`) consults the
@@ -763,6 +764,12 @@ full pass whose re-ranked answer offered nothing untried. A job the group's
 decision told "zero wave" tried no position, so when its own `binding_metric`
 read then finds quota and an offered zone, it waits for the next poll instead of
 refusing, since a group can flip between zero and paced waves as VMs finish.
+When no configured region sells any requested shape, `declared_fallback`
+(`ge_core.gcp_batch.placement`) raises `PlacementConfigError`. The launch
+calls `fail_unstarted_launch` with `environment_configuration` and
+`failure_retryable` false (`ge_worker.service`). `store.nack` would requeue.
+A solo job places its live phase: a regrade places the grader. The chosen GPU
+host is not copied into `machine_type`.
 A reservation insert
 that fails with `QUOTA_EXCEEDED` (every observed one names `CPUS_ALL_REGIONS`)
 or `INTERNAL_ERROR` is classified by `_probe`'s `_INSERT_FAILURE_MARKS`

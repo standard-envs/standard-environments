@@ -90,6 +90,10 @@ from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementCandidate,
     PlacementConfigError,
+    # Review asked to export the two helpers below. Invalid. Same package.
+    # phase_placement is the public entry. The runner applies that zone filter.
+    _limit_zones,
+    _region_sells,
     as_eligible,
     binding_metric,
     eligible_candidates,
@@ -1497,6 +1501,7 @@ class GcpBatchRunner:
                 out[machine_type] = {
                     index: as_eligible(index, c, machine_type)
                     for index, c in enumerate(s.placements)
+                    if _region_sells(c, machine_type)
                 }
                 continue
             found = await eligible_candidates(
@@ -3333,7 +3338,9 @@ class GcpBatchRunner:
     def _placement_settings(self, typed: GcpBatchHandle) -> GcpBatchSettings:
         """The live phase's candidates: a GPU phase tries its GPU shapes only."""
         shapes = typed.gpu_shapes.get(typed.phase.value)
-        return self._settings.for_shapes(shapes) if shapes else self._settings
+        if not shapes:
+            return self._settings
+        return _limit_zones(self._settings.for_shapes(shapes), shapes)
 
     def _machine_type_of(
         self, typed: GcpBatchHandle, phase: BatchPhase | None = None

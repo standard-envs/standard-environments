@@ -251,6 +251,49 @@ def test_each_bill_sku_names_its_part() -> None:
     }
 
 
+def test_an_a2_ultragpu_attempt_prices_cores_ram_and_the_80gb_gpu() -> None:
+    """170 GiB and 12 vCPUs, priced as A2 core, A2 RAM and the A100 80GB GPU."""
+    from ge_core.gcp_batch.machine_types import MachineShape, machine_shape
+
+    assert machine_shape("a2-ultragpu-1g") == MachineShape(12, 170 * 1024)
+    assert machine_shape("a2-ultragpu-8g") == MachineShape(96, 8 * 170 * 1024)
+    rows = [
+        *PRICES,
+        _row("A2 Instance Core running in Americas", "hour", "0.10"),
+        _row("A2 Instance Ram running in Americas", "gibibyte hour", "0.01"),
+        _row("Nvidia Tesla A100 80GB GPU running in Americas", "hour", "2.00"),
+    ]
+    shape = _batch(
+        machine_type="a2-ultragpu-1g",
+        vcpus=Decimal(12),
+        memory_mib=170 * 1024,
+        boot_disk_gib=None,
+        gpu_type="A100-80GB",
+        gpu_count=1,
+    )
+    found = estimate(shape, Decimal(3600), rows, OCT)
+    assert found is not None and found.cents == 490  # 1.20 + 1.70 + 2.00
+
+
+def test_a100_80gb_offering_names_the_priced_sku() -> None:
+    """The A2 shape's gpu_type is the GPU_SKU key, so the bill line is that GPU."""
+    from ge_core.gcp_batch.gpus import gpu_of
+    from ge_core.metering.pricing import GPU_SKU, part_of, part_uses
+
+    gpu = gpu_of("a2-ultragpu-1g")
+    assert gpu is not None and gpu.gpu_type == "A100-80GB"
+    model = GPU_SKU[gpu.gpu_type]
+    assert model == "Nvidia Tesla A100 80GB GPU"
+    shape = _batch(
+        machine_type="a2-ultragpu-1g",
+        vcpus=Decimal(12),
+        gpu_type=gpu.gpu_type,
+        gpu_count=gpu.gpus,
+    )
+    assert part_uses(shape)[f"gpu:{model}"] == Decimal(gpu.gpus)
+    assert part_of(f"{model} running in Americas") == f"gpu:{model}"
+
+
 def test_an_attempt_uses_each_part_it_ran_on() -> None:
     """Per second: its vCPUs, GiB of RAM, boot disk GiB and GPUs by model."""
     from ge_core.metering.pricing import part_uses

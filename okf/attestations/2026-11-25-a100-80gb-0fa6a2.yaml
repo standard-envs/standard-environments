@@ -1,0 +1,140 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:24:06.421885Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks section against gcp_batch/gpus.py GPU_OFFERINGS, builtin_vcpus, zones_for, machine_types.QUOTA_METRIC_BY_FAMILY a2 None, and placement._limit_zones. The rest of the note was not re-read."
+  details: "A100-80GB a2-ultragpu-1g/2g/4g/8g 12 vCPUs per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. NVIDIA_A100_80GB_GPUS PREEMPTIBLE_NVIDIA_A100_80GB_GPUS. Granted 4 on-demand and 4 preemptible in us-central1 and us-east4 at 2026-11-25T18:10Z. Raises to 8 pending. us-east5 granted 0."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:38:35.162615Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks section against gpus.py GPU_OFFERINGS, builtin_vcpus, builtin_memory_mib, zones_for, machine_types.machine_shape, QUOTA_METRIC_BY_FAMILY a2 None, pricing.FAMILY_SKU a2, and placement._limit_zones region expansion. The rest of the note was not re-read."
+  details: "A100-80GB a2-ultragpu-1g/2g/4g/8g. 12 vCPUs and 170 GiB per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. Region-level candidates take those zones. FAMILY_SKU a2. NVIDIA_A100_80GB_GPUS. Granted 4 on-demand and 4 preemptible in us-central1 and us-east4 at 2026-11-25T18:10Z. Raises to 8 pending. us-east5 granted 0."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:42:26.061139Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks section against gpus.py GPU_OFFERINGS, builtin_vcpus, builtin_memory_mib (170 GiB per GPU), zones_for, and placement._limit_zones. The rest of the note was not re-read."
+  details: "A100-80GB a2-ultragpu-Ng 12 vCPUs and 170 GiB per GPU. Zones us-central1-a us-central1-c us-east4-c us-east5-a us-east5-b. Region-level candidates in a selling region take those zones. Granted 4 on-demand and 4 preemptible in us-central1 and us-east4 at 2026-11-25T18:10Z. Raises to 8 pending. us-east5 granted 0."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:42:27.170083Z"
+  kind: reread
+  status: pass
+  method: "Read the regional-quota paragraph against machine_types.QUOTA_METRIC_BY_FAMILY a2 None and gpus.py A100-80GB. The rest of the note was not re-read."
+  details: "G2 and A2 draw no CPUS row. a2-ultragpu-Ng is 12 vCPUs and 170 GiB per GPU. NVIDIA_A100_80GB_GPUS granted 4 on-demand and 4 preemptible in us-central1 and us-east4 at 2026-11-25T18:10Z. Raises to 8 pending. us-east5 granted 0."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T18:42:28.593284Z"
+  kind: reread
+  status: pass
+  method: "Read the estimate paragraph against pricing.FAMILY_SKU a2, GPU_SKU A100-80GB, and machine_types.machine_shape. The rest of the note was not re-read."
+  details: "FAMILY_SKU a2 is A2. machine_shape a2-ultragpu-1g is 12 vCPUs and 170 GiB. A prefix the bill does not use leaves the attempt unpriced."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T19:59:04.057038Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks section against placement._limit_zones (keeps every candidate; a selling region-level candidate takes offering zones), _region_sells, check and binding_metric (skip a region that sells none), and declared_fallback (PlacementConfigError when none sell). The 2026-11-25T18:10Z grant of 4 on-demand and 4 preemptible in us-central1 and us-east4, raises to 8 pending, and us-east5 granted 0 is an operator fact, not a value the code computes. The rest of the note was not re-read."
+  details: "phase_placement keeps declared indexes. Non-seller stays. declared_fallback PlacementConfigError. Grant 4 on-demand and 4 preemptible us-central1 us-east4 2026-11-25T18:10Z. Raises to 8 pending. us-east5 granted 0."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T19:59:05.181087Z"
+  kind: reread
+  status: pass
+  method: "Read the regional-quota paragraph against machine_types.QUOTA_METRIC_BY_FAMILY a2 None. The 2026-11-25T18:10Z grant of 4 on-demand and 4 preemptible in us-central1 and us-east4, raises to 8 pending, and us-east5 granted 0 is an operator fact, not a value the code computes. The rest of the note was not re-read."
+  details: "A2 draws no CPUS row. NVIDIA_A100_80GB_GPUS granted 4 on-demand and 4 preemptible in us-central1 and us-east4 at 2026-11-25T18:10Z. Raises to 8 pending. us-east5 granted 0."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T19:59:06.283730Z"
+  kind: reread
+  status: pass
+  method: "Read the estimate paragraph against pricing.FAMILY_SKU (the 2026-10-18 probe names n1 and g2 only; a2 is A2) and the sentence that an unmatched prefix leaves the attempt unpriced. The rest of the note was not re-read."
+  details: "2026-10-18 probe names n1 and g2 only. FAMILY_SKU a2 is A2. Unmatched prefix leaves the attempt unpriced."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T19:59:07.357656Z"
+  kind: reread
+  status: pass
+  method: "Read the PlacementConfigError sentence against placement.declared_fallback and the ge_worker.service launch handler (nack failure_reason environment_configuration, failure_retryable False). The rest of the note was not re-read."
+  details: "declared_fallback raises PlacementConfigError when no configured region sells. Launch nack environment_configuration not retryable."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T20:32:04.831310Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks sentence that _placement_settings applies the same narrowing against gcp_batch_runner._placement_settings, which calls _limit_zones after for_shapes. The rest of the note was not re-read."
+  details: "runner _placement_settings calls _limit_zones. Declared indexes kept. Zones that do not sell the shape are dropped."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T21:07:13.372114Z"
+  kind: reread
+  status: pass
+  method: "Read the fail_unstarted_launch sentence against ge_worker.service PlacementConfigError and store.nack. The rest of the note was not re-read."
+  details: "PlacementConfigError calls fail_unstarted_launch environment_configuration failure_retryable false. store.nack requeues while attempts remain."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T21:07:14.666580Z"
+  kind: reread
+  status: pass
+  method: "Read the declared_fallback sentence against placement.declared_fallback. The 18:10 grant sentence and the rest of the note were not re-read."
+  details: "declared_fallback returns the first shape a configured region sells. It raises only when none sell."
+- note: "okf/architectures/capacity-model.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T21:36:47.090250Z"
+  kind: reread
+  status: pass
+  method: "Read the malformed-shape sentence against placement._zones_for and the unregistered-count sentence against gpus._ultra_gpus. The 18:10 grant sentence and the rest of the note were not re-read."
+  details: "zones_for GpuUnavailable becomes PlacementConfigError. a2-ultragpu-3g is not a registered A100-80GB shape."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T22:09:31.599267Z"
+  kind: reread
+  status: pass
+  method: "Read the solo live-phase sentences against ge_worker.service else: phase is grader when source_agent_job_id is set, else agent, and only the candidate index is written. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "Solo places the live phase. A regrade places the grader. The GPU host is not copied into machine_type."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-25T22:37:12.226213Z"
+  kind: reread
+  status: pass
+  method: "Read the no-capacity _eligible sentence against gcp_batch_runner._eligible, which skips a candidate when _region_sells is false. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "No capacity client still skips a candidate that does not sell the shape."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T00:13:32.406937Z"
+  kind: reread
+  status: pass
+  method: "Read the no-capacity forward sentence against JobService._group_eligible_from, which calls declared_fallback on the placements from the stall start. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "No capacity client still walks declared order forward and skips a region that does not sell the shape."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T00:14:26.578438Z"
+  kind: reread
+  status: pass
+  method: "Read the no-capacity _eligible sentence and the new private-helper sentence against gcp_batch_runner imports of _limit_zones and _region_sells. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "Runner keeps _limit_zones and _region_sells. phase_placement stays the public entry."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T00:18:16.468933Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stall sentence against the seller binding in _group_eligible_from. The name is not the later optional found. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "No capacity client still walks declared order forward and skips a region that does not sell the shape."
+- note: "okf/architectures/live-events.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T01:32:40.901221Z"
+  kind: reread
+  status: pass
+  method: "Read the pidfd sentence against _open_linux_pidfd, which uses os.pidfd_open when present and libc otherwise. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "Linux pidfd open uses libc when os.pidfd_open is absent."
+- note: "okf/architectures/in-app-docs.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T01:33:06.467406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for pidfd and local runner. The only hit is the live-events resource link. The note body was not re-read. The 2026-11-25T18:10Z grant sentence was not re-read."
+  details: "Named because live-events.md changed. No pidfd sentence in this note."

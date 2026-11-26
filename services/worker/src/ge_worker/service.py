@@ -249,15 +249,15 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
-from ge_core.gcp_batch.manifest import GRADER_PEAK
+from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
-    as_eligible,
+    PlacementConfigError,
     binding_metric,
+    declared_fallback,
     group_eligible_candidates,
     phase_placement,
     quota_paced_payload,
-    try_list,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.attempt_outcome import (
@@ -1725,11 +1725,16 @@ class JobService:
             if capacity is None:
                 if not 0 <= start < len(settings.placements):
                     return None, None, 0.0, 0.0
-                candidate = settings.placements[start]
+                later = settings.model_copy(
+                    update={"placements": list(settings.placements[start:])}
+                )
+                try:
+                    seller = declared_fallback(later, requested, vm_count)
+                except PlacementConfigError:
+                    return None, None, 0.0, 0.0
+                # The fallback's index is into this tail. Restore the declared one.
                 return (
-                    as_eligible(
-                        start, candidate, try_list(candidate, requested)[0], vm_count
-                    ),
+                    seller.model_copy(update={"index": seller.index + start}),
                     None,
                     0.0,
                     0.0,
@@ -1823,7 +1828,8 @@ class JobService:
         runner: JobRunner,
         spec: JobSpec,
     ) -> JobSpec:
-        """KTD3: a group child starts at the shared decision; a solo job at 0."""
+        """A group child starts at the shared decision.
+        A solo job uses the first seller."""
         index = 0
         decided_machine_type: str | None = None
         membership = await store.run_group_membership(session, job.job_id)
@@ -1873,13 +1879,25 @@ class JobService:
                 )
             index = decided
             await session.commit()
+        else:
+            # The index is the seller. The GPU host stays out of machine_type, so a
+            # later phase keeps the estate vCPU floor. A regrade places its grader.
+            phase = (
+                BatchPhase.GRADER
+                if job.source_agent_job_id is not None
+                else BatchPhase.AGENT
+            ).value
+            gcp, requested = phase_placement(
+                self._services.settings.gcpbatch, spec.environment_kwargs, phase
+            )
+            index = declared_fallback(gcp, requested, 1).index
         # The lock is gone once committed. A sibling that advances the group before
         # this submit is caught by the observer at the runner's create boundary:
         # `attempt_started` answers the settled candidate and the runner follows.
         kwargs = {**spec.environment_kwargs, "placement_candidate_index": index}
         if decided_machine_type and not kwargs.get("machine_type"):
-            # Every sibling submits the shape the group's headroom was sized on; the
-            # mark tells the runner the group chose it, so a bigger task still resizes.
+            # Every sibling submits the shape the group's headroom was sized on.
+            # The mark says the group chose it, so a bigger task still resizes.
             kwargs["machine_type"] = decided_machine_type
             kwargs["placement_machine_type"] = decided_machine_type
         return spec.model_copy(update={"environment_kwargs": kwargs})
@@ -1959,10 +1977,7 @@ class JobService:
         )
         if eligible:
             return eligible[0]
-        first = settings.placements[0]
-        return as_eligible(
-            0, first, try_list(first, requested_machine_type)[0], vm_count
-        )
+        return declared_fallback(settings, requested_machine_type, vm_count)
 
     def _runner_for(
         self, job: JobSubmission, *, session: AsyncSession | None = None
@@ -2653,6 +2668,17 @@ class JobService:
                 job,
                 error=str(exc),
                 failure_reason="runner_image_preparation_failed",
+                failure_retryable=False,
+                failure_stage=retry_failure_stage(job),
+            )
+            return job
+        except PlacementConfigError as exc:
+            await self._discard_grading_retry_wrapper(job)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_configuration",
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
             )
