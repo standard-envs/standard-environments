@@ -105,9 +105,10 @@ records are retained in this worktree's ignored
 remain under `/tmp/ge-direct-functional-0kIrJs/runner/`. These local artifacts
 are not published or guaranteed to survive removal of the workspace.
 
-The API returns 53 roster entries by default: 41 built-ins plus the twelve
-registered direct policies. `/agents/catalog` returns 67 unique entries: the
-same 41 built-ins plus all 26 maintained benchmark sources. Direct import
+The API returns 58 roster entries by default: 46 built-ins plus the twelve
+registered direct policies (53 with 41 built-ins when these runs were made).
+`/agents/catalog` returns 72 unique entries: the same 46 built-ins plus all 26
+maintained benchmark sources (67 then). Direct import
 failures remain visible as blocked catalog entries. GUI select-to-results
 acceptance remains unfinished.
 

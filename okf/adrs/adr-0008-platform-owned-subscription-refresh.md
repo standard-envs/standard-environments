@@ -170,6 +170,11 @@ or corrupt copies refuse the diagnostic read. This is read-time masking, not
 capture-time sanitization of raw artifacts. See the retained-job-log section in
 [run submission](../architectures/run-submission.md).
 
+Since 2026-09-29 new runs keep no such copy: the launch refuses a revoked injected
+credential under the secret-registry lock and sets `job_submissions.log_redaction_by_pattern`
+(`_capture_log_redaction_context`), and its logs are scrubbed on read by vault material and
+token patterns. Copies made before then keep the rules above until their runs are purged.
+
 ## Skill2Env integration (2026-10-01)
 
-The Skill2Env creator can rotate native Codex login state. After its VM stops, the worker reads the sealed generation-only Secret Manager channel and updates the admitted credential only if its vault bytes still match the launch value. A concurrently replaced credential is preserved. The worker then destroys the channel before validation; refreshed login state never enters task CAS or result manifests.
+The Skill2Env creator rotated native Codex login state. After its VM stopped, the worker read the sealed generation-only Secret Manager channel and updated the admitted credential only if its vault bytes still matched the launch value. A concurrently replaced credential was preserved. The worker then destroyed the channel before validation; refreshed login state never entered task CAS or result manifests. Skill2Env was removed on 2026-11-21 (#2571).

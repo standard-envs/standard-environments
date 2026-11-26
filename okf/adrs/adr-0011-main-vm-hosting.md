@@ -60,20 +60,24 @@ nightly window this ADR first set.
 ## Decision
 
 1. **One VM is production and the friends' site.** `ge-dev-main` is an e2-standard-2
-   running the API, web, worker and identity sync under compose; each opens Cloud SQL
+   running the API, web, worker and identity sync under compose (amended 2026-11-07: the
+   services are api, web, worker, score-worker and finish-worker, and the WorkOS identity
+   sync is a reconcile row in the worker); the API and each worker open Cloud SQL
    in-process with IAM login (amended 2026-09-30: the proxy sidecar is gone).
    It egresses from one reserved external address and SSH is IAP with OS Login
    (amended 2026-10-02: the Cloud NAT is gone and the fixed address is the VM's only
    way out; the VPC firewall still admits nothing but IAP SSH. The EC2 lane whose
    security group admitted that /32 was retired on 2026-10-05).
 2. **A Cloudflare named tunnel is the edge.** The remotely managed tunnel `ge-main`
-   routes `dev.general-environments.ai` to the web on `127.0.0.1:3000`. WorkOS invite-only
+   routes `dev.standardenvs.com` (`dev.general-environments.ai` until the 2026-11-04 rename,
+   #1451) to the web on `127.0.0.1:3000`. WorkOS invite-only
    sign-in is the one gate (owner, 2026-09-29: no Cloudflare Access screen in front), so
    WorkOS sign-up stays off in the environment the site uses.
-   The main domain is the public site in `landing/` (the landing page with its early-access
-   form, About, blog and contact), a Cloudflare Worker serving
-   static assets on its custom domain, off the VM entirely; `genenvs.ai` and both `www`
-   names redirect to it with a 301. No port is open.
+   The main domain, `standardenvs.com`, is the public site in `landing/` (the landing page
+   with its early-access form, About, blog and contact), a Cloudflare Worker serving
+   static assets on its custom domain, off the VM entirely; the old names, `genenvs.ai`
+   among them, each with its `www` name, redirect to it with a 301 (the
+   [main VM runbook](../runbooks/main-vm.md) lists them). No port is open.
 3. **The worker uses the hosted Temporal server over VPC peering.** Each process
    presents its own client certificate, kept as one Secret Manager version holding
    certificate then key, so a half-finished rotation never pairs mismatched halves.
