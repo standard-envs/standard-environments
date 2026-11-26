@@ -284,10 +284,13 @@ It reads the roster twice, both through `GET /agents` and one assembly
 - `agent=<name>` returns a one-row page for that agent, identical to its row
   in the full roster. It skips other agents' CLI catalogs (provider rows whose
   `harness` names another agent). An unknown name is a 404. With `version=`, a
-  stored CLI list reads at the picked release instead of the newest; a `version`
-  without `agent`, or a release the harness release catalog never held, is a 422,
-  also when several sign-ins and no default leave the read deriving no list (#1784).
-  Other agents ignore it.
+  stored CLI list reads at the picked release instead of the newest. A `version`
+  without `agent` is a 422. With version picking enabled, a pickable harness
+  refuses an uncataloged release before reading any model list, including when it
+  shares one list across releases. With version picking off, and for harnesses
+  without a release row, the request follows the ordinary model-list rules.
+  A user-listed catalog still checks the supplied version when several sign-ins
+  leave no default model list to read (#1784).
 - Since 2026-11-13 (#1784) a full read derives a choice's model list only for the
   preferred choice and each credential a repeatable `credential=<id>` names. Every other
   choice is still offered, with an empty catalog and no `reason`, and costs no provider

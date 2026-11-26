@@ -1162,6 +1162,24 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
+  it("asks for a cataloged release when starting a campaign without suggestions", async () => {
+    const { row } = stubCodexVersionRoster();
+    stubAgentRoster({
+      items: [{ ...row, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+    });
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+      campaign: { setup: null, action: "Start campaign", intent: "start", submit: vi.fn() },
+    });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
+
+    expect(await screen.findByText("Enter a cataloged release to start the campaign.")).toBeVisible();
+    expect(screen.queryByText(/The launch chooses the version/)).not.toBeInTheDocument();
+  });
+
   it.each(["0.155.0", "0.155.999"])(
     "submits a typed harness version %s and surfaces a catalog refusal on its card",
     async (version) => {
@@ -1172,11 +1190,11 @@ describe("BenchmarkRunLauncher", () => {
         submit.mockResolvedValue(runGroup());
       } else {
         submit.mockRejectedValue(api.launchRequestError({
-          detail: {
+          detail,
+          harness_version_refusal: {
             code: "uncataloged_harness_version",
             harness: "codex",
             version,
-            message: detail,
           },
         }, 409, "Run group"));
       }
@@ -1247,12 +1265,12 @@ describe("BenchmarkRunLauncher", () => {
     const detail = "Codex release 0.155.0 is unavailable for this comparison.";
     const compare = vi.spyOn(runGroupsApi, "submitComparison");
     if (refused) compare.mockRejectedValue(api.launchRequestError({
-      detail: {
+      detail,
+      harness_version_refusal: {
         code: "uncataloged_harness_version",
         harness: "codex",
         version: "0.155.0",
         comparison_run: 2,
-        message: detail,
       },
     }, 409, "Run group"));
     else compare.mockResolvedValue(comparisonOf(2));

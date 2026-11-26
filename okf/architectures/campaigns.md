@@ -169,7 +169,7 @@ implement the pending comparison join rewrite.
 
 ## Joining
 
-A campaign start must lock a cataloged harness release. When the roster refuses a typed release, the launcher keeps the Version field editable and shows the refusal there. If launch admission refuses the release, HTTP 409 carries `uncataloged_harness_version`, `harness`, `version`, and the display `message` in its detail. The campaign client preserves those fields so the launcher can identify the card by harness and version.
+A campaign start must lock a cataloged harness release. When the live release list is empty, the Version field asks for a cataloged release to start the campaign. A refused roster read leaves the field editable and shows the refusal there. If launch admission refuses the release, HTTP 409 keeps the display text in `detail` and adds `harness_version_refusal` with code `uncataloged_harness_version`, `harness`, and `version`. The launcher uses those fields to identify the card.
 
 Start A Campaign opens from the Library page, each Library card, the Campaigns tab, the Community page and each Community card the viewer can launch that holds a task. Its Library | Community switch (`BenchmarkSectionSwitch`) changes the list in place and clears the pick; the Community side lists published benchmarks with `can_launch` and at least one task (`opensCampaign`), since a start on an empty benchmark is refused. A start names exactly one of `dataset_id` or `custom_benchmark_id`; both or neither is a 422. A campaign's links and its joins' launches go to whichever benchmark it runs on (`campaignSource`), so a Community campaign's board, tile and join reach `/benchmarks/custom/{id}`.
 

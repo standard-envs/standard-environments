@@ -170,7 +170,9 @@ export interface HarnessVersionRefusal {
   readonly comparisonRun?: number;
 }
 
+/** A launch refusal that identifies one rejected harness release. */
 export class HarnessVersionRequestError extends ApiRequestError {
+  /** Preserve the display message and the release used to locate its card. */
   constructor(message: string, status: number, readonly refusal: HarnessVersionRefusal) {
     super(message, status);
     this.name = "HarnessVersionRequestError";
@@ -178,12 +180,12 @@ export class HarnessVersionRequestError extends ApiRequestError {
 }
 
 const harnessVersionRefusalWireSchema = z.object({
-  detail: z.object({
+  detail: z.string(),
+  harness_version_refusal: z.object({
     code: z.literal("uncataloged_harness_version"),
     harness: z.string().min(1),
     version: z.string().min(1),
     comparison_run: z.number().int().positive().optional(),
-    message: z.string(),
   }),
 });
 
@@ -195,8 +197,8 @@ export function launchRequestError(
 ): ApiRequestError {
   const release = status === 409 ? harnessVersionRefusalWireSchema.safeParse(payload) : null;
   if (release?.success) {
-    const { harness, version, comparison_run, message } = release.data.detail;
-    return new HarnessVersionRequestError(message, status, {
+    const { harness, version, comparison_run } = release.data.harness_version_refusal;
+    return new HarnessVersionRequestError(release.data.detail, status, {
       harness,
       version,
       ...(comparison_run !== undefined ? { comparisonRun: comparison_run } : {}),

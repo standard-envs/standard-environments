@@ -692,6 +692,7 @@ async def test_a_start_refuses_a_harness_it_cannot_pin(
 async def test_a_start_identifies_the_uncataloged_version(
     client, session, users, fake_catalogs
 ) -> None:
+    """Return release metadata beside the existing string detail before any write."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     refused = await client.post(
         "/campaigns",
@@ -706,11 +707,13 @@ async def test_a_start_identifies_the_uncataloged_version(
     )
 
     assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"] == {
-        "code": "uncataloged_harness_version",
-        "harness": "codex",
-        "version": "0.153.0",
-        "message": "'0.153.0' is not a cataloged codex release",
+    assert refused.json() == {
+        "detail": "'0.153.0' is not a cataloged codex release",
+        "harness_version_refusal": {
+            "code": "uncataloged_harness_version",
+            "harness": "codex",
+            "version": "0.153.0",
+        },
     }
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
 

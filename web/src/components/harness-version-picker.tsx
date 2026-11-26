@@ -8,12 +8,14 @@ export function HarnessVersionPicker({
   versions,
   value,
   error,
+  requiresPin = false,
   onChange,
 }: {
   harness: string;
   versions: HarnessVersions;
   value: string | undefined;
   error?: string;
+  requiresPin?: boolean;
   onChange: (version: string | undefined) => void;
 }) {
   const id = useId();
@@ -75,7 +77,9 @@ export function HarnessVersionPicker({
       </datalist>
       {versions.versions.length === 0 && !value ? (
         <span className="font-mono text-[11px] text-muted">
-          Release list unavailable. The launch chooses the version.
+          {requiresPin
+            ? "Enter a cataloged release to start the campaign."
+            : "Release list unavailable. The launch chooses the version."}
         </span>
       ) : null}
       {error ? (

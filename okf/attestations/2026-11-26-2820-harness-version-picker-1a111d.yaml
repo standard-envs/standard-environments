@@ -222,3 +222,38 @@
   status: unknown
   method: "Dependency-only: Compared the two catalog-refusal test hunks with the Enforcement and recovery section and searched the diff for retry credential binding and credential_unavailable. The credential retry code and tests have no hunks. The rest of the ADR was outside this verification."
   details: "The shared run-group test file now checks the release catalog refusal contract for launches and comparisons."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:40.116147Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against start_campaign, the HarnessVersionPicker campaign prop, the conflict responder, and the campaign transport. Checked the launch refusal fixture. The rest of the architecture was outside this verification."
+  details: "Campaign guidance now tells the user to enter a cataloged release with no suggestions. The 409 adds typed metadata alongside the existing detail string."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:41.664011Z"
+  kind: reread
+  status: pass
+  method: "Read Harness versions against http_refusals, submit_comparison, the conflict handler, and the launcher attribution test. The rest of the architecture was outside this verification."
+  details: "Recorded the compatible launch conflict body and comparison index."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:43.181565Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific roster and launch-freeze sections against list_agents, freeze_harness_versions, the unversioned-list test and the no-picker test. The rest of these notes was outside this verification."
+  details: "Documented the feature switch and harness eligibility for the early release check."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:43.181565Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific roster and launch-freeze sections against list_agents, freeze_harness_versions, the unversioned-list test and the no-picker test. The rest of these notes was outside this verification."
+  details: "Documented the feature switch and harness eligibility for the early release check."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T17:21:17.618276Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific agent read against the list_agents feature guard, list_agent_roster exception path, and the user-listed catalog test with two sign-ins and no default. The rest of the schema was outside this verification."
+  details: "Restored exact-release validation for a user-listed model catalog even when the picker is off and no sign-in derives a list."

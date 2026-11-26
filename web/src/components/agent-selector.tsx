@@ -614,6 +614,7 @@ export function AgentSelector({
   onModelSamplingPending,
   onModelSettingsReady,
   pickHarnessVersions = false,
+  requireHarnessVersion = false,
   harnessVersionError,
   ownRoutesOnly = false,
   targetLocked = false,
@@ -682,6 +683,8 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
+  /** Campaign start must pin a release even without live suggestions. */
+  requireHarnessVersion?: boolean;
   /** Launch refusal associated with the attempted pin on one card. */
   harnessVersionError?: { index: number; message: string };
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
@@ -1593,6 +1596,7 @@ export function AgentSelector({
                     harness={target.harness}
                     versions={agent.harnessVersions}
                     value={target.harnessVersion}
+                    requiresPin={requireHarnessVersion}
                     error={versionFallback && rowError
                       ? rowError.message
                       : harnessVersionError?.index === index ? harnessVersionError.message : undefined}

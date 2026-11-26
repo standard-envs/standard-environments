@@ -26,7 +26,7 @@ from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.harness_releases import (
-    HarnessVersionRefused,
+    UncatalogedHarnessVersion,
     freeze_harness_versions,
 )
 from ge_api.services.model_catalogs import (
@@ -38,6 +38,7 @@ from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.model_catalogs import rank_and_filter_models
 from ge_core.agent_catalog import AgentCatalog
+from ge_core.harbor.harness_releases import harness_release
 from ge_core.ports.model_gateway import CatalogModel
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -84,16 +85,25 @@ async def list_agents(
     limit = min(limit, settings.max_page_size)
     if agent is not None and agent not in {d.name for d in native_agent_definitions()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no native agent {agent!r}")
-    if version is not None:
-        if agent is None:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
-            )
+    if version is not None and agent is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
+        )
+    versions_enabled = services.settings.harness_versions_enabled
+    if (
+        agent is not None
+        and version is not None
+        and versions_enabled
+        and harness_release(agent) is not None
+    ):
         try:
             await freeze_harness_versions(
-                session, harnesses=(agent,), requested={agent: version}, enabled=True
+                session,
+                harnesses=(agent,),
+                requested={agent: version},
+                enabled=versions_enabled,
             )
-        except HarnessVersionRefused as exc:
+        except UncatalogedHarnessVersion as exc:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"{agent} has no release {version!r}",
@@ -142,7 +152,7 @@ async def list_agents(
             cheaperinference_byok_enabled=(
                 services.settings.cheaperinference_byok_enabled
             ),
-            harness_versions_enabled=services.settings.harness_versions_enabled,
+            harness_versions_enabled=versions_enabled,
             owner_keys_routes=owner_keys_routes,
             only=agent,
             include_models=not defer_models,

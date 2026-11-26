@@ -988,6 +988,7 @@ function BenchmarkRunLauncherIntent({
               onStudioLoadActive={onStudioLoadActive}
               onCredentialListingsChange={setCredentialListings}
               pickHarnessVersions
+              requireHarnessVersion={Boolean(campaign && !locked)}
               harnessVersionError={error && refusedVersionIndex >= 0
                 ? { index: refusedVersionIndex, message: error.message }
                 : undefined}

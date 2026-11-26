@@ -252,6 +252,7 @@ class UncatalogedHarnessVersion(HarnessVersionRefused):
     """A specific harness/version pair the release catalog cannot admit."""
 
     def __init__(self, harness: str, version: str) -> None:
+        """Keep the harness and version the catalog refused."""
         super().__init__(f"{version!r} is not a cataloged {harness} release")
         self.harness = harness
         self.version = version

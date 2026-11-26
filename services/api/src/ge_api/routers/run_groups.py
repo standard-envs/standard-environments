@@ -14,7 +14,8 @@ from functools import partial
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.credentials import UserCredential
@@ -214,6 +215,39 @@ async def read_run_group_lane_readiness(
     )
 
 
+class HarnessVersionConflict(HTTPException):
+    """A launch conflict identifying one uncataloged harness release."""
+
+    def __init__(
+        self,
+        message: str,
+        release: UncatalogedHarnessVersion,
+        comparison_run: int | None,
+    ) -> None:
+        """Carry release metadata alongside the existing HTTP conflict detail."""
+        super().__init__(status.HTTP_409_CONFLICT, detail=message)
+        self.release = release
+        self.comparison_run = comparison_run
+
+
+async def harness_version_conflict_response(
+    _request: Request, exc: Exception
+) -> JSONResponse:
+    """Preserve the plain detail string and add release metadata as a sibling field."""
+    assert isinstance(exc, HarnessVersionConflict)
+    release: dict[str, str | int] = {
+        "code": "uncataloged_harness_version",
+        "harness": exc.release.harness,
+        "version": exc.release.version,
+    }
+    if exc.comparison_run is not None:
+        release["comparison_run"] = exc.comparison_run
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "harness_version_refusal": release},
+    )
+
+
 @contextmanager
 def http_refusals(*, comparison_run: int | None = None) -> Iterator[None]:
     """Map a launch refusal to the status the single-group route has always sent;
@@ -236,19 +270,11 @@ def http_refusals(*, comparison_run: int | None = None) -> Iterator[None]:
         CredentialUnusable,
     ) as exc:
         message = f"{prefix}{exc}"
-        detail: str | dict[str, str | int] = message
         release = exc.__cause__
         if isinstance(release, UncatalogedHarnessVersion):
-            detail = {
-                "code": "uncataloged_harness_version",
-                "harness": release.harness,
-                "version": release.version,
-                "message": message,
-            }
-            if comparison_run is not None:
-                detail["comparison_run"] = comparison_run
+            raise HarnessVersionConflict(message, release, comparison_run) from exc
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=detail
+            status_code=status.HTTP_409_CONFLICT, detail=message
         ) from exc
     except RunGroupForbidden as exc:
         raise HTTPException(

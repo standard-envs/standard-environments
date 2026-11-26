@@ -36,6 +36,7 @@ from ge_api.services.harness_releases import last_synced_at, newest_releases
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_scope,
+    listing_key,
     rejected_elsewhere,
     selected_account_catalog,
     surface_catalogs,
@@ -622,6 +623,19 @@ async def list_agent_roster(
         # The public OpenRouter list every key enumerates (193); a choice's
         # catalog is that list filtered through the pinned Harbor route.
         public_openrouter = openrouter_catalog or platform_openrouter_catalog
+        listed_row = catalogs.provider_for_harness(definition.name)
+        if (
+            not harness_versions_enabled
+            and include_models
+            and harness_version is not None
+            and listed_row is not None
+            and listed_row.catalog_source is CatalogSource.USER_LISTED
+            and any(key.provider is listed_row.credential_provider for key in offered)
+        ):
+            # With the picker off, a stored list still validates its release
+            # even when several sign-ins leave no list selected (#1784).
+            await listing_key(session, listed_row, harness_version)
+
         # Sequential on purpose: each call may refresh() a row on the shared
         # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
         choice_catalogs: list[AgentModelCatalogRead] = []

@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -4944,22 +4945,54 @@ async def test_a_harness_without_a_release_row_offers_no_versions(
 
 
 async def test_roster_checks_the_pin_before_reading_an_unversioned_model_list(
-    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+    client: httpx.AsyncClient,
+    api_app,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Validate exact releases before any model read, including withdrawn rows."""
+    from ge_api.routers import agents as agents_router
+
+    _enable_harness_versions(api_app)
     await _catalog_releases(
         session, "grok-build", [("1.0.62", 1, True)], source="channel"
     )
+    read_roster = AsyncMock(wraps=agents_router.list_agent_roster)
+    monkeypatch.setattr(agents_router, "list_agent_roster", read_roster)
     headers = as_user(users["contributor"])
     known = await client.get(
         "/agents", params={"agent": "grok-build", "version": "1.0.62"}, headers=headers
     )
     assert known.status_code == 200, known.text
+    read_roster.assert_awaited_once()
+    read_roster.reset_mock()
     unknown = await client.get(
         "/agents", params={"agent": "grok-build", "version": "9.9.9"}, headers=headers
     )
     assert unknown.status_code == 422, unknown.text
     assert unknown.json()["detail"] == "grok-build has no release '9.9.9'"
+    read_roster.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("agent", "enabled"), [("grok-build", False), ("aider", True)])
+async def test_roster_keeps_existing_reads_when_a_harness_has_no_picker(
+    client: httpx.AsyncClient, api_app, users: dict[str, str], agent: str, enabled: bool
+) -> None:
+    """Preserve the roster row when exact release picking does not apply."""
+    if enabled:
+        _enable_harness_versions(api_app)
+
+    response = await client.get(
+        "/agents",
+        params={"agent": agent, "version": "9.9.9"},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    (item,) = response.json()["items"]
+    assert item["name"] == agent
+    assert item["harness_versions"] is None
 
 
 async def test_agy_offers_its_cataloged_github_releases_newest_first(
