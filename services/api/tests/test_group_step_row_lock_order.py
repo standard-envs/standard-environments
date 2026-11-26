@@ -145,7 +145,7 @@ async def test_a_group_step_and_a_group_save_finish_without_deadlock(
     client, api_app, isolated_engine, monkeypatch, save
 ):
     """A paused group step crosses a save whose renumbering matches its row (a move, a
-    NULL position, a settings save's member marks) or none (control), without a loss."""
+    NULL position, a settings save's member marks) or none (control); neither fails."""
     factory, plain, benchmark_id, split_id, other_id = await _ready(
         client, api_app, isolated_engine, monkeypatch
     )

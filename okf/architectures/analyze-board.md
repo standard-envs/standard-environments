@@ -1433,7 +1433,12 @@ holds its families. The judge pairing's store inserts a row that references the 
 so its lock step key-shares the benchmark's row first and then takes the owner's lock
 (`_lock_judge_store`, 2026-11-26). An editor that holds the row FOR UPDATE while it waits
 for the owner lock, as every member write does, can no longer deadlock with a step that
-holds the lock and waits for the row's foreign-key check. The key share does not stop a
+holds the lock and waits for the row's foreign-key check. A group step's lock does the
+same before its group's lock (`_lock_group` through `_share_benchmark`, 2026-11-26).
+Before that, a step held its group's placeholder row and waited on the benchmark row for
+its next partition's insert, while a group save, settings save or member edit held the
+benchmark row FOR UPDATE and its renumbering waited on the placeholder, which deadlocked.
+The key share does not stop a
 store for a benchmark deleted after the pass read its boards. It finds no row and goes on.
 `_rebuild_step` stops it after the lock, by one of two checks. The deletion cascades to the
 judge row, and the trigger that drops a deleted board's parts takes its mark with it. If the
