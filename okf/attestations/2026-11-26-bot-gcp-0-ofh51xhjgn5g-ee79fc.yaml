@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/bot/gcp-0.ofh51xhjgn5g"
+  at: "2026-11-26T19:27:41.015699Z"
+  kind: reread
+  status: pass
+  method: "Read the named note's line on infra/zero/README.md (the infra/zero/README.md description: publication/bootstrap sequence, deployment prerequisites, cost assumptions and rollback) against the change, which adds one incident-record paragraph after the WAL alert and slot query. The note's description stays accurate: the paragraph records a WAL incident and does not change the publication, bootstrap, deployment or rollback content. Ran terraform fmt -check and terraform test (52/52) in infra/control-plane/dev. Not run: no pg_stat_activity or pg_replication_slots read was taken; the GCP readings (WAL series, checkpoint log lines) come from the triage, not from a live read by this run."
+  details: "No change to the note; the incident paragraph is in infra/zero/README.md, which the note cites."
