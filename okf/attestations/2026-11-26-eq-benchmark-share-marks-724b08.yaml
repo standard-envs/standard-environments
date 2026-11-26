@@ -2,9 +2,9 @@
   by: "claude/eq-benchmark-share-marks"
   at: "2026-11-26T14:18:51.761165Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the three edited passages (the new 'A benchmark share is granted or revoked' bullet, the benchmark-share clause in the score-queue paragraph, and the grant_benchmark clause in the dataset-group sentence) against 20261126_benchmark_share_marks_boards.py, queue_score_refresh in 20261022_in_transaction_scores.py (INSERT and DELETE read the transition table; UPDATE compares only TG_ARGV[1]), task_access.benchmark_grant (reads can_edit only when edit is true) and benchmark_sharing.grant_benchmark (an upsert that sets only can_edit and granted_by). Not read: the code that drops a dataset board; the clause that a revoke drops the stored board rests on the tail of test_benchmark_share_grant_dataset_board.py, which has not been run yet."
-  details: "Adds the benchmark-share bullet and names benchmark shares and grant_benchmark in the score-queue paragraph."
+  details: "Adds the benchmark-share bullet and names benchmark shares and grant_benchmark in the score-queue paragraph.\nRetraction: Retracted: the method cited the tail of test_benchmark_share_grant_dataset_board.py as the support for the revoke clause, and a first-push review removed that tail (the creator's board read is refused with or without the DELETE trigger, so no assertion there can fail).\nRetracts the 14:18:51 reread; the corrected reread follows."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/eq-benchmark-share-marks"
   at: "2026-11-26T14:18:53.254934Z"
@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for custom_benchmark_shares, benchmark share, task_shares, task share, score queue, score-refresh, queue_score_refresh and grant: the one hit is line 140's campaign running-job grant in campaign_readable, which is not a benchmark share. Did not read the rest of the note."
   details: "No change to campaigns.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-benchmark-share-marks"
+  at: "2026-11-26T16:00:11.831599Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 'A benchmark share is granted or revoked' bullet, the benchmark-share clause in the score-queue paragraph and the grant_benchmark clause in the dataset-group sentence against 20261126_benchmark_share_marks_boards.py; queue_score_refresh in 20261022_in_transaction_scores.py (INSERT and DELETE read the transition table, UPDATE compares only TG_ARGV[1]); task_access.benchmark_grant (reads can_edit only when edit is true); benchmark_sharing.grant_benchmark (an upsert that sets only can_edit and granted_by). For the clause that a revoke drops a dataset board: leaderboard_groups.py:1160-1167 (group_page raises BenchmarkRevisionNotFound for a family the viewer cannot see) and analyze_stats.py _refresh_dataset_group (that error becomes a page of None, and the stored row is deleted). Not read: no test covers the revoke drop (the dataset witness has no revoke assertion, because the creator's board read is refused with or without the DELETE trigger, read_dataset_stats docstring), so that clause rests on the code above alone; the revoke request's commit-time projection of every member family (score_projection._removes) is not described in the note."
+  details: "Adds the benchmark-share bullet and names benchmark shares and grant_benchmark in the score-queue paragraph and the dataset-group sentence."
