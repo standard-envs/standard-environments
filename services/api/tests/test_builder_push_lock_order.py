@@ -177,18 +177,17 @@ async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_i
     return path, headers, turn["turn_id"], shown.json()["list_id"]
 
 
-# Review (Sonnet, builder PR) invalid: `_wait_locked` needs the waiter's pid, which a
-# request through the ASGI app does not expose, and reads one transaction's cached
-# `pg_stat_activity`; this one rolls back per read. Tests are outside the polling rule
-# (`scripts/polling_guard/common.py`), as `_wait_locked`'s own note records.
-async def _lock_waits(observer, pending: asyncio.Task) -> None:
-    """Require a real PostgreSQL lock wait in this database, as `_wait_locked` does."""
+# Review (Sonnet, builder PR) invalid: no PostgreSQL event says a session began to
+# wait on a lock, so this bounded check mirrors `_wait_locked`; tests are outside the
+# polling rule (`scripts/polling_guard/common.py`), as `_wait_locked`'s note records.
+async def _lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
+    """Require a session waiting on a lock the paused build's backend `holder` holds."""
     for _ in range(200):
         waiting = await observer.scalar(
             sa.text(
                 "SELECT count(*) FROM pg_stat_activity"
-                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
+                " WHERE :holder = ANY(pg_blocking_pids(pid))"
+            ).bindparams(holder=holder)
         )
         await observer.rollback()
         if waiting:
@@ -217,9 +216,11 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
         )
         reached, release = asyncio.Event(), asyncio.Event()
         fork = benchmark_builder_tools.fork_for_user
+        holder: list[int] = []
 
         async def paused(*args, **named):
             """The build holds its benchmark row and has not forked yet."""
+            holder.append(await args[0].scalar(sa.text("SELECT pg_backend_pid()")))
             reached.set()
             await release.wait()
             return await fork(*args, **named)
@@ -251,7 +252,7 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
             )
             async with factory() as observer:
                 try:
-                    await _lock_waits(observer, push)
+                    await _lock_waits(observer, push, holder[0])
                 finally:
                     release.set()
             built, pushed = await asyncio.wait_for(
