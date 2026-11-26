@@ -133,14 +133,14 @@ async def _confirm(http, scene: Scene) -> httpx.Response:
 # began to wait on a lock; this mirrors the repo's `_wait_locked` 2 s bounded check
 # (test_benchmark_sharing_authoring_locks.py), and `runtime_source` in
 # `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
-async def _some_lock_waits(observer, pending: asyncio.Task) -> None:
-    """Require a real PostgreSQL lock wait in this database, as `_wait_locked` does."""
+async def _some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
+    """Require a session waiting on a lock the paused backend `holder` holds."""
     for _ in range(200):
         waiting = await observer.scalar(
             sa.text(
                 "SELECT count(*) FROM pg_stat_activity"
-                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
+                " WHERE :holder = ANY(pg_blocking_pids(pid))"
+            ).bindparams(holder=holder)
         )
         await observer.rollback()
         if waiting:
@@ -151,9 +151,16 @@ async def _some_lock_waits(observer, pending: asyncio.Task) -> None:
     raise SetupStop("the second request never waited on a PostgreSQL lock")
 
 
-def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event]:
-    """Hold the first request where it has its first lock and not yet the other."""
+async def _backend(session) -> int:
+    """The PostgreSQL backend pid serving `session`'s transaction."""
+    return await session.scalar(sa.text("SELECT pg_backend_pid()"))
+
+
+def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event, list[int]]:
+    """Hold the first request where it has its first lock and not yet the other;
+    the list gets the held request's backend pid."""
     reached, release = asyncio.Event(), asyncio.Event()
+    holder: list[int] = []
     if order == "push_first":
         lock_identity = bundles.lock_task_identity
 
@@ -161,6 +168,7 @@ def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event]:
             """The push holds its task identity and has not asked for a benchmark."""
             await lock_identity(session, org, name)
             if _ACTOR.get() == "push" and not reached.is_set():
+                holder.append(await _backend(session))
                 reached.set()
                 await release.wait()
 
@@ -171,12 +179,13 @@ def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event]:
         async def before_identity(session, owner_id, ids, *, lock=False, **named):
             """The delete holds its benchmark row and is about to lock its runs."""
             if lock and _ACTOR.get() == "delete" and not reached.is_set():
+                holder.append(await _backend(session))
                 reached.set()
                 await release.wait()
             return await eligible(session, owner_id, ids, lock=lock, **named)
 
         monkeypatch.setattr(owned_run_deletion, "_eligible", before_identity)
-    return reached, release
+    return reached, release, holder
 
 
 async def _loser_absent(check, scene: Scene, loser: str) -> bool:
@@ -226,7 +235,7 @@ async def test_benchmark_delete_and_version_push_finish_without_deadlock(
         first, second = (
             (_push, _confirm) if order == "push_first" else (_confirm, _push)
         )
-        reached, release = _pause(monkeypatch, order)
+        reached, release, holder = _pause(monkeypatch, order)
         tasks: list[asyncio.Task] = []
         with _deadlocks(isolated_engine) as deadlocks:
             try:
@@ -239,7 +248,7 @@ async def test_benchmark_delete_and_version_push_finish_without_deadlock(
                     ) from exc
                 tasks.append(asyncio.create_task(second(http, scene)))
                 async with factory() as observer:
-                    await _some_lock_waits(observer, tasks[1])
+                    await _some_lock_waits(observer, tasks[1], holder[0])
                 release.set()
                 done = await asyncio.wait_for(asyncio.gather(*tasks), 30)
             finally:
@@ -381,11 +390,13 @@ async def test_one_preview_confirmed_on_both_delete_routes_never_deadlocks(
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     reached, release = asyncio.Event(), asyncio.Event()
+    holder: list[int] = []
     eligible = owned_run_deletion._eligible
 
     async def spent_token(session, owner_id, ids, *, lock=False, **named):
         """The run delete holds the consumed token row, before its run locks."""
         if lock and _ACTOR.get() == "runs" and not reached.is_set():
+            holder.append(await _backend(session))
             reached.set()
             await release.wait()
         return await eligible(session, owner_id, ids, lock=lock, **named)
@@ -405,7 +416,7 @@ async def test_one_preview_confirmed_on_both_delete_routes_never_deadlocks(
                     raise SetupStop("the run delete never reached its pause") from exc
                 tasks.append(asyncio.create_task(_confirm(http, scene)))
                 async with factory() as observer:
-                    await _some_lock_waits(observer, tasks[1])
+                    await _some_lock_waits(observer, tasks[1], holder[0])
                 release.set()
                 runs, confirm = await asyncio.wait_for(asyncio.gather(*tasks), 30)
             finally:
