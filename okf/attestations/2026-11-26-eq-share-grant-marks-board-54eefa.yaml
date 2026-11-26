@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T09:13:52.720455Z"
+  kind: reread
+  status: pass
+  method: "Reread the two bullets added to analyze-board.md (a task share is granted or revoked, and the sentence added to the public-pool bullet in the later section) against migration 20261126_task_share_marks_boards.py (EVENTS insert and delete only, COLUMNS task_id, FAMILIES the shared version family with a null job, the no-UPDATE comment), visibility.grant_share (a repeat grant sets only can_edit and granted_by, lines 365-375), analyze_stats.BOARD_OWNERS (a benchmark row and a dataset row) and mark_family_boards (loops BOARD_OWNERS). Not done: the witness final re-grant assertion has not been run on this head, so the claim that a share change marks the boards is from reading plus the trigger tests, not a passing board test; the rest of the note was not read."
+  details: "Adds that a task share insert or delete queues the shared version family and marks the boards that count it, benchmark and dataset alike, and why an update has no trigger."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T09:13:53.866332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for task_shares, task share, grant_share, score_refresh_insert, score_refresh_delete and visibility trigger: no hits for a share trigger. Not read: the rest of the note."

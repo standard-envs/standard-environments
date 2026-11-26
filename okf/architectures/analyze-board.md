@@ -291,6 +291,10 @@ the commit (see "Marks and the rebuild"). The writers:
   `visibility` and `state`, a trial's `owner_only` and `skill2env_task_origins`; the job of
   an `owner_only` trial holds a trial, so the flip marks. A search with `rg` found no
   post-creation writer of `trials.owner_only` or `RunGroup.owner_only` (not exhaustive).
+- **A task share is granted or revoked.** An insert or delete on `task_shares` queues the
+  shared version's family (all jobs), so the boards that count it mark as a visibility
+  change does. A repeat grant only sets `can_edit` and `granted_by`, which no stored page
+  read depends on, so an update has no trigger.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
@@ -511,7 +515,8 @@ A dataset group's board is calculated again when:
   task's `visibility` and `state`, a trial's `owner_only`, and `skill2env_task_origins`
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
   marking a trial owner-only and approving a Skill2Env task's security review each queue
-  the family.
+  the family. A task share's insert or delete (`task_shares.task_id`) queues it too; a
+  dataset board is marked the same way as a benchmark board.
 
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin
