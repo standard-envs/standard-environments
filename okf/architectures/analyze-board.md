@@ -204,11 +204,13 @@ the commit (see "Marks and the rebuild"). The writers:
   and one select carries every holder's groups. Only a drain that passes the change's
   jobs (the scored and run-end branches of `_project_and_mark` in `score_projection.py`)
   asks each builder; a family-wide row marks without asking any. Every arm shares one
-  jobs bind, and a builder's arms share its visibility binds. Compiled (2026-11-26), a
-  contributor or lab builder adds 40 binds holding saved groups, 38 holding only the
-  listing and 41 holding both, and an admin or dev one 11; a drain of 1,001 builders
-  holding both sent 42,043. So 780 to 860 contributor builders in one change reach the
-  parameter limit, depending on what they hold. The select is sent whole, and only
+  jobs bind. A drain asks only through views `mark_family_boards` narrows to the
+  families each owner holds (`change.on`), so a builder's keys, its listing's and each
+  saved group's, go in as rows of one family-scoped arm; no drain asks a view of every
+  family. Compiled with list parameters expanded as asyncpg receives them (2026-11-26),
+  that arm costs a contributor or lab builder 42 binds, matching the 42,043 a drain of
+  1,001 builders (each a listing plus a saved group) sent, so about 780 contributor
+  builders in one change reach the parameter limit. The select is sent whole, and only
   when asyncpg refuses it for that limit (`_answered` in `analyze_parts.py`) are its
   arms asked in halves, so the change projects on the same connection and transaction.
   Counting binds before every send added 64 to 135 ms per drain at 30 builders. Below
