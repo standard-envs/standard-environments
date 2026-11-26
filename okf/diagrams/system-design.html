@@ -56,7 +56,7 @@
 
 body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.55; }
 .wrap {
-  max-width: 1180px; margin: 0 auto;
+  max-width: 1306px; margin: 0 auto;
   padding-block: 40px 64px;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -80,7 +80,8 @@ code { font-family: var(--mono); font-size: 0.88em; }
 section { display: grid; gap: 16px; min-width: 0; align-content: start; }
 figure { margin: 0; display: grid; gap: 12px; min-width: 0; }
 .scroll { overflow-x: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-.scroll svg { display: block; width: 100%; min-width: 980px; height: auto; }
+/* Never below the 1280-unit viewBox, so 12-unit labels draw at 12px or more; .wrap fits it at full width. */
+.scroll svg { display: block; width: 100%; min-width: 1280px; height: auto; }
 figcaption { font-size: 14px; color: var(--muted); max-width: 80ch; }
 .legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 8px; }
