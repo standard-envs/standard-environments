@@ -35,19 +35,19 @@ const crossMachine = (line: string): boolean => /^(scp|rsync|sftp|ssh)\b/.test(l
 describe("guide code a reader copies", /** Hold every seeded guide's code blocks to what Copy actually pastes. */ () => {
   const pastes = seededPastes();
 
-  it("pastes every CODEX_HOME command a block shows, after a mkdir of that home", /** Codex exits when a set CODEX_HOME is missing, and Copy drops comment and output lines. */ () => {
+  it("pastes every CODEX_HOME command a block shows, with codex on its line, after a mkdir of that home", /** Codex exits when a set CODEX_HOME is missing, a bare assignment never reaches the next line's codex, and Copy drops comment and output lines. */ () => {
     const uses = pastes.flatMap(/** List each home a shown line sets, with where Copy pastes that line. */ ({ where, source, pasted }) => {
       let next = 0;
       return source.split("\n").flatMap(/** Match one shown line to its own pasted line, after the last match, so a dropped repeat fails. */ (shown) => {
-        const homes = [...shown.matchAll(/CODEX_HOME="([^"]+)"/g)].map(/** Take the home. */ ([, home]) => home);
+        const homes = [...shown.matchAll(/CODEX_HOME="([^"]+)"([ \t]+codex\b)?/g)].map(/** Take the home and whether codex runs with it. */ ([, home, runs]) => ({ home, runs: Boolean(runs) }));
         if (!homes.length) return [];
         const at = pasted.indexOf(shown.replace(/^\$ /, ""), next);
         if (at >= 0) next = at + 1;
-        return homes.map(/** Find the line's mkdir above it. */ (home) => ({ where, home, pasted: at >= 0, made: pasted.slice(0, Math.max(at, 0)).some(/** Match a mkdir of this home. */ (earlier) => /^mkdir -p\b/.test(earlier) && earlier.includes(`"${home}"`)) }));
+        return homes.map(/** Find the line's mkdir above it. */ ({ home, runs }) => ({ where, home, pasted: at >= 0, runs, made: pasted.slice(0, Math.max(at, 0)).some(/** Match a mkdir of this home. */ (earlier) => /^mkdir -p\b/.test(earlier) && earlier.includes(`"${home}"`)) }));
       });
     });
     expect(uses.length).toBeGreaterThan(0);
-    expect(uses.filter(/** Keep uses Copy drops or pastes before their mkdir. */ (use) => !use.pasted || !use.made)).toEqual([]);
+    expect(uses.filter(/** Keep uses Copy drops, that run no codex, or that come before their mkdir. */ (use) => !use.pasted || !use.runs || !use.made)).toEqual([]);
   });
 
   it("keeps each paste on one machine", /** Copy joins a block's commands into one paste, so a cross-machine copy or a second machine label gets a block of its own. */ () => {

@@ -83,7 +83,7 @@ def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
         assert named, (label, where)
         path, cli = named.groups()
         for home in set(
-            re.findall(rf'{cli.upper()}_HOME="\$HOME/([^"]+)"\s+{cli}\s', shown)
+            re.findall(rf'{cli.upper()}_HOME="\$HOME/([^"]+)"[ \t]+{cli}\s', shown)
         ):
             homes_checked += 1
             assert path == f"~/{home}/auth.json", (label, path, home)
