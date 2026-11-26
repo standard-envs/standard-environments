@@ -8,7 +8,11 @@ from collections import Counter
 import pytest
 
 from scripts.polling_guard.common import Site
-from scripts.polling_guard.shell import docker_shell_sites, shell_sites
+from scripts.polling_guard.shell import (
+    docker_shell_sites,
+    shell_commands,
+    shell_sites,
+)
 
 
 @pytest.mark.parametrize(
@@ -154,6 +158,17 @@ def test_docker_heredoc_prefix_keeps_instruction_loop_scope(instruction, count):
 def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     """A partially matched delimiter cannot hide the rest of the file."""
     source = "cat <<EOF$SUFFIX\ntext\nEOF$SUFFIX\nwhile :; do sleep 1; done\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_ansi_c_multiline_argument_stays_one_command():
+    """A newline inside `$'...'` data does not close a command or a loop scope."""
+    assert [command[0] for command in shell_commands("printf %s $'a\nb' sleep 1")] == [
+        "printf"
+    ]
+    source = "while :; do printf %s $'a\nb' sleep 1; done"
+    assert not shell_sites("infra/example.sh", source)
+    source = "while :; do printf %s $'a\nb'; sleep 1; done"
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 

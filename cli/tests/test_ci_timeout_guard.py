@@ -3,12 +3,14 @@
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.polling_guard.shell import (
     SHELL_ASSIGNMENT,
     SHELL_KEYWORDS,
     shell_commands,
+    unreadable_heredocs,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -368,6 +370,8 @@ jobs:
         "cat <<$'E\\x4fF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<$'café'\ntext\ncafé\ntimeout 5m pytest",
         "cat <<$'\\x45OF'\nEOF\ntimeout 5m pytest",
+        "cat <<$'E\\'OF'\ntext\nE'OF\ntimeout 5m pytest",
+        "cat <<$'\\105OF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<'\\n'$''\n\\n\ntimeout 5m pytest",
         'cat <<$"EOF"\ntext\nEOF\ntimeout 5m pytest',
         "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\ntimeout 5m pytest",
@@ -556,12 +560,98 @@ jobs:
     assert _undocumented_caps(document) == []
 
 
+def _workflow_refusals(document: dict) -> list[tuple[str, str, list[int]]]:
+    """The steps whose `run` uses a here-document escape the guard cannot decode."""
+    refused: list[tuple[str, str, list[int]]] = []
+    for job, definition in document["jobs"].items():
+        for step in definition.get("steps") or ():
+            unreadable = unreadable_heredocs(step.get("run") or "")
+            if unreadable:
+                refused.append((job, step.get("name") or "step", unreadable))
+    return refused
+
+
+def _refuse_unreadable_heredocs(path: Path, document: dict) -> None:
+    """Fail on a step whose run uses a here-document escape the guard cannot decode."""
+    for job, step, unreadable in _workflow_refusals(document):
+        raise AssertionError(
+            (
+                path.name,
+                job,
+                step,
+                unreadable,
+                "a here-document delimiter uses an escape the guard does not "
+                "decode; use a plain delimiter",
+            )
+        )
+
+
+def test_a_yaml_apostrophe_cannot_hide_a_refused_delimiter():
+    """The refusal reads decoded run values, so YAML metadata cannot quote it away."""
+    document = yaml.safe_load(
+        """
+jobs:
+  build:
+    steps:
+      - name: Run's tests
+        run: |
+          cat <<$'\\u0045OF'
+          text
+          EOF
+"""
+    )
+    assert _workflow_refusals(document) == [("build", "Run's tests", [1])]
+
+
+def test_the_guard_refuses_an_unreadable_workflow_delimiter():
+    """The workflow check itself rejects a step with an undecoded delimiter."""
+    document = yaml.safe_load(
+        """
+jobs:
+  build:
+    steps:
+      - name: demo
+        run: |
+          cat <<$'\\u0045OF'
+          text
+          EOF
+"""
+    )
+    with pytest.raises(AssertionError, match="use a plain delimiter"):
+        _refuse_unreadable_heredocs(Path("demo.yml"), document)
+
+
+def test_a_here_document_escape_the_guard_cannot_read_is_refused():
+    """Only fully decoded escapes are read; any other escape refuses the step."""
+    for run in (
+        "cat <<$'\\cIEOF'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\u0045OF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'\\U00000045OF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'E\\c'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\zEOF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'\\x00'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\x80'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\200'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\x'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<\\\n$'\\cIEOF'\ntext\nX\ntimeout 5m pytest\n",
+    ):
+        assert unreadable_heredocs(run) == [1], run
+    for run in (
+        "cat <<$'E\\'OF'\ntext\nE'OF\ntimeout 5m pytest\n",
+        "cat <<$'\\105OF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'\\x7f'\ntext\n\x7f\ntimeout 5m pytest\n",
+    ):
+        assert unreadable_heredocs(run) == [], run
+    assert _shell_timeout("cat <<$'\\x7f'\ntext\n\x7f\ntimeout 5m pytest\n")
+
+
 def test_every_workflow_timeout_has_a_dated_incident():
     """Code rule 12: a job or step timeout needs a dated comment beside it; the
     per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
     for path in _workflow_files():
         undocumented = _undocumented_caps(path.read_text())
         assert not undocumented, (path.name, undocumented)
+        _refuse_unreadable_heredocs(path, yaml.safe_load(path.read_text()))
     runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
     bound = re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)
     assert bound, "review_runners.py names the runner's bound"

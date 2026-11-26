@@ -30,7 +30,11 @@ Quoted arguments, parameter-expansion data and heredoc data are masked while exe
 command substitutions and supported shell-stdin heredocs remain visible. An unquoted
 here-document body retains its backtick and `$()` substitutions as the raw text a shell
 would run; any quoting in the delimiter word (`<<'E.O.F'`, `<<E'OF'`) suppresses that
-expansion. Literal YAML command blocks start separate quoting contexts so metadata cannot
+expansion. A `$'...'` delimiter decodes its escapes one segment at a time: the named
+single-character escapes, `\xHH` and octal below `\x80`. Any other escape (`\u`, `\U`,
+`\c`, `\E`, a bare `\x`, a NUL or a byte above `\x7f`) makes the delimiter unreadable,
+and the workflow timeout guard refuses the step for a plain delimiter. Literal YAML
+command blocks start separate quoting contexts so metadata cannot
 quote later commands. Literal path-qualified sh and bash commands can consume stdin
 heredocs.
 Literal `env` prefixes recognize `-i`, `--ignore-environment`, `-u NAME`,
