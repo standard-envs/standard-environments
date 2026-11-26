@@ -337,7 +337,8 @@ compute and the write shared one transaction, 90 to 175 s a step on production, 
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
 migration `5e7a1c9d2b4f`) from ever getting its lock. The judge pairing, the stored rounds
 (`_read_stored_rounds`, then `_write_stored_rounds`; one workflow runs an owner's passes
-one at a time, so they need no lock or mark check), a dataset's rounds header (below) and a
+one at a time, so they need no owner lock or mark check; the write key-shares the benchmark
+row first, as the deleted-benchmark paragraph says), a dataset's rounds header (below) and a
 model setup split the same way.
 Deleting a task version needs no rebuild of its own: both
 delete paths remove its runs first in their own commit, which marks the boards while
@@ -1449,6 +1450,10 @@ deleted benchmark's boards and saved groups cascade away, so `fresh` reads no bo
 which differs from what the pairing read, and the pass stores nothing and asks again. A
 pass that read no boards has nothing to pair: `_judge_pairing` returns `None` and
 `_store_judge` inserts no judge row, so a deleted benchmark gets no insert from it.
+A group saved after the pass read its marks has a mark the pass never saw, so `_moved`
+cannot read its clearing as a change, and the stored rounds write takes no mark at all. Both stores call `_share_benchmark` first
+and store nothing when the benchmark row is gone (2026-11-26). Before that, their insert
+failed the benchmark's foreign key, and the pass failed a step and waited out a backoff.
 A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
