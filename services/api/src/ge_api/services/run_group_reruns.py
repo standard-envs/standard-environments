@@ -33,7 +33,11 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services.campaigns import campaign_launch_key, held_claims
-from ge_api.services.credentials import CredentialUnusable, rerun_credential
+from ge_api.services.credentials import (
+    SPENDLESS_AGENTS,
+    CredentialUnusable,
+    rerun_credential,
+)
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
@@ -49,7 +53,6 @@ from ge_api.services.run_groups import (
 )
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
-from ge_core.task_judge import names_no_judge_selector
 
 
 @dataclass(frozen=True)
@@ -188,6 +191,12 @@ async def rerun_request(
         else:
             picked = await _rerun_selection(session, group, principal)
         if key_error is not None:
+            if isinstance(picked, (RunGroupAllSelection, RunGroupSubsetSelection)):
+                # A task the caller may no longer run is refused first, as the
+                # launch did; a new key would not start it (PR 2846).
+                await select_tasks(
+                    session, principal, group_request(picked), for_share=False
+                )
             raise key_error
         return picked
 
@@ -330,14 +339,13 @@ async def _keys_now(
 ) -> RunGroupLaunchRequest:
     """*run* with each stored key that no longer runs swapped for the one the launcher
     would pick now (#2819); refused, naming the role and fix, when no key can."""
-    agents = (
-        list(dict.fromkeys(target.harness for target in run.targets))
-        if run.targets
-        else run.agents
-    )
-    keys: dict[str, UUID] = {}
+    agents = [target.harness for target in run.targets] if run.targets else run.agents
+    keys: dict[str, UUID | None] = {}
     try:
         # The judge goes first, since the agent's pick leaves out the judge's key.
+        # Review finding shown invalid: a key the launcher picked itself is not in the
+        # stored request, so Run again picks one again as a new launch would, as on
+        # main; binding the group's picked keys would make reruns need more keys.
         for field, role, stored in (
             ("judge_credential_id", CredentialRole.JUDGE, run.judge_credential_id),
             ("credential_id", CredentialRole.AGENT, run.credential_id),
@@ -348,13 +356,13 @@ async def _keys_now(
                     credential_id=stored,
                     user_id=principal.user_id,
                     role=role,
-                    agents=agents,
-                    task_default_judge=names_no_judge_selector(run.env.as_mapping()),
                     judge_id=(
                         keys.get("judge_credential_id", run.judge_credential_id)
                         if role is CredentialRole.AGENT
                         else None
                     ),
+                    spendless=role is CredentialRole.AGENT
+                    and set(agents) <= SPENDLESS_AGENTS,
                 )
     except CredentialUnusable as exc:
         raise RunGroupRefused(str(exc)) from exc

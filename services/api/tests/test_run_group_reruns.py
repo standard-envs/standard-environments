@@ -2431,3 +2431,201 @@ async def test_a_compared_rerun_judges_every_sibling_on_the_replacement_key(
         )
         for group in siblings
     ] == [(picked, picked)] * 2
+
+
+async def _gateway_run_whose_key_left(client, api_app, session, tmp_path) -> dict:
+    """A finished Codex run on an Anthropic API key through LiteLLM, that key revoked
+    since; Codex's own key would be OpenAI's (review, PR 2846)."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+    now = await database_now(session)
+    session.add(
+        HarnessReleaseRow(
+            harness="codex",
+            version="0.156.1",
+            published_at=now,
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    public = _catalog(now, "anthropic/claude-haiku-5.5")
+    await store_platform_catalog(session, "openrouter", public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        _Gateway(public),
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "gateway-source")
+    body["run"] = {
+        "targets": [
+            {"harness": "codex", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+        "harness_versions": {"codex": "0.156.1"},
+        "sandbox": {"provider": "docker"},
+    }
+    launched = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert launched.status_code == 202, launched.text
+    source = launched.json()
+    await _finish(session, source)
+    await _key_gone(client, session, str(credential.credential_id), "revoked")
+    return source
+
+
+@pytest.mark.parametrize("others", ["sole", "default"])
+async def test_a_gateway_rerun_takes_a_spare_key_of_its_kind_once_its_key_was_revoked(
+    client, api_app, session, users, tmp_path, others: str
+) -> None:
+    """A Codex run on an Anthropic key through LiteLLM reruns on the owner's only other
+    Anthropic API key, or their default one (review, PR 2846)."""
+    source = await _gateway_run_whose_key_left(client, api_app, session, tmp_path)
+    spare = await _anthropic_key(client, "spare")
+    if others == "default":
+        await _anthropic_key(client, "passed_over")
+        marked = await client.put(
+            f"/settings/credentials/{spare}/default", headers=as_user(OWNER)
+        )
+        assert marked.status_code == 200, marked.text
+
+    again = await _rerun(client, source, "gateway-again")
+
+    assert again.status_code == 202, again.text
+    route = await session.get(
+        JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
+    )
+    assert route is not None and str(route.credential_id) == spare
+
+
+@pytest.mark.parametrize("spares", [0, 2])
+async def test_a_rerun_whose_agent_key_was_revoked_names_the_kind_to_fix_in_settings(
+    client, api_app, session, users, tmp_path, spares: int
+) -> None:
+    """With no Anthropic API key to stand in, or several and no default, the refusal
+    names the agent key, the kind it needs and the Settings fix (review, PR 2846)."""
+    source = await _gateway_run_whose_key_left(client, api_app, session, tmp_path)
+    for spare in range(spares):
+        await _anthropic_key(client, f"spare_{spare}")
+
+    refused = await _rerun(client, source, "gateway-refused")
+
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert "this run's agent key" in detail, detail
+    assert "your other anthropic API keys" in detail, detail
+    assert ("mark one" in detail and "default" in detail) == (spares == 2), detail
+    assert ("add one" in detail) == (spares == 0), detail
+    assert "Settings" in detail
+
+
+@pytest.mark.parametrize("other", ["openai", "none"])
+async def test_a_spendless_rerun_takes_any_key_or_none_once_its_key_was_revoked(
+    client, session, users, other: str
+) -> None:
+    """A nop run's revoked agent key is replaced by a key of any provider, or left out
+    when the owner has none, as the launcher picks for spendless agents (PR 2846)."""
+    named = await _anthropic_key(client, "named")
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "spendless-first")
+    body["run"] = {**body["run"], "credential_id": named}
+    created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert created.status_code == 202, created.text
+    first = created.json()
+    await _finish(session, first)
+    spare = None
+    if other == "openai":
+        added = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "openai",
+                "kind": "api_key",
+                "label": "spare_openai",
+                "secret": "sk-proj-" + "Sp3ndl5" * 7,
+            },
+            headers=as_user(OWNER),
+        )
+        assert added.status_code == 201, added.text
+        spare = added.json()["credential_id"]
+    await _key_gone(client, session, named, "revoked")
+
+    again = await _rerun(client, first, "spendless-again")
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    assert stored.launch_request["run"]["credential_id"] == spare
+    picked = stored.agent_credential_id
+    assert (None if picked is None else str(picked)) == spare
+
+
+async def test_an_api_judge_rerun_takes_a_spare_api_key_over_a_default_subscription(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """An API judge whose key was revoked reruns on the owner's only other API key,
+    never their default subscription, which that judge refuses (review, PR 2846)."""
+    judge = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "api-judged")
+    body["run"] = {
+        **body["run"],
+        "judge_credential_id": str(judge.credential_id),
+        "env": {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-haiku-5-5"},
+    }
+    created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert created.status_code == 202, created.text
+    first = created.json()
+    await _finish(session, first)
+    spare = await _anthropic_key(client, "spare")
+    subscription = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "subscription",
+            "secret": "sk-ant-oat01-" + "R3run_s" * 8,
+        },
+        headers=as_user(OWNER),
+    )
+    assert subscription.status_code == 201, subscription.text
+    marked = await client.put(
+        f"/settings/credentials/{subscription.json()['credential_id']}/default",
+        headers=as_user(OWNER),
+    )
+    assert marked.status_code == 200, marked.text
+    await _key_gone(client, session, str(judge.credential_id), "revoked")
+
+    again = await _rerun(client, first, "api-judged-again")
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and str(stored.judge_credential_id) == spare
+
+
+async def test_a_rerun_that_lost_its_task_says_so_before_a_key_nothing_replaces(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A run that lost both its task share and its key names the lost task first, as
+    the launch did: adding a key would not let it start (review, PR 2846)."""
+    source, task, credential, _, _ = await _own_key_rerun_source(
+        client, api_app, session, tmp_path, shared_task=True
+    )
+    await _finish(session, source)
+    await session.execute(sa.delete(TaskShare).where(TaskShare.task_id == task.task_id))
+    await session.commit()
+    await _key_gone(client, session, str(credential.credential_id), "revoked")
+
+    refused = await _rerun(client, source, "lost-task-and-key")
+
+    assert refused.status_code == 409, refused.text
+    assert "the exact task selection is not runnable" in refused.json()["detail"]

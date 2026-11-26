@@ -96,3 +96,31 @@
   status: pass
   method: "Flagged by freshness only because credentials.py changed. The diff only adds rerun_credential and its __all__ entry; the one credentials.py function this ADR names, reresolve_for_retry, is unchanged, and the refresh path (oauth_refresh, run_group_retries, the worker) is untouched. Searched the body for rerun/revoked/replace/substitute/default: the matches are decision 4's historical text, superseded by ADR-0009. The refresh mechanics were not re-read."
   details: "No text changed; the diff adds a new-run key choice beside, not inside, the refresh and retry paths."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:41:42.976304Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846: read the rule sentences against the new rerun_credential (same provider and kind, runnable, not a compute key, not the run's judge key, then preferred_credential) and the new refusal order in rerun_request (select_tasks before the key refusal); the rest of the note was not re-read this round."
+  details: "The replacement rule is now the owner's default or only key of the stored key's provider and kind, which the launch admits on any route and judge selector; a key the launch picked itself was never stored."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:41:45.069492Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846: read the rule sentences against the new rerun_credential (same provider and kind, runnable, not a compute key, not the run's judge key, then preferred_credential) and the new refusal order in rerun_request (select_tasks before the key refusal); the rest of the note was not re-read this round."
+  details: "The replacement rule is now the owner's default or only key of the stored key's provider and kind, which the launch admits on any route and judge selector; a key the launch picked itself was never stored."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:41:47.060992Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846: read the rule sentences against the new rerun_credential (same provider and kind, runnable, not a compute key, not the run's judge key, then preferred_credential) and the new refusal order in rerun_request (select_tasks before the key refusal); the rest of the note was not re-read this round."
+  details: "The replacement rule is now the owner's default or only key of the stored key's provider and kind, which the launch admits on any route and judge selector; a key the launch picked itself was never stored."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:54:55.044108Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846, second pass: read the Run again sentences against rerun_credential's new spendless branch (any provider's runnable non-compute key except the run's judge key, else None so the launch runs keyless) and _keys_now's spendless test (every agent in SPENDLESS_AGENTS); the rest of the note was not re-read this round."
+  details: "A run whose agents are all spendless now takes the default or only key of any provider, or none, as select_credentials_for_job picks for it."

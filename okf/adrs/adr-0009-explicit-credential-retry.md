@@ -69,8 +69,8 @@ credential row shows the current key's hint. A generic retry does not
 grant consent.
 
 Run again, Use latest version and the trial page's one-task offer start new runs, so
-this decision does not bind them: a stored key that no longer runs takes the run form's
-default-or-only pick for its role, or the rerun is refused naming the Settings fix
+this decision does not bind them: a stored key that no longer runs takes the owner's
+default or only key of its provider and kind, or the rerun is refused naming the Settings fix
 (`rerun_credential`, run-submission.md's Run again section, #2819, 2026-11-26).
 
 Ticket 182 adds single-slot grader-only regrades of retained output. Those retain

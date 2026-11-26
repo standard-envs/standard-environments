@@ -151,6 +151,7 @@ __all__ = [
     "lock_secret_registry",
     "settings_secret_refs",
     "SPENDLESS_AGENTS",
+    "CREDENTIAL_KIND_LABELS",
     "assert_usable_for_run",
     "candidate_credentials_for_agent",
     "CredentialPreflight",
@@ -316,6 +317,12 @@ async def reject_duplicate_credential(
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
 #: identify whose credential that should be.
 SPENDLESS_AGENTS = credentialless_harnesses()
+
+#: The word a person reads for each kind of key a run can use.
+CREDENTIAL_KIND_LABELS = {
+    CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
+    CredentialKind.API_KEY: "API key",
+}
 
 #: Every durable column that may hold a secret ref; GC keeps what these name.
 _SECRET_REFERENCE_COLUMNS = (
@@ -1165,59 +1172,56 @@ async def rerun_credential(
     credential_id: UUID,
     user_id: str,
     role: CredentialRole,
-    agents: Sequence[str] = (),
-    task_default_judge: bool = False,
     judge_id: UUID | None = None,
-) -> UUID:
-    """A new run's key for *role*: its stored one while that runs, else the one the
-    launcher picks among the owner's keys of its provider (`preferred_credential`)."""
+    spendless: bool = False,
+) -> UUID | None:
+    """A new run's key for *role*: its stored one while that runs, else the owner's
+    default or only key of its provider and kind, or for *spendless* agents of any."""
     # Review finding shown invalid: the run form fills the judge key with this same
     # default-or-only pick (`selectPreferredCredential`, run-setup.tsx), and this only
-    # replaces a key the run named, with its owner's own key of that provider; a run
-    # that named no judge key still names none.
+    # replaces a key the run named, with its owner's own key of that provider and
+    # kind; a run that named no judge key still names none.
     stored = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
     health = credential_health(stored)
     if health in RUNNABLE_HEALTH:
         return credential_id
-    needing = [agent for agent in agents if agent not in SPENDLESS_AGENTS]
-    requirements = credential_requirements_for_agents(needing)
-
-    def takes_role(credential: UserCredential) -> bool:
-        """Whether a launch takes *credential* for *role*: `serves_judge` for the
-        judge, the agents' credential requirements for the agent."""
-        if _starts_machines(credential):
-            return False
-        if role is CredentialRole.JUDGE:
-            return serves_judge(
-                credential.provider, credential.kind, task_default=task_default_judge
-            )
-        return all(
-            requirement is not None
-            and credential.provider is requirement[0]
-            and credential.kind in requirement[1]
-            for requirement in requirements
-        )
-
+    # The launch checked this run's route and judge against the key's provider and
+    # kind alone, so a key of both runs it the same way, gateway or not (PR 2846).
+    # Spendless agents take any key, as `select_credentials_for_job` picks for them.
     candidates = [
         credential
         for credential in await list_credentials(session, user_id=user_id)
-        if credential.provider is stored.provider
+        if (
+            spendless
+            or (
+                credential.provider is stored.provider
+                and credential.kind is stored.kind
+            )
+        )
         and credential_health(credential) in RUNNABLE_HEALTH
-        and takes_role(credential)
+        and not _starts_machines(credential)
         # The run's judge key is never an agent candidate, as in auto-selection.
         and credential.credential_id != judge_id
     ]
     picked = preferred_credential(candidates)
     if picked is not None:
         return picked.credential_id
-    provider = stored.provider.value
+    if spendless and not candidates:
+        # As a new launch would, a spendless run with no other key runs with none.
+        return None
+    keys = (
+        "keys"
+        if spendless
+        else f"{stored.provider.value} "
+        f"{CREDENTIAL_KIND_LABELS.get(stored.kind, stored.kind.value)}s"
+    )
     fix = (
-        f"several of your other {provider} keys could replace it: mark one as the "
-        "default in Settings"
+        f"several of your other {keys} could replace it: mark one as the default in "
+        "Settings"
         if candidates
-        else f"none of your other {provider} keys can replace it: add one in Settings"
+        else f"none of your other {keys} can replace it: add one in Settings"
     )
     raise CredentialUnusable(
         f"{unusable_reason(stored, health)}; it was this run's {role.value} key, and "
