@@ -155,7 +155,9 @@ otherwise use the system keychain, and add `--device-auth` and `scp` for a machi
 Each step creates that home with `mkdir -p` first, because Codex refuses to start when a set
 `CODEX_HOME` does not exist. The SSH steps put the remote commands and the `scp` in separate code
 blocks, because Copy drops a block's comment lines and joins its commands into one paste.
-Its sign-in table names that file for Codex and a separate grok login for Grok. Its Studio section explains that an interrupted
+Its sign-in table names that file for Codex and a separate grok login for Grok, and
+`test_docs_seed_content.py` holds each row to the home the guide's code signs that CLI in under
+(`CODEX_HOME="$HOME/<dir>" codex`, at any spacing): the row must name `~/<dir>/auth.json`. Its Studio section explains that an interrupted
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.
