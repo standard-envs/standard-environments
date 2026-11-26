@@ -15,6 +15,7 @@ import pytest
 from ge_core.adapters.gcp_batch_runner import (
     GcpBatchRefused,
     GcpBatchRunner,
+    gpu_reasons,
     preflight_reasons,
 )
 from ge_core.gcp_batch.client import (
@@ -50,6 +51,7 @@ from ge_core.gcp_batch.placement import (
     declared_fallback,
     eligible_candidates,
     phase_placement,
+    phase_shapes,
 )
 from ge_core.gcp_batch.testing import (
     REGION,
@@ -613,6 +615,28 @@ def test_a_group_decided_gpu_shape_leads_and_never_sizes_a_cpu_phase() -> None:
     assert cpu.placements[0].machine_types == ["n2-standard-4", "c2d-standard-4"]
 
 
+@pytest.mark.parametrize(
+    ("gpu_type", "family"), [("A100", "highgpu"), ("A100-80GB", "ultragpu")]
+)
+def test_a_group_decided_a2_host_does_not_size_a_smaller_gpu_grader(
+    gpu_type: str, family: str
+) -> None:
+    """Devin on #2790: a 2-GPU agent's 24 vCPUs fit no 1-GPU A2, so the grader sizes
+    from the estate type and the agent keeps the group's host."""
+    host = f"a2-{family}-2g"
+    kwargs = {
+        "gpus": {
+            "agent": {"count": 2, "types": [gpu_type]},
+            "grader": {"count": 1, "types": [gpu_type]},
+        },
+        "machine_type": host,
+        "placement_machine_type": host,
+    }
+    assert phase_shapes(_settings(), kwargs, "agent") == [host]
+    assert phase_shapes(_settings(), kwargs, "grader") == [f"a2-{family}-1g"]
+    assert gpu_reasons(_settings(), kwargs) == []
+
+
 def _wide_settings() -> Any:
     """Home us-east1 plus the regions that sell a2-ultragpu, each with its zones."""
     rows = (
@@ -825,6 +849,29 @@ async def test_a100_places_on_its_gpu_quota_not_cpus() -> None:
     capacity.region["NVIDIA_A100_80GB_GPUS"] = (0.0, 0.0)
     assert (
         await eligible_candidates(settings, capacity, machine_type=A100, vm_count=1)
+        == []
+    )
+
+
+async def test_an_8_gpu_a100_takes_8_of_its_region_row_and_the_project_cap() -> None:
+    """Review on #2790: `a2-highgpu-8g` counts as 8 GPUs on both quota rows, never 1."""
+    gpus = {"agent": {"count": 8, "types": ["A100"]}}
+    settings, _ = phase_placement(_wide_settings(), {"gpus": gpus})
+    capacity = _GpuCapacity(global_gpus=8.0)
+    capacity.region["NVIDIA_A100_GPUS"] = (8.0, 0.0)
+    shape = "a2-highgpu-8g"
+    fits = await eligible_candidates(settings, capacity, machine_type=shape, vm_count=2)
+    assert [fit.region for fit in fits] == ["us-east1", "us-central1"]
+    assert all(fit.available_vm_count == 1 for fit in fits)
+    capacity.region["NVIDIA_A100_GPUS"] = (8.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
+        == []
+    )
+    capacity.region["NVIDIA_A100_GPUS"] = (8.0, 0.0)
+    capacity.project[GLOBAL_GPUS_METRIC] = (8.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
         == []
     )
 

@@ -119,6 +119,17 @@ def test_task_format_gpu_row_names_every_offering_its_counts_and_the_default():
     assert "a task gets " + ", then ".join(DEFAULT_GPU_TYPES) in row
 
 
+def test_task_format_gpu_row_sizes_the_vm_from_the_run_machine_type():
+    """Greptile and Devin on #2790: `phase_shapes` sizes a GPU VM from the run's
+    machine type, so the row names that floor and never the task's vCPUs."""
+    row = _table("task-format", "task-format-task-toml-table")[
+        "[environment] gpus, gpu_types"
+    ]
+    assert "as many vCPUs as the run's CPU machine type" in row
+    assert "the task's cpus does not size it" in row
+    assert "task's vCPUs" not in row
+
+
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
     """Round is a core term, the roles table has every role, readers end at visitors."""
     core = _table("getting-started", "getting-started-core-concepts-table")

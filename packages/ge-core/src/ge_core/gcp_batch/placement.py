@@ -1098,7 +1098,16 @@ def phase_shapes(
         request = gpu_requests(environment_kwargs).get(phase)
         if request is None:
             return []
-        vcpus = machine_vcpus(requested or settings.machine_type)
+        # A run group's decided GPU host sizes no phase (a 2-GPU A2's 24 vCPUs fit no
+        # 1-GPU grader): each phase sizes from the estate's type, as a solo job's does.
+        inherited = (
+            requested is not None
+            and requested == environment_kwargs.get("placement_machine_type")
+            and gpu_of(requested) is not None
+        )
+        vcpus = machine_vcpus(
+            requested if requested and not inherited else settings.machine_type
+        )
         shapes = gpu_shapes(request, vcpus=vcpus)
     except (GpuUnavailable, ValueError) as exc:
         raise PlacementConfigError(f"{phase} phase GPUs: {exc}") from None

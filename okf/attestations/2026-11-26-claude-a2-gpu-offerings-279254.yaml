@@ -26,3 +26,17 @@
   status: pass
   method: "Read the added sentence against task-format.json's new row and test_task_format_gpu_row_names_every_offering_its_counts_and_the_default. The rest of the note was not re-read."
   details: "The Task format guide's gpus, gpu_types row and its registry-held content test."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:48:48.595269Z"
+  kind: reread
+  status: pass
+  method: "Read the phase_shapes sentence against placement.phase_shapes, the worker's _with_placement_candidate (machine_type and placement_machine_type), and the runner's _shapes and gpu_reasons, plus test_a_group_decided_a2_host_does_not_size_a_smaller_gpu_grader. The rest of the note was not re-read."
+  details: "GPU tasks: a run group's decided GPU host sizes no phase; each phase sizes from the configured CPU type."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:48:49.908163Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against task-format.json's row, placement.phase_shapes and test_task_format_gpu_row_sizes_the_vm_from_the_run_machine_type. The rest of the note was not re-read."
+  details: "The Task format gpus row: the VM is sized from the run's CPU machine type, never the task's cpus."
