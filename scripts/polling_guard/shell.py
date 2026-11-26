@@ -13,6 +13,8 @@ from scripts.polling_guard.python import scan_python
 QUOTED = "\x01"
 #: Marks a quoted space, which is text rather than a word boundary.
 QUOTED_SPACE = "\x02"
+#: Marks an opaque parameter expansion, whose value is not read.
+PARAM = "\x03"
 
 
 def escaped(source: str, offset: int) -> bool:
@@ -191,7 +193,7 @@ def mask_shell(
             if parameter is not None:
                 text, length = parameter
                 if quoted_newlines and not words:
-                    masked[offset : offset + length] = [QUOTED_SPACE] * length
+                    masked[offset : offset + length] = [PARAM] * length
                 else:
                     masked[offset : offset + length] = text
                 offset += length

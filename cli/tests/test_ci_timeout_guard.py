@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from scripts.polling_guard.shell import (
+    PARAM,
     QUOTED,
     QUOTED_SPACE,
     SHELL_ASSIGNMENT,
@@ -245,10 +246,15 @@ def _timeout_command(commands: list[list[str]]) -> bool:
     for words in commands:
         index = 0
         while index < len(words):
-            word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ").strip()
+            word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+            while word.endswith(PARAM):
+                word = word[: -len(PARAM)]
+            word = word.replace(PARAM, " ")
             if _REDIRECT_OPERATOR.match(word) or _REDIRECT_TARGET.match(word):
                 index += 1
-                if word.endswith(("<", ">", "&")):
+                if word.endswith(("<", ">")) or (
+                    word.endswith("&") and word[-2:-1] in "<>"
+                ):
                     index += 1
                 continue
             if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
@@ -404,6 +410,7 @@ jobs:
         ">& build.log timeout 5m pytest",
         "<& 0 timeout 5m pytest",
         "timeout${TIMEOUT_SUFFIX:-}",
+        ">build\\& timeout 5m pytest",
         "> $'build.log' timeout 5m pytest",
         "X=\"a\"$'b' timeout 5m pytest",
         "printf %s $$$$'a\\'; timeout 5m pytest",
@@ -463,6 +470,7 @@ jobs:
         'command "-v" timeout',
         '"time out" 5m pytest',
         "time${sep:-_}out 5m pytest",
+        '"time " timeout 5m pytest',
         'time"stamp" timeout 5m pytest',
         '"ti"me"stamp" timeout 5m pytest',
         'printf %s "${x:-a\nb}" timeout 5m',
