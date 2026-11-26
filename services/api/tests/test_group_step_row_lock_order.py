@@ -194,10 +194,12 @@ async def test_a_group_step_and_a_group_save_finish_without_deadlock(
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+    saved = not isinstance(crossed, BaseException) and crossed.status_code == 200
+    passed = not isinstance(held, BaseException) and not held.failed
+    assert saved and passed, (
+        f"a side failed: save={crossed!r} pass={held!r} deadlocks={deadlocks}"
+    )
     assert not deadlocks, deadlocks
-    assert not isinstance(crossed, BaseException), crossed
-    assert crossed.status_code == 200, crossed.text
-    assert not isinstance(held, BaseException) and not held.failed, held
     assert [g["group_id"] for g in (await _groups(client, benchmark_id))["groups"]] == (
         order
     )
