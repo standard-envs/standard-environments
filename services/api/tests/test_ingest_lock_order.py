@@ -571,6 +571,31 @@ async def test_an_extra_image_import_and_a_rerun_both_commit(
     assert {**found, "40P01": len(deadlocks)} == {**IMAGE_EXPECTED, "40P01": 0}
 
 
+async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A dry run locks no task identity, so it verifies [A, B] while an upload's
+    transaction holds A, instead of blocking that writer until it ends."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    tag = uuid4().hex[:12]
+    names = [f"dry-a-{tag}", f"dry-b-{tag}"]
+    dataset = write_dataset(tmp_path / f"ds-{tag}", names)
+    async with factory() as holder, factory() as session:
+        await bundles.lock_task_identity(holder, ORG, names[0])
+        try:
+            report = await asyncio.wait_for(
+                ingest_dataset(
+                    session, bundle_storage, ADMIN_PRINCIPAL, dataset, dry_run=True
+                ),
+                20,
+            )
+            verified: object = report.verified_only
+        except TimeoutError:
+            verified = "still waiting on A's identity lock"
+        await holder.rollback()
+    assert verified == 2
+
+
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):
     """`dataset --commit-every -2` exits 2 before any import starts, because a
     negative batch size would lock the wrong slice of task identities."""
