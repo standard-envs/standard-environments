@@ -1,0 +1,7 @@
+- note: "okf/README.md"
+  by: "claude/docs/okf-system-design-typography"
+  at: "2026-11-26T12:55:15.391084Z"
+  kind: reread
+  status: unknown
+  method: "Read the Diagrams entry for system-design.html against the page at this branch's head: its type sizes, the widened boxes and the one label change. The rest of the index was not re-read."
+  details: "The system design entry records the move onto the DESIGN.md type ramp and the shortened build box label.\nRetraction: Only the system design entry was checked against the page; the index as a whole was not re-read, so this is no pass for the note."
