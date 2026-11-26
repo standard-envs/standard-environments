@@ -54,3 +54,10 @@
   status: pass
   method: "Read the Task format sentence against task-format.json's resource and gpus rows, phase_need in gcp_batch_runner and test_task_format_resource_row_exempts_a_gpu_phase_and_names_a100_sizes. The rest of the note was not re-read."
   details: "The guide's resource row exempts GPU phases, and the gpus row names each A100 type's size per GPU."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T11:08:45.593809Z"
+  kind: reread
+  status: pass
+  method: "Read the resource-row sentence against task-format.json's cpus, memory_mb, storage_mb row, gcp_batch_runner phase_need and shape.boot_disk_gb (declared storage_mib is added for every phase). The rest of the note was not re-read."
+  details: "The note says cpus and memory_mb size no GPU phase's VM, and storage_mb still sizes every phase's boot disk."
