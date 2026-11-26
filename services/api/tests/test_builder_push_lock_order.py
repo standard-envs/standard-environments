@@ -445,6 +445,13 @@ async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothin
             return frozenset()
 
         monkeypatch.setattr(benchmark_builder_tools, "_lock_build_parents", stale)
+        owned = (
+            sa.select(sa.func.count())
+            .select_from(CustomBenchmark)
+            .where(CustomBenchmark.owner_id == OWNER)
+        )
+        async with factory() as check:
+            before = await check.scalar(owned)
         built = await http.post(
             path + "/tools",
             json={
@@ -459,13 +466,6 @@ async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothin
     async with factory() as check:
         listing = await check.get(TaskQaProposal, UUID(list_id))
         chat = await check.get(TaskQaSession, listing.session_id)
-        made = await check.scalar(
-            sa.select(sa.func.count())
-            .select_from(CustomBenchmark)
-            .where(
-                CustomBenchmark.owner_id == OWNER,
-                CustomBenchmark.name == "Ledger work",
-            )
-        )
+        after = await check.scalar(owned)
     assert chat.built_benchmark_id is None
-    assert made == 0
+    assert after == before, "the benchmark the build made was kept"
