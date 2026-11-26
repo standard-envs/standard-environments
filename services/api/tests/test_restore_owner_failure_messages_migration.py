@@ -19,13 +19,13 @@ from test_replacement_failure_messages_migration import (
     TEXT,
     _job,
     _messages,
+    _seed_user,
     _stored,
 )
 
-from ge_api.db.tables import Trial, User
+from ge_api.db.tables import Trial
 from ge_api.testing import temporary_migrated_database
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, VERIFIER_NOT_SCORED
-from ge_core.ports.identity import Role
 
 BEFORE = "ab03d24e8f51"
 CUT = "AgentSafetyRefusalError"
@@ -52,8 +52,7 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
     ids: dict[str, UUID] = {}
     with Session(engine) as session:
         for name in ("a", "b"):
-            session.add(User(user_id=name, role=Role.CONTRIBUTOR, display_name=name))
-        session.flush()
+            _seed_user(session, name)
         source_job = _job(session, "a")
         ids["source"] = _stored(session, source_job, "a")
         ids["middle"] = _stored(
@@ -170,13 +169,12 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
     with Session(engine) as session:
         for trial_id in ids.values():
             session.execute(
-                sa.update(Trial)
-                .where(Trial.trial_id == trial_id)
-                .values(
-                    harbor_payload=Trial.harbor_payload.op("||")(
-                        {"marker": str(trial_id)}
-                    )
-                )
+                sa.text(
+                    "UPDATE trials SET harbor_payload = harbor_payload || "
+                    "jsonb_build_object('marker', CAST(:marker AS text)) "
+                    "WHERE trial_id = :trial_id"
+                ),
+                {"trial_id": trial_id, "marker": str(trial_id)},
             )
         session.commit()
     expected: dict[str, object] = {

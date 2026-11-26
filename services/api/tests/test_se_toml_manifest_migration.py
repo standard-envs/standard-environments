@@ -4,10 +4,10 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic import command
+from migration_seed import insert_migration_row
 from sqlalchemy.orm import Session
 from test_migrations import _alembic_config
 
-from ge_api.db.base import Base
 from ge_api.testing import temporary_migrated_database
 
 BEFORE = "e36188757ba4"
@@ -19,23 +19,6 @@ GE_PATHS = {
     "other": "evals.toml",
 }
 SET_PATH = "packages/plugins/code-review/ge.toml"
-
-
-def _insert(session: Session, table: str, **values: object) -> sa.RowMapping:
-    """Insert into *table* as this revision's schema has it, with the model's Python
-    defaults but not its later columns (#1745 added one); the stored row back."""
-    reflected = sa.Table(table, sa.MetaData(), autoload_with=session.connection())
-    model = Base.metadata.tables[table].c
-    for column in reflected.c:
-        default = model[column.name].default if column.name in model else None
-        if column.name in values or default is None or default.is_clause_element:
-            continue
-        values[column.name] = default.arg(None) if default.is_callable else default.arg
-    return (
-        session.execute(reflected.insert().values(**values).returning(*reflected.c))
-        .mappings()
-        .one()
-    )
 
 
 def _paths(engine: sa.Engine) -> tuple[list[str], list[str], list[str]]:
@@ -66,31 +49,35 @@ def test_manifest_paths_move_to_se_and_back(database_url):
             command.downgrade(config, BEFORE)
             with Session(engine) as session:
                 owner_id = str(uuid4())
-                _insert(session, "users", user_id=owner_id, role="admin")
+                insert_migration_row(session, "users", user_id=owner_id, role="admin")
                 sources = {
-                    key: _insert(
+                    key: insert_migration_row(
                         session,
                         "repo_sources",
+                        source_id=uuid4(),
                         owner_id=owner_id,
                         installation_id=1,
                         github_repo_id=number,
                         github_user_id=3,
                         full_name=f"davidbzyk/repo-{number}",
                         default_branch="main",
-                        manifest_path=path,
+                        **({"manifest_path": path} if key != "root" else {}),
                     )
                     for number, (key, path) in enumerate(GE_PATHS.items(), start=1)
                 }
+                assert sources["root"]["manifest_path"] == "ge.toml"
                 root = sources["root"]["source_id"]
-                _insert(
+                insert_migration_row(
                     session,
                     "repo_imports",
+                    import_id=uuid4(),
                     source_id=root,
                     manifest_path=SET_PATH,
                     commit_sha="a" * 40,
+                    gate_evidence="gate.json",
                     state="done",
                 )
-                benchmark = _insert(
+                benchmark = insert_migration_row(
                     session,
                     "custom_benchmarks",
                     owner_id=owner_id,
@@ -100,7 +87,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     environment_keys=[],
                     taxonomy_version="v1",
                 )
-                _insert(
+                insert_migration_row(
                     session,
                     "repo_benchmarks",
                     benchmark_id=benchmark["benchmark_id"],
@@ -109,17 +96,30 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                 )
                 # Production (2026-11-04): proposed refinements freeze the import's path
                 # in target.prompt_snapshot and in their apply_draft receipts.
-                qa = _insert(
+                qa = insert_migration_row(
                     session,
                     "task_qa_sessions",
+                    session_id=uuid4(),
                     owner_id=owner_id,
                     plugin="code-review",
+                    title="Task QA",
+                    context={},
+                    context_revision=1,
                     plugin_version="0.1.0",
+                    skill_text="",
+                    agent="codex",
                     model="gpt-6-luna",
+                    deployment="local",
+                    status="idle",
+                    generation=0,
+                    token_totals={},
+                    artifacts=[],
+                    next_sequence=1,
                 )
-                overlay = _insert(
+                overlay = insert_migration_row(
                     session,
                     "skill_overlays",
+                    overlay_id=uuid4(),
                     owner_id=owner_id,
                     manifest_digest="sha256:" + "c" * 64,
                     folders=["code-review"],
@@ -127,15 +127,17 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     unpacked_bytes=1,
                 )
                 snapshot = {"commit": "a" * 40, "manifest_path": SET_PATH}
-                _insert(
+                insert_migration_row(
                     session,
                     "skill_refinements",
+                    refinement_id=uuid4(),
                     session_id=qa["session_id"],
                     request_id=uuid4(),
                     target={"prompt_snapshot": snapshot, "prompt_workspace": True},
                     context={},
                     objective="Tighten the review",
                     base_overlay_id=overlay["overlay_id"],
+                    candidate={},
                     feedback=[
                         {"decision": "apply_draft", "prompt_snapshot": snapshot},
                         {"decision": "comment", "text": "keep ge.toml here"},
