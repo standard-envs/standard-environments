@@ -517,10 +517,18 @@ A dataset group's board is calculated again when:
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
   marking a trial owner-only and approving a Skill2Env task's security review each queue
   the family. A task share's insert or delete (`task_shares.task_id`) queues it too, and
-  the drain marks every board kind that holds the family. A share cannot move a dataset
-  group's board. Its scope admits only public tasks' trials and, for a custom group, the
-  creator's own runs (`community_scope` and `creator_scope` in `dataset_leaderboard.py`);
-  neither has a share branch.
+  the drain marks every board kind that holds the family. A share adds no trial to a
+  dataset group's board: its scope admits only public tasks' trials and, for a custom
+  group, the creator's own runs (`community_scope` and `creator_scope` in
+  `dataset_leaderboard.py`), and neither has a share branch. A share can still decide
+  whether a custom group is available. The rebuild scores that group as its creator,
+  and a group with a member its creator cannot read is unavailable: its leaderboard
+  page refuses and its stored board is dropped. An admin can move a published member
+  to `shared` (`set_visibility` refuses no dataset member), after which a share
+  (`grant_share`) can give the creator read access again, so a grant stores the board
+  and a revoke drops it. A public group is scored without a viewer, and a read without
+  one sees only `benchmark` tasks, so a share does not move it; this comes from
+  reading `task_access.py`, and no test covers it.
 
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin

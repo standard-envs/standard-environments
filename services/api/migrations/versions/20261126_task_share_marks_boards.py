@@ -30,6 +30,9 @@ QUEUE_SHARED = (
 # hold: a `tasks` insert or delete of any version, private too, already queues the same
 # jobless family (20261022:61-65), and the flag names no task, owner or share.
 
+# The two triggers also mark dataset boards: a share decides whether a custom group's
+# creator reads every member (`test_share_grant_dataset_board.py`).
+
 #: No UPDATE trigger: a repeat grant sets only `can_edit` and `granted_by`, and no
 #: viewer's read of a stored page depends on either.
 EVENTS = (
