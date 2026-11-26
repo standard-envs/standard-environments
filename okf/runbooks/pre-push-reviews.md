@@ -304,7 +304,10 @@ or by the path an import uses, which leaves off a script's extension and an inde
 (`queries-extra`) is not a match, but one that goes on after a dot (`queries.tsx`, `queries.test.ts`)
 is, which only runs one more test. Since 2026-11-26 a test that names a changed file's folder with a
 trailing slash (`services/api/src/ge_api/docs_seed/`, read whole by the guide checks in
-`docs-code.test.ts` and `docs-context.test.tsx`) is also selected. Only the file's own folder counts,
+`docs-code.test.ts` and `docs-context.test.tsx`) is also selected. Those two tests also name the
+manifest `services/api/src/ge_api/docs_seed.json` by path, so a push that only lists a new guide runs
+them, and `test_a_seed_manifest_edit_selects_every_web_test_that_reads_it` fails when a web test reads
+the manifest without naming it. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs
 one more test. They run on their own, with no lint of files nobody changed, and

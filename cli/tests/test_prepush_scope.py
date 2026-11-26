@@ -1610,6 +1610,25 @@ def test_a_web_test_naming_a_changed_files_folder_reads_it(
     ]
 
 
+def test_a_seed_manifest_edit_selects_every_web_test_that_reads_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every web test that reads the guide manifest names it by its repo path, so a push
+    that only edits `docs_seed.json` runs that test."""
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.chdir(root)
+    readers = {
+        str(test.relative_to(root))
+        for test in (root / "web/src").rglob("*.test.ts*")
+        if "docs_seed.json" in test.read_text()
+    }
+    assert readers
+
+    selected = gate.web_readers(["services/api/src/ge_api/docs_seed.json"])
+
+    assert readers <= set(selected), sorted(readers - set(selected))
+
+
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

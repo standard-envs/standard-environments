@@ -9,9 +9,10 @@ type Paste = { where: string; source: string; pasted: string[] };
 
 /** Every guide the seed manifest lists, as its code blocks, each with the lines its Copy button pastes. */
 function seededPastes(): Paste[] {
-  // Naming the folder as `docs_seed/` lets the pre-push hook select this test for a guide edit.
+  // Naming the manifest and the folder `docs_seed/` by path lets the pre-push hook select this test for an edit to either.
+  const manifest = resolve(process.cwd(), "../services/api/src/ge_api/docs_seed.json");
   const seedDir = resolve(process.cwd(), "../services/api/src/ge_api/docs_seed/");
-  const paths = JSON.parse(readFileSync(resolve(seedDir, "../docs_seed.json"), "utf8")) as string[];
+  const paths = JSON.parse(readFileSync(manifest, "utf8")) as string[];
   const pastes: Paste[] = [];
   /** Collect one block's paste, then its nested blocks'. */
   const walk = (slug: string, block: DocsBlock): void => {
