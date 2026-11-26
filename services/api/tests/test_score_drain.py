@@ -531,3 +531,40 @@ async def test_a_second_drain_still_projects_a_row_the_first_never_read(
     ]
     assert len(await _outcomes(factory, [earlier[0], later[0]])) == 2
     assert {row.task_name for row in await _queue(factory)} == {tasks[1].name}
+
+
+async def test_a_row_queued_while_a_drain_waits_stays_for_the_next_drain(
+    world, asks, monkeypatch
+):
+    """A row committed after the waiting drain read its rows stays queued through both
+    drains and the next drain projects it."""
+    factory, tasks, group = world
+    earlier = await _write_both(factory, tasks, group)
+    calls, inside, release = _spy_projection(monkeypatch)
+    pid = asyncio.get_running_loop().create_future()
+
+    first = asyncio.create_task(_drain_family(factory, tasks[0]))
+    second = None
+    try:
+        await asyncio.wait_for(inside.wait(), HANG_GUARD_S)
+        second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+        async with factory() as observer:
+            backend = await asyncio.wait_for(pid, HANG_GUARD_S)
+            await _wait_locked(observer, backend, second)
+        later = await asyncio.wait_for(_write_both(factory, tasks, group), HANG_GUARD_S)
+        release.set()
+        results = await asyncio.gather(first, second)
+    finally:
+        await _stop_drains(release, first, second)
+
+    assert results == [0, 0]
+    kept = {
+        row.job_id for row in await _queue(factory) if row.task_name == tasks[0].name
+    }
+    assert later[0][0].job_id in kept and earlier[0][0].job_id not in kept
+    assert calls == [(tasks[0].name, {earlier[0][0].job_id})]
+
+    assert await _drain_family(factory, tasks[0]) == 0
+    assert calls[1:] == [(tasks[0].name, {later[0][0].job_id})]
+    assert len(await _outcomes(factory, [earlier[0], later[0]])) == 2
+    assert tasks[0].name not in {row.task_name for row in await _queue(factory)}
