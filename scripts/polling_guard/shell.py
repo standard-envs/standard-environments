@@ -113,19 +113,44 @@ def mask_parameter(
                     quoted_newlines=quoted_newlines,
                 )
             else:
-                text = mask_shell(
-                    source[offset:], words=words, quoted_newlines=quoted_newlines
-                )
-                end = shell_closing(text, 1, "(", ")")
-                if end == len(text):
+                span = _substitution_end(source, offset)
+                if span is None:
                     return None
-                length = end + 1
+                length = span
+                text = mask_shell(
+                    source[offset : offset + length],
+                    words=words,
+                    quoted_newlines=quoted_newlines,
+                )
             masked[offset : offset + length] = text[:length]
             offset += length
             continue
         if char == "}" and not quote:
             return "".join(masked[: offset + 1]), offset + 1
         offset += 1
+    return None
+
+
+def _substitution_end(source: str, offset: int) -> int | None:
+    """The index just past the `)` closing the `$(` at `offset`, or None."""
+    depth, index, quote = 1, offset + 2, ""
+    while index < len(source):
+        char = source[index]
+        if char == "\\":
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in {"'", '"'}:
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return index + 1
+        index += 1
     return None
 
 
@@ -740,6 +765,7 @@ def shell_commands(source: str) -> list[list[str]]:
     commands: list[list[str]] = [[]]
     word: list[str] = []
     conditional = False
+    escaped_word = False
     tail = ""
     index = 0
     while index < len(masked):
@@ -747,6 +773,7 @@ def shell_commands(source: str) -> list[list[str]]:
         if char == "\\" and index + 1 < len(masked):
             if masked[index + 1] != "\n":
                 word.append(masked[index + 1])
+            escaped_word = True
             tail = ""
             index += 2
             continue
@@ -799,6 +826,7 @@ def shell_commands(source: str) -> list[list[str]]:
                     conditional = True
                 else:
                     commands[-1].append(text)
+                escaped_word = False
             if char == "\n" and commands[-1]:
                 commands.append([])
             tail = ""
@@ -812,6 +840,7 @@ def shell_commands(source: str) -> list[list[str]]:
                     conditional = True
                 else:
                     commands[-1].append(text)
+                escaped_word = False
             if commands[-1]:
                 commands.append([])
             tail = ""
@@ -827,7 +856,7 @@ def shell_commands(source: str) -> list[list[str]]:
             prefix = ""
             if word == ["&"]:
                 prefix, word = "&", []
-            elif word and all(part.isdigit() for part in word):
+            elif word and all(part.isdigit() for part in word) and not escaped_word:
                 if previous.endswith((">&", "<&")):
                     text = "".join(word)
                     word = []
@@ -841,6 +870,7 @@ def shell_commands(source: str) -> list[list[str]]:
                     conditional = True
                     continue
                 commands[-1].append(text)
+            escaped_word = False
             operator = [prefix, char]
             index += 1
             while index < len(masked) and masked[index] in "<>&|":

@@ -252,17 +252,6 @@ def _skip_wrapper(words: list[str], index: int, values: set[str]) -> int:
     return index
 
 
-def _skip_options(words: list[str], index: int, values: set[str]) -> int:
-    """The index of the first word after the options that start at `index`."""
-    while (
-        index < len(words)
-        and words[index].replace(QUOTED, "").startswith("-")
-        and words[index] != "-"
-    ):
-        index += 2 if words[index].replace(QUOTED, "") in values else 1
-    return index
-
-
 def _timeout_command(commands: list[list[str]]) -> bool:
     """Whether a command's first real word runs `timeout`."""
     for words in commands:
@@ -294,24 +283,37 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 continue
             if word in _WRAPPER_LOOKUPS:
                 end = _skip_wrapper(words, index + 1, set())
-                if any(
-                    option.replace(QUOTED, "").startswith("-")
-                    and not option.startswith("--")
-                    and set(option.replace(QUOTED, "")[1:]) & _WRAPPER_LOOKUPS[word]
-                    for option in words[index + 1 : end]
-                ):
+                lookup, position = False, index + 1
+                while position < end:
+                    option = _word_text(words[position])
+                    if _REDIRECT_TOKEN.fullmatch(option):
+                        position += 2
+                        continue
+                    if (
+                        option.startswith("-")
+                        and not option.startswith("--")
+                        and set(option[1:]) & _WRAPPER_LOOKUPS[word]
+                    ):
+                        lookup = True
+                        break
+                    position += 1
+                if lookup:
                     break
                 index = end
                 continue
             if word == "env":
                 index += 1
+                assigned = False
                 while index < len(words):
                     current = _word_text(words[index])
                     if current.startswith("-") and current != "-":
+                        if assigned:
+                            break
                         index += 2 if current in _WRAPPER_OPTIONS["env"] else 1
                     elif _REDIRECT_TOKEN.fullmatch(current):
                         index += 2
                     elif SHELL_ASSIGNMENT.match(current):
+                        assigned = True
                         index += 1
                     else:
                         break
@@ -441,6 +443,16 @@ def test_a_redirect_or_env_word_keeps_its_timeout():
     # A leading empty expansion is the command; a quoted name is not an assignment.
     assert _shell_timeout("${PREFIX:-}timeout 5m pytest")
     assert not _shell_timeout('"X=1" timeout 5m pytest')
+
+
+def test_a_redirect_filename_and_env_option_keep_their_meaning():
+    """An escaped digit is a filename and a redirect operand is not a lookup option."""
+    assert _shell_timeout(">\\1>out timeout 5m pytest")
+    assert _shell_timeout("command >-v timeout 5m pytest")
+    assert not _shell_timeout("env X=1 -u Y timeout 5m pytest")
+    assert not _shell_timeout("nice -n >log 5 timeout 5m pytest")
+    # Repeated quoted defaults with substitutions stay linear to mask.
+    assert not _shell_timeout('echo "${VAR:-$(pwd)}" ' * 20 + "timeout 5m pytest")
 
 
 def test_the_timeout_matchers_see_every_form():
