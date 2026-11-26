@@ -12,3 +12,24 @@
   status: unknown
   method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for publish, public_benchmark, public_member, visibility, follow_queued_jobs, follow_jobs, score refresh, score queue, queue_score_refresh and archiv. Lines 60 and 76-78 cover end_benchmark_campaigns on unpublish, archive or delete, and the ordinary drain's lock rule; this change adds only queue rows that the ordinary drain takes, which leaves both as written. Did not read the rest of the note."
   details: "No change to campaigns.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-admin-publish-owner-boards"
+  at: "2026-11-26T16:11:34.880609Z"
+  kind: reread
+  status: pass
+  method: "Reread the rewritten 'A benchmark is published' bullet (lines 325-338) and the queued_by_insert sentence (lines 272-275) against 20261126_benchmark_publish_marks_boards.py at 47ec0262db: the PUBLISHED family query joins new_score_rows and old_score_rows on benchmark_id, new 'public' and old not, COLUMNS visibility, trigger third argument 'true'; ADDED changes only the flag expression to COALESCE(TG_ARGV[2]::boolean, TG_OP = 'INSERT') (diffed against the 20261106 text); QUEUE_PUBLIC inserts queued_by_insert true. Checked score_projection._removes (:829) and project_pending (:1034) for the deferral claim. Not read: the rest of the note."
+  details: "The bullet now covers publishes only: the trigger queues member families as added rows that wait for the drain, an unpublish queues nothing, and the backfill rows are added rows. The queued_by_insert sentence names the trigger argument."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-admin-publish-owner-boards"
+  at: "2026-11-26T16:11:36.273681Z"
+  kind: reread
+  status: pass
+  method: "Reread the drain paragraph's queued_by_insert sentence (lines 1643-1652) against 20261126_benchmark_publish_marks_boards.py ADDED (the optional third queue_score_refresh() argument), 20261106_score_insert_rows_defer.py:44 and score_projection._removes (:829). Not read: the rest of the runbook."
+  details: "The queued_by_insert sentence says a trigger's optional third argument also sets the flag, as the benchmark publish trigger does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-admin-publish-owner-boards"
+  at: "2026-11-26T16:28:31.198288Z"
+  kind: reread
+  status: pass
+  method: "Reread on the branch rebased onto e263c7a436: the 'A benchmark is published' bullet (lines 328-341) and the queued_by_insert sentence (lines 272-275), against 20261126_benchmark_publish_marks_boards.py (PUBLISHED joins new_score_rows and old_score_rows, new 'public' and old not; COLUMNS visibility; third trigger argument 'true'; ADDED changes only the flag to COALESCE(TG_ARGV[2]::boolean, TG_OP = 'INSERT'); QUEUE_PUBLIC inserts queued_by_insert true), score_projection._removes and project_pending's bulk deferral. Checked that the bullet sits after #2828's grant-only share bullet, which this branch leaves as e263c7a436 wrote it. Not read: the rest of the note."
+  details: "Restamp after the noslop wording edits and the rebase onto #2828's e263c7a436: the publish bullet's facts are unchanged, now after the grant-only share bullet."
