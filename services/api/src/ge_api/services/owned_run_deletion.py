@@ -45,6 +45,7 @@ from ge_api.services.run_purge import (
     _purge_local,
     _record_outcome,
     _store_preview,
+    preview_job_ids,
 )
 from ge_api.services.trial_policy import (
     authoritative_trial,
@@ -113,6 +114,28 @@ async def _with_added_judges(session: AsyncSession, ids: list[UUID]) -> list[UUI
     return list(dict.fromkeys([*ids, *added]))
 
 
+async def lock_job_identities(
+    session: AsyncSession,
+    ids: list[UUID],
+    *,
+    within: set[tuple[str, str]] | None = None,
+) -> set[tuple[str, str]]:
+    """Lock the runs' task identities in sorted order, as `lock_versions` does, and
+    return them; one outside `within`, locked earlier, refuses before any lock."""
+    rows = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(Trial, Trial.task_id == Task.task_id)
+        .where(Trial.job_id.in_(ids))
+        .distinct()
+    )
+    identities = {(row.org, row.name) for row in rows}
+    if within is not None and not identities <= within:
+        raise ValueError("selected runs changed; preview again")
+    for org, name in sorted(identities):
+        await lock_task_identity(session, org, name)
+    return identities
+
+
 async def _eligible(
     session: AsyncSession,
     owner_id: str,
@@ -121,6 +144,7 @@ async def _eligible(
     lock: bool = False,
     submitters: Collection[str] = (),
     selected: list[UUID] | None = None,
+    held_identities: set[tuple[str, str]] | None = None,
 ) -> list[JobSubmission]:
     """Only terminal runs submitted by the owner (or one of `submitters`) without
     live evidence consumers qualify; `selected` is the whole selection of `ids`."""
@@ -219,14 +243,7 @@ async def _eligible(
         .order_by(JobSubmission.job_id)
     )
     if lock:
-        identities = await session.execute(
-            sa.select(Task.org, Task.name)
-            .join(Trial, Trial.task_id == Task.task_id)
-            .where(Trial.job_id.in_(ids))
-            .distinct()
-        )
-        for org, name in sorted(identities, key=lambda row: f"{row.org}/{row.name}"):
-            await lock_task_identity(session, org, name)
+        await lock_job_identities(session, ids, within=held_identities)
         query = query.with_for_update(key_share=True).execution_options(
             populate_existing=True
         )
@@ -341,15 +358,26 @@ async def delete_owned_runs(
     *,
     live_relay_store: LiveRelayStore,
     data_root: Path,
+    # Refuses a preview that bound any other set of runs.
     expected_job_ids: set[UUID] | None = None,
+    # Who the audit names as asking; the owner when unset.
     requested_by: str | None = None,
+    # Widens whose runs may go beyond the owner's own.
     submitters: Collection[str] = (),
+    # Refuses a preview naming any run outside it.
     within_job_ids: set[UUID] | None = None,
+    # Refuses a run whose task identity the caller did not lock first.
+    held_identities: set[tuple[str, str]] | None = None,
 ) -> dict:
-    """Delete run-specific outputs, preserving task CAS and auditable job tombstones;
-    `expected_job_ids` refuses a preview that bound any other set of runs; the audit
-    names `requested_by` (default the owner) as who asked, `submitters` widens whose
-    runs may go, and `within_job_ids` refuses a preview naming any run outside it."""
+    """Delete the previewed runs' outputs but keep task CAS and job tombstones; each
+    keyword's comment says how it bounds the preview or names the audit's credit."""
+    # Identities before the token row, as a benchmark confirm takes them before its
+    # benchmark row, so two confirms of one token wait on each other, never deadlock.
+    held = await lock_job_identities(
+        session,
+        await preview_job_ids(session, token, owner_id=owner_id),
+        within=held_identities,
+    )
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
@@ -359,7 +387,14 @@ async def delete_owned_runs(
         raise ValueError("the previewed runs changed; preview again")
     if within_job_ids is not None and not set(ids) <= within_job_ids:
         raise ValueError("the preview names runs from elsewhere; preview again")
-    jobs = await _eligible(session, owner_id, ids, lock=True, submitters=submitters)
+    jobs = await _eligible(
+        session,
+        owner_id,
+        ids,
+        lock=True,
+        submitters=submitters,
+        held_identities=held,
+    )
     fresh_jobs = await _eligible(session, owner_id, ids, submitters=submitters)
     if {job.job_id for job in fresh_jobs} != set(ids):
         raise ValueError("selected runs changed; preview again")

@@ -1,0 +1,94 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:43.841917Z"
+  kind: reread
+  status: pass
+  method: "Read \u00a7 Deleting a benchmark (who may delete, what goes, locks, order, outcome) against benchmark_deletion.delete_benchmark, owned_run_deletion.delete_owned_runs/_eligible/lock_job_identities and run_purge.preview_job_ids/_consume_preview; other sections not reread"
+  details: "New Locks line: the confirm locks its preview's task identities in sorted order before the benchmark row and refuses a preview needing an identity not locked first (409)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:44.782242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for owned_run_deletion.py/run_purge.py. Searched for preview token, _consume_preview, task identity, _eligible, delete_owned_runs; read skill2env-authoring.md:893-900 (owned deletion locks jobs and task identities: still true) and run-submission.md:1730-1742 (admin purge preview/consume: unchanged) and :1890-1912; rest not read"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:44.782242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for owned_run_deletion.py/run_purge.py. Searched for preview token, _consume_preview, task identity, _eligible, delete_owned_runs; read skill2env-authoring.md:893-900 (owned deletion locks jobs and task identities: still true) and run-submission.md:1730-1742 (admin purge preview/consume: unchanged) and :1890-1912; rest not read"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:11:57.247060Z"
+  kind: reread
+  status: pass
+  method: "Reread custom-benchmarks.md \u00a7 Deleting a benchmark Locks line and skill2env-authoring.md:895-903 owned-deletion paragraph against owned_run_deletion.delete_owned_runs/lock_job_identities (identity lock before _consume_preview, tuple sort) and benchmark_deletion.delete_benchmark; other sections not reread"
+  details: "Round 1: delete_owned_runs locks preview identities before spending the token for every caller; identities sort by (org, name)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:11:57.247060Z"
+  kind: reread
+  status: pass
+  method: "Reread custom-benchmarks.md \u00a7 Deleting a benchmark Locks line and skill2env-authoring.md:895-903 owned-deletion paragraph against owned_run_deletion.delete_owned_runs/lock_job_identities (identity lock before _consume_preview, tuple sort) and benchmark_deletion.delete_benchmark; other sections not reread"
+  details: "Round 1: delete_owned_runs locks preview identities before spending the token for every caller; identities sort by (org, name)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:39:00.063729Z"
+  kind: reread
+  status: pass
+  method: "Reread custom-benchmarks.md \u00a7 Deleting a benchmark Locks line against benchmark_deletion.delete_benchmark (held set passed as held_identities), owned_run_deletion.delete_owned_runs/lock_job_identities(within=) and harbor_dataset_publish._lock_publication_identities (tuple sort); other sections not reread"
+  details: "Round 2: the run delete's identity read under the benchmark row refuses a late identity (409); dataset publication locks identities in (org, name) order."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:39:01.073131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for harbor_dataset_publish.py. Searched the note for lock, order, _lock_publication_identities, ge:task and publication; it names PostgresDatasetPublisher._publish_locked only as TM-28's supersede path and states no task-identity lock order, so nothing it says changed. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:39:02.102996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependents of custom-benchmarks.md after its round 2 Locks-line edit. Searched each for preview token, held_identities, task identity lock, lock order, benchmark deletion and dataset publication; none describes the deletion confirm's or publication's identity lock order. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:39:02.102996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependents of custom-benchmarks.md after its round 2 Locks-line edit. Searched each for preview token, held_identities, task identity lock, lock order, benchmark deletion and dataset publication; none describes the deletion confirm's or publication's identity lock order. The notes were not re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T06:39:02.102996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependents of custom-benchmarks.md after its round 2 Locks-line edit. Searched each for preview token, held_identities, task identity lock, lock order, benchmark deletion and dataset publication; none describes the deletion confirm's or publication's identity lock order. The notes were not re-read."

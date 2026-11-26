@@ -894,7 +894,8 @@ Owned deletion keeps its `DeletionConfirmation` OpenAPI component and preview-to
 payload; draft deletion likewise keeps `DraftDeletionConfirm`.
 Owned deletion uses a server-issued hashed preview token and confirmation, with
 up to 200 runs per preview and at most five previews per owner within the shared
-limit. Confirmation locks source jobs and task identities, rechecks eligibility
+limit. Confirmation locks the preview's task identities in (org, name) order
+before it spends the token, then the source jobs, rechecks eligibility
 and refuses active recovery, dependent retry/regrade/analysis evidence (a regrade
 selected in the same deletion is purged before its source) and completed graded
 canonical public runs. A preview adds every other judge's grading of a selected run

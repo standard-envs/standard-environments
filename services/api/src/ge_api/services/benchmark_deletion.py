@@ -34,10 +34,12 @@ from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
     delete_owned_runs,
     freeze_deletable_runs,
+    lock_job_identities,
     regrade_lineage,
 )
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
+from ge_api.services.run_purge import preview_job_ids
 from ge_api.services.task_access import is_published
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
@@ -248,6 +250,21 @@ async def delete_benchmark(
 ) -> BenchmarkDeletionResult:
     """Deletes the previewed runs, cancels the benchmark's groups, then deletes the
     benchmark when no run is left; otherwise it is archived for later (D3, D4)."""
+    # The preview's task identities lock before the benchmark row, as a push takes
+    # them before the benchmarks it moves; the consume below stays the token's check.
+    previewer = await session.scalar(
+        sa.select(CustomBenchmark.owner_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    # Review (headless Sonnet, this PR) invalid: locking before `_deletable`'s check
+    # needs a token scoped to this benchmark's owner, which only that owner or an admin
+    # previewing for them can hold; any other caller's token matches no row here.
+    held = None
+    if previewer is not None:
+        held = await lock_job_identities(
+            session, await preview_job_ids(session, preview_token, owner_id=previewer)
+        )
     benchmark, _ = await _deletable(session, principal, benchmark_id)
     owner_id = benchmark.owner_id
     submitters = await _submitters(session, benchmark)
@@ -273,6 +290,8 @@ async def delete_benchmark(
         # runs, so it can only confirm a benchmark the caller may delete and that has
         # no runs left, which that benchmark's own preview would freeze empty too.
         within_job_ids=own_runs,
+        # A trial landing after the lock above refuses there, not under the row lock.
+        held_identities=held,
     )
     deleted = [UUID(str(job_id)) for job_id in outcome["deleted_job_ids"]]
     failed = [UUID(str(job_id)) for job_id in outcome["failed_job_ids"]]
