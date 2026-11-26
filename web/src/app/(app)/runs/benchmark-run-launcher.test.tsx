@@ -1227,12 +1227,15 @@ describe("BenchmarkRunLauncher", () => {
     });
     const harnesses = await screen.findByRole("combobox", { name: "Harness" });
     await user.selectOptions(harnesses, "codex");
-    await typeHarnessVersion(user, await screen.findByRole("combobox", { name: "codex version" }), "0.155.0");
+    const firstVersion = await screen.findByRole("combobox", { name: "codex version" });
+    expect(within(firstVersion.closest("li")!).getByText("Release list unavailable. The launch chooses the version.")).toBeVisible();
+    await typeHarnessVersion(user, firstVersion, "0.155.0");
     await waitFor(() => expect(within(harnesses).getByRole("option", { name: "codex" })).toBeEnabled());
     await user.selectOptions(harnesses, "codex");
     await waitFor(() => expect(screen.getAllByRole("combobox", { name: "codex version" })).toHaveLength(2));
     const fields = screen.getAllByRole("combobox", { name: "codex version" });
     const launch = screen.getByRole("button", { name: "Launch run group" });
+    expect(within(fields[1]!.closest("li")!).getByText("Enter a cataloged release for this comparison card.")).toBeVisible();
     expect(await screen.findByText("Choose a cataloged release on each codex comparison card.")).toBeVisible();
     expect(launch).toBeDisabled();
     await typeHarnessVersion(user, fields[1]!, "0.154.0");

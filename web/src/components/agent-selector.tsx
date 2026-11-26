@@ -1577,6 +1577,9 @@ export function AgentSelector({
             ? listingStalledMessage(target.harness)
             : unavailableReason;
           const cardVersion = resolvedHarnessVersion(targetRows, target);
+          const comparisonCard = targets.some((other, otherIndex) =>
+            otherIndex !== index && other.harness === target.harness);
+          const pinRequiredFor = requireHarnessVersion ? "campaign" : comparisonCard ? "comparison" : undefined;
           const listedElsewhere =
             listedCatalog?.freshness === "fresh" &&
             listedCatalog.listedRelease !== undefined &&
@@ -1603,7 +1606,7 @@ export function AgentSelector({
                     harness={target.harness}
                     versions={agent.harnessVersions}
                     value={target.harnessVersion}
-                    requiresPin={requireHarnessVersion}
+                    pinRequiredFor={pinRequiredFor}
                     error={versionFallback && rowError
                       ? rowError.message
                       : harnessVersionError?.index === index ? harnessVersionError.message : undefined}

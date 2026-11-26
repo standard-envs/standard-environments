@@ -2,20 +2,25 @@ import { useId, useState } from "react";
 
 import type { HarnessVersions } from "@/contracts";
 
+const requiredVersionHint = {
+  campaign: "Enter a cataloged release to start the campaign.",
+  comparison: "Enter a cataloged release for this comparison card.",
+};
+
 /** The harness CLI release on one card; untouched, it shows the newest, which the launch pins. */
 export function HarnessVersionPicker({
   harness,
   versions,
   value,
   error,
-  requiresPin = false,
+  pinRequiredFor,
   onChange,
 }: {
   harness: string;
   versions: HarnessVersions;
   value: string | undefined;
   error?: string;
-  requiresPin?: boolean;
+  pinRequiredFor?: keyof typeof requiredVersionHint;
   onChange: (version: string | undefined) => void;
 }) {
   const id = useId();
@@ -77,8 +82,8 @@ export function HarnessVersionPicker({
       </datalist>
       {versions.versions.length === 0 && !value ? (
         <span className="font-mono text-[11px] text-muted">
-          {requiresPin
-            ? "Enter a cataloged release to start the campaign."
+          {pinRequiredFor
+            ? requiredVersionHint[pinRequiredFor]
             : "Release list unavailable. The launch chooses the version."}
         </span>
       ) : null}
