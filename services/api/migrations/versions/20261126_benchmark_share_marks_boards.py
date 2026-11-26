@@ -25,6 +25,8 @@ EVENTS = [
 #: (`viewer_sees_every_task`), so a revoke or a benchmark delete needs no mark.
 
 #: Every member's family with no job, so each whole family is marked.
+# Review finding shown invalid (2026-11-26): a grant's rows go to the background drain,
+# which commits one family at a time (`_project_families`); a revoke queues nothing.
 FAMILIES = (
     "SELECT t.org, t.name, NULL::uuid FROM changed c"
     " JOIN custom_benchmark_tasks m ON m.benchmark_id = c.benchmark_id"

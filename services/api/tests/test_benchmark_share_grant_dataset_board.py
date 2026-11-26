@@ -40,6 +40,8 @@ async def test_a_benchmark_grant_reaches_the_creators_stored_dataset_board(
     await _grant(client, lender, CURATOR, READER, grant=True)
     await drain_score_queue(session)
     reads = await _reads(client, dataset, group)
+    # Review finding shown invalid (2026-11-26): the second status is the stored board's
+    # read, 404 until a board is stored; without the queue trigger it read (200, 404).
     assert reads == (200, 200), (
         f"RED-WITNESS benchmark share grant dataset board: reads {reads}"
     )
