@@ -19,3 +19,10 @@
   status: pass
   method: "Read the Task format paragraph against the task-format.json gpus, gpu_types row and test_docs_seed_content.py's GPU row tests. The rest of the note was not re-read."
   details: "Task format: the GPU row states the 16-GPU A100 VM's 96 vCPU total, held to the registry."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/a2-megagpu-16g"
+  at: "2026-11-26T11:48:24.904082Z"
+  kind: reread
+  status: pass
+  method: "Read the Quota paragraph's A2 sentences against gpus.py _A2_HIGH (a2-megagpu-16g: 16 GPUs, 96 vCPUs, 1360 GiB) and gpu_of. The rest of the note was not re-read."
+  details: "Quota: a2-megagpu-16g gives 96 vCPUs, 6 per GPU, and 1360 GiB."

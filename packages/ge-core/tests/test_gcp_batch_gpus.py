@@ -893,7 +893,7 @@ async def test_an_8_gpu_a100_takes_8_of_its_region_row_and_the_project_cap() -> 
 
 async def test_a_16_gpu_a100_places_only_where_a2_megagpu_16g_sells() -> None:
     """us-east1-b sells a2-highgpu but not `a2-megagpu-16g`, so 16 A100s go to
-    us-central1 and take 16 of its region row."""
+    us-central1 and take 16 of its region row and of the project row."""
     gpus = {"agent": {"count": 16, "types": ["A100"]}}
     settings, _ = phase_placement(_wide_settings(), {"gpus": gpus})
     shape = "a2-megagpu-16g"
@@ -906,6 +906,12 @@ async def test_a_16_gpu_a100_places_only_where_a2_megagpu_16g_sells() -> None:
         ("us-central1", 1)
     ]
     capacity.region["NVIDIA_A100_GPUS"] = (16.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
+        == []
+    )
+    capacity.region["NVIDIA_A100_GPUS"] = (16.0, 0.0)
+    capacity.project[GLOBAL_GPUS_METRIC] = (32.0, 17.0)
     assert (
         await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
         == []
