@@ -423,6 +423,8 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
         "benchmark", holders[-1]
     ]
     assert last and set(await analyze_parts.marks_of(session, list(last))) == last
+    # Each half of a refused union answers its own builders, so none may go unmarked.
+    assert set(holders) <= await _marked_owners(session)
     after = (await session.connection()).sync_connection
     assert not after.invalidated and after.connection.dbapi_connection is before
     await session.commit()

@@ -399,8 +399,8 @@ class CountedBy:
     async def read_all(
         session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
     ) -> None:
-        """Answer each (view, builder) not yet read: for each change, one read of its
-        builders' accounts, then one select with a row per answer that counts."""
+        """Answer each (view, builder) not yet read: per change, one read of its
+        builders' accounts, then one select of those that count, split if refused."""
         changes: dict[
             int, dict[tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy]
         ] = {}
@@ -423,7 +423,8 @@ class CountedBy:
             tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
         ],
     ) -> None:
-        """Answer one change's unread keys in one account read and one select."""
+        """Answer one change's unread keys in one account read and one select, asked in
+        halves if asyncpg refuses its binds (`_answered`)."""
         view = next(iter(missing.values()))
         cache = view._cache
         # A change's views share its jobs, so one bind serves every key.
