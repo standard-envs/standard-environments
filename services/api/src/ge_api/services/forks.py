@@ -405,12 +405,19 @@ async def fork_for_user(
     benchmark_id: UUID | None = None,
     new_benchmark: BenchmarkFields | None = None,
     expected_task_ids: Sequence[UUID] | None = None,
+    within: frozenset[tuple[str, str]] | None = None,
 ) -> ForkBatch:
-    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
-    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
+    """Fork accepted, ungenerated runnable tasks under the caller's org, optionally into
+    a benchmark holding `expected_task_ids`; a parent outside `within` refuses."""
     sources = list(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
     )
+    if within is not None:
+        for task in sorted(sources, key=lambda task: task.task_id):
+            if (task.org, task.name) not in within:
+                refused = ForkRefused(f"task {task.task_id} changed; build again")
+                refused.task_id = task.task_id
+                raise refused
     names: dict[UUID, str] = {}
     reserved: set[str] = set()
     for task in sorted(sources, key=lambda task: (_fork_stem(task.name), task.task_id)):

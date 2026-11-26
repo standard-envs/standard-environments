@@ -137,7 +137,11 @@ kept member's name and the card shows it, so the user confirms everything the bu
 is refused again.
 
 A builder write locks the benchmark before the session row, because a deletion holds the benchmark
-while that foreign key writes the session row. A fork into a benchmark (`fork_for_user`) and a build each project the scores
+while that foreign key writes the session row. Before the benchmark, `build_benchmark` locks the task identities of its list's
+picks not yet in `result.picks`, in (org, name) order (`lock_built_benchmark`), the identity-then-benchmark order a version push,
+`task_deletion.lock_versions` and a page fork keep. Every chunk's parents are among them, since a list's settled picks only grow;
+`fork_for_user(within=)` refuses a parent outside them, and the pick shows as `refused`. A new fork's own name is still locked
+after the benchmark, since `fork_for_user` picks that name. A fork into a benchmark (`fork_for_user`) and a build each project the scores
 their forks queued (`project_before_locks`, the benchmark named as an owner) before `append_forks` and `set_member_order` mark the
 benchmark's boards, so a score-family or board-owner lock is never asked after a mark (stage order in analyze-board.md). The
 benchmark it creates is not marked at creation (`create_custom_benchmark(mark=False)`); those marks come after the forks.

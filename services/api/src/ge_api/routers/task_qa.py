@@ -290,6 +290,7 @@ async def runtime_tool(
     if problem is not None:
         raise HTTPException(422, problem)
     inputs = None
+    held = None
     state = None
     parsed = None
     if writes_proposal and not prompt_call:
@@ -298,7 +299,7 @@ async def runtime_tool(
         # only a message or Stop queues behind the chunk, for one chunk at most.
         # Review (PR 1331): access is not rechecked after this wait. It lasts one chunk,
         # the next call runs the full check, and the owner can delete the private forks.
-        await lock_built_benchmark(db, row.built_benchmark_id)
+        held = await lock_built_benchmark(db, row, body.name, body.arguments)
         row = await broker_session(db, session_id, generation, x_qa_capability)
         turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
         _active_tool_turn(turn, session_id)
@@ -361,7 +362,7 @@ async def runtime_tool(
             # A plugin over existing operations costs no edit here (plan R20); a new
             # handler is a new tool class, so one more branch is not the cost that
             # rule names, and a registry of constructors would add nothing to it.
-            builder = BuilderTools(db, services.storage, principal, row, turn)
+            builder = BuilderTools(db, services.storage, principal, row, turn, held)
             result = await builder.call(body.name, body.arguments)
         else:
             tools = QaTools(db, principal, row, turn, run_reads(services, config))

@@ -33,6 +33,7 @@ from ge_api.db.tables.task_qa import (
 )
 from ge_api.schemas import CustomBenchmarkWrite
 from ge_api.services.analyze_stats import mark_member_boards
+from ge_api.services.bundles import lock_task_identity
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -103,15 +104,57 @@ def _refused(reason: str, **details: Any) -> dict[str, Any]:
     return {"status": "refused", "reason": reason, **details}
 
 
-async def lock_built_benchmark(db: AsyncSession, benchmark_id: UUID | None) -> None:
-    """Take the chat's benchmark before its session row, in the order a deletion does:
-    its `ON DELETE SET NULL` writes the session row while it holds the benchmark."""
+async def lock_built_benchmark(
+    db: AsyncSession,
+    conversation: TaskQaSession,
+    name: str,
+    args: Mapping[str, Any],
+) -> frozenset[tuple[str, str]] | None:
+    """Take what a build may fork, then the chat's benchmark before its session row:
+    a push or deletion takes identities before benchmarks, and the session row last."""
+    builds = name == "build_benchmark"
+    held = await _lock_build_parents(db, conversation, args) if builds else None
+    benchmark_id = conversation.built_benchmark_id
     if benchmark_id is not None:
         await db.execute(
             sa.select(CustomBenchmark.benchmark_id)
             .where(CustomBenchmark.benchmark_id == benchmark_id)
             .with_for_update()
         )
+    return held
+
+
+async def _lock_build_parents(
+    db: AsyncSession, conversation: TaskQaSession, args: Mapping[str, Any]
+) -> frozenset[tuple[str, str]]:
+    """Lock the identities of the list's picks not yet settled, in (org, name) order;
+    any chunk's parents are among them, since a list's settled picks only grow."""
+    try:
+        list_id = UUID(args["list_id"])
+    except (KeyError, TypeError, ValueError):
+        return frozenset()
+    listing = await db.scalar(
+        sa.select(TaskQaProposal).where(
+            TaskQaProposal.proposal_id == list_id,
+            TaskQaProposal.session_id == conversation.session_id,
+            TaskQaProposal.kind == BENCHMARK_PICKS,
+        )
+    )
+    if listing is None:
+        return frozenset()
+    settled = listing.result.get("picks", {})
+    pending = [
+        UUID(pick["task_id"])
+        for pick in listing.changes
+        if pick["task_id"] not in settled
+    ]
+    rows = await db.execute(
+        sa.select(Task.org, Task.name).where(Task.task_id.in_(pending)).distinct()
+    )
+    held = frozenset((row.org, row.name) for row in rows)
+    for org, name in sorted(held):
+        await lock_task_identity(db, org, name)
+    return held
 
 
 def _member_digest(task_ids: Iterable[UUID | str]) -> str:
@@ -205,6 +248,8 @@ class BuilderTools:
     principal: Principal
     conversation: TaskQaSession
     turn: TaskQaTurn
+    #: The parent identities `lock_built_benchmark` took; a fork outside them refuses.
+    held_identities: frozenset[tuple[str, str]] | None = None
 
     async def call(self, name: str, args: dict[str, Any]) -> Any:
         """Dispatch only the registered builder operations."""
@@ -583,6 +628,7 @@ class BuilderTools:
                     remaining,
                     benchmark_id=benchmark_id,
                     expected_task_ids=expected,
+                    within=self.held_identities,
                 )
             except ForkRefused as exc:
                 assert exc.task_id is not None
