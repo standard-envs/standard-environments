@@ -125,8 +125,8 @@ def test_task_format_gpu_row_names_every_offering_its_counts_and_the_default():
 
 
 def test_task_format_gpu_row_sizes_the_vm_from_the_run_machine_type():
-    """Greptile and Devin on #2790: `phase_shapes` sizes a GPU VM from the run's
-    machine type, so the row names that floor and never the task's vCPUs."""
+    """`phase_shapes` sizes a GPU VM from the run's machine type, so the row names
+    that floor and never the task's vCPUs."""
     row = _table("task-format", "task-format-task-toml-table")[
         "[environment] gpus, gpu_types"
     ]
@@ -136,8 +136,8 @@ def test_task_format_gpu_row_sizes_the_vm_from_the_run_machine_type():
 
 
 def test_task_format_resource_row_exempts_a_gpu_phase_and_names_a100_sizes():
-    """CodeRabbit and Devin on #2790: a GPU phase gets an empty launch need, so the
-    resource row names that exception and the GPU row states each A2 size per GPU."""
+    """A GPU phase gets an empty launch need, so the resource row names that
+    exception and the GPU row states each A2 size per GPU."""
     table = _table("task-format", "task-format-task-toml-table")
     resources = table["[environment] cpus, memory_mb, storage_mb"]
     assert "cpus and memory_mb do not size the VM of a phase with GPUs" in resources
@@ -148,6 +148,20 @@ def test_task_format_resource_row_exempts_a_gpu_phase_and_names_a100_sizes():
         assert vcpus is not None and mib is not None
         stated = f"{vcpus} vCPUs and {mib // 1024} GiB"
         assert f"an {name} VM comes with {stated}" in row
+
+
+def test_task_format_gpu_row_states_an_a2_type_with_fewer_vcpus_per_gpu():
+    """A2 types give 12 vCPUs per GPU except `a2-megagpu-16g`, so the row states
+    that type's vCPU total."""
+    row = _table("task-format", "task-format-task-toml-table")[
+        "[environment] gpus, gpu_types"
+    ]
+    for name in ("A100", "A100-80GB"):
+        for count, machines in GPU_OFFERINGS[name].machine_types.items():
+            vcpus = builtin_vcpus(machines[0])
+            assert vcpus is not None
+            if vcpus != 12 * count:
+                assert f"the {count}-GPU {name} VM has {vcpus} vCPUs in all" in row
 
 
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
