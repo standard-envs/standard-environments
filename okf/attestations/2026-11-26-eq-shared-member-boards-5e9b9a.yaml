@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-shared-member-boards"
+  at: "2026-11-26T16:15:08.907700Z"
+  kind: reread
+  status: pass
+  method: "Read the edited member-edit bullet (the paragraph ending with the _blank_board sentence, and the queue paragraph above it) against custom_benchmarks._append_members and _widens_readers (published or a custom_benchmark_shares row), score_projection._removes and project_pending (queued_by_insert rows defer when several families, no removal) and stored_leaderboard.viewer_may_read_stored_page (one-sided, so a remove sends the viewer live). Not read: the rest of the note, and the queued_by_insert column migration beyond its docstring."
+  details: "Adds the sentence that an add to a published or shared benchmark queues each added family as an insert row, a private unshared benchmark none, a remove none."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-shared-member-boards"
+  at: "2026-11-26T16:15:10.238519Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence and the grant sentence it follows against custom_benchmarks._append_members and _widens_readers, and the analyze-board.md bullet it cites. Not read: the rest of that paragraph and note, which this change leaves as it was."
+  details: "Adds one sentence saying a version appended to a shared or published benchmark queues its family; a private unshared one queues none."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-shared-member-boards"
+  at: "2026-11-26T16:15:11.669972Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched for _append_members, queued_by_insert, score_refresh, benchmark share, custom_benchmark_shares and append_owned: no hit. Did not read the rest of the note."
+  details: "No change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-shared-member-boards"
+  at: "2026-11-26T16:15:12.704453Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom_benchmarks.py changed; its only mentions are two source-path lines (338-339). Searched for _append_members, append_owned, queued_by_insert, score_refresh, mark_member_boards, benchmark share and custom_benchmark_shares: no hit. Did not read the rest."
+  details: "No change."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eq-shared-member-boards"
+  at: "2026-11-26T16:15:14.210773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_repo_benchmarks_api.py changed (it adds a Make current guard on a shared benchmark, no behaviour change). Searched for share, queue, score_refresh and the import paths: the share hits are unrelated (tree sha, indexer takeover). Read the Make current sentence (line 67) only. Did not read the rest."
+  details: "No change."

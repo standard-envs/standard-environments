@@ -302,6 +302,11 @@ the commit (see "Marks and the rebuild"). The writers:
   that task's id; re-adding a version of the family brings it back to a group or setup that
   still names it, while one saved in between stored what its editor showed and no longer does.
   Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
+  An add to a benchmark that is published or has a share (`_append_members`) also queues each
+  added family as an insert row (`queued_by_insert`), so the boards of every account that now
+  reads the version, whose regrade on it the stored page left out, are marked by the same
+  drain; a private benchmark with no share queues none. A remove queues none: the stored-page
+  guard sends a viewer who lost a covered version to the live computation.
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
