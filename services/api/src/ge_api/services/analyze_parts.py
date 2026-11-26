@@ -680,6 +680,13 @@ async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
     )
 
 
+def holding(board_id: Any, *parts: str) -> sa.ColumnElement[bool]:
+    """A clause of the caller's own query: whether the board holds one of *parts*; a
+    blank row holds none, so it counts as no row."""
+    held = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part.in_(parts))
+    return board_id.in_(held)
+
+
 async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[UUID]:
     """The boards holding a document: a placeholder holds only its mark."""
     return set(

@@ -1,5 +1,5 @@
-"""A drain's missing stored-group row and a member edit never wait on each other: the
-drain holds the owner lock and inserts that row, key-sharing the edit's benchmark."""
+"""An unavailable saved group keeps a blank row, so a grade's drain inserts none and
+never waits on a member edit that holds the benchmark row and wants the owner lock."""
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -22,7 +23,7 @@ from ge_api.db.tables import AnalyzeGroupStats, RunGroup, ScoreRefreshQueue, Tas
 from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import marks_of
-from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.leaderboard_groups import stored_definition
 from ge_api.services.score_projection import drain_queued
@@ -43,21 +44,23 @@ async def _count(
     return await session.scalar(count) or 0
 
 
-async def _rows(session: AsyncSession, world: SimpleNamespace) -> int:
-    """How many stored boards the world's saved group has."""
-    return await _count(
-        session,
-        AnalyzeGroupStats,
+async def _rows(session: AsyncSession, world: SimpleNamespace) -> list[Any]:
+    """The stored boards the world's saved group has, in partition order."""
+    query = sa.select(AnalyzeGroupStats).where(
         AnalyzeGroupStats.benchmark_id == world.benchmark,
         AnalyzeGroupStats.group_id == world.group,
     )
+    return list(await session.scalars(query.order_by(AnalyzeGroupStats.partition_id)))
 
 
-async def _world(
-    factory: async_sessionmaker[AsyncSession], *, hole: bool
-) -> SimpleNamespace:
-    """A benchmark whose built saved group compares one family; with *hole* a member
-    edit drops that family and the rebuild deletes the group's row, as in production."""
+async def _rebuilt(factory: async_sessionmaker[AsyncSession], benchmark: UUID) -> None:
+    """Run the benchmark owner's rebuild pass; no step may fail, the judge included."""
+    assert not (await rebuild_owner(factory, "benchmark", benchmark)).failed
+
+
+async def _world(factory: async_sessionmaker[AsyncSession]) -> SimpleNamespace:
+    """A benchmark whose built saved group compares one family; a member edit drops that
+    family and a real rebuild leaves the group unavailable, as in production."""
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
         await seed.flush()
@@ -87,26 +90,30 @@ async def _world(
         run=run.group_id,
     )
     await drain_queued(factory)
-    await rebuild_all_marked(factory)
+    await _rebuilt(factory, world.benchmark)
     async with factory() as probe:
-        if not await _rows(probe, world):
-            raise SetupStop("the saved group's board was never built")
-    if hole:
-        owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-        members = [erased.task_id, compared.task_id, kept.task_id]
-        async with factory() as edit:
-            await set_member_order(
-                edit, owner, world.benchmark, [erased.task_id, kept.task_id], members
-            )
-            await edit.commit()
-        await rebuild_all_marked(factory)
+        built = await _rows(probe, world)
+    if len(built) != 1 or built[0].page_id is None:
+        raise SetupStop("the saved group's board was never built")
+    board = built[0].board_id
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    members = [erased.task_id, compared.task_id, kept.task_id]
+    async with factory() as edit:
+        await set_member_order(
+            edit, owner, world.benchmark, [erased.task_id, kept.task_id], members
+        )
+        await edit.commit()
+    await _rebuilt(factory, world.benchmark)
     async with factory() as probe:
-        if bool(await _rows(probe, world)) == hole:
-            raise SetupStop(
-                f"hole={hole} but the group has {await _rows(probe, world)}"
-            )
+        blank = await _rows(probe, world)
+        # The rebuild blanks the unavailable group's row in place, not deleting it.
+        assert [(r.partition_id, r.board_id, r.page_id) for r in blank] == [
+            ("", board, None)
+        ]
+        assert not await marks_of(probe, [board])
         if await _count(probe, ScoreRefreshQueue):
             raise SetupStop("the setup left queue rows for the drain to take")
+    world.board = board
     return world
 
 
@@ -158,7 +165,7 @@ async def _collide(
     pause: tuple[asyncio.Event, asyncio.Event],
     observer: AsyncSession,
     pids: tuple[int, int],
-) -> list[Any] | None:
+) -> tuple[Any, ...] | None:
     """Run *holder* to its pause, start *intruder* until it waits on the holder's lock,
     release the holder and return both outcomes (None when they hang 30 s)."""
     reached, release = pause
@@ -184,16 +191,15 @@ async def _collide(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-@pytest.mark.parametrize("hole", [True, False], ids=["hole", "control"])
 async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_row(
-    isolated_engine, monkeypatch, tmp_path: Path, hole: bool
+    isolated_engine, monkeypatch, tmp_path: Path
 ) -> None:
-    """A grade's drain and a task delete on one benchmark both finish, with the saved
-    group's row gone (the hole) or kept (the control)."""
+    """A grade's drain and a task delete on one benchmark both finish once a member edit
+    left its saved group unavailable: the drain finds the blank row, inserts none."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
-    world = await _world(factory, hole=hole)
+    world = await _world(factory)
     async with factory() as late, factory() as eraser, factory() as observer:
         run, task = (
             await late.get(RunGroup, world.run),
@@ -227,11 +233,10 @@ async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_
                 observer,
                 pids,
             )
-        label = "RED-WITNESS" if hole else "CONTROL"
         if deadlocks:
             names = "hung" if outcomes is None else [type(o).__name__ for o in outcomes]
             pytest.fail(
-                f"{label} bench-row placeholder lock cycle: 40P01={len(deadlocks)} "
+                f"RED-WITNESS bench-row placeholder lock cycle: 40P01={len(deadlocks)} "
                 f"outcomes={names}"
             )
         if outcomes is None:
@@ -241,11 +246,5 @@ async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_
         async with factory() as check:
             assert await check.get(Task, world.erased) is None
             assert not await _count(check, ScoreRefreshQueue)
-            board = await check.scalar(
-                sa.select(AnalyzeGroupStats.board_id).where(
-                    AnalyzeGroupStats.benchmark_id == world.benchmark,
-                    AnalyzeGroupStats.group_id == world.group,
-                )
-            )
-            assert board is not None
-            assert (await marks_of(check, [board])).get(board)
+            assert [r.board_id for r in await _rows(check, world)] == [world.board]
+            assert (await marks_of(check, [world.board])).get(world.board)

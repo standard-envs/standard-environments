@@ -61,6 +61,7 @@ from ge_api.services.analyze_cells import (
     BoardInputs,
     board_inputs,
     config_keys,
+    prune_inputs,
     public_keys,
     read_cells,
     store_inputs,
@@ -80,6 +81,7 @@ from ge_api.services.analyze_parts import (
     built_boards,
     clear_mark,
     hold_mark,
+    holding,
     mark_boards,
     marks_of,
     read_digests,
@@ -1169,6 +1171,24 @@ async def _stored_partitions(
     return {row.partition_id: row for row in rows}
 
 
+async def _blank_board(session: AsyncSession, row: AnalyzeGroupStats) -> None:
+    """Empty *row* in place, leaving a placeholder: its page, parts and inputs go; its
+    `board_id`, mark, `computed_at` and `group_position` stay."""
+    row.partition_id = ""
+    row.revision = row.page = row.page_orders = row.page_id = row.group_summary = None
+    row.task_ids = row.named_run_group_ids = row.page_trial_ids = None
+    row.trial_ids, row.run_group_ids = [], []
+    row.is_default = row.scores_stale = False
+    row.scores_updating = bool(await marks_of(session, [row.board_id]))
+    await session.flush()
+    await session.execute(
+        sa.delete(AnalyzeBoardPart).where(
+            AnalyzeBoardPart.board_id == row.board_id, AnalyzeBoardPart.part != MARK
+        )
+    )
+    await prune_inputs(session, row.board_id, ())
+
+
 async def _refresh_group(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -1176,7 +1196,7 @@ async def _refresh_group(
     group: LeaderboardComparisonGroup,
 ) -> Computed:
     """Read and compute a group's fresh documents, as its owner sees it; the result
-    replaces its stored partitions with them, an unavailable group keeping no rows."""
+    replaces its stored partitions with them; an unavailable one keeps a blank row."""
     boards = {
         partition: board
         for partition, board in await session.execute(
@@ -1320,7 +1340,11 @@ async def _refresh_group(
             stored_row.is_default = current is pages[0]
             stored_row.group_summary = group_entry(summary, group.group_id)
             await _store_board(writer, stored_row, trials, run_ids, document, inputs)
-        # A partition the group no longer has, or every one of an unavailable group;
+        # A saved group with no page keeps one blank row, emptied in place: an INSERT
+        # would key-share its benchmark while this step holds the group lock.
+        if not built and saved is not None and kept:
+            await _blank_board(writer, kept.pop("", None) or kept.pop(min(kept)))
+        # Delete a partition the group no longer has, or every row of an unsaved group;
         # the rows' delete trigger removes their parts.
         for stored_row in kept.values():
             await writer.delete(stored_row)
@@ -2789,7 +2813,8 @@ async def rebuild_benchmark(
         ("benchmark", benchmark_id),
         (
             sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.board_id).where(
-                AnalyzeGroupStats.benchmark_id == benchmark_id
+                AnalyzeGroupStats.benchmark_id == benchmark_id,
+                holding(AnalyzeGroupStats.board_id, BOARD_PART, MARK),
             ),
             sa.select(AnalyzeJudgeStats.benchmark_id, AnalyzeJudgeStats.board_id).where(
                 AnalyzeJudgeStats.benchmark_id == benchmark_id
@@ -3772,18 +3797,18 @@ async def _partition_rows(
     group_id: UUID,
     partition_id: str | None,
 ) -> tuple[list[Any], bool]:
-    """A group's rows for `partition_id` (all when None), and True when it is not stored
-    yet: the rows are then the group's marked ones, which the page waits on."""
+    """A group's built rows for `partition_id` (all when None); with none built, its
+    marked ones and True, which the page waits on. A blank row is no row."""
     query = (
         sa.select(table)
         .where(owned, table.group_id == group_id)
         .order_by(table.partition_id)
     )
     named = query.where(table.partition_id == partition_id) if partition_id else query
-    rows = list(await session.scalars(named))
+    rows = list(await session.scalars(named.where(holding(table.board_id, BOARD_PART))))
     if rows:
         return rows, False
-    rows = list(await session.scalars(query)) if partition_id else []
+    rows = list(await session.scalars(query))
     marks = await marks_of(session, [r.board_id for r in rows])
     rows = [r for r in rows if r.board_id in marks]
     if not rows:
