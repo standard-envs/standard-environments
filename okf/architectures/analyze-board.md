@@ -206,11 +206,12 @@ the commit (see "Marks and the rebuild"). The writers:
   asks each builder; a family-wide row marks without asking any. Every arm shares one
   jobs bind, and each distinct builder adds its own arm's binds, 40 for a contributor
   or lab account and 11 for an admin or dev one (2026-11-26), so about 820 contributor
-  builders in one change reach the parameter limit. The select is sent whole, and only when asyncpg refuses it for that
-  limit (`_answered` in `analyze_parts.py`) are its arms asked in halves, so the change
-  projects on the same connection and transaction. Counting binds before every send
-  added 64 to 135 ms per drain at 30 builders. A drain's statements then grow with
-  neither the holders nor how many users own them. Before this, each of 30 owners added four statements.
+  builders in one change reach the parameter limit. The select is sent whole, and only
+  when asyncpg refuses it for that limit (`_answered` in `analyze_parts.py`) are its
+  arms asked in halves, so the change projects on the same connection and transaction.
+  Counting binds before every send added 64 to 135 ms per drain at 30 builders. A
+  drain's statements then grow with neither the holders nor how many users own them.
+  Before this, each of 30 owners added four statements.
   The pause-only /rounds check still issues reads per eligible idle benchmark
   (`_rounds_owners` with `held_only` reads its owner's account and stored page).
   `db_ms` measures elapsed time within the driver's cursor calls during
