@@ -25,3 +25,10 @@
   status: pass
   method: "Reread the 'task share is granted or revoked' bullet in analyze-board.md against migration 20261126_task_share_marks_boards.py (QUEUE_SHARED inserts the distinct org and name of each stored task_shares row, run in upgrade() after the two triggers) and the score_refresh_queue table (identity key and a plain family index, no unique key, so the insert cannot conflict). Not done: the new backfill witness test_the_upgrade_queues_the_family_of_each_existing_share has not been run, so that a stored share's family is queued on upgrade is from reading, not a passing test; the drain's marking of the boards that hold the queued family was not re-read in this pass; the rest of the note was not read."
   details: "Adds that the migration queues the family of every share already stored, as a new grant does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T11:11:45.104524Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence added to the public-pool bullet in analyze-board.md (a share cannot move a dataset group's board) against dataset_leaderboard.py community_scope (rounds: the members join plus public_task_trial_clause) and creator_scope (the same, or the creator's own run through group_job_membership), visibility.public_task_clause (benchmark, or listed and accepted) and run_group_membership.group_job_membership; none of them names task_shares. Also ran a throwaway probe, not committed, on local head eb8d9581bc (since dropped): a creator's own run of another author's shared older version counted on their custom dataset group's live and stored pages with no share, and through grant, revoke and re-grant, stored equal to live. Not done: returned_fork() was not read; public community groups, a viewer other than the creator and another person's trial were not probed; trial_visible_to's own-trial branch was not read; the rest of the note was not read."
+  details: "Replaces the sentence that no test builds a dataset board for a share change with why a share cannot move a dataset group's board."
