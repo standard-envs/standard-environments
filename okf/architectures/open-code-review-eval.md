@@ -29,7 +29,7 @@ None of it is in this repository. The generator, OCR's skills and a small public
 
 ![Open Code Review eval architecture](../diagrams/open-code-review-eval.png)
 
-The drawing's source is [`open-code-review-eval.excalidraw`](../diagrams/open-code-review-eval.excalidraw). Open it at excalidraw.com to edit it. The drawing and this note were checked against the fork at `2e3e7e4` on 2026-11-11, and again on 2026-11-26 against the public fork at `6d30fbb785` and the private copy at `83d58ed2c7`. The trial figures below are from 2026-11-11 and were not re-run.
+The drawing's source is [`open-code-review-eval.excalidraw`](../diagrams/open-code-review-eval.excalidraw). Open it at excalidraw.com to edit it. The drawing and this note were checked against the fork at `2e3e7e4` on 2026-11-11.
 
 ## The steps
 

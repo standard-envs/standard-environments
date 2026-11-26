@@ -1,0 +1,7 @@
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/docs-okf-ocr-eval-drift"
+  at: "2026-11-26T16:42:44.198344Z"
+  kind: reread
+  status: warning
+  method: "A Sonnet 5.5 agent read the whole note and all 30 drawing labels against the public fork davidbzyk/open-code-review at 6d30fbb785 and the private copy at 83d58ed2c7 (read with gh api and a tarball, nothing executed), the Harbor fork at the repo's pin 326c62a9 and this repository; the controller re-read the cited files for each of its four findings (multi_step.py's exit-78 skip, the report step's setup.sh, the group-01 instruction). Not re-run: the 2026-11-11 gate scores and the two real trials (ge-d04, ge-x599), the platform benchmark id e567a349, and the line saying no platform trial exists yet, hence warning."
+  details: "The lead, the description and the drawing's subtitle say only a step that starts an agent leaves a trajectory; ocr delegate merge takes no rule file; the Settings label fits its ellipse."
