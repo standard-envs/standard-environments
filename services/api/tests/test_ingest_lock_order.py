@@ -4,6 +4,7 @@ can cross."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -569,6 +570,39 @@ async def test_an_extra_image_import_and_a_rerun_both_commit(
             await asyncio.gather(*tasks, return_exceptions=True)
     found = await _image_consequence(factory, scene, *done)
     assert {**found, "40P01": len(deadlocks)} == {**IMAGE_EXPECTED, "40P01": 0}
+
+
+# Review finding shown invalid (2026-11-26): a dry run's ImageCache is disabled
+# (ingest.py:651), so it never calls resolve_image and needs no fake resolver.
+async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A dry run locks no task identity, so it verifies [A, B] while an upload's
+    transaction holds A and B, instead of waiting on that writer until it commits."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    tag = uuid4().hex[:12]
+    names = [f"dry-a-{tag}", f"dry-b-{tag}"]
+    dataset = write_dataset(tmp_path / f"ds-{tag}", names)
+    async with factory() as holder, factory() as session:
+        await bundles.lock_task_identities(holder, [(ORG, name) for name in names])
+        try:
+            report = await asyncio.wait_for(
+                ingest_dataset(
+                    session, bundle_storage, ADMIN_PRINCIPAL, dataset, dry_run=True
+                ),
+                20,
+            )
+            verified: object = report.verified_only
+        except TimeoutError:
+            verified = "still waiting on a held identity lock"
+            # Review finding shown invalid (2026-11-26): 20 s is a one-shot deadline
+            # (Code rule 11), as spotting the blocked wait would poll pg_locks; this
+            # frees A and B, drops the cancelled connection, so teardown can't hide it.
+            await holder.rollback()
+            with contextlib.suppress(Exception):
+                await session.invalidate()
+        await holder.rollback()
+    assert verified == 2
 
 
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):

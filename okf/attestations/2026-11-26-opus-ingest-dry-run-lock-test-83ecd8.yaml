@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-ingest-dry-run-lock-test"
+  at: "2026-11-26T16:43:14.287779Z"
+  kind: reread
+  status: pass
+  method: "Reread the Locks bullet (line 974) against ingest.py:570-700 (dry run sets commit_every None and skips lock_batch at :627 and :671), cli.py's --commit-every refusal, and each function it names (run_purge.preview_job_ids, owned_run_deletion.lock_job_identities and held_identities, bundles.lock_task_identities, task_deletion.lock_versions, harbor_dataset_publish._lock_publication_identities, orgs.org_refusal); the rest of the note was not reread."
+  details: "The legacy-import sentence now says a dry run takes no identity lock and ingest_dataset commits nothing, citing the new test."
