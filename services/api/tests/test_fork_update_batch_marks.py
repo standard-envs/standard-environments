@@ -4,9 +4,11 @@ import asyncio
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from leaderboard_groups_support import store_groups
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_marks import _statements
 from test_benchmark_sharing_authoring_locks import _wait_locked
+from test_board_marks_many_holders import Visited, _saved
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest
 
 from ge_api.db.tables import (
@@ -376,3 +378,52 @@ async def test_repoint_keeps_unrelated_saved_group_boards_unmarked(session, user
         .select_from(AnalyzeGroupStats)
         .where(AnalyzeGroupStats.board_id.in_(untouched))
     ) == len(untouched)
+
+
+async def _member_visits(session, monkeypatch, groups: int) -> int:
+    """How many stored definitions one batch mark visits over a benchmark saving
+    *groups* groups of one task each, after checking it marks only the changed one."""
+    benchmark, tasks = await _benchmark(session, groups)
+    await store_groups(session, benchmark, [_saved([task]) for task in tasks])
+    real = analyze_stats._member_group_definitions
+    read: list[Visited] = []
+
+    async def counted(session, owners):
+        """The real definitions, each owner's counted as visited."""
+        found = {
+            owner: Visited(d) for owner, d in (await real(session, owners)).items()
+        }
+        read.extend(found.values())
+        return found
+
+    monkeypatch.setattr(analyze_stats, "_member_group_definitions", counted)
+    changed = {uuid4(): (tasks[0].org, tasks[0].name)}
+    await mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
+    monkeypatch.undo()
+    rows = (
+        await session.execute(
+            sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.board_id).where(
+                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    ).all()
+    stored = await session.scalars(
+        sa.select(LeaderboardGroup.group_id)
+        .where(LeaderboardGroup.custom_benchmark_id == benchmark.benchmark_id)
+        .order_by(LeaderboardGroup.position)
+    )
+    assert {group for group, _ in rows} == {next(iter(stored))}
+    marked = await marks_of(session, [board for _, board in rows])
+    assert {why for _, why in marked.values()} == {DEFINITION} and len(marked) == 1
+    return sum(definitions.visits for definitions in read)
+
+
+async def test_batch_marks_visit_each_saved_definition_a_fixed_number_of_times(
+    session, users, monkeypatch
+):
+    """Four times the saved groups visit four times their stored definitions, and only
+    the group over the changed family is marked, at either size."""
+    few = await _member_visits(session, monkeypatch, 10)
+    many = await _member_visits(session, monkeypatch, 40)
+    assert few >= 10
+    assert many <= 4 * few, (few, many)

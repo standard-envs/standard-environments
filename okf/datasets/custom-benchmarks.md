@@ -1677,6 +1677,11 @@ member that had run stayed selectable through its runs: RandomBench's setup kept
 they left, and one, `algotune-lyapunov-stability-fork`, whose grader wrote speedups up to
 905 as `reward`, lifted three rows' means to 4.01, 1.87 and 1.01.
 
+A pass over many saved groups (`read_groups`, a member change's marks through
+`_groups_compared`) reads each group's stored definition by its `group_id` (`saved_definitions`) and hands each
+group only the task rows it lists (`group_rows`), so its work grows with groups plus rows.
+Before this (2026-11-26), each group scanned every stored definition and every row.
+
 Model groups saves a separate shared task-family list and ordered named groups. On a custom
 benchmark, a save that selects every task the editor is offered stores `follows_members` in the definition
 (`validate_model_settings`, 2026-11-08), and each member added later joins every group, so its

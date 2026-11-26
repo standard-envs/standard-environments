@@ -119,6 +119,8 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_evidence_parts import split_evidence, store_evidence
 from ge_api.services.leaderboard_groups import (
     benchmark_member_families,
+    group_rows,
+    saved_definitions,
     saved_groups,
     selected_families,
     visible_run_scope,
@@ -248,7 +250,8 @@ async def _group_families(
     """The families a saved group compares; None for a legacy group, which holds all."""
     if group.legacy:
         return None
-    return _saved_compared(stored, group, await _group_tasks(session, [group]))
+    rows = await _group_tasks(session, [group])
+    return _saved_compared(saved_definitions(stored), group, rows)
 
 
 async def _group_tasks(
@@ -263,13 +266,15 @@ async def _group_tasks(
 
 
 def _saved_compared(
-    stored: list[dict[str, Any]], group: LeaderboardComparisonGroup, rows: list[Any]
+    definitions: Mapping[str, dict[str, Any]],
+    group: LeaderboardComparisonGroup,
+    rows: list[Any],
 ) -> set[Family] | None:
     """The families a saved group compares among task *rows* holding its tasks; None
     for a legacy group, which holds all."""
     if group.legacy:
         return None
-    return set(selected_families(stored, group, rows).values())
+    return set(selected_families(definitions, group, rows).values())
 
 
 def _groups_compared(
@@ -278,11 +283,12 @@ def _groups_compared(
     rows: list[Any],
 ) -> dict[tuple[UUID, UUID], set[Family] | None]:
     """Each holder's saved groups' compared families, each group given only its own
-    task *rows*, so the work grows with the rows rather than groups times rows."""
+    task *rows* and stored definition, so the work grows with groups plus rows."""
     by_task = {row[0].task_id: row for row in rows}
+    definitions = {owner: saved_definitions(found) for owner, found in stored.items()}
     return {
         (owner, group.group_id): _saved_compared(
-            stored[owner], group, [by_task[t] for t in group.task_ids if t in by_task]
+            definitions[owner], group, group_rows(group, by_task)
         )
         for owner, groups in saved.items()
         for group in groups
@@ -301,7 +307,7 @@ async def _compared_task_ids(
         return list(group.task_ids)
     rows = await _group_tasks(session, [group])
     members = await benchmark_member_families(session, benchmark)
-    chosen = selected_families(stored, group, rows)
+    chosen = selected_families(saved_definitions(stored), group, rows)
     return without_removed_members(group, chosen, members).task_ids
 
 
@@ -2384,15 +2390,12 @@ async def mark_member_boards_batch(
         if families and task_ids
         else []
     )
+    compared = _groups_compared(definitions, groups, tasks)
     affected: dict[UUID, set[UUID]] = {}
     for owner, saved in groups.items():
         for group in saved:
-            if (
-                group.legacy
-                or changed.keys() & set(group.task_ids)
-                or families
-                & set(selected_families(definitions[owner], group, tasks).values())
-            ):
+            held = compared[owner, group.group_id]
+            if held is None or changed.keys() & set(group.task_ids) or families & held:
                 affected.setdefault(owner, set()).add(group.group_id)
     if not affected:
         return

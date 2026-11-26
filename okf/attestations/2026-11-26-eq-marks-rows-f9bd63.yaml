@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T12:15:39.891378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a dependent of analyze-board.md; searched campaigns.md for CountedBy, read_change, builder, 32,767 and analyze-board with no passage on the per-builder union; the note was not re-read in full."
+  details: "analyze-board.md's per-builder union passage changed; nothing in campaigns.md states it."

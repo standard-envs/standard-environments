@@ -202,9 +202,13 @@ the commit (see "Marks and the rebuild"). The writers:
   No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767
   parameters; a custom dataset group is any user's to save,
   and one select carries every holder's groups. Each distinct builder adds its own
-  `counted_trials` binds (about 11), so roughly 2,000 builders in one change would still
-  reach the parameter limit. A drain's statements then grow with neither the holders
-  nor how many users own them. Before this, each of 30 owners added four statements.
+  arm's binds, 43 for a contributor and 15 for a community account (2026-11-26), so
+  about 763 contributor builders or 2,185 community ones in one change reach the
+  parameter limit. The select is sent whole, and only when asyncpg refuses it for that
+  limit (`_answered` in `analyze_parts.py`) are its arms asked in halves, so the change
+  projects on the same connection and transaction. Counting binds before every send
+  added 64 to 135 ms per drain at 30 builders. A drain's statements then grow with
+  neither the holders nor how many users own them. Before this, each of 30 owners added four statements.
   The pause-only /rounds check still issues reads per eligible idle benchmark
   (`_rounds_owners` with `held_only` reads its owner's account and stored page).
   `db_ms` measures elapsed time within the driver's cursor calls during
