@@ -95,6 +95,9 @@ const runListKeys = table('runListKeys').from('run_list_keys').columns({
   jobId: string().from('job_id'), key: string(),
 }).primaryKey('jobId', 'key');
 // Only the generated preference projection is published; the part body stays private.
+// Review note (2026-11-26): PostgreSQL 18 publishes generated columns named in the
+// column list regardless of publish_generated_columns; a connected Zero walk confirmed
+// both the initial copy and a later update. https://www.postgresql.org/docs/18/logical-replication-col-lists.html
 const runListParts = table('runListParts').from('run_list_parts').columns({
   jobId: string().from('job_id'), part: string(), key: string(), hasPreference: boolean().from('has_preference'), preference: json().optional(),
 }).primaryKey('jobId', 'part', 'key');
