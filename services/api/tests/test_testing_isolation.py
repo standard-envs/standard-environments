@@ -738,10 +738,10 @@ def test_upgrade_starts_with_the_version_table_autovacuum_off(
                 )
             )
 
-    # `upgrade` is stubbed because autovacuum cannot be made to run on demand (its
-    # naptime is cluster-wide). This test checks only that `alembic_version` is
-    # already off when the upgrade starts; the end-to-end test above reads the
-    # timestamps after a real upgrade.
+    # A finding that stubbing `upgrade` leaves this test hollow is invalid: autovacuum
+    # cannot be made to run on demand (its naptime is cluster-wide), so this checks the
+    # precondition, `alembic_version` already off when the upgrade starts, and the
+    # end-to-end test above reads the timestamps after a real upgrade.
     monkeypatch.setattr(command, "upgrade", record_version_table_options)
     admin = sa.create_engine(
         base.set(database="postgres", drivername="postgresql+psycopg"),

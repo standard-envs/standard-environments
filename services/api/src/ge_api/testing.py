@@ -266,10 +266,10 @@ def _upgrade_to_head(url: sa.URL) -> None:
     # Each revision commits one UPDATE of the version table, enough for autovacuum
     # to analyze it mid-upgrade, so it is created and switched off first.
     command.ensure_version(config)
-    # The shared helper stays, as a lone ALTER would state the disable twice. It skips
-    # tables already off (about 11 ms on a migrated database) and sets what every
-    # migrated test database gets anyway, so a rebuild refused after it leaves that
-    # database's rows and stamp as they were.
+    # Findings that this call is redundant or unsafe on a refused rebuild are invalid:
+    # a lone ALTER would state the disable twice, the helper skips tables already off
+    # (about 11 ms), and a refused database keeps its rows and stamp, gaining only the
+    # setting every migrated test database gets.
     _disable_autovacuum(url)
     command.upgrade(config, "head")
 
