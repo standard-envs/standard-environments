@@ -147,7 +147,7 @@ async def test_benchmark_membership_removal_reaches_the_next_reader(
         )
         # Production saves a setup and scores its tasks in separate requests.
         # Review (keep the delete and the save in one transaction) does not hold: one
-        # transaction doing both raises LockOrderError at its commit, as here before.
+        # transaction doing both raises LockOrderError at its commit.
         await session.commit()
         await _settings(session, benchmark, tasks[:1])
         await session.commit()
