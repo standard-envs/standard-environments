@@ -2209,6 +2209,9 @@ async def test_use_latest_version_moves_a_settled_failure_while_the_run_goes_on(
     )
 
 
+# Review finding shown invalid: the key cases below test `rerun_request`, this module's
+# subject, through its own helpers, so a split would move those too; no repo rule
+# caps a test module's length, and Code rule 12 rules out one no incident needs.
 async def _anthropic_key(client, label: str) -> str:
     """Store an Anthropic API key for the owner, as Settings does; return its id."""
     created = await client.post(
@@ -2433,9 +2436,11 @@ async def test_a_compared_rerun_judges_every_sibling_on_the_replacement_key(
     ] == [(picked, picked)] * 2
 
 
-async def _gateway_run_whose_key_left(client, api_app, session, tmp_path) -> dict:
-    """A finished Codex run on an Anthropic API key through LiteLLM, that key revoked
-    since; Codex's own key would be OpenAI's (review, PR 2846)."""
+async def _gateway_run_whose_key_left(
+    client, api_app, session, tmp_path, *, judged: bool = False
+) -> dict:
+    """A finished Codex run on an Anthropic API key through LiteLLM (and, *judged*, its
+    judge on it too), that key revoked since; Codex's own would be OpenAI's."""
     credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
     _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
     services = api_app.state.services
@@ -2474,12 +2479,39 @@ async def _gateway_run_whose_key_left(client, api_app, session, tmp_path) -> dic
         "harness_versions": {"codex": "0.156.1"},
         "sandbox": {"provider": "docker"},
     }
+    if judged:
+        body["run"] |= {
+            "judge_credential_id": str(credential.credential_id),
+            "env": {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-haiku-5-5"},
+        }
     launched = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert launched.status_code == 202, launched.text
     source = launched.json()
     await _finish(session, source)
     await _key_gone(client, session, str(credential.credential_id), "revoked")
     return source
+
+
+async def test_a_rerun_whose_one_key_ran_agent_and_judge_takes_one_spare_for_both(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A run that named one Anthropic API key for its agent and its judge reruns on the
+    owner's sole spare for both, as its launch took one key twice (review, PR 2846)."""
+    source = await _gateway_run_whose_key_left(
+        client, api_app, session, tmp_path, judged=True
+    )
+    spare = await _anthropic_key(client, "spare")
+
+    again = await _rerun(client, source, "one-key-again")
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and str(stored.judge_credential_id) == spare
+    route = await session.get(
+        JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
+    )
+    assert route is not None and str(route.credential_id) == spare
 
 
 @pytest.mark.parametrize("others", ["sole", "default"])
@@ -2527,13 +2559,24 @@ async def test_a_rerun_whose_agent_key_was_revoked_names_the_kind_to_fix_in_sett
     assert "Settings" in detail
 
 
-@pytest.mark.parametrize("other", ["openai", "none"])
-async def test_a_spendless_rerun_takes_any_key_or_none_once_its_key_was_revoked(
-    client, session, users, other: str
-) -> None:
-    """A nop run's revoked agent key is replaced by a key of any provider, or left out
-    when the owner has none, as the launcher picks for spendless agents (PR 2846)."""
-    named = await _anthropic_key(client, "named")
+async def _openai_key(client, label: str) -> str:
+    """Store an OpenAI API key for the owner, as Settings does; return its id."""
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": label,
+            "secret": "sk-proj-" + hashlib.sha256(label.encode()).hexdigest()[:48],
+        },
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["credential_id"]
+
+
+async def _finished_nop_run_on(client, session, named: str) -> dict:
+    """A finished one-task nop run (a spendless agent) that named the key *named*."""
     benchmark_id, _ = await _custom_benchmark(session, count=1)
     body = _request(benchmark_id, {"mode": "all"}, "spendless-first")
     body["run"] = {**body["run"], "credential_id": named}
@@ -2541,31 +2584,90 @@ async def test_a_spendless_rerun_takes_any_key_or_none_once_its_key_was_revoked(
     assert created.status_code == 202, created.text
     first = created.json()
     await _finish(session, first)
-    spare = None
-    if other == "openai":
-        added = await client.post(
-            "/settings/credentials",
-            json={
-                "provider": "openai",
-                "kind": "api_key",
-                "label": "spare_openai",
-                "secret": "sk-proj-" + "Sp3ndl5" * 7,
-            },
-            headers=as_user(OWNER),
-        )
-        assert added.status_code == 201, added.text
-        spare = added.json()["credential_id"]
-    await _key_gone(client, session, named, "revoked")
+    return first
 
+
+async def _rerun_agent_key(client, session, first: dict) -> str | None:
+    """Run *first* again and return the agent key the new group stored, if any."""
     again = await _rerun(client, first, "spendless-again")
-
     assert again.status_code == 202, again.text
     session.expire_all()
     stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
     assert stored is not None and stored.launch_request is not None
-    assert stored.launch_request["run"]["credential_id"] == spare
     picked = stored.agent_credential_id
-    assert (None if picked is None else str(picked)) == spare
+    assert stored.launch_request["run"]["credential_id"] == (
+        None if picked is None else str(picked)
+    )
+    return None if picked is None else str(picked)
+
+
+@pytest.mark.parametrize("other", ["openai", "none"])
+async def test_a_spendless_rerun_takes_any_key_or_none_once_its_key_was_revoked(
+    client, session, users, other: str
+) -> None:
+    """A nop run's revoked agent key is replaced by a key of any provider, or left out
+    when the owner has none, as the launcher picks for spendless agents (PR 2846)."""
+    named = await _anthropic_key(client, "named")
+    first = await _finished_nop_run_on(client, session, named)
+    spare = await _openai_key(client, "spare_openai") if other == "openai" else None
+    await _key_gone(client, session, named, "revoked")
+
+    assert await _rerun_agent_key(client, session, first) == spare
+
+
+async def test_a_spendless_rerun_takes_its_own_kind_s_default_over_another_default(
+    client, session, users
+) -> None:
+    """With a default Anthropic API key and a default OpenAI key, a nop run's revoked
+    Anthropic API key is replaced by the Anthropic default (review, PR 2846)."""
+    named = await _anthropic_key(client, "named")
+    first = await _finished_nop_run_on(client, session, named)
+    kept = await _anthropic_key(client, "own_kind_default")
+    await _anthropic_key(client, "own_kind_other")
+    for default in (kept, await _openai_key(client, "openai_default")):
+        marked = await client.put(
+            f"/settings/credentials/{default}/default", headers=as_user(OWNER)
+        )
+        assert marked.status_code == 200, marked.text
+    await _key_gone(client, session, named, "revoked")
+
+    assert await _rerun_agent_key(client, session, first) == kept
+
+
+async def test_a_spendless_rerun_whose_other_keys_tie_names_a_fix_that_clears_it(
+    client, session, users
+) -> None:
+    """With a default OpenAI key and a default subscription but no other Anthropic API
+    key, the refusal asks for one, and adding it lets the rerun start (PR 2846)."""
+    named = await _anthropic_key(client, "named")
+    first = await _finished_nop_run_on(client, session, named)
+    subscription = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "subscription",
+            "secret": "sk-ant-oat01-" + "T1ed_sub" * 7,
+        },
+        headers=as_user(OWNER),
+    )
+    assert subscription.status_code == 201, subscription.text
+    openai = await _openai_key(client, "openai_default")
+    for default in (openai, subscription.json()["credential_id"]):
+        marked = await client.put(
+            f"/settings/credentials/{default}/default", headers=as_user(OWNER)
+        )
+        assert marked.status_code == 200, marked.text
+    await _key_gone(client, session, named, "revoked")
+
+    refused = await _rerun(client, first, "spendless-tied")
+
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert "none of your other anthropic API keys can replace it" in detail, detail
+    assert "add one in Settings" in detail, detail
+    added = await _anthropic_key(client, "added")
+    assert await _rerun_agent_key(client, session, first) == added
 
 
 async def test_an_api_judge_rerun_takes_a_spare_api_key_over_a_default_subscription(

@@ -124,3 +124,24 @@
   status: pass
   method: "Round 1 of PR 2846, second pass: read the Run again sentences against rerun_credential's new spendless branch (any provider's runnable non-compute key except the run's judge key, else None so the launch runs keyless) and _keys_now's spendless test (every agent in SPENDLESS_AGENTS); the rest of the note was not re-read this round."
   details: "A run whose agents are all spendless now takes the default or only key of any provider, or none, as select_credentials_for_job picks for it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T22:34:33.688966Z"
+  kind: reread
+  status: pass
+  method: "Round 2 of PR 2846: read the Run again sentences against rerun_credential's new order (the stored key's provider and kind first, then for spendless agents any provider's default or only key, or none when no key is usable, and the provider-and-kind refusal on a tie); the rest of the note was not re-read this round."
+  details: "A spendless run now tries its own provider and kind before any provider, so the refusal always names a fix that clears it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T22:34:35.276453Z"
+  kind: reread
+  status: pass
+  method: "Round 2 of PR 2846: read the Run again sentences against rerun_credential's new order (the stored key's provider and kind first, then for spendless agents any provider's default or only key, or none when no key is usable, and the provider-and-kind refusal on a tie); the rest of the note was not re-read this round."
+  details: "A spendless run now tries its own provider and kind before any provider, so the refusal always names a fix that clears it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T22:47:48.316956Z"
+  kind: reread
+  status: pass
+  method: "Round 2 of PR 2846, Codex finding: read the Run again key sentences against _keys_now, where an agent that named the run's judge key now takes the judge's replacement, and select_credentials_for_job, which accepts one named key for both roles; the rest of the note was not re-read this round."
+  details: "A run that named one key for agent and judge keeps one key for both on rerun."

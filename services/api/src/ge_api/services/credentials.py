@@ -1176,7 +1176,7 @@ async def rerun_credential(
     spendless: bool = False,
 ) -> UUID | None:
     """A new run's key for *role*: its stored one while that runs, else the owner's
-    default or only key of its provider and kind, or for *spendless* agents of any."""
+    default or only key of its provider and kind, then for *spendless* agents any."""
     # Review finding shown invalid: the run form fills the judge key with this same
     # default-or-only pick (`selectPreferredCredential`, run-setup.tsx), and this only
     # replaces a key the run named, with its owner's own key of that provider and
@@ -1187,34 +1187,32 @@ async def rerun_credential(
     health = credential_health(stored)
     if health in RUNNABLE_HEALTH:
         return credential_id
-    # The launch checked this run's route and judge against the key's provider and
-    # kind alone, so a key of both runs it the same way, gateway or not (PR 2846).
-    # Spendless agents take any key, as `select_credentials_for_job` picks for them.
-    candidates = [
+    usable = [
         credential
         for credential in await list_credentials(session, user_id=user_id)
-        if (
-            spendless
-            or (
-                credential.provider is stored.provider
-                and credential.kind is stored.kind
-            )
-        )
-        and credential_health(credential) in RUNNABLE_HEALTH
+        if credential_health(credential) in RUNNABLE_HEALTH
         and not _starts_machines(credential)
         # The run's judge key is never an agent candidate, as in auto-selection.
         and credential.credential_id != judge_id
+    ]
+    # The launch checked this run's route and judge against the key's provider and
+    # kind alone, so a key of both runs it the same way, gateway or not (PR 2846).
+    candidates = [
+        credential
+        for credential in usable
+        if credential.provider is stored.provider and credential.kind is stored.kind
     ]
     picked = preferred_credential(candidates)
     if picked is not None:
         return picked.credential_id
     if spendless and not candidates:
-        # As a new launch would, a spendless run with no other key runs with none.
-        return None
+        # Spendless agents then take any key or none, as `select_credentials_for_job`
+        # picks; a tie leaves the refusal below, which a key of this kind clears.
+        fallback = preferred_credential(usable)
+        if fallback is not None or not usable:
+            return None if fallback is None else fallback.credential_id
     keys = (
-        "keys"
-        if spendless
-        else f"{stored.provider.value} "
+        f"{stored.provider.value} "
         f"{CREDENTIAL_KIND_LABELS.get(stored.kind, stored.kind.value)}s"
     )
     fix = (

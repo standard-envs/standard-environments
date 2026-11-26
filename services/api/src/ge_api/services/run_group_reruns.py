@@ -341,16 +341,21 @@ async def _keys_now(
     would pick now (#2819); refused, naming the role and fix, when no key can."""
     agents = [target.harness for target in run.targets] if run.targets else run.agents
     keys: dict[str, UUID | None] = {}
+    # Review finding shown invalid: a key the launcher picked itself is not in the
+    # stored request, so Run again picks one again as a new launch would, as on
+    # main; binding the group's picked keys would make reruns need more keys.
     try:
         # The judge goes first, since the agent's pick leaves out the judge's key.
-        # Review finding shown invalid: a key the launcher picked itself is not in the
-        # stored request, so Run again picks one again as a new launch would, as on
-        # main; binding the group's picked keys would make reruns need more keys.
         for field, role, stored in (
             ("judge_credential_id", CredentialRole.JUDGE, run.judge_credential_id),
             ("credential_id", CredentialRole.AGENT, run.credential_id),
         ):
-            if stored is not None:
+            if stored is None:
+                continue
+            if role is CredentialRole.AGENT and stored == run.judge_credential_id:
+                # The launch took one named key for both roles, so both keep one.
+                keys[field] = keys["judge_credential_id"]
+            else:
                 keys[field] = await rerun_credential(
                     session,
                     credential_id=stored,
