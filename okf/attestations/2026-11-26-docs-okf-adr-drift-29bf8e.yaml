@@ -11,7 +11,7 @@
   kind: reread
   status: unknown
   method: "Read the whole note. Checked against code: the mise task name, job_prepare_wait in activities.py and job_workflow.py, the git history of job_prepare_once and the single-look patch, that all three covers globs match files, and that the dispatcher workflow and the temporal-server runbook exist. Not re-checked: decision 3's stage-aware retry claims and the 2026-09-25 status's ge-dev-pg hosting claim. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "Names the mise temporal task; records that job_prepare_wait superseded the prepare loop (#1300) and that #1627 deleted job_prepare, job_prepare_once and the single-look patch; the Skill2Env paragraph is past tense with its removal (#2571).\nRetraction: Retraction: Devin found the superseded-wait paragraph described the wake wait as unconditional; JobWorkflow waits only when job_prepare_wait returns true."
+  details: "Names the mise temporal task; records that job_prepare_wait superseded the prepare loop (#1300) and that #1627 deleted job_prepare, job_prepare_once and the single-look patch; the Skill2Env paragraph is past tense with its removal (#2571).\nRetraction: Devin found the superseded-wait paragraph described the wake wait as unconditional; JobWorkflow waits only when job_prepare_wait returns true."
 - note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:06.002675Z"
@@ -25,7 +25,7 @@
   kind: reread
   status: unknown
   method: "Read from Status to the end. Checked against code: SUBSCRIPTION_REFRESH rows (codex and xai), refresh_codex_auth_json and refresh_grok_session, the token URLs, CredentialPreflight.cover, reresolve_for_retry, _capture_log_redaction_context, migration 20260929_log_redaction_by_pattern.py, and run-submission.md's account of the removal. Not checked: the exact lead and duration figures in decisions 1 and 2. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "Adds that since 2026-09-29 new runs keep no credential copy and their logs are scrubbed on read, as ADR-0009 already says; the Skill2Env section is past tense with its removal (#2571).\nRetraction: Retraction: Devin found the Consequences bullet still called the client id a Codex constant; codex_client_id reads it from each stored sign-in."
+  details: "Adds that since 2026-09-29 new runs keep no credential copy and their logs are scrubbed on read, as ADR-0009 already says; the Skill2Env section is past tense with its removal (#2571).\nRetraction: Devin found the Consequences bullet still called the client id a Codex constant; codex_client_id reads it from each stored sign-in."
 - note: "okf/adrs/adr-0011-main-vm-hosting.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:11.705374Z"
