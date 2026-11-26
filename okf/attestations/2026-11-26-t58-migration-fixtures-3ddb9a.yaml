@@ -1,0 +1,21 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/t58-migration-fixtures"
+  at: "2026-11-26T01:49:03.249665Z"
+  kind: reread
+  status: pass
+  method: "Read the manifest path migration paragraph against the SE manifest migration test and its use of insert_migration_row after downgrade. The rest of the note was not reread."
+  details: "The manifest migration test now calls the shared reflected-table insert."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/t58-migration-fixtures"
+  at: "2026-11-26T01:49:04.964553Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement and restore migration passages against the three migration test seed paths and the shared insert validation. The rest of the note was not reread."
+  details: "The replacement, restore and refusal tests seed through tables reflected at their historical revisions."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/t58-migration-fixtures"
+  at: "2026-11-26T01:53:49.293041Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the survey for fixture, reflected, migration, replacement failure, owner restore and trial refusal. Read the reward-contract reference. The fixture-only change does not touch the survey findings, and the figures and sources were not reverified."
+  details: "Named because the run outcome classification note it references now describes the historical migration test fixtures."

@@ -4,10 +4,10 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic import command
+from migration_seed import insert_migration_row
 from sqlalchemy.orm import Session
 from test_migrations import _alembic_config
 
-from ge_api.db.base import Base
 from ge_api.testing import temporary_migrated_database
 
 BEFORE = "e36188757ba4"
@@ -19,23 +19,6 @@ GE_PATHS = {
     "other": "evals.toml",
 }
 SET_PATH = "packages/plugins/code-review/ge.toml"
-
-
-def _insert(session: Session, table: str, **values: object) -> sa.RowMapping:
-    """Insert into *table* as this revision's schema has it, with the model's Python
-    defaults but not its later columns (#1745 added one); the stored row back."""
-    reflected = sa.Table(table, sa.MetaData(), autoload_with=session.connection())
-    model = Base.metadata.tables[table].c
-    for column in reflected.c:
-        default = model[column.name].default if column.name in model else None
-        if column.name in values or default is None or default.is_clause_element:
-            continue
-        values[column.name] = default.arg(None) if default.is_callable else default.arg
-    return (
-        session.execute(reflected.insert().values(**values).returning(*reflected.c))
-        .mappings()
-        .one()
-    )
 
 
 def _paths(engine: sa.Engine) -> tuple[list[str], list[str], list[str]]:
@@ -66,9 +49,9 @@ def test_manifest_paths_move_to_se_and_back(database_url):
             command.downgrade(config, BEFORE)
             with Session(engine) as session:
                 owner_id = str(uuid4())
-                _insert(session, "users", user_id=owner_id, role="admin")
+                insert_migration_row(session, "users", user_id=owner_id, role="admin")
                 sources = {
-                    key: _insert(
+                    key: insert_migration_row(
                         session,
                         "repo_sources",
                         owner_id=owner_id,
@@ -82,7 +65,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     for number, (key, path) in enumerate(GE_PATHS.items(), start=1)
                 }
                 root = sources["root"]["source_id"]
-                _insert(
+                insert_migration_row(
                     session,
                     "repo_imports",
                     source_id=root,
@@ -90,7 +73,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     commit_sha="a" * 40,
                     state="done",
                 )
-                benchmark = _insert(
+                benchmark = insert_migration_row(
                     session,
                     "custom_benchmarks",
                     owner_id=owner_id,
@@ -100,7 +83,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     environment_keys=[],
                     taxonomy_version="v1",
                 )
-                _insert(
+                insert_migration_row(
                     session,
                     "repo_benchmarks",
                     benchmark_id=benchmark["benchmark_id"],
@@ -109,7 +92,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                 )
                 # Production (2026-11-04): proposed refinements freeze the import's path
                 # in target.prompt_snapshot and in their apply_draft receipts.
-                qa = _insert(
+                qa = insert_migration_row(
                     session,
                     "task_qa_sessions",
                     owner_id=owner_id,
@@ -117,7 +100,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     plugin_version="0.1.0",
                     model="gpt-6-luna",
                 )
-                overlay = _insert(
+                overlay = insert_migration_row(
                     session,
                     "skill_overlays",
                     owner_id=owner_id,
@@ -127,7 +110,7 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     unpacked_bytes=1,
                 )
                 snapshot = {"commit": "a" * 40, "manifest_path": SET_PATH}
-                _insert(
+                insert_migration_row(
                     session,
                     "skill_refinements",
                     session_id=qa["session_id"],

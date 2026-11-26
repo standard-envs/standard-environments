@@ -10,14 +10,11 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from sqlalchemy.orm import Session
-from test_attempt_outcome_backfill import _trial
 from test_migrations import _alembic_config
-from test_replacement_failure_messages_migration import _job
+from test_replacement_failure_messages_migration import _job, _seed_user, _store_trial
 
-from ge_api.db.tables import User
 from ge_api.testing import temporary_migrated_database
 from ge_core.harbor.attempt_outcome import REFUSAL, SCORE_REASON_KEY
-from ge_core.ports.identity import Role
 
 BEFORE = "c8204f59a7e6"
 REVISION = "5e7a1c9d2b4f"
@@ -40,18 +37,21 @@ def _store(
 ) -> None:
     """A trial scored with *reason*, linked to a task by its job, by itself, or both."""
     job_id = _job(session, "a", task_id=job_task)
-    trial = _trial(412, payload_extra={SCORE_REASON_KEY: reason})
-    trial.job_id, trial.task_id, trial.submitted_by = job_id, trial_task, "a"
-    session.add(trial)
-    session.flush()
+    _store_trial(
+        session,
+        job_id,
+        "a",
+        412,
+        task_id=trial_task,
+        payload_extra={SCORE_REASON_KEY: reason},
+    )
 
 
 def _seed(engine) -> None:
     """Store a refusal linked to its task by the job, one linked by the trial, and a
     scored trial of a third task that was no refusal."""
     with Session(engine) as session:
-        session.add(User(user_id="a", role=Role.CONTRIBUTOR, display_name="a"))
-        session.flush()
+        _seed_user(session, "a")
         by_job, by_trial, plain = (
             _task(session, name) for name in ("by-job", "by-trial", "plain")
         )

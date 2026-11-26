@@ -11,12 +11,13 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from alembic import command
+from migration_seed import insert_migration_row
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 from test_attempt_outcome_backfill import _trial
 from test_migrations import _alembic_config
 
-from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward, User
+from ge_api.db.tables import Trial, TrialReward
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.testing import temporary_migrated_database
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
@@ -44,20 +45,63 @@ def _migration():
     return module
 
 
-def _job(session: Session, owner: str | None, **links) -> UUID:
+def _seed_user(session: Session, name: str) -> None:
+    """Store a contributor at the fixture's revision."""
+    insert_migration_row(
+        session, "users", user_id=name, role=Role.CONTRIBUTOR, display_name=name
+    )
+
+
+def _job(session: Session, owner: str | None, **links: UUID | None) -> UUID:
     """A stored job *owner* submitted, grading what *links* name."""
-    job = JobSubmission(
+    job = insert_migration_row(
+        session,
+        "job_submissions",
         submitted_by=owner,
         status=RunStatus.SUCCEEDED,
         environment="gcpbatch",
         harbor_job_config={"jobs": []},
         **links,
     )
-    session.add(job)
-    session.flush()
-    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
-    session.flush()
-    return job.job_id
+    job_id = job["job_id"]
+    insert_migration_row(
+        session, "jobs", job_id=job_id, harbor_payload={}, n_total_trials=1
+    )
+    return job_id
+
+
+def _store_trial(
+    session: Session,
+    job_id: UUID,
+    owner: str | None,
+    usage: int,
+    *,
+    payload_extra: dict[str, object],
+    task_id: UUID | None = None,
+    finished_at: datetime | None = None,
+) -> UUID:
+    """Store the shared backfill trial fixture in the historical schema."""
+    trial = _trial(usage, payload_extra=payload_extra)
+    insert_migration_row(
+        session,
+        "trials",
+        trial_id=trial.trial_id,
+        job_id=job_id,
+        task_id=task_id,
+        trial_name=trial.trial_name,
+        task_name=trial.task_name,
+        agent_name=trial.agent_name,
+        model_name=trial.model_name,
+        model_provider=trial.model_provider,
+        submitted_by=owner,
+        credential_source=trial.credential_source,
+        n_input_tokens=trial.n_input_tokens,
+        n_output_tokens=trial.n_output_tokens,
+        started_at=trial.started_at,
+        finished_at=finished_at,
+        harbor_payload=trial.harbor_payload,
+    )
+    return trial.trial_id
 
 
 def _stored(
@@ -70,7 +114,10 @@ def _stored(
     retryable: bool = False,
 ) -> UUID:
     """A trial in *job_id* that *owner* submitted, failed in *phase* as *code*."""
-    trial = _trial(
+    return _store_trial(
+        session,
+        job_id,
+        owner,
         412,
         payload_extra={
             ATTEMPT_OUTCOME_KEY: "failed",
@@ -82,11 +129,6 @@ def _stored(
             },
         },
     )
-    trial.job_id = job_id
-    trial.submitted_by = owner
-    session.add(trial)
-    session.flush()
-    return trial.trial_id
 
 
 def _seed(engine) -> tuple[dict[str, UUID], set[str]]:
@@ -95,8 +137,7 @@ def _seed(engine) -> tuple[dict[str, UUID], set[str]]:
     ids: dict[str, UUID] = {}
     with Session(engine) as session:
         for name in ("a", "b"):
-            session.add(User(user_id=name, role=Role.CONTRIBUTOR, display_name=name))
-        session.flush()
+            _seed_user(session, name)
         source_job = _job(session, "a")
         ids["source"] = _stored(session, source_job, "a")
         for name, owner, links in (
@@ -144,9 +185,11 @@ def _seed(engine) -> tuple[dict[str, UUID], set[str]]:
         loop = _job(session, "b")
         ids["loop"] = _stored(session, loop, "b")
         session.execute(
-            sa.update(JobSubmission)
-            .where(JobSubmission.job_id == loop)
-            .values(retry_of_trial_id=ids["loop"])
+            sa.text(
+                "UPDATE job_submissions SET retry_of_trial_id = :trial_id "
+                "WHERE job_id = :job_id"
+            ),
+            {"job_id": loop, "trial_id": ids["loop"]},
         )
         session.commit()
     return ids, {"other", "nobody", "job_other", "chain", "loop", "graded"}
@@ -252,11 +295,12 @@ def _failed_refusal(session: Session) -> tuple[UUID, UUID]:
     """B's failed run that retried A's source: its grader trial stores the refusal as
     ingest wrote it, its job repeats it, and its rewards are errored."""
     for name in ("a", "b"):
-        session.add(User(user_id=name, role=Role.CONTRIBUTOR, display_name=name))
-    session.flush()
+        _seed_user(session, name)
     source = _stored(session, _job(session, "a"), "a", text=REFUSAL)
     finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
-    job = JobSubmission(
+    job = insert_migration_row(
+        session,
+        "job_submissions",
         kind="harbor_run",
         status=RunStatus.FAILED,
         terminal_status=RunStatus.FAILED,
@@ -271,11 +315,16 @@ def _failed_refusal(session: Session) -> tuple[UUID, UUID]:
         last_error=REFUSAL,
         terminal_error=REFUSAL,
     )
-    session.add(job)
-    session.flush()
-    session.add(Job(job_id=job.job_id, n_total_trials=1, n_errored_trials=0))
-    trial = _trial(
+    job_id = job["job_id"]
+    insert_migration_row(
+        session, "jobs", job_id=job_id, n_total_trials=1, n_errored_trials=0
+    )
+    trial_id = _store_trial(
+        session,
+        job_id,
+        "b",
         1291,
+        finished_at=finished,
         payload_extra={
             "finished_at": finished.isoformat(),
             "exception_info": None,
@@ -291,22 +340,19 @@ def _failed_refusal(session: Session) -> tuple[UUID, UUID]:
             },
         },
     )
-    trial.job_id, trial.finished_at, trial.submitted_by = job.job_id, finished, "b"
-    session.add(trial)
-    session.flush()
     for dimension in ("reward", "l1_pass_rate"):
-        session.add(
-            TrialReward(
-                trial_id=trial.trial_id,
-                dimension=dimension,
-                value=None,
-                status="errored",
-                error="agent_environment_error",
-                kind="agent_failed",
-            )
+        insert_migration_row(
+            session,
+            "trial_rewards",
+            trial_id=trial_id,
+            dimension=dimension,
+            value=None,
+            status="errored",
+            error="agent_environment_error",
+            kind="agent_failed",
         )
     session.commit()
-    return job.job_id, trial.trial_id
+    return job_id, trial_id
 
 
 async def _repair(url: str, job_id: UUID):
