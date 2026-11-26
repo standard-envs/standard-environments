@@ -68,3 +68,17 @@
   status: pass
   method: "Reread the fork paragraph at custom-benchmarks.md:683-695 against forks.fork_for_user's within guard after the review fixes; other sections not reread"
   details: "A parent outside within fails the call with ValueError before any lock (was: refused)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-builder-identity-first"
+  at: "2026-11-26T07:56:07.700300Z"
+  kind: reread
+  status: pass
+  method: "Reread benchmark-builder.md lines 139-149 (builder lock paragraph) against _lock_build_parents (array bind, fork_names under owner_id, 422 on a bad list_id), lock_built_benchmark, forks.fork_names and fork_for_user's within guard, and routers/task_qa.runtime_tool's ForkSetChanged arm; other lines not reread since the earlier record"
+  details: "Round 2: the build locks its picks' fork names with their parents in one (org, name) order, since a page fork takes a fork name before a parent whose org sorts after the user's; fork_for_user refuses a parent or fork name outside within with ForkSetChanged (422 saying build again); a malformed list_id is a 422; pending ids go as one array bind."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-builder-identity-first"
+  at: "2026-11-26T07:56:08.907156Z"
+  kind: reread
+  status: pass
+  method: "Reread the fork paragraph at custom-benchmarks.md:689 against forks.fork_names, fork_for_user's within guard and its two callers (routers/forks.py create_forks, benchmark_builder_tools._fork); other sections not reread"
+  details: "A batch names forks with fork_names; within holds the parents and their fork names, and one outside fails the call with ForkSetChanged (a ValueError) before any lock."
