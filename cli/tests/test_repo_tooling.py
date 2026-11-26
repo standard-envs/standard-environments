@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import html
 import importlib.util
 import json
+import math
 import os
 import pwd
 import re
@@ -751,20 +753,26 @@ def test_okf_graph_html_snapshot_is_committed_not_ignored() -> None:
     assert 'id="okf-graph-data"' in (repo / snapshot).read_text(encoding="utf-8")
 
 
-def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
-    """The system design map draws no label under 12px, and each box that scrolls
-    sideways takes keyboard focus under its own section heading's name."""
+def _system_design_page() -> tuple[str, list[tuple[str, str]], re.Match[str]]:
+    """Load the system design page, its flat CSS rules and its map's `<svg viewBox>`."""
     repo = Path(__file__).parents[2]
     page = (repo / "okf/diagrams/system-design.html").read_text(encoding="utf-8")
     rules = re.findall(r"^\s*([^{}@\n]+?)\s*\{([^{}]*)\}", page, re.MULTILINE)
-    # A viewBox unit draws at 1px or more only while the map never narrows below it.
     view = re.search(r'class="scroll"[^>]*>\s*<svg viewBox="0 0 ([\d.]+)', page)
     assert view is not None
+    return page, rules, view
+
+
+def test_okf_system_design_map_fits_its_wrapper() -> None:
+    """The map never narrows below its viewBox, and the page wrapper holds it
+    with the scroll box's padding and borders at every window width."""
+    _page, rules, view = _system_design_page()
+    # A viewBox unit draws at 1px or more only while the map never narrows below it.
     (fit,) = [body for selector, body in rules if selector == ".scroll svg"]
     min_width = re.search(r"min-width:\s*([\d.]+)px", fit)
     assert min_width is not None and float(min_width[1]) >= float(view[1])
-    # `.wrap` must hold that width plus the scroll box's side padding and borders, or
-    # the map scrolls sideways at every window width (section and figure add no margin).
+    # `.wrap` must fit the SVG's minimum width plus the scroll box's padding and borders
+    # (section and figure add no margin), or the map scrolls sideways at every width.
     (wrap,) = [body for selector, body in rules if selector == ".wrap"]
     (box,) = [body for selector, body in rules if selector == ".scroll"]
     max_width = re.search(r"max-width:\s*([\d.]+)px", wrap)
@@ -775,62 +783,152 @@ def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
     assert len(sides) == len(padding[1].split()), padding[1]
     right = sides[1] if len(sides) > 1 else sides[0]
     left = sides[3] if len(sides) == 4 else right
-    needed = float(view[1]) + right + left + 2 * float(border[1])
+    needed = float(min_width[1]) + right + left + 2 * float(border[1])
     assert float(max_width[1]) >= needed, (max_width[1], needed)
+
+
+def test_okf_system_design_map_keeps_label_floor() -> None:
+    """No label on the system design map draws under 12px."""
+    page, rules, view = _system_design_page()
     labels = re.findall(r"<text\b([^>]*)>", page[view.end() : page.index("</svg>")])
     assert labels
-    # A rule reaches a label when the last part of any of its selectors is `text`, or
-    # a class list the label carries with no other element named (`.s`, `svg text.s`).
+    # A rule reaches a label when a selector ends in `text`, or in classes and an id the
+    # label carries with no other element named (`.s`, `svg text.s`, `#key`). Each size
+    # such a rule sets must clear 12px even where a more specific rule overrides it,
+    # since a label that loses the override falls back to that size.
     reach: list[tuple[set[str], str]] = []
     for selector, body in rules:
         for part in selector.split(","):
             last = re.split(r"[\s>+~]+", part.strip())[-1]
             last = re.sub(r"::?[\w-]+(\([^)]*\))?|\[[^\]]*\]", "", last)
-            shape = re.fullmatch(r"([\w*-]*)((?:\.[\w-]+)*)", last)
+            shape = re.fullmatch(r"([\w*-]*)((?:[.#][\w-]+)*)", last)
             if shape and shape[1] in {"", "*", "text"} and (shape[1] or shape[2]):
-                classes = set(shape[2].split(".")) - {""}
+                names = set(re.findall(r"[.#][\w-]+", shape[2]))
                 reach += [
-                    (classes, size) for size in re.findall(r"font-size:([^;]+)", body)
+                    (names, size) for size in re.findall(r"font-size:([^;]+)", body)
                 ]
     for attrs in labels:
-        names = re.search(r'class="([^"]+)"', attrs)
-        assert names is not None and "font-size" not in attrs and "style=" not in attrs
-        sizes = [
-            size.strip() for classes, size in reach if classes <= set(names[1].split())
-        ]
+        classes = re.search(r'class="([^"]+)"', attrs)
+        assert (
+            classes is not None and "font-size" not in attrs and "style=" not in attrs
+        )
+        own = {f".{name}" for name in classes[1].split()}
+        own |= {f"#{name}" for name in re.findall(r'\bid="([^"]+)"', attrs)}
+        sizes = [size.strip() for names, size in reach if names <= own]
         assert sizes, attrs
         for size in sizes:
             px = re.fullmatch(r"([\d.]+)px", size)
             assert px is not None and float(px[1]) >= 12, (attrs, size)
+
+
+def test_okf_system_design_scroll_boxes_take_keyboard_focus() -> None:
+    """Each box on the system design page that scrolls sideways takes keyboard
+    focus under its own section heading's name."""
+    page, rules, _view = _system_design_page()
     # Safari leaves a scroll box out of the tab order unless it carries tabindex; it is
     # a group, since its named section is already the landmark a region would repeat.
-    ids = set(re.findall(r'\bid="([^"]+)"', page))
+    where = {found[1]: found.start() for found in re.finditer(r'\bid="([^"]+)"', page)}
     scrollers = {
-        selector[1:]
+        part.strip()[1:]
         for selector, body in rules
-        if re.fullmatch(r"\.[\w-]+", selector) and "overflow-x: auto" in body
+        if re.search(r"overflow(?:-x)?:\s*(?:auto|scroll)", body)
+        for part in selector.split(",")
+        if re.fullmatch(r"\.[\w-]+", part.strip())
     }
     assert scrollers
     found: set[str] = set()
-    sections: list[str | None] = []
+    sections: list[tuple[str | None, int]] = []
     for tag in re.finditer(r"<(/?)(section|div)\b([^>]*)>", page):
         closing, kind, attrs = tag.groups()
         if kind == "section" and closing:
-            sections.pop()
+            named, start = sections.pop()
+            assert named is None or start < where.get(named, -1) < tag.start(), named
             continue
         if kind == "section":
             label = re.search(r'aria-labelledby="([^"]+)"', attrs)
-            sections.append(label[1] if label else None)
+            sections.append((label[1] if label else None, tag.start()))
             continue
-        names = re.search(r'\bclass="([^"]*)"', attrs)
-        box = set(names[1].split()) & scrollers if names and not closing else set()
+        listed = re.search(r'\bclass="([^"]*)"', attrs)
+        box = set(listed[1].split()) & scrollers if listed and not closing else set()
         if box:
             found |= box
             heading = re.search(r'aria-labelledby="([^"]+)"', attrs)
             assert 'tabindex="0"' in attrs and 'role="group"' in attrs, attrs
-            assert heading is not None and heading[1] in ids, attrs
-            assert sections and heading[1] == sections[-1], attrs
+            assert heading is not None and heading[1] in where, attrs
+            assert sections and heading[1] == sections[-1][0], attrs
     assert found == scrollers
+
+
+def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
+    """No arrow label or group heading on the system design map touches an arrow's
+    line, except the arrow a label names (the last one drawn before it)."""
+    repo = Path(__file__).parents[2]
+    page = (repo / "okf/diagrams/system-design.html").read_text(encoding="utf-8")
+    svg = page[page.index("<svg viewBox") : page.index("</svg>")]
+    css = dict(re.findall(r"^(\.[\w.]+) \{([^}]*)\}", page, re.MULTILINE))
+
+    def number(classes: list[str], prop: str) -> float:
+        """Read `prop` from the class rules, the most specific (`.lbl.run`) winning."""
+        value = 0.0
+        for depth in range(1, len(classes) + 1):
+            rule = css.get("." + ".".join(classes[:depth]), "")
+            found = re.search(rf"\b{prop}:\s*([\d.]+)", rule)
+            value = float(found[1]) if found else value
+        return value
+
+    edges: list[tuple[float, list[tuple[float, float, float, float]]]] = []
+    marks: list[tuple[str, float, tuple[float, float, float, float], int]] = []
+    shapes = (
+        r'<path class="(edge[^"]*)" d="([^"]+)"'
+        r'|<text class="((?:h|lbl)\b[^"]*)"([^>]*)>([^<]*)<'
+    )
+    for shape in re.finditer(shapes, svg):
+        if shape[1]:
+            assert set(re.findall(r"[A-Za-z]", shape[2])) <= {"M", "H", "V"}, shape[2]
+            x = y = 0.0
+            segments = []
+            for move, value in re.findall(
+                r"([MHV])\s*([\d.]+(?:\s+[\d.]+)?)", shape[2]
+            ):
+                to = [float(v) for v in value.split()]
+                if move == "M":
+                    x, y = to
+                    continue
+                nx, ny = (to[0], y) if move == "H" else (x, to[0])
+                segments.append((min(x, nx), min(y, ny), max(x, nx), max(y, ny)))
+                x, y = nx, ny
+            edges.append((number(shape[1].split(), "stroke-width") / 2, segments))
+            continue
+        classes, attrs, text = shape[3].split(), shape[4], html.unescape(shape[5])
+        size = number(classes, "font-size")
+        # Widths of 0.38em (narrow), 0.78em (capitals, digits, m, w) and 0.58em bound
+        # Chromium's measure of every label here, overestimating by at most 21%.
+        thin = "iIljft r.,:;'|!()[]-·/"
+        narrow = sum(c in thin for c in text)
+        wide = sum(
+            c not in thin and (c.isupper() or c.isdigit() or c in "mw@%&") for c in text
+        )
+        em = 0.38 * narrow + 0.78 * wide + 0.58 * (len(text) - narrow - wide)
+        width = (em + len(text) * number(classes, "letter-spacing")) * size
+        spot = re.search(r'\bx="([\d.]+)"[^>]*\by="([\d.]+)"', attrs)
+        assert spot is not None, attrs
+        anchor = re.search(r'text-anchor="(\w+)"', attrs)
+        shift = {"middle": width / 2, "end": width}.get(
+            anchor[1] if anchor else "", 0.0
+        )
+        left, base = float(spot[1]) - shift, float(spot[2])
+        box = (left, base - size, left + width, base + size / 4)
+        halo = number(classes, "stroke-width") / 2 if classes[0] == "lbl" else 0.0
+        marks.append((text, halo, box, len(edges) - 1 if classes[0] == "lbl" else -1))
+    assert edges and marks
+    for text, halo, box, own in marks:
+        for index, (line, segments) in enumerate(edges):
+            if index == own:
+                continue
+            for seg in segments:
+                dx = max(0.0, seg[0] - box[2], box[0] - seg[2])
+                dy = max(0.0, seg[1] - box[3], box[1] - seg[3])
+                assert math.hypot(dx, dy) > halo + line, (text, index, seg)
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
