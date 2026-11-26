@@ -105,11 +105,10 @@ async def _world(factory: async_sessionmaker[AsyncSession]) -> SimpleNamespace:
         await edit.commit()
     await _rebuilt(factory, world.benchmark)
     async with factory() as probe:
-        blank = await _rows(probe, world)
-        # The rebuild blanks the unavailable group's row in place, not deleting it.
-        assert [(r.partition_id, r.board_id, r.page_id) for r in blank] == [
-            ("", board, None)
-        ]
+        # Main's rebuild deletes the row and the fix blanks it; the collision runs
+        # either way.
+        if any(row.page_id is not None for row in await _rows(probe, world)):
+            raise SetupStop("the member edit left the saved group built")
         assert not await marks_of(probe, [board])
         if await _count(probe, ScoreRefreshQueue):
             raise SetupStop("the setup left queue rows for the drain to take")

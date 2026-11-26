@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the two passages the noslop pass reworded (the live-subject sentence in the Building passage and the drain paragraph) against analyze_stats.py (_blank_board, _lock_dataset); did not re-read the rest of the note."
   details: "Wording only: the blanked-row mark clear is its own sentence and the drain passage gives its dataset reason with 'because'; no claim changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-b1-placeholder-lock-order"
+  at: "2026-11-26T13:39:22.740099Z"
+  kind: reread
+  status: pass
+  method: "Re-read the drain paragraph's added sentence against analyze_stats.py (_held_boards inserts a placeholder under the owner lock when a group has no row; _blank_board keeps the row afterwards); did not re-read the rest of the note."
+  details: "Review round 1: states that a group whose row an older rebuild already deleted gets a placeholder row from the first drain that reaches it, under the owner lock, and keeps it; no other claim changed."
