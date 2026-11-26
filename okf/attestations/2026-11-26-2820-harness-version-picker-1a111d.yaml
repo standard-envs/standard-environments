@@ -208,3 +208,17 @@
   status: pass
   method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
   details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:17:13.074567Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against start_campaign, http_refusals, campaignReply and the launcher. The focused campaign test checks the 409 and confirms no campaign was written. The rest of the architecture was outside this verification."
+  details: "Documented what release a campaign start locks and how roster and launch refusals reach the Version field."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:17:14.590392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the two catalog-refusal test hunks with the Enforcement and recovery section and searched the diff for retry credential binding and credential_unavailable. The credential retry code and tests have no hunks. The rest of the ADR was outside this verification."
+  details: "The shared run-group test file now checks the release catalog refusal contract for launches and comparisons."
