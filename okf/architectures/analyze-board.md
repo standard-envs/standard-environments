@@ -282,7 +282,7 @@ the commit (see "Marks and the rebuild"). The writers:
   group and model setup naming it, whose board is rebuilt over the rest and stops recording
   that task's id; re-adding a version of the family brings it back to a group or setup that
   still names it, while one saved in between stored what its editor showed and no longer does.
-  Only a group left with no task keeps no board.
+  Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
@@ -407,7 +407,7 @@ which stores nothing when a save marked the group meanwhile (a save writes its d
 its definition mark in one transaction, so the mark is how the rebuild learns of it; "Marks and
 the rebuild", below), and stores over a data mark that arrived. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
 board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
-version as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
+version as `revision`. A dataset group the scorer finds unavailable keeps no board. The judge pairing in
 `analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
 reach the pairing every reader sees. A dataset no longer published keeps no board, and both
 tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`
@@ -480,15 +480,24 @@ Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on a board of th
 definition mark, or the marked placeholder a save writes, which is not the default partition),
 or a model setup never built, answers an empty page with `building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
 `leaderboard_building kind= owner= reason=definition|missing`). A Standard or dataset group
-with no row at all reads live: a rebuild leaves none when the group's tasks or runs became
-unavailable, and the live read gives that answer. This hides the ranking until
+with no row at all reads live, and so does a custom benchmark's group whose row is blank (no
+page, no parts, no mark). A rebuild that finds a custom group's tasks or runs unavailable
+empties its row in place (`_blank_board`) and keeps its `board_id`, so the live read gives
+the unavailable answer. A dataset group's or model setup's rebuild still deletes its rows.
+The REST board, status and new-trials reads count a row only when it holds a built board or
+a mark (`_partition_rows`, `holding`), so a blank row answers "no statistics stored for this
+group yet" as no row does, while a marked placeholder still reads Building. This hides the
+ranking until
 the build lands, on every lane that reads a stored page: custom benchmark Standard and model
 pages, dataset group pages and dataset model pages. The page says "Building this leaderboard;
 it appears here when the build finishes." and reads its page once more when the owner's
 `leaderboard:<benchmark or dataset id>` live subject fires. It fires when the build finishes
 (`20261107_live_leaderboard_pages`): when the build clears the board's mark, in the commit
 that stores its page, whether or not the page changed, or when it deletes the row because it
-stores nothing, so a Building page then reads live and gets the unavailable answer. A save's
+stores nothing (a dataset group, a model setup) or blanks it (a custom group left
+unavailable), so a Building page then reads live and gets the unavailable answer. Clearing a
+blanked row's mark fires the live subject too, and the subject finds the owner through the
+kept row. A save's
 marked placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
 already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
 Analyze's row list shows the same message for a Building page, and its model rows re-read on
@@ -1490,6 +1499,14 @@ write commits. Every row a drain fails (the family lock, one family's projection
 skipped families' marks) is left by its own commit (`FAILED_KEY`, set in `_fail`), since it
 cannot lock or mark a family after the marks or a campaign follow began, and the next
 change to the family projects them.
+The drain inserts a placeholder row for a saved group that has none (`_held_boards`), under
+the owner lock, and that insert key-shares the benchmark row. A member edit holds that row
+`FOR UPDATE` and then asks for the owner lock, so a drain that inserts would wait on an edit
+that waits on the drain. A rebuild therefore never deletes a still-saved group's row. It
+empties the row in place (`_blank_board`) and a later build reuses it, so the drain finds a
+row and inserts none. A group whose row an older rebuild already deleted gets a placeholder
+row from the first drain that reaches it, under the owner lock, and keeps it after that. A dataset group's rebuild still deletes its row, because no dataset
+editor holds the publication `FOR UPDATE` while it waits on the dataset lock (`_lock_dataset`).
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,

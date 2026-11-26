@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
+from test_custom_benchmarks_api import BODY, _create
 from test_dataset_reads_api import _publication
 from test_leaderboard_groups import _save, _settings
 from test_score_projection import _sessions
@@ -40,6 +41,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     ScoreRefreshQueue,
     Task,
+    TaskShare,
     Trial,
     TrialOutcome,
     User,
@@ -47,9 +49,10 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_parts, analyze_stats, custom_benchmark_leaderboard
-from ge_api.services.analyze_parts import marks_of
-from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_parts import MARK, built_boards, marks_of
+from ge_api.services.analyze_rebuild import rebuild_all_marked, rebuild_owner
 from ge_api.services.analyze_stats import mark_untimed_pages
+from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.leaderboard_evidence_parts import (
     restore_evidence,
     split_evidence,
@@ -236,8 +239,8 @@ async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
 async def test_a_group_its_rebuild_left_no_row_reads_live_and_asks_nothing(
     client, session, users
 ):
-    """A rebuild drops every row of a group whose tasks or runs became unavailable, so
-    no row reads live (an unavailable group's actionable 404), never Building."""
+    """A group with no row at all reads live and asks for no rebuild, never Building: an
+    available group is answered, an unavailable one gets its actionable 404."""
     from ge_api.services.analyze_rebuild import REBUILD_KEY
 
     benchmark, group_id, _runs = await _saved(client, session)
@@ -251,6 +254,188 @@ async def test_a_group_its_rebuild_left_no_row_reads_live_and_asks_nothing(
     assert [s for s in statements if EVIDENCE in s]
     assert response.json()["building"] is False
     assert not session.sync_session.info.get(REBUILD_KEY)
+
+
+async def _unavailable(client, session, **overrides):
+    """A saved group over one family that a member edit and a real rebuild left with no
+    page; returns the benchmark, group id and its prior board ids."""
+    benchmark, versions, _runs = await seed_comparison_evidence(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    named, other = versions[1]
+    group = comparison_document(settings, task_ids=[str(named.task_id)], **overrides)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await rebuild_all_marked(worker_sessions(session))
+    group_id = group["group_id"]
+    built = [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
+    assert built and all(r.page_id is not None for r in built)
+    await session.commit()
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    members = [named.task_id, other.task_id]
+    await set_member_order(
+        session, owner, benchmark.benchmark_id, [other.task_id], members
+    )
+    await session.commit()
+    rebuilt = await rebuild_owner(
+        worker_sessions(session), "benchmark", benchmark.benchmark_id
+    )
+    assert not rebuilt.failed
+    return benchmark, group_id, [r.board_id for r in built]
+
+
+async def _blank_rows(session, benchmark, group_id):
+    """The group's stored rows, read fresh."""
+    return [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
+
+
+async def _shared_away(client, session):
+    """A saved group over a family another account shared with the owner; revoking the
+    shares and a later rebuild blank it. Returns the benchmark, group, boards, task."""
+    benchmark, versions, _runs = await seed_comparison_evidence(session)
+    family = [tasks[0] for tasks in versions.values()]
+    for task in family:
+        task.contributor_id, task.visibility = STRANGER, TaskVisibility.SHARED
+        session.add(TaskShare(task_id=task.task_id, user_id=OWNER, granted_by=STRANGER))
+    await session.flush()
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    named = versions[1][0]
+    group = comparison_document(settings, task_ids=[str(named.task_id)])
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await rebuild_all_marked(worker_sessions(session))
+    group_id = group["group_id"]
+    built = await _blank_rows(session, benchmark, group_id)
+    assert built and all(r.page_id is not None for r in built)
+    await session.commit()
+    for task in family:
+        revoked = await client.delete(
+            f"/tasks/{task.task_id}/shares/{OWNER}", headers=as_user(STRANGER)
+        )
+        assert revoked.status_code == 204, revoked.text
+    await session.commit()
+    session.info["score_projector"] = False
+    await analyze_stats.mark_saved_groups(session, benchmark, {UUID(group_id)})
+    rebuilt = await rebuild_owner(
+        worker_sessions(session), "benchmark", benchmark.benchmark_id
+    )
+    assert not rebuilt.failed
+    return benchmark, group_id, [r.board_id for r in built], named
+
+
+async def _reads(client, benchmark, group_id):
+    """The owner's leaderboard, board, status and new-trials reads of one group, each as
+    (status code, body)."""
+    base = f"/custom-benchmarks/{benchmark.benchmark_id}"
+    answers = [await _read(client, benchmark, group_id=group_id)]
+    for path in ("analyze", "analyze/status", "analyze/new-trials"):
+        answers.append(
+            await client.get(
+                f"{base}/{path}", params={"group_id": group_id}, headers=as_user(OWNER)
+            )
+        )
+    return [(answer.status_code, answer.json()) for answer in answers]
+
+
+async def test_an_unavailable_group_keeps_one_blank_row_that_reads_as_no_row(
+    client, session, users
+):
+    """A real rebuild empties an unavailable group's row in place; the leaderboard,
+    board, status and new-trials reads answer as they do with no row."""
+    benchmark, group_id, board_ids = await _unavailable(client, session)
+    [blank] = await _blank_rows(session, benchmark, group_id)
+    assert (blank.partition_id, blank.page_id, blank.page) == ("", None, None)
+    assert blank.board_id in board_ids
+    assert not await marks_of(session, [blank.board_id])
+    assert not await built_boards(session, [blank.board_id])
+    with_blank = await _reads(client, benchmark, group_id)
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.group_id == group_id)
+    )
+    assert with_blank == await _reads(client, benchmark, group_id)
+    assert [code for code, _body in with_blank[1:]] == [404, 404, 404]
+    assert {body["detail"] for _code, body in with_blank[1:]} == {
+        "no statistics stored for this group yet"
+    }
+
+
+async def test_a_marked_blank_row_reads_building_and_settles_back_to_blank(
+    client, session, users
+):
+    """A save's mark on the blank row reads Building on the leaderboard and the status;
+    the next pass clears it and keeps the same blank row; the status read 404s again."""
+    benchmark, group_id, board_ids = await _unavailable(client, session)
+    session.info["score_projector"] = False
+    await analyze_stats.mark_saved_groups(session, benchmark, {UUID(group_id)})
+    [blank] = await _blank_rows(session, benchmark, group_id)
+    assert blank.board_id in board_ids and await marks_of(session, [blank.board_id])
+    status = f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status"
+    marked = await client.get(
+        status, params={"group_id": group_id}, headers=as_user(OWNER)
+    )
+    assert marked.status_code == 200 and marked.json()["building"] is True
+    page = await _read(client, benchmark, group_id=group_id)
+    assert page.status_code == 200 and page.json()["building"] is True
+    rebuilt = await rebuild_owner(
+        worker_sessions(session), "benchmark", benchmark.benchmark_id
+    )
+    assert not rebuilt.failed
+    [blank] = await _blank_rows(session, benchmark, group_id)
+    assert blank.board_id in board_ids and not await marks_of(session, [blank.board_id])
+    settled = await client.get(
+        status, params={"group_id": group_id}, headers=as_user(OWNER)
+    )
+    assert settled.status_code == 404
+
+
+async def test_a_blank_row_is_retried_each_pass_and_rebuilds_on_its_own_board(
+    client, session, users
+):
+    """A benchmark share marks no board, so a blank unmarked group is retried by the
+    next pass and builds on the board id its blank row kept."""
+    benchmark, group_id, board_ids, named = await _shared_away(client, session)
+    [blank] = await _blank_rows(session, benchmark, group_id)
+    assert (blank.partition_id, blank.page_id) == ("", None)
+    assert blank.board_id in board_ids and not await marks_of(session, board_ids)
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(email="owner@example.com")
+    )
+    held = [{"task_id": str(named.task_id), "digest": named.digest}]
+    shared = await _create(client, {**BODY, "tasks": held}, user=STRANGER)
+    granted = await client.put(
+        f"/custom-benchmarks/{shared['benchmark_id']}/shares",
+        headers=as_user(STRANGER),
+        json={"email": "owner@example.com", "can_edit": False},
+    )
+    assert granted.status_code == 204, granted.text
+    await session.commit()
+    assert not await marks_of(session, board_ids), "setup: the share marked the board"
+    rebuilt = await rebuild_owner(
+        worker_sessions(session), "benchmark", benchmark.benchmark_id
+    )
+    assert not rebuilt.failed
+    [row] = await _blank_rows(session, benchmark, group_id)
+    assert row.page_id is not None and row.board_id == blank.board_id
+    assert await built_boards(session, [row.board_id])
+
+
+async def test_every_partition_of_an_unavailable_group_leaves_one_blank_row(
+    client, session, users
+):
+    """A group with several partitions that all go unavailable keeps one blank row
+    (partition ''), and none of its boards keeps a part but the mark."""
+    benchmark, group_id, board_ids = await _unavailable(
+        client, session, task_versions="separate"
+    )
+    assert len(board_ids) > 1
+    [blank] = await _blank_rows(session, benchmark, group_id)
+    assert (blank.partition_id, blank.page_id) == ("", None)
+    assert blank.board_id in board_ids
+    left = await session.scalars(
+        sa.select(AnalyzeBoardPart.board_id).where(
+            AnalyzeBoardPart.board_id.in_(board_ids), AnalyzeBoardPart.part != MARK
+        )
+    )
+    assert not list(left)
 
 
 async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(

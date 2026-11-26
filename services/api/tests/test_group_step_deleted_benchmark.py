@@ -10,10 +10,13 @@ import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_judge_row_lock_order import _delete_benchmark
+from test_bench_row_placeholder_lock_order import _world
 from test_custom_benchmark_rounds_api import OWNER
 from test_group_step_row_lock_order import _groups, _put, _ready
 
+from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import AnalyzeGroupStats, CustomBenchmark
+from ge_api.deps import get_session
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import RebuildPass
@@ -264,4 +267,21 @@ async def test_a_marked_held_group_deleted_before_its_store_fails_no_step(
         assert held and await marks_of(check, held), "setup: Split is not marked"
     reached, release = _pause_group(monkeypatch, split_id)
     rebuilt = await _crossed(client, factory, plain, benchmark_id, reached, release)
+    assert not rebuilt.failed, rebuilt
+
+
+async def test_a_blank_row_group_deleted_before_its_store_fails_no_step(
+    client, api_app, isolated_engine, monkeypatch
+):
+    """Control: an unavailable group holds one blank row, emptied in place; a delete
+    before its store fails no step, as no insert targets the deleted benchmark."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    plain = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    world = await _world(factory)
+    reached, release = _pause_group(monkeypatch, world.group)
+    rebuilt = await _crossed(client, factory, plain, world.benchmark, reached, release)
     assert not rebuilt.failed, rebuilt

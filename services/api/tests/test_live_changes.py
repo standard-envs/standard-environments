@@ -577,7 +577,7 @@ async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
         )
         assert await _sent(writer, heard) == []
         assert await build(dict(page)) == woke
-        # A rebuild that finds the group unavailable deletes its row instead.
+        # A rebuild deletes a lost partition's row, or every row of an unsaved group.
         await writer.delete(row)
         await writer.flush()
         assert await _sent(writer, heard) == woke
