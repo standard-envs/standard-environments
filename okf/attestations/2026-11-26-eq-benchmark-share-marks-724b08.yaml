@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-benchmark-share-marks"
+  at: "2026-11-26T14:18:51.761165Z"
+  kind: reread
+  status: pass
+  method: "Read the three edited passages (the new 'A benchmark share is granted or revoked' bullet, the benchmark-share clause in the score-queue paragraph, and the grant_benchmark clause in the dataset-group sentence) against 20261126_benchmark_share_marks_boards.py, queue_score_refresh in 20261022_in_transaction_scores.py (INSERT and DELETE read the transition table; UPDATE compares only TG_ARGV[1]), task_access.benchmark_grant (reads can_edit only when edit is true) and benchmark_sharing.grant_benchmark (an upsert that sets only can_edit and granted_by). Not read: the code that drops a dataset board; the clause that a revoke drops the stored board rests on the tail of test_benchmark_share_grant_dataset_board.py, which has not been run yet."
+  details: "Adds the benchmark-share bullet and names benchmark shares and grant_benchmark in the score-queue paragraph."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-benchmark-share-marks"
+  at: "2026-11-26T14:18:53.254934Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence in the grants paragraph against 20261126_benchmark_share_marks_boards.py (AFTER INSERT and AFTER DELETE statement triggers on custom_benchmark_shares, each member family joined through custom_benchmark_tasks) and the new analyze-board.md bullet it points to. Not read: the rest of that paragraph, which this change leaves as it was."
+  details: "Adds one sentence saying a grant or revocation queues each member's family for the score-refresh drain."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-benchmark-share-marks"
+  at: "2026-11-26T14:18:54.931996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for custom_benchmark_shares, benchmark share, task_shares, task share, score queue, score-refresh, queue_score_refresh and grant: the one hit is line 140's campaign running-job grant in campaign_readable, which is not a benchmark share. Did not read the rest of the note."
+  details: "No change to campaigns.md."
