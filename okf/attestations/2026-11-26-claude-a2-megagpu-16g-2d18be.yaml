@@ -26,3 +26,17 @@
   status: pass
   method: "Read the Quota paragraph's A2 sentences against gpus.py _A2_HIGH (a2-megagpu-16g: 16 GPUs, 96 vCPUs, 1360 GiB) and gpu_of. The rest of the note was not re-read."
   details: "Quota: a2-megagpu-16g gives 96 vCPUs, 6 per GPU, and 1360 GiB."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/a2-megagpu-16g"
+  at: "2026-11-26T16:05:44.464143Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because placement.py changed. The change is a comment in phase_shapes naming ge_worker.service as the module of _with_placement_candidate; no code changed. Searched the note for _with_placement_candidate and phase_shapes; the rest of the note was not re-read."
+  details: "placement.py: comment-only, no behavior change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/a2-megagpu-16g"
+  at: "2026-11-26T16:05:45.452039Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because placement.py changed. The change is a comment in phase_shapes naming ge_worker.service as the module of _with_placement_candidate; no code changed. Searched the note for _with_placement_candidate and phase_shapes; the rest of the note was not re-read."
+  details: "placement.py: comment-only, no behavior change."

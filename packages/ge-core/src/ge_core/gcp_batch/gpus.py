@@ -62,6 +62,8 @@ class GpuOffering(NamedTuple):
     attached: bool
     #: Zones that sell this GPU. Empty: every zone the candidate already lists.
     zones: tuple[str, ...] = ()
+    # Review finding shown invalid: nothing in this repo unpacks a `GpuOffering` (its
+    # users read fields by name), so a last field with a default changes no caller.
     #: Machine type -> its own zones, for a type sold in fewer zones than `zones`.
     type_zones: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
