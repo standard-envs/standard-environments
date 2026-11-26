@@ -45,6 +45,7 @@ async def test_a_regranted_share_reaches_the_owners_stored_legacy_board(
     a rebuild and a re-grant, the stored board must equal the live computation."""
     benchmark, tasks = await _benchmark(session, 1)
     old = tasks[0]
+    benchmark.leaderboard_ignore_task_versions = True  # a regrade matches by org/name
     successor = Task(
         org=old.org,
         name=old.name,
