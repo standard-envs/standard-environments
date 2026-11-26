@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the lock-order paragraph after the review edit against _rebuild_step, _moved and _refresh_benchmark_group in analyze_stats.py; did not reread the note's other sections."
   details: "The deleted-benchmark text is now scoped to the judge store, a group step's stop at _moved is stated, and the paragraph is rewrapped."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/group-step-lock"
+  at: "2026-11-26T09:31:01.312233Z"
+  kind: reread
+  status: pass
+  method: "Reread the lock_ms timing bullet against _lock_group, _lock_dataset_group and the pass_lap('lock') sites in analyze_stats.py; did not reread the note's other sections."
+  details: "lock_ms now says a benchmark group step's key share on its benchmark row is counted, including a wait behind an editor holding the row FOR UPDATE."

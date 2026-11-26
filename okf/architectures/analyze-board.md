@@ -1528,8 +1528,10 @@ steps sum to no more than `groups_ms + judge_ms + setups_ms`; once each is round
 differ from it by a millisecond or two. The judge step stores its board through the same
 `_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
 
-- `lock_ms`: the group's advisory lock (a benchmark's, or a dataset's in the group step;
-  the dataset judge step's lock is not counted).
+- `lock_ms`: the group's locks. A benchmark's group step key-shares the benchmark's row
+  and then takes its advisory lock, so a wait behind an editor holding that row FOR UPDATE
+  counts here; a dataset's group step takes only its advisory lock, and the dataset judge
+  step's lock is not counted.
 - `leaderboard_ms`: the read of the group's whole leaderboard (`benchmark_leaderboard`,
   `score_saved_group`, `model_group_page`).
 - `selection_ms`: choosing the trials (`_selection` and `_failed_attempts` in `_document`,
