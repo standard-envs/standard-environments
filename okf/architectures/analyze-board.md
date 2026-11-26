@@ -1558,11 +1558,10 @@ applies. A lock that still fails leaves the rows queued and stamped, and the cal
 write commits. Once it holds the locks it reads its queue rows again by `queue_id`
 (`_still_queued`) and drops those another drain projected and dequeued while it waited,
 so two drains over one family project it once, and a row queued after the other drain's
-read is still there and projects (2026-11-26: 476 of the 488 drains that waited over 3 s
-logged the same `statements=` as the line before). Every row a drain fails (the family lock, one family's projection, or the
-skipped families' marks) is left by its own commit (`FAILED_KEY`, set in `_fail`), since it
-cannot lock or mark a family after the marks or a campaign follow began, and the next
-change to the family projects them.
+read is still there and projects. Every row a drain fails (the family lock, one family's
+projection, or the skipped families' marks) is left by its own commit (`FAILED_KEY`, set
+in `_fail`), since it cannot lock or mark a family after the marks or a campaign follow
+began, and the next change to the family projects them.
 The drain inserts a placeholder row for a saved group that has none (`_held_boards`), under
 the owner lock, and that insert key-shares the benchmark row. A member edit holds that row
 `FOR UPDATE` and then asks for the owner lock, so a drain that inserts would wait on an edit

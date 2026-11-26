@@ -16,6 +16,9 @@ from test_custom_benchmark_delete_api import (
 # 110 on the families=2 jobs=2 drain, minus ungraded 8, detail 2, jobs_read 10, plus 1.
 # lineage_jobs, the second _removes and the second mark issued no statement here.
 _TARGET = 91  # 2026-11-26: +1 still-queued read under the lock (its own statement)
+# Review finding shown invalid (2026-11-26): the read cannot fold into the lock
+# statement, since READ COMMITTED takes a statement's snapshot before it waits, and a
+# further statement still fails this exact bound.
 _LINE = re.compile(r"families=(\d+) jobs=(\d+) statements=(\d+)")
 
 

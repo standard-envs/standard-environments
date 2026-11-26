@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for score drain, drain_queued, family lock, score-family, queue rows, queue_id, score_refresh_queue, families=0 and _still_queued, and read lines 133 and 139 in full: they say the drain follows and recounts after the marks and that two score drains reach the recount one after the other through the owner lock. The change adds no lock and keeps the lock order, so no sentence changes. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/drain-double-project"
+  at: "2026-11-26T22:32:37.709171Z"
+  kind: reread
+  status: pass
+  method: "Read the lock paragraph (from It takes those locks under _isolated to the next change to the family projects them) and the score drain line description against score_projection._drain (the lock_families call, then the _still_queued re-read) and _still_queued, after the production figure was taken out of the note and the paragraph rewrapped. The rest of the note was not read."
+  details: "The re-read paragraph no longer quotes a production measurement, which lives in the PR body; its mechanism text is unchanged."

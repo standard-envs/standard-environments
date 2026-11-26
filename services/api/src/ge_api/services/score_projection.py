@@ -1423,6 +1423,8 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         failed, queued = len(families), []
     else:
         # A drain that held these locks first may have projected these rows; drop them.
+        # Review finding shown invalid (2026-11-26): `_isolated` retries only 40001,
+        # 40P01 and 55P03, which a plain select at READ COMMITTED does not raise.
         queued = await _still_queued(session, queued)
     tally.looping = time.monotonic()
     DRAIN_BOARD_TIMING.set(tally.board)
