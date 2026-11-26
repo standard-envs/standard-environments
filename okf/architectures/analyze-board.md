@@ -314,6 +314,18 @@ the commit (see "Marks and the rebuild"). The writers:
   change does. A repeat grant only sets `can_edit` and `granted_by`, which no stored page
   read depends on, so an update has no trigger. The migration also queues the family of
   every share already stored, as a new grant does, so a board built before it is marked.
+- **A benchmark share is granted.** An insert on `custom_benchmark_shares` queues the
+  family of every member of that benchmark (all jobs), because a grant lets its grantee
+  read those members (`benchmark_grant` in `task_access.py`) and so changes what a
+  stored board counts, such as a regrade on a version only that grant makes readable. A
+  repeat grant only sets `can_edit` and `granted_by`, so an update has no trigger. A
+  revoke has none either: `viewer_may_read_stored_page` ends in
+  `viewer_sees_every_task`, so a viewer who lost a covered task reads a stored
+  leaderboard page live, and a delete trigger would queue each member family as a
+  removal (`_removes`), so the revoke's own commit would project them all. A dataset
+  group's Analyze board has no such gate (see the dataset-group sentence below). The
+  migration queues every member family of every share already stored, one queue row per
+  family, a one-time load that was not measured and has no cap.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
@@ -544,18 +556,23 @@ A dataset group's board is calculated again when:
   task's `visibility` and `state`, a trial's `owner_only`, and `skill2env_task_origins`
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
   marking a trial owner-only and approving a Skill2Env task's security review each queue
-  the family. A task share's insert or delete (`task_shares.task_id`) queues it too, and
-  the drain marks every board kind that holds the family. A share adds no trial to a
-  dataset group's board: its scope admits only public tasks' trials and, for a custom
-  group, the creator's own runs (`community_scope` and `creator_scope` in
+  the family. A task share's insert or delete (`task_shares.task_id`) queues it too, as
+  does a benchmark share's insert (`custom_benchmark_shares.benchmark_id`, for each
+  member's family), and the drain marks every board kind that holds the family. A share
+  adds no trial to a dataset group's board: its scope admits only public tasks' trials and, for a
+  custom group, the creator's own runs (`community_scope` and `creator_scope` in
   `dataset_leaderboard.py`), and neither has a share branch. A share can still decide
   whether a custom group is available. The rebuild scores that group as its creator,
   and a group with a member its creator cannot read is unavailable: its leaderboard
   page refuses and its stored board is dropped. An admin can move a published member
   to `shared` (`set_visibility` refuses no dataset member), after which a share
   (`grant_share`) can give the creator read access again, so a grant stores the board
-  and a revoke drops it. A public group is scored without a viewer, and a read without
-  one sees only `benchmark` tasks, so a share does not move it; this comes from
+  and a revoke drops it; a grant on a benchmark holding that member (`grant_benchmark`)
+  stores it too, and its revoke queues nothing, so the stored row stays until the
+  member's family is next marked, and `_checked_dataset` (group ownership and trial
+  access, not member access) keeps serving it to the creator meanwhile. A public group
+  is scored without a viewer, and a read
+  without one sees only `benchmark` tasks, so a share does not move it; this comes from
   reading `task_access.py`, and no test covers it.
 
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
