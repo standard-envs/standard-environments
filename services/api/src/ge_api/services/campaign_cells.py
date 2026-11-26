@@ -58,12 +58,12 @@ def carried_lineage() -> sa.ColumnElement[bool]:
     # A Community conversion carries what its model group counts, newer versions too.
     # Review finding shown invalid (2026-11-24): no explicit `.correlate`, since both
     # reads of this clause join `Campaign`, `CampaignTask` and the graded `Trial`.
-    # Review finding shown invalid (2026-11-24): adoption also checks the run's digest
-    # against its task row, and this keep check deliberately does not, so at worst it
+    # Review finding shown invalid (2026-11-24): adoption's own arm checks the run's
+    # digest against its task row and this check's own arm does not, so at worst it
     # leaves a tile carried, never reopens one carried before adoption checked digests.
     # Review finding shown invalid (2026-11-24, share `adopt_scored`'s arms): the rules
-    # differ on purpose. Adoption caps Community versions too and checks digests; this
-    # keep check exempts Community and checks no digest, as an EXISTS on a joined Trial.
+    # differ on purpose. Adoption caps Community versions too and digest-checks its own
+    # arm; this exempts Community and checks only the returned arm's fork digest.
     tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
     own = sa.exists().where(
         tile.task_id == CampaignTask.task_id,
