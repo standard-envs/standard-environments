@@ -78,6 +78,9 @@ def carried_lineage() -> sa.ColumnElement[bool]:
         TaskRunReturn.fork_digest == Trial.task_digest,
         TaskRunReturn.parent_org == tile.org,
         TaskRunReturn.parent_name == tile.name,
+        # Review finding shown invalid (2026-11-26, asks for a test): no writer reaches
+        # this bound. A return's parent_version is fixed at insert, and adoption and the
+        # Library conversion apply it before carrying; only a hand-edited row fails it.
         TaskRunReturn.parent_version <= tile.version,
     )
     return sa.or_(Campaign.custom_benchmark_id.is_not(None), own, returned)
