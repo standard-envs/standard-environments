@@ -333,6 +333,22 @@ async def test_systematic_mismatch_stops_the_run(
     assert "manifest:" in message and "computed:" in message
 
 
+async def test_the_abort_rate_reads_the_manifest_order(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """One stale entry listed last of eleven stays under the rate, wherever its name
+    sorts, so the ten good tasks are indexed."""
+    names = [f"t{i:02d}" for i in range(1, 11)] + ["t00"]
+    root = write_dataset(tmp_path / "ds", names, corrupt={"t00"})
+
+    report = await ingest_dataset(
+        session, bundle_storage, ADMIN, root, verify_all=True, record_images=False
+    )
+
+    assert report.ingested == 10
+    assert [o.name for o in report.mismatches] == ["apex-agents/t00"]
+
+
 async def test_dry_run_verifies_without_writing(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

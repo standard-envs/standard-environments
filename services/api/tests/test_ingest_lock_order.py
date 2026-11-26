@@ -1,4 +1,5 @@
-"""A legacy dataset ingest and a run delete take task identities in one order."""
+"""A legacy dataset ingest takes its locks in an order no run delete or bundle upload
+can cross."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from test_transaction_lock_order import _deadlocks
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, JobSubmission, Task
 from ge_api.services import bundles
-from ge_api.services.bundles import ingest_bundle
+from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
 from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
@@ -108,7 +109,7 @@ async def _scene(http, factory, bundle_storage, tmp_path) -> Scene:
     )
 
 
-async def _ingest(factory, bundle_storage, scene: Scene) -> DatasetIngestReport:
+async def _ingest(factory, bundle_storage, dataset: Path) -> DatasetIngestReport:
     """Import the dataset as `ge-api dataset` does, batched and then committed."""
     token = _ACTOR.set("ingest")
     try:
@@ -117,7 +118,7 @@ async def _ingest(factory, bundle_storage, scene: Scene) -> DatasetIngestReport:
                 session,
                 bundle_storage,
                 PRINCIPAL,
-                scene.dataset,
+                dataset,
                 commit_every=25,
                 record_images=False,
             )
@@ -216,13 +217,13 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
         alone = await _consequence(
             factory,
             twin,
-            await _ingest(factory, bundle_storage, twin),
+            await _ingest(factory, bundle_storage, twin.dataset),
             await _confirm(http, twin),
         )
         if alone != EXPECTED:
             raise SetupStop(f"control did not admit both: {alone}")
         scene = await _scene(http, factory, bundle_storage, tmp_path)
-        ingest = _ingest(factory, bundle_storage, scene)
+        ingest = _ingest(factory, bundle_storage, scene.dataset)
         delete = _confirm(http, scene)
         first, second = (
             (ingest, delete) if order == "ingest_first" else (delete, ingest)
@@ -254,3 +255,116 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
     ingested, deleted = done if order == "ingest_first" else done[::-1]
     found = await _consequence(factory, scene, ingested, deleted)
     assert found == EXPECTED, f"order={order} 40P01={len(deadlocks)}"
+
+
+@dataclass(frozen=True, slots=True)
+class UploadScene:
+    """Tasks A < B in one org, a dataset adding a version of each in that order,
+    and an upload of another new version of B."""
+
+    names: tuple[str, str]
+    dataset: Path
+    payload: bytes
+
+
+async def _upload_scene(factory, bundle_storage, tmp_path) -> UploadScene:
+    """Seed A and B version 1, then write the dataset and B's upload."""
+    tag = uuid4().hex[:12]
+    names = (f"org-a-{tag}", f"org-b-{tag}")
+    async with factory() as seed:
+        for name in names:
+            source = write_bundle(tmp_path / f"v1-{name}", name=f"{ORG}/{name}")
+            await ingest_bundle(seed, bundle_storage, PRINCIPAL, source, layered=True)
+        await seed.commit()
+    dataset = write_dataset(tmp_path / f"ds-{tag}", list(names), prepare=_changed)
+    upload = write_bundle(tmp_path / f"up-{tag}", name=f"{ORG}/{names[1]}")
+    (upload / "instruction.md").write_text("Run the uploaded task.\n")
+    return UploadScene(names, dataset, archive_dir(upload))
+
+
+async def _upload(http, scene: UploadScene) -> httpx.Response:
+    """Upload B's new version through the real bundle route as the org's owner."""
+    token = _ACTOR.set("upload")
+    try:
+        return await http.post(
+            "/bundles",
+            files={"bundle": ("task.tar.gz", scene.payload, "application/gzip")},
+            headers=as_user(OWNER),
+        )
+    finally:
+        _ACTOR.reset(token)
+
+
+async def _upload_consequence(
+    factory, scene: UploadScene, ingested, uploaded
+) -> dict[str, object]:
+    """What both sides left committed: the import's two versions and the upload's."""
+    async with factory() as check:
+        versions = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(Task)
+            .where(Task.org == ORG, Task.name.in_(scene.names), Task.version >= 2)
+        )
+    return {
+        "ingest": (
+            sorted(outcome.status for outcome in ingested.outcomes)
+            if isinstance(ingested, DatasetIngestReport)
+            else type(ingested).__name__
+        ),
+        "upload": uploaded.status_code
+        if isinstance(uploaded, httpx.Response)
+        else type(uploaded).__name__,
+        "new_versions": versions,
+    }
+
+
+UPLOAD_EXPECTED = {"ingest": ["ingested", "ingested"], "upload": 201, "new_versions": 3}
+
+
+async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """An upload holding B before its org lock never meets an import holding the
+    org while it waits for B; both commit."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        # Control: on a twin scene, the two are admitted one after the other.
+        twin = await _upload_scene(factory, bundle_storage, tmp_path)
+        alone = await _upload_consequence(
+            factory,
+            twin,
+            await _ingest(factory, bundle_storage, twin.dataset),
+            await _upload(http, twin),
+        )
+        if alone != UPLOAD_EXPECTED:
+            raise SetupStop(f"control did not admit both: {alone}")
+        scene = await _upload_scene(factory, bundle_storage, tmp_path)
+        reached, release, holder = _pause(monkeypatch, "upload")
+        tasks: list[asyncio.Task] = []
+        with _deadlocks(isolated_engine) as deadlocks:
+            try:
+                tasks.append(asyncio.create_task(_upload(http, scene)))
+                try:
+                    await asyncio.wait_for(reached.wait(), 20)
+                except TimeoutError as exc:
+                    raise SetupStop("the upload never reached its pause") from exc
+                tasks.append(
+                    asyncio.create_task(_ingest(factory, bundle_storage, scene.dataset))
+                )
+                async with factory() as observer:
+                    await _some_lock_waits(observer, tasks[1], holder[0])
+                release.set()
+                uploaded, ingested = await asyncio.wait_for(
+                    asyncio.gather(*tasks, return_exceptions=True), 60
+                )
+            finally:
+                release.set()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    found = await _upload_consequence(factory, scene, ingested, uploaded)
+    assert found == UPLOAD_EXPECTED, f"40P01={len(deadlocks)}"
