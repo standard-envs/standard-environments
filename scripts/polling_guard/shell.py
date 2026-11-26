@@ -131,7 +131,7 @@ def _plain_span(source: str, offset: int) -> int | None:
     index = offset + 1
     while index < len(source):
         char = source[index]
-        if char in "\\$`\n \t;&|(){}<>":
+        if char in "\\$`\n;&|(){}<>":
             return None
         if char == quote:
             return index
@@ -158,12 +158,9 @@ def mask_shell(
     quote = ""
     parentheses = 0
     contexts: list[tuple[str, int]] = []
-    word = False
     offset = 0
     while offset < len(source):
         char = source[offset]
-        if not quote and (char.isspace() or char in ";&|"):
-            word = False
         if (words or quoted_newlines) and quote and char == "\n":
             masked[offset] = " "
         if quote == "'":
@@ -174,7 +171,9 @@ def mask_shell(
             elif quoted_newlines and not words:
                 masked[offset] = char if char in "$`" else QUOTED
         elif char == "\\":
-            if not quote and offset + 1 < len(source):
+            if quoted_newlines and not words and quote:
+                masked[offset : offset + 2] = [QUOTED, QUOTED]
+            elif not quote and offset + 1 < len(source):
                 masked[offset : offset + 2] = source[offset : offset + 2]
             elif (words or quoted_newlines) and source[offset + 1 : offset + 2] == "\n":
                 masked[offset + 1] = " "
@@ -189,7 +188,10 @@ def mask_shell(
             )
             if parameter is not None:
                 text, length = parameter
-                masked[offset : offset + length] = text
+                if quoted_newlines and not words:
+                    masked[offset : offset + length] = [QUOTED] * length
+                else:
+                    masked[offset : offset + length] = text
                 offset += length
                 continue
         elif source.startswith("$((", offset) and not (
@@ -250,7 +252,7 @@ def mask_shell(
                 masked[offset] = char if char in "$`" else QUOTED
         elif char in {"'", '"'}:
             if quoted_newlines and not words:
-                close = _plain_span(source, offset) if not word else None
+                close = _plain_span(source, offset)
                 if close is not None:
                     masked[offset] = QUOTED
                     masked[close] = QUOTED
@@ -272,8 +274,6 @@ def mask_shell(
             continue
         else:
             masked[offset] = char
-            if not quote:
-                word = True
             if contexts and char in {"(", ")"}:
                 parentheses += 1 if char == "(" else -1
                 if not parentheses:

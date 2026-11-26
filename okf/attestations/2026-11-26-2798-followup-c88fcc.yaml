@@ -40,3 +40,17 @@
   status: pass
   method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the plain-quoted command word decode; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
   details: "Names the plain-quoted command word as read text."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:07:37.655335Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after making a plain-quoted part contribute its characters and masking parameters/escapes/newlines as part of their word; ran the convergence table (165 samples, no real cap lost) and the guard/polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States the literal reading, the no-whitespace-in-word invariant, and the pre-existing nested substitution/expansion boundaries."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:07:39.161865Z"
+  kind: reread
+  status: pass
+  method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the plain-quoted-part decode and the masked-word invariant; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
+  details: "Names the expansion word and nested substitution quote as boundaries."

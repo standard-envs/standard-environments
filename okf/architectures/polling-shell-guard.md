@@ -55,9 +55,12 @@ of polling; dynamic syntax and unsupported shell grammar require manual review.
 `cli/tests/test_ci_timeout_guard.py`; substitutions, inline `case` arms, `[[ ... ]]`
 conditions, nested shell strings and forms it cannot place fall to manual review there,
 while `shell_sites` keeps the boundaries described above. A command word whose quoted parts are plain
-characters (no expansion, escape, newline, whitespace or operator) reads as its literal
-text; every other quoted word is masked, its newline included, so it neither starts a
-command nor divides the words around it. Backtick substitutions, concatenated quoted
+characters (no expansion, escape, newline or operator) contributes those characters
+literally - `time"stamp"` reads as `timestamp`, and a `2>"build.log"` target stays its
+filename - while a masked word never gains whitespace inside it: a parameter expansion,
+a quoted escape and a quoted newline each stay part of their word. A quoted command
+word with an expansion (`"$CMD"`) and a quote nested inside a `$(...)` keep main's
+masking and stay manual-review boundaries (#2284). Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.
 Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
 operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.
