@@ -17,10 +17,12 @@ from test_plugin_runs_api import ADMIN, CODEX_PICK, _credential, _with_gateway
 from test_task_qa_api import runtime
 from test_transaction_lock_order import _deadlocks
 
+from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
 from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
+    Task,
 )
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services import benchmark_builder_tools, forks, plugin_runs
@@ -178,7 +180,7 @@ async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_i
     return path, headers, turn["turn_id"], shown.json()["list_id"]
 
 
-# Review (Sonnet, builder PR) invalid: no PostgreSQL event says a session began to
+# Review (PR 2801) invalid: no PostgreSQL event says a session began to
 # wait on a lock, so this bounded check mirrors `_wait_locked`; tests are outside the
 # polling rule (`scripts/polling_guard/common.py`), as `_wait_locked`'s note records.
 async def _lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
@@ -197,6 +199,14 @@ async def _lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
             break
         await asyncio.sleep(0.01)
     raise SetupStop("nothing waited on a lock the paused build held")
+
+
+async def _settle(tasks: list[asyncio.Task]) -> None:
+    """Cancel the calls still running and await them all, so none outlives the test."""
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_a_build_and_a_push_of_its_parent_never_deadlock(
@@ -227,38 +237,42 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
             return await fork(*args, **named)
 
         monkeypatch.setattr(benchmark_builder_tools, "fork_for_user", paused)
+        tasks: list[asyncio.Task] = []
         with _deadlocks(isolated_engine) as deadlocks:
-            build = asyncio.create_task(
-                http.post(
-                    path + "/tools",
-                    json={
-                        "turn_id": turn_id,
-                        "name": "build_benchmark",
-                        "arguments": {"list_id": list_id},
-                    },
-                    headers=headers,
-                )
-            )
             try:
-                await asyncio.wait_for(reached.wait(), timeout=10)
-            except TimeoutError as exc:
-                build.cancel()
-                raise SetupStop("the build never reached its fork") from exc
-            push = asyncio.create_task(
-                http.post(
-                    "/bundles",
-                    files={"bundle": ("task.tar.gz", payload, "application/gzip")},
-                    headers=as_user(OWNER),
+                build = asyncio.create_task(
+                    http.post(
+                        path + "/tools",
+                        json={
+                            "turn_id": turn_id,
+                            "name": "build_benchmark",
+                            "arguments": {"list_id": list_id},
+                        },
+                        headers=headers,
+                    )
                 )
-            )
-            async with factory() as observer:
+                tasks.append(build)
                 try:
+                    await asyncio.wait_for(reached.wait(), timeout=10)
+                except TimeoutError as exc:
+                    raise SetupStop("the build never reached its fork") from exc
+                push = asyncio.create_task(
+                    http.post(
+                        "/bundles",
+                        files={"bundle": ("task.tar.gz", payload, "application/gzip")},
+                        headers=as_user(OWNER),
+                    )
+                )
+                tasks.append(push)
+                async with factory() as observer:
                     await _lock_waits(observer, push, holder[0])
-                finally:
-                    release.set()
-            built, pushed = await asyncio.wait_for(
-                asyncio.gather(build, push), timeout=30
-            )
+                release.set()
+                built, pushed = await asyncio.wait_for(
+                    asyncio.gather(build, push), timeout=30
+                )
+            finally:
+                release.set()
+                await _settle(tasks)
     if deadlocks:
         pytest.fail(
             f"RED-WITNESS builder-push 40P01={len(deadlocks)} "
@@ -322,38 +336,42 @@ async def test_a_build_and_a_page_fork_of_its_parent_never_deadlock(
             http, api_app, factory, monkeypatch, parent, benchmark_id
         )
         reached, release, holder = await _pause_fork(monkeypatch)
+        tasks: list[asyncio.Task] = []
         with _deadlocks(isolated_engine) as deadlocks:
-            build = asyncio.create_task(
-                http.post(
-                    path + "/tools",
-                    json={
-                        "turn_id": turn_id,
-                        "name": "build_benchmark",
-                        "arguments": {"list_id": list_id},
-                    },
-                    headers=headers,
-                )
-            )
             try:
-                await asyncio.wait_for(reached.wait(), timeout=10)
-            except TimeoutError as exc:
-                build.cancel()
-                raise SetupStop("the build never reached its fork") from exc
-            page = asyncio.create_task(
-                http.post(
-                    "/forks",
-                    json={"task_ids": [str(parent.task_id)]},
-                    headers=as_user(OWNER),
+                build = asyncio.create_task(
+                    http.post(
+                        path + "/tools",
+                        json={
+                            "turn_id": turn_id,
+                            "name": "build_benchmark",
+                            "arguments": {"list_id": list_id},
+                        },
+                        headers=headers,
+                    )
                 )
-            )
-            async with factory() as observer:
+                tasks.append(build)
                 try:
+                    await asyncio.wait_for(reached.wait(), timeout=10)
+                except TimeoutError as exc:
+                    raise SetupStop("the build never reached its fork") from exc
+                page = asyncio.create_task(
+                    http.post(
+                        "/forks",
+                        json={"task_ids": [str(parent.task_id)]},
+                        headers=as_user(OWNER),
+                    )
+                )
+                tasks.append(page)
+                async with factory() as observer:
                     await _lock_waits(observer, page, holder[0])
-                finally:
-                    release.set()
-            built, forked = await asyncio.wait_for(
-                asyncio.gather(build, page), timeout=30
-            )
+                release.set()
+                built, forked = await asyncio.wait_for(
+                    asyncio.gather(build, page), timeout=30
+                )
+            finally:
+                release.set()
+                await _settle(tasks)
     if deadlocks:
         pytest.fail(
             f"RED-WITNESS builder-page-fork 40P01={len(deadlocks)} "
@@ -361,7 +379,8 @@ async def test_a_build_and_a_page_fork_of_its_parent_never_deadlock(
         )
     assert built.status_code == 200, built.text
     assert built.json()["status"] in ("built", "building"), built.text
-    # The page fork named the same free name before it waited, so it is refused.
+    # Either passes: a page fork that named the free name before it waited is refused
+    # (409), and one that named it after the build gets the next free name (201).
     assert forked.status_code in (201, 409), forked.text
 
 
@@ -469,3 +488,268 @@ async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothin
         after = await check.scalar(owned)
     assert chat.built_benchmark_id is None
     assert after == before, "the benchmark the build made was kept"
+
+
+async def test_a_build_after_a_parallel_build_locks_the_benchmark_it_made(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """Two builds of one list in one message: the second waits on the first's
+    identities, then must lock the benchmark the first made before its session row,
+    or a list shown meanwhile, which takes that benchmark first, deadlocks with it."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+        path, headers, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, None
+        )
+        reached, release, holder = await _pause_fork(monkeypatch)
+        finishing, finish = asyncio.Event(), asyncio.Event()
+        project = benchmark_builder_tools.project_before_locks
+        finishes: list[int] = []
+
+        async def paused(*args, **named):
+            """The second build holds its session row and has not locked members."""
+            finishes.append(await args[0].scalar(sa.text("SELECT pg_backend_pid()")))
+            if len(finishes) == 2:
+                finishing.set()
+                await finish.wait()
+            return await project(*args, **named)
+
+        monkeypatch.setattr(benchmark_builder_tools, "project_before_locks", paused)
+        build = {
+            "turn_id": turn_id,
+            "name": "build_benchmark",
+            "arguments": {"list_id": list_id},
+        }
+        show = {
+            "turn_id": turn_id,
+            "name": "show_picks",
+            "arguments": {
+                "request_id": str(uuid4()),
+                "name": "Ledger work",
+                "description": "Ledger tasks.",
+                "domain_keys": [DOMAIN],
+                "capability_keys": [CAPABILITY],
+                "picks": [{"task_id": str(parent.task_id), "reason": "fits"}],
+            },
+        }
+        tasks: list[asyncio.Task] = []
+        with _deadlocks(isolated_engine) as deadlocks:
+            try:
+                first = asyncio.create_task(
+                    http.post(path + "/tools", json=build, headers=headers)
+                )
+                tasks.append(first)
+                try:
+                    await asyncio.wait_for(reached.wait(), timeout=10)
+                except TimeoutError as exc:
+                    raise SetupStop("the first build never reached its fork") from exc
+                second = asyncio.create_task(
+                    http.post(path + "/tools", json=build, headers=headers)
+                )
+                tasks.append(second)
+                async with factory() as observer:
+                    await _lock_waits(observer, second, holder[0])
+                release.set()
+                made = await asyncio.wait_for(first, timeout=30)
+                if made.status_code != 200:
+                    raise SetupStop(f"the first build failed: {made.text}")
+                try:
+                    await asyncio.wait_for(finishing.wait(), timeout=10)
+                except TimeoutError as exc:
+                    raise SetupStop(
+                        "the second build never reached its finish"
+                    ) from exc
+                shown = asyncio.create_task(
+                    http.post(path + "/tools", json=show, headers=headers)
+                )
+                tasks.append(shown)
+                async with factory() as observer:
+                    await _lock_waits(observer, shown, finishes[1])
+                finish.set()
+                built, picked = await asyncio.wait_for(
+                    asyncio.gather(second, shown), timeout=30
+                )
+            finally:
+                release.set()
+                finish.set()
+                await _settle(tasks)
+    statuses = f"second:{built.status_code},show:{picked.status_code}"
+    if deadlocks or 500 in (built.status_code, picked.status_code):
+        pytest.fail(
+            f"RED-WITNESS builder-stale-target 40P01={len(deadlocks)} "
+            f"statuses={statuses}"
+        )
+    assert built.status_code == 200, built.text
+    assert picked.status_code == 200, picked.text
+
+
+async def test_a_build_locks_only_the_identities_of_the_chunk_it_forks(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A list of FORK_BATCH_LIMIT + 1 unsettled picks: while the call forks the first
+    chunk, the last pick's identity stays free for any other writer."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path
+        )
+        last, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+        path, headers, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, benchmark_id
+        )
+        async with factory() as seed:
+            listing = await seed.get(TaskQaProposal, UUID(list_id))
+            shown = listing.changes[0]
+            listing.changes = (
+                [shown]
+                + [
+                    {**shown, "task_id": str(uuid4())}
+                    for _ in range(FORK_BATCH_LIMIT - 1)
+                ]
+                + [{**shown, "task_id": str(last.task_id), "digest": last.digest}]
+            )
+            await seed.commit()
+        reached, release, _ = await _pause_fork(monkeypatch)
+        tasks: list[asyncio.Task] = []
+        try:
+            build = asyncio.create_task(
+                http.post(
+                    path + "/tools",
+                    json={
+                        "turn_id": turn_id,
+                        "name": "build_benchmark",
+                        "arguments": {"list_id": list_id},
+                    },
+                    headers=headers,
+                )
+            )
+            tasks.append(build)
+            try:
+                await asyncio.wait_for(reached.wait(), timeout=10)
+            except TimeoutError as exc:
+                raise SetupStop("the build never reached its fork") from exc
+            async with factory() as observer:
+                free = await observer.scalar(
+                    sa.text(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"
+                    ).bindparams(key=f"ge:task:{last.org}/{last.name}")
+                )
+                await observer.rollback()
+            release.set()
+            built = await asyncio.wait_for(build, timeout=30)
+        finally:
+            release.set()
+            await _settle(tasks)
+    if not free:
+        pytest.fail(f"RED-WITNESS builder-chunk-locks pick {FORK_BATCH_LIMIT + 1} held")
+    assert built.status_code == 200, built.text
+    assert built.json()["status"] == "building", built.text
+
+
+async def test_a_mixed_batch_with_one_parent_outside_the_held_identities_forks_none(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """One parent locked first and one not: the call fails before either is forked."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    inside, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+    outside, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+    owned = sa.select(sa.func.count()).select_from(Task).where(Task.org == OWNER)
+    async with factory() as session:
+        names = await forks.fork_names(session, OWNER, [(inside.task_id, inside.name)])
+        within = frozenset({(inside.org, inside.name), (OWNER, names[inside.task_id])})
+        before = await session.scalar(owned)
+        with pytest.raises(forks.ForkSetChanged, match="changed; build again"):
+            await forks.fork_for_user(
+                session,
+                bundle_storage,
+                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+                [inside.task_id, outside.task_id],
+                within=within,
+            )
+        after = await session.scalar(owned)
+        await session.rollback()
+    assert after == before, "a fork was written before the refusal"
+
+
+async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A page fork takes the name the build planned before the build locks it: the
+    build's fork would need a name outside its lock set, so it writes nothing."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path
+        )
+        path, headers, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, benchmark_id
+        )
+        planned, release = asyncio.Event(), asyncio.Event()
+        lock = benchmark_builder_tools.lock_task_identity
+
+        async def paused(*args, **named):
+            """The build has named its forks and locked nothing yet."""
+            if not planned.is_set():
+                planned.set()
+                await release.wait()
+            return await lock(*args, **named)
+
+        monkeypatch.setattr(benchmark_builder_tools, "lock_task_identity", paused)
+        forks_owned = (
+            sa.select(sa.func.count()).select_from(Task).where(Task.org == OWNER)
+        )
+        tasks: list[asyncio.Task] = []
+        try:
+            build = asyncio.create_task(
+                http.post(
+                    path + "/tools",
+                    json={
+                        "turn_id": turn_id,
+                        "name": "build_benchmark",
+                        "arguments": {"list_id": list_id},
+                    },
+                    headers=headers,
+                )
+            )
+            tasks.append(build)
+            try:
+                await asyncio.wait_for(planned.wait(), timeout=10)
+            except TimeoutError as exc:
+                raise SetupStop("the build never named its forks") from exc
+            page = await http.post(
+                "/forks",
+                json={"task_ids": [str(parent.task_id)]},
+                headers=as_user(OWNER),
+            )
+            if page.status_code != 201:
+                raise SetupStop(f"the page fork failed: {page.text}")
+            async with factory() as check:
+                before = await check.scalar(forks_owned)
+            release.set()
+            built = await asyncio.wait_for(build, timeout=30)
+        finally:
+            release.set()
+            await _settle(tasks)
+    async with factory() as check:
+        after = await check.scalar(forks_owned)
+        members = list(
+            await check.scalars(
+                sa.select(CustomBenchmarkTask.task_id).where(
+                    CustomBenchmarkTask.benchmark_id == benchmark_id
+                )
+            )
+        )
+    assert built.status_code == 422, built.text
+    assert "build again" in built.json()["detail"], built.text
+    assert after == before, "the build forked under a name it never locked"
+    assert members == [parent.task_id]

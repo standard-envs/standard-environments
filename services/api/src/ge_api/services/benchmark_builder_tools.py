@@ -115,7 +115,12 @@ async def lock_built_benchmark(
     a push or deletion takes identities before benchmarks, and the session row last."""
     builds = name == "build_benchmark"
     held = await _lock_build_parents(db, conversation, args) if builds else None
-    benchmark_id = conversation.built_benchmark_id
+    # Read again: a parallel build may have made the benchmark while this waited.
+    benchmark_id = await db.scalar(
+        sa.select(TaskQaSession.built_benchmark_id).where(
+            TaskQaSession.session_id == conversation.session_id
+        )
+    )
     if benchmark_id is not None:
         await db.execute(
             sa.select(CustomBenchmark.benchmark_id)
@@ -128,8 +133,8 @@ async def lock_built_benchmark(
 async def _lock_build_parents(
     db: AsyncSession, conversation: TaskQaSession, args: Mapping[str, Any]
 ) -> frozenset[tuple[str, str]]:
-    """Lock the identities of the list's unsettled picks and their fork names in (org,
-    name) order; a chunk's are among them, since settled picks only grow."""
+    """Lock the identities of the list's next chunk of unsettled picks and their fork
+    names in (org, name) order; the build forks only from that chunk."""
     try:
         list_id = UUID(args["list_id"])
     except ValueError as exc:
@@ -145,12 +150,7 @@ async def _lock_build_parents(
     ).one_or_none()
     if listing is None:
         return frozenset()
-    settled = listing.result.get("picks", {})
-    pending = [
-        UUID(pick["task_id"])
-        for pick in listing.changes
-        if pick["task_id"] not in settled
-    ]
+    pending = _next_chunk(listing.changes, listing.result)
     rows = (
         await db.execute(
             sa.select(Task.task_id, Task.org, Task.name).where(
@@ -165,6 +165,15 @@ async def _lock_build_parents(
     for org, name in sorted(held):
         await lock_task_identity(db, org, name)
     return held
+
+
+def _next_chunk(changes: list[dict[str, Any]], result: Mapping[str, Any]) -> list[UUID]:
+    """The first FORK_BATCH_LIMIT picks the list has not settled, in list order."""
+    settled = result.get("picks", {})
+    pending = [
+        UUID(pick["task_id"]) for pick in changes if pick["task_id"] not in settled
+    ]
+    return pending[:FORK_BATCH_LIMIT]
 
 
 def _member_digest(task_ids: Iterable[UUID | str]) -> str:
@@ -827,7 +836,9 @@ class BuilderTools:
         # Review (Codex, PR 1331): forks append before removals, so a benchmark at
         # CUSTOM_BENCHMARK_MEMBER_LIMIT refuses a swap. That limit is 100,000 and the
         # largest custom benchmark holds 258 (production, 2026-10-31), so it stays.
-        chunk = missing[:FORK_BATCH_LIMIT]
+        # Only the picks whose identities this call locked first, in list order.
+        locked = set(_next_chunk(listing.changes, listing.result))
+        chunk = [task_id for task_id in missing if task_id in locked]
         found = await catalog_tasks(self.db, chunk)
         stale = await self._stale([item for item in chunk if item not in found])
         try:
