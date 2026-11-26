@@ -793,11 +793,15 @@ def _page_tags(page: str) -> list[_Tag]:
 
 
 def _view_width(view_box: str) -> float | None:
-    """The width of a `0 0 W H` viewBox, or None when SVG would reject it; SVG puts
-    whitespace with at most one comma, or a comma alone, between numbers."""
+    """Width of an origin viewBox, or None when SVG would not draw it; numbers may take
+    a sign, fraction or exponent, split by whitespace, one comma or both."""
+    num = r"([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)"
     sep = r"(?:\s+,?\s*|,\s*)"
-    view = re.fullmatch(rf"\s*0{sep}0{sep}([\d.]+){sep}[\d.]+\s*", view_box)
-    return float(view[1]) if view else None
+    view = re.fullmatch(rf"\s*{num}{sep}{num}{sep}{num}{sep}{num}\s*", view_box)
+    if not view:
+        return None
+    x, y, width, height = (float(number) for number in view.groups())
+    return width if x == y == 0 and width > 0 and height > 0 else None
 
 
 def _system_design_page() -> tuple[str, list[tuple[str, str]], list[_Tag], float]:
@@ -819,11 +823,27 @@ def _system_design_page() -> tuple[str, list[tuple[str, str]], list[_Tag], float
 
 
 def test_okf_view_width_takes_only_viewboxes_svg_accepts() -> None:
-    """Spaces, newlines and single commas separate viewBox numbers; a doubled comma or
-    a missing number is a viewBox the browser ignores, so the map tests refuse it."""
-    for view_box in ("0 0 1280 520", "0,0,1280,520", " 0, 0 ,1280\n520 "):
+    """Single commas, spaces and newlines split viewBox numbers, which may carry a sign,
+    fraction or exponent; a viewBox SVG ignores or draws nothing from gets None."""
+    for view_box in (
+        "0 0 1280 520",
+        "0,0,1280,520",
+        " 0, 0 ,1280\n520 ",
+        "0 0 1.28e3 520",
+        "-0 +0 128E1 5.2e2",
+        "0 0 .128e4 520",
+    ):
         assert _view_width(view_box) == 1280, view_box
-    for view_box in ("0,,0,1280,520", "0 0 1280", "0 0 1280 , , 520"):
+    for view_box in (
+        "0,,0,1280,520",
+        "0 0 1280",
+        "0 0 1280 , , 520",
+        "0 0 1.2.8 520",
+        "0 0 1280e 520",
+        "0 0 -1280 520",
+        "0 0 1280 0",
+        "10 0 1280 520",
+    ):
         assert _view_width(view_box) is None, view_box
 
 
