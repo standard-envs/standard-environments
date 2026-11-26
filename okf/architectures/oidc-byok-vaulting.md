@@ -334,7 +334,9 @@ Readers, in `packages/ge-core/src/ge_core/credentials/usage.py`: an Anthropic OA
 [ADR-0008](../adrs/adr-0008-platform-owned-subscription-refresh.md) records the
 platform-owned refresh decision (Codex and, since 2026-10-19, Grok, each a
 `SUBSCRIPTION_REFRESH` row), submit and use-time refresh, and dedicated login
-requirement. An expired access token on a refreshable sign-in reports
+requirement. Since 2026-11-26 the web catalog's Codex sign-in hint names
+`~/.codex-platform/auth.json` from a separate codex login, as the Grok hint names a separate
+grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI refreshes. An expired access token on a refreshable sign-in reports
 `expiring_soon` until use refreshes it; other expired credentials remain expired. Since 2026-10-23 a sign-in saved without an expiry records its access
 token's own (`register_credential` reads it with the row's `expiry`), so a fresh sign-in
 is not refreshed at once. Since 2026-11-21 the file's own expiry (`_row_expiry`, the

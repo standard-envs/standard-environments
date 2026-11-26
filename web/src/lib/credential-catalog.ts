@@ -75,7 +75,7 @@ export const PROVIDER_DESCRIPTORS: Record<
       // A whole file. The old form said so in the label and still made you
       // open the file and copy it out by hand.
       oauth_subscription: {
-        hint: "Upload or paste ~/.codex/auth.json",
+        hint: "Upload ~/.codex-platform/auth.json from a separate codex login",
         entry: "file",
         accept: "application/json,.json",
       },
