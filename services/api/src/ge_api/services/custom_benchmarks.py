@@ -741,10 +741,10 @@ async def append_forks(
 async def _widens_readers(session: AsyncSession, benchmark: CustomBenchmark) -> bool:
     """Whether accounts beyond the owner read this benchmark's members: it is published
     or has a share, so their boards may count a version only this membership opens."""
-    # Review finding shown invalid (2026-11-26): the trigger on visibility that #2831
-    # adds queues a publish's members' families, not this code, and an unpublish needs
-    # none because viewer_may_read_stored_page sends a viewer who lost access live;
-    # only an add needs a row here.
+    # Review finding shown invalid (2026-11-26): #2831 adds a trigger on
+    # custom_benchmarks.visibility that queues a publish's members' families, not this
+    # code; an unpublish needs none because viewer_may_read_stored_page sends a viewer
+    # who lost access live; only an add needs a row here.
     shared = sa.exists().where(
         CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
     )

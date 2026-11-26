@@ -109,41 +109,48 @@ async def test_membership_cannot_change_under_a_comparison_being_prepared(
         await preparing.rollback()
 
 
+async def _seed_benchmark(seed, prefix: str, count: int, members: int):
+    """Seed OWNER and REVIEWER, *count* forks of OWNER's, and OWNER's benchmark holding
+    the first *members* of them; the benchmark and the forks."""
+    seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+    seed.add(User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"))
+    await seed.flush()
+    forks = [
+        Task(
+            org=OWNER.user_id,
+            name=f"{prefix}-fork-{index}",
+            version=1,
+            digest="sha256:" + uuid4().hex + uuid4().hex,
+            contributor_id=OWNER.user_id,
+            title=f"Fork {index}",
+            forked_from_digest="sha256:" + "d" * 64,
+        )
+        for index in range(count)
+    ]
+    seed.add_all(forks)
+    await seed.flush()
+    await project_before_locks(seed)
+    benchmark = await create_custom_benchmark(
+        seed,
+        OWNER,
+        BenchmarkFields(
+            name=prefix,
+            description="",
+            domain_keys=("software_computing",),
+            capability_keys=("coding_software_maintenance",),
+            environment_keys=(),
+            tags=(),
+        ),
+    )
+    await append_forks(seed, benchmark, forks[:members])
+    return benchmark, forks
+
+
 async def _live_campaign(factory, prefix: str, *, extra: int = 0):
     """An open campaign whose two tiles are its benchmark's two fork members, and
     *extra* more of the owner's forks not yet members; the ids, in that order."""
     async with factory() as seed:
-        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
-        seed.add(User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"))
-        await seed.flush()
-        forks = [
-            Task(
-                org=OWNER.user_id,
-                name=f"{prefix}-fork-{index}",
-                version=1,
-                digest="sha256:" + uuid4().hex + uuid4().hex,
-                contributor_id=OWNER.user_id,
-                title=f"Fork {index}",
-                forked_from_digest="sha256:" + "d" * 64,
-            )
-            for index in range(2 + extra)
-        ]
-        seed.add_all(forks)
-        await seed.flush()
-        await project_before_locks(seed)
-        benchmark = await create_custom_benchmark(
-            seed,
-            OWNER,
-            BenchmarkFields(
-                name=prefix,
-                description="",
-                domain_keys=("software_computing",),
-                capability_keys=("coding_software_maintenance",),
-                environment_keys=(),
-                tags=(),
-            ),
-        )
-        await append_forks(seed, benchmark, forks[:2])
+        benchmark, forks = await _seed_benchmark(seed, prefix, 2 + extra, 2)
         # Published as `set_published` leaves it, since only a published one can start.
         benchmark.visibility = "public"
         benchmark.published_at = datetime.now(UTC)
@@ -251,37 +258,7 @@ async def _shared_benchmark(factory, prefix: str):
     """OWNER's benchmark shared with REVIEWER, holding one fork, and a second fork of
     OWNER's that is not a member; the benchmark id and that second fork."""
     async with factory() as seed:
-        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
-        seed.add(User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"))
-        await seed.flush()
-        forks = [
-            Task(
-                org=OWNER.user_id,
-                name=f"{prefix}-fork-{index}",
-                version=1,
-                digest="sha256:" + uuid4().hex + uuid4().hex,
-                contributor_id=OWNER.user_id,
-                title=f"Fork {index}",
-                forked_from_digest="sha256:" + "d" * 64,
-            )
-            for index in range(2)
-        ]
-        seed.add_all(forks)
-        await seed.flush()
-        await project_before_locks(seed)
-        benchmark = await create_custom_benchmark(
-            seed,
-            OWNER,
-            BenchmarkFields(
-                name=prefix,
-                description="",
-                domain_keys=("software_computing",),
-                capability_keys=("coding_software_maintenance",),
-                environment_keys=(),
-                tags=(),
-            ),
-        )
-        await append_forks(seed, benchmark, forks[:1])
+        benchmark, forks = await _seed_benchmark(seed, prefix, 2, 1)
         seed.add(
             CustomBenchmarkShare(
                 benchmark_id=benchmark.benchmark_id,
