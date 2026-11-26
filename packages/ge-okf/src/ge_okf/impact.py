@@ -471,8 +471,8 @@ def check_impact(
     )
     # A dependency-only record is for a note named only through what it depends on.
     # Review finding shown invalid: a deleted or whitespace-edited note is in `changed`,
-    # so dropping the record, which the message offers, clears this failure; a deleted
-    # note's covered sources still need their coverage re-homed, as before this rule.
+    # so removing the record clears this failure; a deleted note's covered sources still
+    # need their coverage re-homed, as they did before this rule.
     edited_dependency_only = tuple(
         sorted(
             {
