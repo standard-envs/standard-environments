@@ -9131,6 +9131,159 @@ async def test_an_unminted_pre_deploy_quote_with_unknown_fee_cannot_launch(
     assert lifecycle.prepared == []
 
 
+@pytest.mark.parametrize("worker_first", [True, False])
+async def test_legacy_replay_and_worker_failure_share_the_existing_job_row(
+    engine, session, bundle_storage, tmp_path, worker_first
+) -> None:
+    """Whichever transaction owns the job first decides failure or minting."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.jobs import PlatformGatewayIntent, _save_legacy_replay_price
+    from ge_core.ports.gateway_route import GatewayRoutePlan
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"legacy-replay-race-{uuid4()}"
+    lifecycle = _PerJobTokenRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / user_id,
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.flush()
+        credential = await register_credential(
+            setup,
+            service._services.secrets,
+            user_id=user_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            label="race-key",
+            secret="ci-race-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+            salt=user_id,
+        )
+        job = _own_key_job(lifecycle, credential)
+        job.submitted_by = user_id
+        job.attempts = 1
+        job.gateway_route.request_cost = None
+        setup.add(job)
+        await setup.commit()
+        job_id, credential_id = job.job_id, credential.credential_id
+        intent = PlatformGatewayIntent(
+            lifecycle=lifecycle,
+            plan=GatewayRoutePlan(
+                gateway_model=job.gateway_route.model,
+                harbor_model=f"openai/{job.gateway_route.model}",
+                protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            ),
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=job.gateway_route.input_cost_per_token,
+            output_cost_per_token=job.gateway_route.output_cost_per_token,
+            catalog_endpoint=job.gateway_route.catalog_endpoint,
+            catalog_observed_at=job.gateway_route.catalog_observed_at,
+            request_cost=0,
+        )
+    pending: asyncio.Task[Any] | None = None
+    try:
+        async with factory() as worker, factory() as replay:
+            worker_job = await worker.get(JobSubmission, job_id)
+            replay_job = await replay.get(JobSubmission, job_id)
+            assert worker_job is not None and replay_job is not None
+            entered = asyncio.Event()
+
+            def note_write(_conn, _cursor, statement, *_rest) -> None:
+                """Mark the replay's first job or route update."""
+                if statement.startswith(
+                    ("UPDATE job_submissions", "UPDATE job_gateway_routes")
+                ):
+                    entered.set()
+
+            def note_lock(_conn, _cursor, statement, *_rest) -> None:
+                """Mark the worker's existing job-row lock request."""
+                if "FOR NO KEY UPDATE" in statement:
+                    entered.set()
+
+            if worker_first:
+                await worker.scalar(
+                    sa.select(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update(key_share=True)
+                )
+                connection = (await replay.connection()).sync_connection
+                sa.event.listen(connection, "before_cursor_execute", note_write)
+                pending = asyncio.create_task(
+                    _save_legacy_replay_price(replay, replay_job, intent)
+                )
+                await asyncio.wait_for(entered.wait(), timeout=30)
+                await asyncio.sleep(0.05)
+                assert not pending.done()
+                with pytest.raises(CredentialUnusable, match="request fee.*unknown"):
+                    await service._gateway_runtime(worker, worker_job)
+                await store.fail_unstarted_launch(
+                    worker,
+                    worker_job,
+                    error="request fee unknown",
+                    failure_reason="credential_unusable",
+                    failure_retryable=False,
+                )
+                await worker.commit()
+                with pytest.raises(JobSubmissionRefused, match="gateway quote changed"):
+                    await pending
+                await replay.rollback()
+            else:
+                await _save_legacy_replay_price(replay, replay_job, intent)
+                connection = (await worker.connection()).sync_connection
+                sa.event.listen(connection, "before_cursor_execute", note_lock)
+                pending = asyncio.create_task(
+                    service._gateway_runtime(worker, worker_job)
+                )
+                await asyncio.wait_for(entered.wait(), timeout=30)
+                await asyncio.sleep(0.05)
+                assert not pending.done()
+                await replay.commit()
+                assert await pending is not None
+                await worker.commit()
+        async with factory() as verify:
+            stored_job = await verify.get(JobSubmission, job_id)
+            stored_route = await verify.get(JobGatewayRoute, job_id)
+            assert stored_job is not None and stored_route is not None
+            if worker_first:
+                assert stored_job.status is RunStatus.FAILED
+                assert stored_route.request_cost is None
+                assert lifecycle.prepared == []
+            else:
+                assert stored_route.request_cost == 0
+                assert stored_route.token_id is not None
+                assert len(lifecycle.prepared) == 1
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(GatewayLoginModel).where(
+                    GatewayLoginModel.credential_id == credential_id
+                )
+            )
+            await cleanup.execute(
+                sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == job_id)
+            )
+            await cleanup.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await cleanup.execute(
+                sa.delete(UserCredential).where(
+                    UserCredential.credential_id == credential_id
+                )
+            )
+            await cleanup.execute(sa.delete(User).where(User.user_id == user_id))
+            await cleanup.commit()
+
+
 @pytest.mark.parametrize("score", [0.0, 0.5])
 async def test_ingested_graded_timeout_is_not_demoted(
     session, users, ingested_task, bundle_storage, tmp_path, score

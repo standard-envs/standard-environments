@@ -1108,21 +1108,114 @@ def _can_reuse_own_key_quote(
     gateway_id: str,
     model: str,
 ) -> bool:
-    """Whether an active route holds current price evidence for this key and model."""
+    """Whether this active route can replay its stored quote for the key and model."""
     return (
         route.is_byok
         and route.gateway_id == gateway_id
         and route.provider is credential.provider
         and route.credential_id == credential.credential_id
-        and route.credential_secret_ref == credential.secret_ref
         and route.model == model
         and route.input_cost_per_token is not None
         and route.output_cost_per_token is not None
-        and route.request_cost is not None
-        and route.catalog_endpoint is not None
-        and route.catalog_observed_at is not None
-        and cheaperinference_price_is_fresh(route.catalog_observed_at)
+        and (
+            (route.token_id is not None and route.request_cost is None)
+            or (
+                route.credential_secret_ref == credential.secret_ref
+                and route.request_cost is not None
+                and route.catalog_endpoint is not None
+                and route.catalog_observed_at is not None
+                and cheaperinference_price_is_fresh(route.catalog_observed_at)
+            )
+        )
     )
+
+
+async def _save_legacy_replay_price(
+    session: AsyncSession,
+    active: JobSubmission,
+    gateway_intent: PlatformGatewayIntent | None,
+) -> None:
+    """Save the matching fresh price before replaying an unminted legacy job."""
+    route = active.gateway_route
+    if (
+        route is not None
+        and route.is_byok
+        and route.token_id is None
+        and route.request_cost is None
+        and gateway_intent is not None
+        and gateway_intent.request_cost is not None
+    ):
+        # The worker already owns this row while it checks and fails a launch.
+        # Its conditional write orders the replay before or after that decision.
+        current = await session.scalar(
+            sa.update(JobSubmission)
+            .where(
+                JobSubmission.job_id == active.job_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                JobSubmission.cancel_requested_at.is_(None),
+                JobSubmission.terminal_status.is_(None),
+                sa.exists().where(
+                    JobGatewayRoute.job_id == active.job_id,
+                    JobGatewayRoute.token_id.is_(None),
+                    JobGatewayRoute.released_at.is_(None),
+                    JobGatewayRoute.request_cost.is_(None),
+                ),
+            )
+            .values(status=JobSubmission.status)
+            .returning(JobSubmission.job_id)
+        )
+        if current is None:
+            raise JobSubmissionRefused("active job's gateway quote changed; resubmit")
+        # Keep the full price that produced the matching estimate together.
+        updated = await session.scalar(
+            sa.update(JobGatewayRoute)
+            .where(
+                JobGatewayRoute.job_id == active.job_id,
+                JobGatewayRoute.token_id.is_(None),
+                JobGatewayRoute.released_at.is_(None),
+                JobGatewayRoute.request_cost.is_(None),
+                JobGatewayRoute.credential_secret_ref
+                == gateway_intent.credential_secret_ref,
+                JobGatewayRoute.input_cost_per_token.is_not_distinct_from(
+                    route.input_cost_per_token
+                ),
+                JobGatewayRoute.output_cost_per_token.is_not_distinct_from(
+                    route.output_cost_per_token
+                ),
+                JobGatewayRoute.cache_read_input_token_cost.is_not_distinct_from(
+                    route.cache_read_input_token_cost
+                ),
+                JobGatewayRoute.cache_creation_input_token_cost.is_not_distinct_from(
+                    route.cache_creation_input_token_cost
+                ),
+                JobGatewayRoute.catalog_endpoint.is_not_distinct_from(
+                    route.catalog_endpoint
+                ),
+                JobGatewayRoute.catalog_observed_at.is_not_distinct_from(
+                    route.catalog_observed_at
+                ),
+                sa.exists().where(
+                    JobSubmission.job_id == active.job_id,
+                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                    JobSubmission.cancel_requested_at.is_(None),
+                    JobSubmission.terminal_status.is_(None),
+                ),
+            )
+            .values(
+                input_cost_per_token=gateway_intent.input_cost_per_token,
+                output_cost_per_token=gateway_intent.output_cost_per_token,
+                cache_read_input_token_cost=gateway_intent.cache_read_input_token_cost,
+                cache_creation_input_token_cost=(
+                    gateway_intent.cache_creation_input_token_cost
+                ),
+                request_cost=gateway_intent.request_cost,
+                catalog_endpoint=gateway_intent.catalog_endpoint,
+                catalog_observed_at=gateway_intent.catalog_observed_at,
+            )
+            .returning(JobGatewayRoute.job_id)
+        )
+        if updated is None:
+            raise JobSubmissionRefused("active job's gateway quote changed; resubmit")
 
 
 async def _litellm_byok_intent(
@@ -5225,6 +5318,7 @@ async def submit_task_job(
             raise JobSubmissionRefused(
                 "active job has incompatible intent: " + ", ".join(incompatible)
             )
+        await _save_legacy_replay_price(session, active, gateway_intent)
         return active
 
     if gateway_intent is not None and not math.isfinite(estimated_usd):

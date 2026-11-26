@@ -729,6 +729,7 @@ async def test_a_platform_row_request_fee_is_read_back() -> None:
     """LiteLLM's per-request rate becomes the catalog price's request fee."""
 
     def respond(_request: httpx.Request) -> httpx.Response:
+        """Return a platform model with its per-request price."""
         return httpx.Response(
             200,
             json={

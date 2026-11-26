@@ -460,6 +460,7 @@ _BUNDLE_SWEEP_SECONDS = 60.0
 #: First wait before a preview retirement that raised is tried again, doubling.
 _PREVIEW_RETIRE_RETRY_SECONDS = 1.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+_UNKNOWN_REQUEST_FEE = "request fee is unknown on the pre-deploy quote; resubmit"
 #: Marks a transaction as the owning workflow's, so `mark_look_at` sets no look.
 _MARK_LOOK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
 #: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
@@ -1235,9 +1236,7 @@ class JobService:
                 and row.request_cost is None
                 and approved_quote is None
             ):
-                raise CredentialUnusable(
-                    f"{name} request fee is unknown on the pre-deploy quote; resubmit"
-                )
+                raise CredentialUnusable(f"{name} {_UNKNOWN_REQUEST_FEE}")
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
@@ -2584,6 +2583,21 @@ class JobService:
                         session, job, error=error
                     )
             else:
+                if isinstance(exc, CredentialUnusable) and str(exc).endswith(
+                    _UNKNOWN_REQUEST_FEE
+                ):
+                    # _gateway_runtime holds the job row through this failure write.
+                    unknown = await session.scalar(
+                        sa.select(JobGatewayRoute.job_id).where(
+                            JobGatewayRoute.job_id == job.job_id,
+                            JobGatewayRoute.token_id.is_(None),
+                            JobGatewayRoute.request_cost.is_(None),
+                        )
+                    )
+                    if unknown is None:
+                        raise store.StaleRun(
+                            "gateway fee changed before launch failure"
+                        ) from exc
                 await store.fail_unstarted_launch(
                     session,
                     job,

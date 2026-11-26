@@ -3491,7 +3491,12 @@ the worker refuses it before resolving the provider key or registering the route
 An unminted pre-deploy route with an unknown request fee is also refused before
 minting unless an eligible held pledge is safely repriced; its error asks for a
 resubmission. A zero fee records an admitted fee-free quote, distinct from the
-unknown `NULL` on a pre-deploy route.
+unknown `NULL` on a pre-deploy route. A matching standalone resubmission can
+save a fresh, matching quote on an unminted route; an already-minted route
+reuses its stored quote instead of comparing its old fee to today's price.
+The replay conditionally writes the existing job row before changing its route;
+the worker's existing job-row lock orders this against launch, and it rereads
+the unknown fee before writing the refusal.
 
 The server switch `GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. Disabled
 servers omit the BYOK route and refuse new credential custody, admission, and

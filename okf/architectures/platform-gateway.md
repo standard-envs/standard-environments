@@ -671,7 +671,9 @@ fee. Cache prices remain optional because not every provider model publishes
 them. The fee is `job_gateway_routes.request_cost`: zero means a fee-free quote,
 and NULL on a pre-deploy job means the fee is unknown. An unminted job with an
 unknown fee is refused unless an eligible held pledge is safely repriced. Plugin
-and judge routes freeze and refresh the fee too. They share the login entry with
+and judge routes freeze and refresh the fee too. A matching standalone replay
+can save a freshly checked price before minting; an already-minted route keeps
+its stored quote. They share the login entry with
 jobs on that model, so a later route with a different fee can still change the
 entry under an active key; fee isolation is a follow-up. An admitted zero is sent
 explicitly to clear a previous fee. A plugin or judge route created before fees

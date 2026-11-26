@@ -178,7 +178,7 @@ class JobGatewayRoute(Base):
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     #: One request fee, in USD. A resubmit rebuilds the quote from this row;
-    #: the reprice writes the fresh catalog fee here. Null where no fee applies.
+    #: reprice writes the fee here; zero is fee-free, NULL is unknown on legacy rows.
     request_cost: Mapped[float | None] = mapped_column(sa.Float)
     catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
     catalog_observed_at: Mapped[datetime | None] = mapped_column(Timestamp)
