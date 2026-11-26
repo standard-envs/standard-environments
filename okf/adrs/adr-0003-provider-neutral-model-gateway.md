@@ -55,7 +55,7 @@ Directly coupling individual workers and harnesses to arbitrary vendor SDKs or p
 ## Decision
 We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
 
-1. **Typed Model Gateway Port (`IModelGateway`)**:
+1. **Typed Model Gateway Port (`ModelGateway`)**:
    - Defines a standardized interface for model routing, pricing lookups, and token metering (`packages/ge-core/src/ge_core/ports/model_gateway.py`).
 2. **Strict Credential Channel Classification**:
    - `connection`: Structured configuration injection for harnesses supporting programmatic base URLs and keys (Codex, Claude Code, Aider, Goose).

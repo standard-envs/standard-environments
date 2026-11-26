@@ -142,8 +142,9 @@ the token fresh, which is why such a launch failed once and worked on the second
 
 - Refresh and preflight share one code path and one health derivation;
   the settings page, the run path and the CLI keep giving the same answer.
-- The token endpoint and client id are Codex constants recorded from the
-  installed binary; a Codex release that changes them turns every refresh
+- The token endpoint is a Codex constant recorded from the installed binary,
+  and the client id is read from each stored sign-in (`codex_client_id`), as
+  Decision 1 says; a Codex release that moves the endpoint turns every refresh
   into a logged refusal, not a silent expiry.
 - Other subscription providers join by adding a `SUBSCRIPTION_REFRESH` row;
   `REFRESHABLE` and the preflight read the rows. Codex and Grok are
@@ -170,6 +171,10 @@ or corrupt copies refuse the diagnostic read. This is read-time masking, not
 capture-time sanitization of raw artifacts. See the retained-job-log section in
 [run submission](../architectures/run-submission.md).
 
+Since 2026-09-29 new runs keep no such copy; ADR-0009's
+[diagnostic masking retention](adr-0009-explicit-credential-retry.md#diagnostic-masking-retention-2026-09-11)
+records the pattern-based read scrubbing that replaced it and how older copies age out.
+
 ## Skill2Env integration (2026-10-01)
 
-The Skill2Env creator can rotate native Codex login state. After its VM stops, the worker reads the sealed generation-only Secret Manager channel and updates the admitted credential only if its vault bytes still match the launch value. A concurrently replaced credential is preserved. The worker then destroys the channel before validation; refreshed login state never enters task CAS or result manifests.
+The Skill2Env creator rotated native Codex login state. After its VM stopped, the worker read the sealed generation-only Secret Manager channel and updated the admitted credential only if its vault bytes still matched the launch value. A concurrently replaced credential was preserved. The worker then destroyed the channel before validation; refreshed login state never entered task CAS or result manifests. Skill2Env was removed on 2026-11-21 (#2571).
