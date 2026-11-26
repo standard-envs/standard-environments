@@ -358,14 +358,19 @@ async def delete_owned_runs(
     *,
     live_relay_store: LiveRelayStore,
     data_root: Path,
+    # Refuses a preview that bound any other set of runs.
     expected_job_ids: set[UUID] | None = None,
+    # Who the audit names as asking; the owner when unset.
     requested_by: str | None = None,
+    # Widens whose runs may go beyond the owner's own.
     submitters: Collection[str] = (),
+    # Refuses a preview naming any run outside it.
     within_job_ids: set[UUID] | None = None,
+    # Refuses a run whose task identity the caller did not lock first.
     held_identities: set[tuple[str, str]] | None = None,
 ) -> dict:
-    """Delete the previewed runs' outputs but keep task CAS and job tombstones; the
-    keywords bound the preview, its runs and identities, and name the audit's credit."""
+    """Delete the previewed runs' outputs but keep task CAS and job tombstones; each
+    keyword's comment says how it bounds the preview or names the audit's credit."""
     # Identities before the token row, as a benchmark confirm takes them before its
     # benchmark row, so two confirms of one token wait on each other, never deadlock.
     held = await lock_job_identities(
