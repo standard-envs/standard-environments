@@ -39,7 +39,7 @@ describe("guide code a reader copies", /** Hold every seeded guide's code blocks
     const uses = pastes.flatMap(/** List each home a shown line sets, with where Copy pastes that line. */ ({ where, source, pasted }) => {
       let next = 0;
       return source.split("\n").flatMap(/** Match one shown line to its own pasted line, after the last match, so a dropped repeat fails. */ (shown) => {
-        const homes = [...shown.matchAll(/CODEX_HOME="([^"]+)"([ \t]+codex\b)?/g)].map(/** Take the home and whether codex runs with it. */ ([, home, runs]) => ({ home, runs: Boolean(runs) }));
+        const homes = [...shown.matchAll(/CODEX_HOME="([^"]+)"([ \t]+codex(?=\s|$))?/g)].map(/** Take the home and whether codex runs with it. */ ([, home, runs]) => ({ home, runs: Boolean(runs) }));
         if (!homes.length) return [];
         const at = pasted.indexOf(shown.replace(/^\$ /, ""), next);
         if (at >= 0) next = at + 1;
