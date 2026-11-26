@@ -154,7 +154,6 @@ covers:
   - "infra/control-plane/dev/protected_evidence.tf"
   - "web/src/components/job-logs.tsx"
   - "web/src/modules/host.tsx"
-  - "web/src/app/(app)/tasks/[[]id]/job-logs.tsx"
   - "services/api/src/ge_api/cli.py"
   - "web/src/modules/verifier-panel/module.tsx"
   - "services/api/openapi.json"
@@ -659,7 +658,7 @@ Rules that keep it honest:
   canonical model from submit (the login's gateway entry name stays on the route
   and at the gateway), and ingest writes the route's canonical name and provider
   into `agent_info`, `model_name`, and `resolved_model_name`
-  (`_byok_model_identity`). Results stay comparable across repeated submissions.
+  (`_route_model_identity`). Results stay comparable across repeated submissions.
 - **A failed attempt's numbers are retained, not scored.** The verifier's
   values stay in the document; the reward rows become `errored` with kind
   `agent_failed`, and an aggregate reward-error sidecar for the same
@@ -1109,7 +1108,7 @@ non-self-hosted route, except that since 2026-10-19 a catalog route returns the
 `model_reasoning` it froze (whether the model takes an effort, and the provider's
 advertised default), so a gateway run with no chosen effort reads `model default: <effort>`. The completed-runs view shows the recorded `model_parameters`
 under the model, or the route's sampling when no configuration is recorded
-(`runSamplingLabel`). Since 2026-10-07 `RunRead` and `JobRead` also carry
+(`runSamplingLabel`). Since 2026-10-07 `RunRead` and `JobSubmissionRead` also carry
 `model_load_settings` and `model_parallel_slots`, what a Studio model's route froze,
 and the same label lists them after the sampling.
 The completed-runs view appends `· <quant>` to a submitted alias unless the
@@ -1180,7 +1179,7 @@ analyses, recoverable group results and public canonical scores prevent deletion
 retained regrade selected in the same deletion is purged first instead.
 Admission and confirmed deletion hold the same retained source job; waiting
 admissions recheck purged state before accepting dependent work. See
-[Skill2Env portfolio API](skill2env-authoring.md#portfolio-api).
+[owner-selected run deletion](run-submission.md#owner-selected-run-deletion).
 
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the
@@ -1914,9 +1913,12 @@ directly under the round's progress line; its confirm takes an "At most N at a t
 cap, pre-filled with the subscription default when the round rides one.
 The confirm (2026-10-08) shows the round's model locked, lists each missing task as a
 re-run or a regrade, and keeps the round's judge or takes another from the launcher's
-judge picker. A round graded by several judges keeps the one that graded most of it
-(2026-11-12: `plan_round_completion` passes `_source_job` the first of the round's judges,
-which come most-used first), so a campaign converted from the round carries the most tasks. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
+judge picker. A round graded by several judges prefers the one that graded most of it
+(2026-11-12: `complete_gap` passes `_source_job` the first of the round's judges,
+which come most-used first), so a campaign converted from the round usually carries the most
+tasks. The preference ranks below funding: `_source_job` takes first the runs the caller can
+fund best, and when none of them used that judge it returns the closest one, whose judge the
+plan then carries. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
 selectors and `judge_credential_id` (validated like a launch's `env`; a credential that
 is not the caller's live one is a 409) and returns `regrades`: missing tasks whose
 caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`), ran the
@@ -2386,9 +2388,9 @@ source string, a bare host folder, or two overlays mixed) leaves the configurati
 unresolved, as before. Trials with no skills keep their digests. Round completion
 replays the overlay so a round keyed on one is filled by runs of it.
 
-## Skill2Env integration (2026-10-01)
+## Skill2Env integration (2026-10-01, removed 2026-11-21)
 
-Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.
+Skill2Env conversion was removed on 2026-11-21 ([removal](skill2env-authoring.md#removal-2026-11-21)), so no new candidates are made. The tasks it generated keep their immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs.
 
 The transcript read model retains the API's task name for trial-page orientation. This label is trial context, not a score or validity assertion.
 

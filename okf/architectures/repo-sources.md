@@ -75,8 +75,13 @@ An import's commit never moves, so the first Prompts read keeps that commit's tr
 and parsed `se.toml` in `repo_import_trees` (one row per import, so import lists
 never load a tree), and each committed file of at most 2 MiB it reads is copied into CAS
 under `repo_blob_objects` (source, git blob sha, digest) after its sha1 checks out. Later
-reads skip those GitHub calls; a file whose tree entry is over 2 MiB is streamed from GitHub
-on every read, uncopied, and the access check below still runs on every read.
+reads skip those GitHub calls. A Prompts read never copies a file whose tree entry is over
+2 MiB: it streams that file from GitHub unless the repository already kept a copy, which every
+read then serves from CAS. A task import keeps a copy of each file, of any size, in a folder it
+reads: `repo_imports.prefetch_blobs` copies ahead and `read_folder` copies what is still missing.
+Neither copies a folder its tree alone refuses (`_tree_refusal`): prefetch skips it, and the
+folder read refuses it.
+The access check below still runs on every read.
 
 Every read also asks GitHub whether the owner still has access. Connect stores the user's GitHub id from `/user`, and each source keeps it. Logins can be renamed and then claimed by someone else, so the id is stored, never the login. Before reading, `can_read` resolves the id to its current login with `GET /user/{id}`. It then asks `GET /repos/{full_name}/collaborators/{login}/permission`, both with the App's token, which carries `metadata: read` alongside `contents: read`. A permission of `none`, or a 404 for an id or login GitHub no longer knows, reads as `no-access`, and nothing from the repository is read. So a user removed from the repository or its org stops seeing anything that originates there, and a renamed account keeps working.
 

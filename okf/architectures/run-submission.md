@@ -429,9 +429,6 @@ covers:
   - "packages/ge-core/src/ge_core/ports/storage.py"
   - "packages/ge-core/src/ge_core/adapters/local_storage.py"
   - "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
-  # Deleted with the AWS lane (2026-10-02); kept because ge-okf impact counts a dropped
-  # coverage rule as a missing update in the same diff. It matches nothing now.
-  - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/services/image_bindings.py"
   - "services/api/src/ge_api/services/sandbox_image_admission.py"
@@ -721,9 +718,6 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   error) is nacked as "bundle unavailable" with the read error, the same nack the
   Docker lane's bundle materialisation takes; on the Batch lane this read is the
   control plane's only one before `submit`.
-
-The skill2env runners do not run a contributed verifier environment and are
-unchanged.
 
 ## A launch holds the page's selection (2026-10-01)
 
@@ -1502,7 +1496,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   skips that run and is returned in `skipped_details`. The request digest names the action only for a regrade, so one key
   cannot stand for both and a rerun's stored keys still replay. Group owners and authorized operators may regrade retained output without a new
   agent execution grant: the regrade job is queued for the run's owner with the owner's
-  own role (`_owner_principal`), so the task page's visibility rule is the owner's even
+  own role (`owner_principal`), so the task page's visibility rule is the owner's even
   when an admin presses the button. On every lane, a run whose trial already has a
   regrade queued or running from the task page is skipped with "a regrade of this run's
   trial is already queued or running": a slot takes only a job made for it.
@@ -1877,7 +1871,7 @@ spend and the purge audit remain. Ordinary readers cannot open purged trials; ad
 operation never deletes shared CAS objects or task bundles directly. A purged
 CLI import cannot resolve its public snapshot or retained private original; the
 projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
-[Skill2Env portfolio API](skill2env-authoring.md).
+[the Skill2Env removal](skill2env-authoring.md#removal-2026-11-21).
 
 The completed-runs tables (`CompletedRunsTable`: a task row's graded runs, benchmark and custom
 benchmark detail, in the Details cell) and `/runs` (in the actions cell) put a `⋯` menu with
@@ -2069,8 +2063,8 @@ the API answers 503 "Can't reach task storage right now; retry in a moment." ins
 of a 500 (2026-10-12). Every task-store read on a submit path goes through it: every
 lane's admission view (`sandbox._enter_view`), a launch's draft manifest comparison
 (`run_groups.with_task_drafts`), the continuation `task.toml` read
-(`continuation.read_task_continuation`), a Skill2Env creation's receipt
-(`skill2env.runnable_generated_tasks`), a regrade's `task.toml`
+(`continuation.read_task_continuation`), the creation receipt of a version Skill2Env generated
+(`generated_task_receipts.runnable_generated_tasks`), a regrade's `task.toml`
 (`regrade.stored_task_regrade_reasons`, for `retry-grading` and a run group's Regrade)
 and `POST /tasks/{id}/trust`'s view. The trial page reads the same regrade policy and
 still renders, marking eligibility temporarily unavailable. Ingest now stores layered by default, uploads included,
@@ -2373,7 +2367,7 @@ Harbor checks failed with `unknown or invalid runtime name: sysbox-runc`).
 
 The Docker lane admits an approved `metadata.ge.source_images` target or a
 digest-pinned `docker_image` from any registry, not only the central one
-(`sandbox._docker_images_from`; approval already requires
+(`sandbox._docker_image_facts_from`; approval already requires
 `<host>/<repo>[:<tag>]@sha256:<64 hex>`; a pinned `docker_image` needs no approval,
 as on gcpbatch). The worker pulls that exact digest
 (`local_image_staging.stage_local_images`) without its central-registry
@@ -2634,9 +2628,9 @@ the pins' revert.
 `POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. Since 2026-11-01 a campaign starts `filling`: the launch happens as above, but `claim_readiness_conditions` in the worker holds the group's jobs at admission until the commit that pledges the last open task fires the campaign, on every lane (`okf/architectures/campaigns.md`). A start that sets `run_immediately` (2026-11-06) is written `open` with `fired_at` in the launch's own commit instead, so nothing is held. A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
 
 - **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A run on the owner's keys, a self-hosted model or judge, a CLI judge with no named model (`campaign_judge_refusal` in `evaluation_config`, over `judge_model_unnamed`), a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
-- **A public benchmark.** On a Library benchmark every member must be public (`public_task_clause`); on a Community benchmark the benchmark must be published and live, and its members are pinned at start, so a join runs the pinned task versions whatever an admin changed since. `campaign_readable()` hides the campaign from every read if that stops being true, and unpublishing, archiving or deleting a Community benchmark ends its live campaigns.
+- **A public benchmark.** On a Library benchmark every member must be public (`public_task_clause`); on a Community benchmark the benchmark must be published and live, and its members are pinned at start, so a join runs the pinned task versions through an admin's remove, reorder or version swap; a member added later gets an open tile (`follow_added_members`, 2026-11-25), and an unclaimed tile follows a new version ([campaigns](campaigns.md)). `campaign_readable()` hides the campaign from every read if that stops being true, and unpublishing, archiving or deleting a Community benchmark ends its live campaigns.
 - **One campaign per setup.** A start matching a live (filling or open) campaign's setup is a 409 naming that campaign and what the pick changes; one meeting a campaign still starting is a 409 asking it to try again, because that board reads as 404 until it opens.
-- **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. The judge is not compared (`_PLEDGE_OWN`, 2026-11-06): each pledge picks its own named judge, because the round's identity leaves out the judge. An API key and a sign-in of one setup fill one round, so they may join one campaign.
+- **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. The judge and its reasoning level are compared too (`same_judge_selectors`, 2026-11-12); from 2026-11-06 to then each pledge picked its own named judge. An API key and a sign-in of one setup fill one round, so they may join one campaign.
 - **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain. A join's `max_tasks` is the count its form showed, and the claim stops there.
 - **A live campaign only.** A join lands only on a filling or open campaign. `_hold_open` takes `FOR KEY SHARE` on the campaign at the claim and again before the bind, so an end either sees the join's group and cancels it, or the join is refused and rolled back.
 
@@ -2707,7 +2701,7 @@ Docker Desktop answered `docker info` from its cache in 0.1 seconds while the en
 was stopped and during a 14 second wake. The wake is paid by the first Docker write.
 
 The `ec2` row (2026-10-02) was retired on 2026-10-05 ([tombstone](aws-ec2-lane.md)): its
-admission, sizing and SSH readiness are gone, and `_docker_images_from` serves the Docker
+admission, sizing and SSH readiness are gone, and `_docker_image_facts_from` serves the Docker
 lane alone again. A stored row that still names `ec2` or `awsbatch` lists and opens as
 before; a retry, a regrade or a round completion that would launch on it is refused with
 the message `config.retired_lane_refusal` builds from the stored lane's name (for `ec2`,
@@ -2827,11 +2821,11 @@ CLI agents that stayed on that route, which make their own calls (platform-gatew
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
-go to `job_gateway_routes.model_sampling_*`, both retry paths copy them, `JobRead.model_sampling` and `RunRead.model_sampling`
+go to `job_gateway_routes.model_sampling_*`, both retry paths copy them, `JobSubmissionRead.model_sampling` and `RunRead.model_sampling`
 return them, and `self_hosted_route_refusal` refuses a retry or a queued job whose
 frozen values differ from the model's current ones. A self-hosted judge's values
 are frozen the same way in `judge_model_sampling_*` and returned as
-`JobRead.judge_model_sampling`. The facts are read under the endpoint's sampling
+`JobSubmissionRead.judge_model_sampling`. The facts are read under the endpoint's sampling
 lock (`hold_sampling`), which a sampling change also takes. `task_job_config` also writes
 the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
@@ -2857,7 +2851,7 @@ A Studio model's load settings and lanes are frozen with them since 2026-10-07
 go to `job_gateway_routes.model_load_cache_type_kv`, `model_load_speculative_type`,
 `model_load_gpu_memory_mode`, `model_load_llama_extra_args` and
 `model_parallel_slots`. Both retry paths and the judge-only regrade route copy or
-freeze them, and `JobRead` and `RunRead` return `model_load_settings` and
+freeze them, and `JobSubmissionRead` and `RunRead` return `model_load_settings` and
 `model_parallel_slots`. KV cache type and extra arguments are part of a platform
 gateway intent's identity and of the comparison fingerprint's frozen build, so two
 launches that differ in either are two routes and two cohorts, and a group with
@@ -2940,7 +2934,8 @@ slot's draft may not change what decides its images. A comparison resolves each 
 of slot drafts on its own, so a committed arm never shares a draft arm's admission.
 Every task read (detail, lists, dataset and custom benchmark members, forks) carries
 `run_readiness` from `services/run_admission.py`: the same accepted-or-trusted rule the
-sandbox applies, read from task columns, schema-check results and Skill2Env origins, with no
+sandbox applies, read from task columns, schema-check results and the origin rows of versions Skill2Env
+generated (kept after its removal on 2026-11-21), with no
 storage read, so a creation receipt reads as runnable and the launch still checks its
 evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
 `needs_trust` (an author-scoped version that failed the schema check, so its author fixes
@@ -3209,12 +3204,12 @@ return or error. They receive only its CAS task reference; a retry uses the reta
 bundle without reading the source again. Result recording reads retained artifacts
 through the shared resolver on both lanes. A report-upload failure retries terminal
 bookkeeping without launching Harbor again.
-Skill2Env source intake commits owner-scoped rows with exact planned CAS digests in a separate transaction before snapshot writes. The request keeps its owner admission lock through CAS persistence, and cancellation joins the whole bounded batch before staging cleanup. Aborted or incomplete writes retain that quota charge for operator review; the shared sweep reports unknown objects and does not delete them.
 CLI imports may retain private originals in a separately configured protected evidence store.
 The import records that store's scope beside its private snapshot digest; the content sweep visits it and preserves live or shared roots.
 
 - **Shared CAS (`<project>-cas`):** every hash-named file. That covers task bundles,
-  phase trees, Skill2Env pinned project snapshots and their private receipt references,
+  phase trees, the pinned project snapshots and private creation receipts Skill2Env stored
+  (its rows stay until its tables are dropped, and the sweep holds those receipts),
   the runner wheels a Batch job ships (`_code_env` through
   `clients.tree_cas`, since U9 in #620), the run folders local lanes ship
   (`run_outputs.ship_run_folder`, into the app's storage; since 2026-10-15 a
@@ -3268,18 +3263,17 @@ The import records that store's scope beside its private snapshot digest; the co
   (`okf/runbooks/nightly-database-dumps.md`). The app's admin-confirmed per-run purge
   (`run_purge._purge_bucket`) deletes one run's `jobs/<job_id>/` and never `sha256/`;
   outside that path the prefix is never deleted, moved or put under a lifecycle rule
-  without the principal's yes. The experimental Skill2Env plugin retains its
+  without the principal's yes. The Skill2Env plugin, removed on 2026-11-21, kept its
   request, handle and auth markers in `skill2env/control/<job>/`, and its phase
   archives, results, progress and receipts in `skill2env/<phase>/<job>/`.
-  The Harbor run purge selects `harbor_run` jobs; conversion jobs are excluded.
-  A conversion purge needs an explicit lifecycle and eligibility decision;
-  changing its object prefix alone does not make these records purgeable.
+  Those objects stay, nothing writes them now, and the nightly backup still mirrors
+  the `skill2env/` prefix. The Harbor run purge selects `harbor_run` jobs, so
+  conversion jobs are excluded and no purge deletes these records.
 - **The batch bucket's `sha256/`:** empty. On 2026-10-17 all 66,077 pre-U9 originals
   (161.5 GiB) were matched against the CAS by name, size and CRC32C and deleted (#710);
   soft delete keeps them restorable for 90 days. Nothing reads or writes trees there:
   `gcp_batch.runner.run_phase` refuses a manifest without `tree_cas`, and
-  `handle.tree_location` gives a pre-U9 handle (no recorded `trees`) the shared CAS. Skill2Env
-  ships its wheels through the shared CAS client too.
+  `handle.tree_location` gives a pre-U9 handle (no recorded `trees`) the shared CAS.
 
 **Nothing on the control-plane VM (2026-10-05, #733).** The hosted containers bind no
 data path, so no run file is written to or read from the VM's disk. A GCP Batch job's
@@ -4181,7 +4175,7 @@ before sending. `se skills
 push DIR` and the launcher's Prompts step upload the same shape and refuse a folder name
 the server would refuse before uploading. A browser cannot read file modes, so the Prompts step archives a
 file that starts with `#!` as 0755 and every other file as 0644. While it streams, the upload holds one of its uploader's two upload slots
-(`deps.upload_slot`, shared with bundle, analysis (round, run group or jobs) and Skill2Env uploads; 429 past that).
+(`deps.upload_slot`, shared with bundle, upload-session, prompt-workspace, task-QA, skill-overlay, docs-media and analysis (round, run group or jobs) uploads; 429 past that).
 
 `POST /jobs`, a run group's `run` and the operator's `job-submit --skill-overlay` take
 `skill_overlay_id`. The launch writes `cas:<digest>/<folder>` for every folder into
@@ -4315,11 +4309,11 @@ and environment rows; the same final delete then matches no row. Later admission
 and worker-capacity tests therefore see only their own jobs when files run on the
 same test database.
 
-## Skill2Env integration (2026-10-01)
+## Skill2Env integration (2026-10-01, removed 2026-11-21)
 
-Schema readiness now expects `2ea34cde8901`, which adds Skill2Env sources, conversions, exact-version origins, and sharing requests. The worker dispatches `skill2env_generate` through its registered creation backend and imports trusted receipts at terminalization. Owners also have a separate selected-terminal-run deletion preview/confirmation path; the admin failed/cancelled purge policy above remains scoped to admin purge. Deleted successful runs are excluded from completed-grade projections.
+Skill2Env conversion was removed on 2026-11-21 ([removal](skill2env-authoring.md#removal-2026-11-21)). The worker no longer dispatches `skill2env_generate`, and migration `0fe4b2a49b67` fails any such job still pending or running. The `skill2env_*` tables, the origin marks on generated tasks and the receipt check at run admission stay.
 
-Skill2Env creation now binds its phase launches to the existing worker job reservation and shared VM ceiling. Registered generation and validation host images use separate runner-preparation policies; generated Harbor tasks keep the ordinary task execution path. Each new phase checks the selected immutable image, workflow ownership and cancellation before creating its Batch job. This integration introduces no infrastructure resources or storage relocation. Database-backed factory and handoff controls pass; live hosted conversion acceptance remains pending.
+Owners' selected-terminal-run deletion preview and confirmation ([above](#owner-selected-run-deletion)) is separate from the admin failed/cancelled purge policy, which stays scoped to admin purge. Deleted successful runs are excluded from completed-grade projections.
 
 ## Owner names on run groups (2026-10-07)
 

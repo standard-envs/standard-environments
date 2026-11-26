@@ -150,5 +150,4 @@ A plugin may start from an event instead of a click (2026-11-07, alert triage's 
 - `ra_judge_metrics.py` derives `key_recall`, `key_f1` and matched bugs from one benchmark family's `recall` and `findings` rewards and runs for every benchmark, against the 2026-10-25 rule that nothing benchmark-specific is hard-coded. It predates the rule (PR #887).
 - `ra_plan`'s `MAX_JSON_BYTES`, `TAIL_BYTES` and `MAX_LISTED_FILES`, and `ra_compare`'s bounds carry no recorded measurement.
 - SKILL.md step 8 lists fewer files than `ra_publish.REPORT_FILES` requires, and `TASK-BRIEF.md.tmpl` calls its word limits script-checked though `ra_check` checks only their types. Both are editable prompts, so the fix goes through the Prompts tab and the evals' mirrors.
-- The TM-30 acceptance for an egress-enabled agent holding the launcher's or the card's credential expires on 2026-11-12.
-- Gmail's watch expires after seven days. The standalone listener's daily reconcile still renews it, so the trigger's subscription keeps receiving notices until the cutover moves that renewal into the app (alert triage PR 3).
+- The TM-30 acceptance for an egress-enabled agent holding the launcher's or the card's credential expired on 2026-11-12; `security-threat-model.md` records it as lapsed on 2026-11-14.

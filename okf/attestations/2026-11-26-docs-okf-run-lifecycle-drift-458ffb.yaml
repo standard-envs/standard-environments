@@ -1,0 +1,25 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/docs/okf-run-lifecycle-drift"
+  at: "2026-11-26T13:13:55.759649Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (190 lines) against origin/main and checked PROJECTOR_VERSION and SCRUB_VERSION in trial_display.py. A Sonnet subagent did the read; Claude reviewed the diff and confirmed #2641 sets PROJECTOR_VERSION 2."
+  details: "PROJECTOR_VERSION 2 is attributed to #2641 (2026-11-23, issue #2155)."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/docs/okf-run-lifecycle-drift"
+  at: "2026-11-26T13:15:46.399389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because prompt-workspaces.md dropped its covers path web/src/data/prompt-workspaces-selection.ts, a file that no longer exists. Searched both notes for that path and for prompt-workspaces.md; each names the note only in its frontmatter list. Neither note was otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/docs/okf-run-lifecycle-drift"
+  at: "2026-11-26T13:15:46.399389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because prompt-workspaces.md dropped its covers path web/src/data/prompt-workspaces-selection.ts, a file that no longer exists. Searched both notes for that path and for prompt-workspaces.md; each names the note only in its frontmatter list. Neither note was otherwise re-read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/docs/okf-run-lifecycle-drift"
+  at: "2026-11-26T13:15:47.467305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed (dropped covers path job-logs.tsx, renamed symbols, Skill2Env past tense). Searched the survey for those paths and symbols; it cites only the reward contract (reward is a 0-1 mean, pass@k under its own key), which the diff does not touch. The survey was not otherwise re-read."

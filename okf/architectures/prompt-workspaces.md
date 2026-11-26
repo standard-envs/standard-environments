@@ -78,7 +78,6 @@ covers:
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
-  - "web/src/data/prompt-workspaces-selection.ts"
   - "web/src/components/prompts-workspace-view-hooks.ts"
   - "web/src/data/prompt-workspaces.test-support.ts"
 ---
