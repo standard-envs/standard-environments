@@ -769,6 +769,46 @@ async def test_a_job_github_reports_started_or_ended_is_not_waiting(
         assert await GithubRunners(5772031, pem, client).still_queued(JOB) is False
 
 
+async def test_a_job_github_does_not_list_is_not_waiting(app_key) -> None:
+    """GitHub's 404 names no job this installation sees, so nothing launches for it."""
+    pem, _ = app_key
+    seen: list[httpx.Request] = []
+    batch = FakeBatch()
+
+    def github(request: httpx.Request) -> httpx.Response:
+        """Answer the token call, then 404 on the job read and on anything else."""
+        seen.append(request)
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "ghs_fixture"})
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        runners = GithubRunners(5772031, pem, client)
+        assert await runners.still_queued(JOB) is False
+        assert await launch(JOB, runners, batch, SHAPE) is False
+
+    assert not [r for r in seen if r.url.path.endswith("/generate-jitconfig")]
+    assert batch.requests == []
+
+
+@pytest.mark.parametrize("status", [403, 500, 502])
+async def test_another_github_error_on_the_job_read_still_raises(
+    app_key, status: int
+) -> None:
+    """Only a 404 means the job is gone; a refusal or outage fails the delivery."""
+    pem, _ = app_key
+
+    def github(request: httpx.Request) -> httpx.Response:
+        """Answer the token call, then fail the job read with *status*."""
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "ghs_fixture"})
+        return httpx.Response(status, json={"message": "refused"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await GithubRunners(5772031, pem, client).still_queued(JOB)
+
+
 @pytest.mark.parametrize(
     ("status", "ended"),
     [("queued", False), ("in_progress", False), ("completed", True)],

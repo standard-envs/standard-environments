@@ -81,6 +81,8 @@ Without the third label the runners form a pool. A runner left over from a cance
 | `completed` with both labels | 200 | The runner's Batch job is deleted |
 | Another event, another action, or other labels | 200 | None |
 
+A 404 on the job read (`queued` delivery) means GitHub names no such job for this installation, so the delivery is skipped with 200 and nothing starts; any other GitHub error on that read still fails the delivery.
+
 If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. A redelivery of that event then finds the runner's name taken with no Batch job, fails with 500 and starts nothing, because the API cannot tell that leftover from a launch another delivery is still making. A Batch job that can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted) fails the redelivery the same way, since nothing will run it. GitHub does not send a failed delivery again; the relaunch row clears that runner and starts the job ([A lost delivery](#a-lost-delivery)), and until then re-running the job also starts it (a new attempt gets a new runner).
 
 The route does its work before it answers, so GitHub's delivery log shows whether a runner started. The web relay and GitHub both stop waiting after 10 seconds; a start slower than that is logged by GitHub as failed even when the VM does start.

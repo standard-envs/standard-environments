@@ -1,0 +1,7 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/bot/gcp-0.ofgmuu8motbc"
+  at: "2026-11-26T06:11:30.848508Z"
+  kind: reread
+  status: pass
+  method: "Re-read the route table and the 'A lost delivery' section against GithubRunners.still_queued, launch and the webhook route in services/api/src/ge_api/services/review_runners.py and routers/review_runners.py. Ran services/api/tests/test_review_runners.py and test_review_runner_relaunch.py (97 passed on a fresh ge_test_gcp0_runners database). Not read: the Batch, relaunch sweep and retire code paths beyond the sentence added; not run: the web route tests and the pre-push gate."
+  details: "Added one sentence after the route table: a 404 on the job read skips the delivery with 200; other GitHub errors still fail."

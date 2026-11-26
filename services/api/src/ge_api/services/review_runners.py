@@ -410,8 +410,14 @@ class GithubRunners:
         return str(response.json()["status"])
 
     async def still_queued(self, job: ReviewJob) -> bool:
-        """Whether GitHub still has the job waiting, so a late delivery starts none."""
-        return await self._status(job) == "queued"
+        """Whether GitHub still has the job waiting, so a late delivery starts none; a
+        404 names no job this installation sees, so it is not waiting either."""
+        try:
+            return await self._status(job) == "queued"
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                return False
+            raise
 
     async def ended(self, job: ReviewJob) -> bool:
         """Whether the job completed, so a runner started for it has nothing to run."""
