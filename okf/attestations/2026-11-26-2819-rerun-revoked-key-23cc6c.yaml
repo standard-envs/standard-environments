@@ -82,3 +82,17 @@
   status: pass
   method: "Re-read the Run again key sentences against _keys_now (judge resolved first, its key passed as judge_id) and rerun_credential's candidate filter, and against rerun_request's key_error, raised in checked_selection after the unsettled and newer-version refusals; test_use_latest_version_never_moves_the_agent_onto_the_judge_key and test_a_rerun_gives_its_own_refusal_before_a_key_nothing_replaces failed on 8704c1665 and pass now, test_a_retried_rerun_replays_after_its_replacement_key_was_revoked and test_a_compared_rerun_judges_every_sibling_on_the_replacement_key pass on both. The rest of the note was not re-read."
   details: "Run again keys (review round on 8704c1665): the agent's replacement never takes the run's judge key, each comparison sibling is swapped, and the key refusal follows the rerun's own refusals while a retried key still replays."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:08:54.878018Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section against credentials.py and run_group_reruns.py: this diff only adds rerun_credential (after reresolve_for_retry) and its __all__ entry, so reresolve_for_retry and select_credentials_for_job, which the ADR names, are unchanged; retries still keep their original key (test_run_group_reruns.py passes in full, 105 with the campaign file). The Enforcement, recovery and rollback sections were searched for rerun/substitute/default and not otherwise re-read."
+  details: "A paragraph scopes the decision to retries: Run again, Use latest version and the trial one-task offer are new runs and take the run form's default-or-only pick for a key that no longer runs (#2819)."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:08:56.449910Z"
+  kind: reread
+  status: pass
+  method: "Flagged by freshness only because credentials.py changed. The diff only adds rerun_credential and its __all__ entry; the one credentials.py function this ADR names, reresolve_for_retry, is unchanged, and the refresh path (oauth_refresh, run_group_retries, the worker) is untouched. Searched the body for rerun/revoked/replace/substitute/default: the matches are decision 4's historical text, superseded by ADR-0009. The refresh mechanics were not re-read."
+  details: "No text changed; the diff adds a new-run key choice beside, not inside, the refresh and retry paths."
