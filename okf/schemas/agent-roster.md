@@ -282,10 +282,13 @@ It reads the roster twice, both through `GET /agents` and one assembly
 - `agent=<name>` returns a one-row page for that agent, identical to its row
   in the full roster. It skips other agents' CLI catalogs (provider rows whose
   `harness` names another agent). An unknown name is a 404. With `version=`, a
-  stored CLI list reads at the picked release instead of the newest; a `version`
-  without `agent`, or a release the harness release catalog never held, is a 422,
-  also when several sign-ins and no default leave the read deriving no list (#1784).
-  Other agents ignore it.
+  stored CLI list reads at the picked release instead of the newest. A `version`
+  without `agent` is a 422. With version picking enabled, a pickable harness
+  refuses an uncataloged release before reading any model list, including when it
+  shares one list across releases. With version picking off, and for harnesses
+  without a release row, the request follows the ordinary model-list rules.
+  A version-specific user-listed catalog still checks the supplied version when
+  several sign-ins leave no default model list to read (#1784).
 - Since 2026-11-13 (#1784) a full read derives a choice's model list only for the
   preferred choice and each credential a repeatable `credential=<id>` names. Every other
   choice is still offered, with an empty catalog and no `reason`, and costs no provider
@@ -651,7 +654,15 @@ identity; unresolved evidence remains explicitly unresolved.
 
 ## Harness versions (2026-09-23)
 
-`AgentRosterRead.harness_versions` lists the releases a harness card may pick: `versions` is the newest `GE_HARNESS_VERSION_WINDOW` (default 10 since 2026-10-01) live releases, newest first; `newest_version` is the release a launch with no pick freezes; `synced_at` is the last successful catalog sync. It is `null` while `GE_HARNESS_VERSIONS_ENABLED` is off or when the harness's installer ignores a version, and an empty list with null fields for a pickable harness whose catalog is still empty.
+`AgentRosterRead.harness_versions.versions` lists every live catalog release for the harness, newest first. `newest_version` is the release a launch with no pick freezes. `synced_at` is the last successful catalog sync. The roster returns `harness_versions: null` while `GE_HARNESS_VERSIONS_ENABLED` is off, when models are deferred, or when the harness installer ignores a version. A pickable harness with an empty catalog returns an empty list and null for the other fields. The launch card uses these releases as suggestions and sends the exact version you type or select to launch admission.
+
+When a version-specific model read returns 422, the launcher uses the harness's unversioned row to keep the fields editable and shows the refusal under Version. Launch stays disabled until the exact row loads for a corrected pick.
+
+A picker with no live suggestions still accepts an exact cataloged version, including a recorded withdrawn release. An ordinary run can leave Version blank and submit without a pin when no live release exists. A campaign start requires an exact cataloged release in that case.
+
+After the roster accepts a recorded release, the launcher can add a comparison card for another recorded release even when the live list is empty. Each card needs a valid pin before launch.
+
+The per-agent endpoint validates every exact release against the same catalog rule as launch before reading models. This also applies to harnesses that share one model list across releases. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.
 
 ## Platform routes are the owner's (2026-09-25)
 

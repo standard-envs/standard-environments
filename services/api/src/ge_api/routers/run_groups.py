@@ -14,7 +14,8 @@ from functools import partial
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.credentials import UserCredential
@@ -64,7 +65,10 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     read_credential,
 )
-from ge_api.services.harness_releases import freeze_launch_versions
+from ge_api.services.harness_releases import (
+    UncatalogedHarnessVersion,
+    freeze_launch_versions,
+)
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
@@ -211,10 +215,44 @@ async def read_run_group_lane_readiness(
     )
 
 
+class HarnessVersionConflict(HTTPException):
+    """A launch conflict identifying one uncataloged harness release."""
+
+    def __init__(
+        self,
+        message: str,
+        release: UncatalogedHarnessVersion,
+        comparison_run: int | None,
+    ) -> None:
+        """Carry release metadata alongside the existing HTTP conflict detail."""
+        super().__init__(status.HTTP_409_CONFLICT, detail=message)
+        self.release = release
+        self.comparison_run = comparison_run
+
+
+async def harness_version_conflict_response(
+    _request: Request, exc: Exception
+) -> JSONResponse:
+    """Preserve the plain detail string and add release metadata as a sibling field."""
+    assert isinstance(exc, HarnessVersionConflict)
+    release: dict[str, str | int] = {
+        "code": "uncataloged_harness_version",
+        "harness": exc.release.harness,
+        "version": exc.release.version,
+    }
+    if exc.comparison_run is not None:
+        release["comparison_run"] = exc.comparison_run
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "harness_version_refusal": release},
+    )
+
+
 @contextmanager
-def http_refusals(prefix: str = "") -> Iterator[None]:
+def http_refusals(*, comparison_run: int | None = None) -> Iterator[None]:
     """Map a launch refusal to the status the single-group route has always sent;
-    `prefix` names the compared version a comparison refusal came from."""
+    `comparison_run` is the one-based position of a refused comparison run."""
+    prefix = f"compared version {comparison_run}: " if comparison_run else ""
     try:
         yield
     except RunGroupNotFound as exc:
@@ -231,8 +269,12 @@ def http_refusals(prefix: str = "") -> Iterator[None]:
         CredentialSelectionAmbiguous,
         CredentialUnusable,
     ) as exc:
+        message = f"{prefix}{exc}"
+        release = exc.__cause__
+        if isinstance(release, UncatalogedHarnessVersion):
+            raise HarnessVersionConflict(message, release, comparison_run) from exc
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=f"{prefix}{exc}"
+            status_code=status.HTTP_409_CONFLICT, detail=message
         ) from exc
     except RunGroupForbidden as exc:
         raise HTTPException(
@@ -794,7 +836,7 @@ async def submit_comparison(
         requested = {
             harness: newest[harness] for harness in harnesses if harness in newest
         } | dict(sibling.run.harness_versions)
-        with http_refusals(f"compared version {index}: "):
+        with http_refusals(comparison_run=index):
             versions = await freeze_launch_versions(
                 session,
                 targets=harnesses,
@@ -905,7 +947,7 @@ async def submit_comparison(
     for index, (sibling, entry, versions, resolved) in enumerate(
         zip(siblings, prepared, frozen, resolved_arms, strict=True), start=1
     ):
-        with http_refusals(f"compared version {index}: "):
+        with http_refusals(comparison_run=index):
             group, children = await _fan_out_group(
                 session=session,
                 principal=principal,

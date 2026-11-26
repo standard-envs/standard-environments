@@ -871,7 +871,7 @@ length the row lands on.
 The next agent costs one `compaction` entry on its row and one live run, with no code,
 when Harbor already hands that agent an env value or an argument.
 
-The shared harness selector uses the theme field border and 12px text for native select controls, including harness versions and inline launch options, on both launch forms. Options, registry verdicts and selected target values retain their existing behavior.
+The shared harness selector uses the theme field border and 12px text for its fields and inline launch options. Where version picking is enabled, Version is a text field with all live catalog releases as suggestions. It keeps a previously selected version visible even when that release leaves the live catalog.
 
 Harbor Analyze explicitly opts into retained legacy `sh-...` aliases after readmission, using the same self-hosted transport proof as canonical `self-hosted/...` names. Ordinary self-hosted plan construction still requires a canonical name. Endpoint ownership and frozen-route checks still run before cloning the route on every lane.
 

@@ -1,4 +1,5 @@
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { HarnessVersionRefusal } from "@/data/client";
 
 /** Versions one comparison holds; POST /run-groups/comparisons refuses more. */
 export const MAX_COMPARED_VERSIONS = 4;
@@ -126,15 +127,15 @@ export function siblingRunGroups(
   return groups;
 }
 
-/** A card's pick while the roster can version its harness; the API checks the
- *  catalog, so a pick older than the roster's window is still sent. */
+/** A card's pick while the roster can version its harness; the API checks
+ *  the catalog, including recorded picks outside the live suggestions. */
 function livePick(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
 ): string | undefined {
   const entry = roster.find((candidate) => candidate.name === target.harness);
   const pick = target.harnessVersion;
-  return pick && entry?.harnessVersions?.versions.length ? pick : undefined;
+  return pick && entry?.harnessVersions ? pick : undefined;
 }
 
 /** The release a card shows and runs: its pick, else the newest the picker loaded. */
@@ -148,19 +149,40 @@ export function resolvedHarnessVersion(
   return entry?.harnessVersions?.newestVersion ?? entry?.harnessVersions?.versions[0];
 }
 
+/** Locate the target named by a launch's catalog refusal. */
+export function harnessVersionRefusalIndex(
+  { harness, version, comparisonRun }: HarnessVersionRefusal,
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+  runsPerGroup = 1,
+): number {
+  const attemptedGroup = comparisonRun !== undefined
+    ? siblingRunGroups(targets)[Math.floor((comparisonRun - 1) / runsPerGroup)]
+    : targets;
+  if (!attemptedGroup) return -1;
+  return targets.findIndex((target) =>
+    attemptedGroup.includes(target) && target.harness === harness &&
+    resolvedHarnessVersion(roster, target) === version);
+}
+
 /** Refuse two cards that would run the same harness, route, model and release. */
 export function siblingDuplicateRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
 ): string | null {
   const seen = new Set<string>();
+  const pinnedByHarness = new Map<string, boolean>();
   for (const target of targets) {
     const version = resolvedHarnessVersion(roster, target);
-    const entry = roster.find((candidate) => candidate.name === target.harness);
-    if (!entry?.harnessVersions?.versions.length && seen.has(`harness:${target.harness}`)) {
+    const pinned = version !== undefined;
+    const previousPin = pinnedByHarness.get(target.harness);
+    if (previousPin !== undefined && (!previousPin || !pinned)) {
+      if (roster.some((entry) => entry.name === target.harness && entry.harnessVersions)) {
+        return `Choose a cataloged release on each ${target.harness} comparison card.`;
+      }
       return `${target.harness} cannot pick a version, so a second card would repeat the first.`;
     }
-    seen.add(`harness:${target.harness}`);
+    pinnedByHarness.set(target.harness, pinned);
     const key = [
       target.harness,
       target.gateway ?? "",

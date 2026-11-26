@@ -1,0 +1,294 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:07.759500Z"
+  kind: reread
+  status: pass
+  method: "Read the edited harness version, launch admission, and Run setup guide passages against the roster query, catalog validation, shared field and launcher error handling; other sections were outside this change."
+  details: "Documented all live release suggestions, exact typed pins, the default, the catalog refusal and the locked campaign join."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:07.759500Z"
+  kind: reread
+  status: pass
+  method: "Read the edited harness version, launch admission, and Run setup guide passages against the roster query, catalog validation, shared field and launcher error handling; other sections were outside this change."
+  details: "Documented all live release suggestions, exact typed pins, the default, the catalog refusal and the locked campaign join."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:07.759500Z"
+  kind: reread
+  status: pass
+  method: "Read the edited harness version, launch admission, and Run setup guide passages against the roster query, catalog validation, shared field and launcher error handling; other sections were outside this change."
+  details: "Documented all live release suggestions, exact typed pins, the default, the catalog refusal and the locked campaign join."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:07.759500Z"
+  kind: reread
+  status: pass
+  method: "Read the edited harness version, launch admission, and Run setup guide passages against the roster query, catalog validation, shared field and launcher error handling; other sections were outside this change."
+  details: "Documented all live release suggestions, exact typed pins, the default, the catalog refusal and the locked campaign join."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:07.759500Z"
+  kind: reread
+  status: pass
+  method: "Read the edited harness version, launch admission, and Run setup guide passages against the roster query, catalog validation, shared field and launcher error handling; other sections were outside this change."
+  details: "Documented all live release suggestions, exact typed pins, the default, the catalog refusal and the locked campaign join."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:09.302220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for harness_version_window, version picker, versions enabled and release suggestions. The removed runtime setting is not part of their documented contracts. Other sections were not re-read."
+  details: "Mapped via the settings module; only the roster release window was removed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:02:10.892954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the experiment admission and evidence-picker passages for version picker behavior. The experiment uses the shared launcher and the note names no release suggestion or input rule; other sections were not re-read."
+  details: "The shared launcher now accepts typed pins. QA experiment admission and evidence filters use their existing rules."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:16:07.629073Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
+  details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:16:07.629073Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
+  details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:16:07.629073Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
+  details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:29:34.912832Z"
+  kind: reread
+  status: pass
+  method: "Read the new empty-suggestion behavior against the picker, pin resolver, and the catalog check that retains withdrawn rows."
+  details: "Keep the field editable and preserve a typed or recorded pin when every live release is withdrawn."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:29:34.912832Z"
+  kind: reread
+  status: pass
+  method: "Read the new empty-suggestion behavior against the picker, pin resolver, and the catalog check that retains withdrawn rows."
+  details: "Keep the field editable and preserve a typed or recorded pin when every live release is withdrawn."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:17:13.074567Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against start_campaign, http_refusals, campaignReply and the launcher. The focused campaign test checks the 409 and confirms no campaign was written. The rest of the architecture was outside this verification."
+  details: "Documented what release a campaign start locks and how roster and launch refusals reach the Version field."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:17:14.590392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the two catalog-refusal test hunks with the Enforcement and recovery section and searched the diff for retry credential binding and credential_unavailable. The credential retry code and tests have no hunks. The rest of the ADR was outside this verification."
+  details: "The shared run-group test file now checks the release catalog refusal contract for launches and comparisons."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:40.116147Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against start_campaign, the HarnessVersionPicker campaign prop, the conflict responder, and the campaign transport. Checked the launch refusal fixture. The rest of the architecture was outside this verification."
+  details: "Campaign guidance now tells the user to enter a cataloged release with no suggestions. The 409 adds typed metadata alongside the existing detail string."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:41.664011Z"
+  kind: reread
+  status: pass
+  method: "Read Harness versions against http_refusals, submit_comparison, the conflict handler, and the launcher attribution test. The rest of the architecture was outside this verification."
+  details: "Recorded the compatible launch conflict body and comparison index."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:43.181565Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific roster and launch-freeze sections against list_agents, freeze_harness_versions, the unversioned-list test and the no-picker test. The rest of these notes was outside this verification."
+  details: "Documented the feature switch and harness eligibility for the early release check."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:51:43.181565Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific roster and launch-freeze sections against list_agents, freeze_harness_versions, the unversioned-list test and the no-picker test. The rest of these notes was outside this verification."
+  details: "Documented the feature switch and harness eligibility for the early release check."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T17:21:17.618276Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific agent read against the list_agents feature guard, list_agent_roster exception path, and the user-listed catalog test with two sign-ins and no default. The rest of the schema was outside this verification."
+  details: "Restored exact-release validation for a user-listed model catalog even when the picker is off and no sign-in derives a list."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/lane4"
+  at: "2026-11-26T18:45:19.797854Z"
+  kind: reread
+  status: pass
+  method: "Read Freezing a launch against _harness_versions, the new scalar query, and the unchanged newest-release and freeze calls. The rest of the note was outside this verification."
+  details: "The roster now selects just live version strings. The launch code continues to use the same release lookup and installer data."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T18:45:21.386743Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific roster paragraph against listing_key and the flag-off compatibility guard. The rest of the schema was outside this verification."
+  details: "Clarified that the flag-off check applies to version-specific model lists."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T18:45:22.973192Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against the launcher refusal and Start campaign disabled conditions. The rest of the architecture was outside this verification."
+  details: "Campaign start now blocks on an unresolved version in the client before submit."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T20:11:47.014732Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against the launch refusal, Start campaign button and the campaign adapter regression. The rest of the architecture was outside this verification."
+  details: "Documented the guidance for a harness that lacks the Version picker."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T20:11:48.583988Z"
+  kind: reread
+  status: pass
+  method: "Read Harness versions against harnessReason, siblingDuplicateRefusal, resolvedHarnessVersion, and the launcher tests. The rest of the schema was outside this verification."
+  details: "Clarified when a run can stay unpinned and when two recorded releases can be compared."

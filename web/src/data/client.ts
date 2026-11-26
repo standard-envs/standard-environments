@@ -163,6 +163,50 @@ export class ApiRequestError extends Error {
   }
 }
 
+export interface HarnessVersionRefusal {
+  readonly harness: string;
+  readonly version: string;
+  /** One-based index in the POSTed comparison runs, when present. */
+  readonly comparisonRun?: number;
+}
+
+/** A launch refusal that identifies one rejected harness release. */
+export class HarnessVersionRequestError extends ApiRequestError {
+  /** Preserve the display message and the release used to locate its card. */
+  constructor(message: string, status: number, readonly refusal: HarnessVersionRefusal) {
+    super(message, status);
+    this.name = "HarnessVersionRequestError";
+  }
+}
+
+const harnessVersionRefusalWireSchema = z.object({
+  detail: z.string(),
+  harness_version_refusal: z.object({
+    code: z.literal("uncataloged_harness_version"),
+    harness: z.string().min(1),
+    version: z.string().min(1),
+    comparison_run: z.number().int().positive().optional(),
+  }),
+});
+
+/** Keep a refused launch's display message and the release it identifies. */
+export function launchRequestError(
+  payload: unknown,
+  status: number,
+  subject: "Run group" | "Campaign",
+): ApiRequestError {
+  const release = status === 409 ? harnessVersionRefusalWireSchema.safeParse(payload) : null;
+  if (release?.success) {
+    const { harness, version, comparison_run } = release.data.harness_version_refusal;
+    return new HarnessVersionRequestError(release.data.detail, status, {
+      harness,
+      version,
+      ...(comparison_run !== undefined ? { comparisonRun: comparison_run } : {}),
+    });
+  }
+  return new ApiRequestError(requestErrorDetail(payload, status, subject), status);
+}
+
 const jobWireSchema = z.object({
   submitted_by: z.string().nullable().optional(),
   job_id: z.string().uuid(),
@@ -706,8 +750,7 @@ function jobErrorDetail(payload: unknown, status: number): string {
   return requestErrorDetail(payload, status, "Job");
 }
 
-/** An API refusal as readable text: its `detail` string, a validation
- * refusal's messages, or "<subject> request failed with HTTP <status>". */
+/** An API refusal as readable text from its detail, with a subject and status fallback. */
 export function requestErrorDetail(
   payload: unknown,
   status: number,
@@ -1155,7 +1198,7 @@ async function fetchAgentRosterRows(
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  if (!response.ok) throw new ApiRequestError(jobErrorDetail(payload, response.status), response.status);
   const wire = agentRosterPageWireSchema.parse(payload);
   const names = new Set<string>();
   const addNames = (rows: readonly unknown[], duplicate: string) => {
@@ -1178,7 +1221,7 @@ async function fetchAgentRosterRows(
     );
     const nextPayload: unknown = await nextResponse.json().catch(() => null);
     if (!nextResponse.ok)
-      throw new Error(jobErrorDetail(nextPayload, nextResponse.status));
+      throw new ApiRequestError(jobErrorDetail(nextPayload, nextResponse.status), nextResponse.status);
     const next = agentRosterPageWireSchema.parse(nextPayload);
     if (
       next.offset !== offset ||

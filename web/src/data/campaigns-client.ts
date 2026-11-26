@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
-import { ApiRequestError, requestErrorDetail } from "./client";
+import { ApiRequestError, launchRequestError } from "./client";
 import type { RoundTarget } from "./dataset-client";
 import { runBody, sourceField, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
 
@@ -289,7 +289,7 @@ async function campaignReply(response: Response): Promise<unknown> {
   if (held?.success) {
     throw new CampaignHeldError(held.data.detail.reason, held.data.detail.campaign_id ?? null);
   }
-  throw new ApiRequestError(requestErrorDetail(payload, response.status, "Campaign"), response.status);
+  throw launchRequestError(payload, response.status, "Campaign");
 }
 
 /** A wire campaign in the app's names. */

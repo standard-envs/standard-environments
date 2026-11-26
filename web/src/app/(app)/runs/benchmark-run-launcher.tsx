@@ -21,12 +21,14 @@ import type { ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   cardRow,
   harnessVersionsFor,
+  harnessVersionRefusalIndex,
+  resolvedHarnessVersion,
   rowKeyOf,
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
-import { ApiRequestError, type CredentialModelListing } from "@/data/client";
-import { queryKeys, useCorpusTasks, usePickerRoster, useVault } from "@/data/hooks";
+import { ApiRequestError, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
+import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,
@@ -281,6 +283,7 @@ function BenchmarkRunLauncherIntent({
     locked ? [seedTarget(locked)] : (draft?.targets ?? []),
   );
   const agents = usePickerRoster(devUserId, rawTargets);
+  const versionFallbackRows = useVersionFallbackRows(devUserId, rawTargets, agents.rowErrors);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
@@ -346,7 +349,7 @@ function BenchmarkRunLauncherIntent({
   }, [isSubmitting, onLaunchingChange]);
   // An unmounted launcher can no longer report its outcome, so it releases the lock.
   useEffect(() => () => onLaunchingChange?.(false), [onLaunchingChange]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   // The key of the last unsettled launch, reused only for that exact request.
@@ -391,6 +394,9 @@ function BenchmarkRunLauncherIntent({
   const credentialSnapshot = judge.vaultCredentials;
   // A comparison's caps are its total; the server splits them across versions.
   const comparedVersions = siblingRunGroups(targets).length;
+  const comparesSkills = Boolean(skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1);
+  const runsPerGroup = promptArms || comparesSkills ? 2 : 1;
+  const comparedRuns = runsPerGroup * (runsPerGroup === 2 ? Math.max(comparedVersions, 1) : comparedVersions);
   // A pick that turns runnable again can take a page's subset past the cap.
   const overCap =
     taskSelection?.mode === "subset" && taskSelection.taskIds.length > MAX_SUBSET_TASKS
@@ -405,6 +411,14 @@ function BenchmarkRunLauncherIntent({
           comparedVersions - 2
         } to launch.`
       : null;
+  const campaignTargetWithoutVersion = campaign && !locked
+    ? targets.find((target) => !resolvedHarnessVersion(roster, target))
+    : undefined;
+  const campaignVersionRefusal = campaignTargetWithoutVersion
+    ? cardRow(roster, campaignTargetWithoutVersion)?.harnessVersions
+      ? "Choose a cataloged harness release to start the campaign."
+      : "Choose a harness that offers version picking to start a campaign."
+    : null;
   const refusal =
     (campaign && targets.some((target) => !target.credentialId)
       ? "A campaign runs on your own API key or sign-in."
@@ -415,6 +429,7 @@ function BenchmarkRunLauncherIntent({
       : null) ??
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
+    campaignVersionRefusal ??
     siblingDuplicateRefusal(roster, targets) ??
     (chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
       .map((group) =>
@@ -485,12 +500,6 @@ function BenchmarkRunLauncherIntent({
     (hasSubscriptionTarget && subscriptionDefaultMaxConcurrency
       ? String(subscriptionDefaultMaxConcurrency)
       : "");
-  // A prompt comparison adds the image's-skills run, and each run needs one slot.
-  const comparedRuns = promptArms
-    ? 2 * Math.max(comparedVersions, 1)
-    : skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1
-      ? 2
-      : comparedVersions;
   const maxConcurrencyRefusal =
     maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
@@ -706,8 +715,6 @@ function BenchmarkRunLauncherIntent({
     /** *run* with the chosen skill overlay's id, or unchanged for the image's skills. */
     const overlaid = (run: SubmitRunGroupInput["run"]) =>
       skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : useActiveSkill ? { ...run, useActiveSkill: true } : run;
-    // A prompt comparison runs one version twice: the image's skills, then the overlay.
-    const comparesPrompts = skillOverlay.compare && skillOverlay.overlayId && launches.length === 1;
     const requests = promptArms
       ? launches.flatMap((run) => [
           promptArms.committedOverlayId
@@ -719,7 +726,7 @@ function BenchmarkRunLauncherIntent({
             taskDrafts: promptArms.taskDrafts,
           },
         ])
-      : comparesPrompts
+      : comparesSkills
         ? [launches[0]!, overlaid(launches[0]!)]
         : launches.map(overlaid);
     // Review note (PR 1368): `origin` stays out on purpose. A retry after a lost response must
@@ -802,7 +809,7 @@ function BenchmarkRunLauncherIntent({
       onLaunched?.(created);
       setLaunchNotice(
         created.length > 1
-          ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
+          ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesSkills ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
           : null,
       );
     } catch (cause) {
@@ -811,7 +818,7 @@ function BenchmarkRunLauncherIntent({
         writePendingLaunch(pendingSlot, null);
       }
       if (stale()) return;
-      setError(cause instanceof Error ? cause.message : "Run group launch failed");
+      setError(cause instanceof Error ? cause : new Error("Run group launch failed"));
     } finally {
       if (created.length > 0) {
         void Promise.all([
@@ -827,6 +834,10 @@ function BenchmarkRunLauncherIntent({
       setHeld(null);
     }
   }
+
+  const refusedVersionIndex = error instanceof HarnessVersionRequestError
+    ? harnessVersionRefusalIndex(error.refusal, roster, targets, runsPerGroup)
+    : -1;
 
   return (
     <section className="border-b border-border-soft p-3.5" aria-label="Launch benchmark">
@@ -962,6 +973,7 @@ function BenchmarkRunLauncherIntent({
               agents={agents.verdicts}
               rows={pickerRows}
               rowErrors={agents.rowErrors}
+              versionFallbackRows={versionFallbackRows}
               unreadable={agents.unreadable}
               targets={targets}
               onTargetsChange={(next, keysChosen) =>
@@ -980,6 +992,10 @@ function BenchmarkRunLauncherIntent({
               onStudioLoadActive={onStudioLoadActive}
               onCredentialListingsChange={setCredentialListings}
               pickHarnessVersions
+              requireHarnessVersion={Boolean(campaign && !locked)}
+              harnessVersionError={error && refusedVersionIndex >= 0
+                ? { index: refusedVersionIndex, message: error.message }
+                : undefined}
               maxTargets={campaign ? 1 : undefined}
               ownRoutesOnly={Boolean(campaign)}
               targetLocked={Boolean(locked)}
@@ -1241,9 +1257,9 @@ function BenchmarkRunLauncherIntent({
             : refusal}
         </p>
       ) : null}
-      {error ? (
+      {error && refusedVersionIndex < 0 ? (
         <p role="alert" className="mb-2 font-mono text-[11px] text-err">
-          {error}
+          {error.message}
         </p>
       ) : null}
       {launched ? (

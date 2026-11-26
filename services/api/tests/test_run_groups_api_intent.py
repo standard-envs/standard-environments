@@ -2311,7 +2311,14 @@ async def test_a_version_outside_the_catalog_is_refused_before_any_job(
     )
 
     assert refused.status_code == 409, refused.text
-    assert "not a cataloged codex release" in refused.text
+    assert refused.json() == {
+        "detail": "'0.156.1; curl evil' is not a cataloged codex release",
+        "harness_version_refusal": {
+            "code": "uncataloged_harness_version",
+            "harness": "codex",
+            "version": "0.156.1; curl evil",
+        },
+    }
     assert (await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))) == 0
 
 
@@ -2393,7 +2400,15 @@ async def test_a_refused_sibling_launches_no_group_at_all(
     )
 
     assert refused.status_code == 409, refused.text
-    assert "compared version 2" in refused.json()["detail"]
+    assert refused.json() == {
+        "detail": "compared version 2: '0.153.0' is not a cataloged codex release",
+        "harness_version_refusal": {
+            "code": "uncataloged_harness_version",
+            "harness": "codex",
+            "version": "0.153.0",
+            "comparison_run": 2,
+        },
+    }
     assert await _group_count(session) == 0
     assert (await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))) == 0
 

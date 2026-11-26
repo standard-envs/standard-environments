@@ -938,6 +938,36 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   };
 }
 
+/** Keep a refused card editable in the benchmark launcher while admission still
+ *  uses the refused row. Consumers without editable versions only need the error. */
+export function useVersionFallbackRows(
+  devUserId: string,
+  picks: readonly CardPick[],
+  rowErrors: ReadonlyMap<string, Error>,
+) {
+  const queryClient = useQueryClient();
+  const refusedVersionPicks = picks.filter((pick) => {
+    const error = rowErrors.get(cardRowKey(pick));
+    return pick.harnessVersion && error instanceof api.ApiRequestError && error.status === 422;
+  });
+  const fallbackHarnesses = [...new Set(refusedVersionPicks.map((pick) => pick.harness))];
+  const unversionedPicks = refusedVersionPicks.map((pick) => ({ ...pick, harnessVersion: undefined }));
+  const fallbackResults = useQueries({
+    queries: fallbackHarnesses.map((harness) => {
+      const credentials = rowCredentials(unversionedPicks, harness);
+      return {
+        queryKey: queryKeys.agentModels(devUserId, harness, undefined, false, credentials),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          readCardRow(queryClient, devUserId, { harness }, credentials, signal, false),
+      };
+    }),
+  });
+  return new Map(refusedVersionPicks.flatMap((pick) => {
+    const row = fallbackResults[fallbackHarnesses.indexOf(pick.harness)]?.data;
+    return row ? [[cardRowKey(pick), row] as const] : [];
+  }));
+}
+
 /** Account judge catalogs re-read when the main VM stores a listing, with a bounded wait per credential. */
 export function useJudgeCatalog(devUserId: string, credentialId = "") {
   const key = JSON.stringify([devUserId, credentialId]);

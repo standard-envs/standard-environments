@@ -158,18 +158,21 @@ function targetsOnListedModels(
   return changed ? next : targets;
 }
 
+/** An available harness's target. Version-first mode allows the card to choose
+ *  a release before it has a model to select. */
 function targetFor(
   agent: AgentRosterEntry,
   preferredModel?: string,
   gateway?: "litellm",
   credentialId?: string,
+  pickVersionFirst = false,
 ): RunTargetSelection | null {
   if (agent.state !== "available") return null;
   const preferred =
     preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
   const fallback = preferred ? undefined : firstSelectableRoute(agent);
   const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
-  if (agent.modelCatalog.models && !providerModelId) return null;
+  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst) return null;
   gateway = gateway ?? fallback?.gateway;
   credentialId = credentialId ?? fallback?.credentialId;
   const gatewayRouted = agentUsesGatewayRoute(
@@ -216,6 +219,12 @@ function listingFor(row: AgentRosterEntry, key: string | undefined): boolean {
   return catalogIsListing(agentForCredential(row, key));
 }
 
+/** A usable sign-in whose default model read needs a release to list. */
+function needsExactRelease(row: AgentRosterEntry): boolean {
+  return row.harnessVersions?.versions.length === 0 && Boolean(row.satisfyingCredentialId) &&
+    row.modelCatalog.userListed === true && row.modelCatalog.reason === "listing_unsupported";
+}
+
 /** An option's refusal from its verdict; the model checks need its full row,
  *  so an unpicked option defers them to the pick. */
 function harnessReason(
@@ -245,15 +254,19 @@ function harnessReason(
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
   if (cards > 0) {
-    // Another card of a pickable harness is a version A/B while a release is unused;
-    // a kept pick that aged out of the roster window still counts as a release.
-    const listed = row?.harnessVersions?.versions ?? [];
-    const releases = listed.length
-      ? new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]).size
-      : 0;
-    return pickHarnessVersions && cards < Math.min(releases, MAX_COMPARED_VERSIONS)
-      ? undefined
-      : "already selected";
+    if (!pickHarnessVersions || !row?.harnessVersions || cards >= MAX_COMPARED_VERSIONS) {
+      return "already selected";
+    }
+    // A kept pick outside the live list also counts when adding a comparison card.
+    const listed = row.harnessVersions.versions;
+    if (listed.length === 0) {
+      // A successful exact read is enough to open another card for a recorded release.
+      return own.some((target) => target.harnessVersion && cardRow(targetRows, target))
+        ? undefined
+        : "already selected";
+    }
+    const releases = new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]);
+    return cards < releases.size ? undefined : "already selected";
   }
   if (!row) return undefined;
   const credentialId = targets[0]?.credentialId;
@@ -319,7 +332,7 @@ function harnessReason(
   ) {
     return "different satisfying credential";
   }
-  if (row.modelCatalog.models && !firstSelectableModel(row)) {
+  if (row.modelCatalog.models && !firstSelectableModel(row) && !(pickHarnessVersions && needsExactRelease(row))) {
     return (
       catalogUnavailableReasonLabel(
         row.modelCatalog.reason,
@@ -608,11 +621,14 @@ export function AgentSelector({
   onModelSamplingPending,
   onModelSettingsReady,
   pickHarnessVersions = false,
+  requireHarnessVersion = false,
+  harnessVersionError,
   ownRoutesOnly = false,
   targetLocked = false,
   onLoadAgentModels: loadAgentModels,
   rows,
   rowErrors = NO_ROW_ERRORS,
+  versionFallbackRows,
   unreadable = NO_UNREADABLE,
 }: {
   /** Every agent's verdict: the options. */
@@ -621,6 +637,8 @@ export function AgentSelector({
   rows: ReadonlyMap<string, AgentRosterEntry>;
   /** Picked agents whose full read failed. */
   rowErrors?: ReadonlyMap<string, Error>;
+  /** Unversioned display rows for cards whose exact release was refused. */
+  versionFallbackRows?: ReadonlyMap<string, AgentRosterEntry>;
   /** List rows this bundle could not read; shown disabled. */
   unreadable?: readonly UnreadableAgent[];
   targets: readonly RunTargetSelection[];
@@ -672,6 +690,10 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
+  /** Campaign start must pin a release even without live suggestions. */
+  requireHarnessVersion?: boolean;
+  /** Launch refusal associated with the attempted pin on one card. */
+  harnessVersionError?: { index: number; message: string };
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
    *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
@@ -1133,6 +1155,7 @@ export function AgentSelector({
       joiningGateway ? selected?.providerModelId : undefined,
       joiningGateway ? "litellm" : undefined,
       joiningGateway ? selected?.credentialId : undefined,
+      pickHarnessVersions && needsExactRelease(agent),
     );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
@@ -1244,9 +1267,11 @@ export function AgentSelector({
       ) : null}
       <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
-          const rosterAgent = rows.get(cardRowKey(target));
+          const key = cardRowKey(target);
+          const versionFallback = versionFallbackRows?.get(key);
+          const rosterAgent = rows.get(key) ?? versionFallback;
+          const rowError = rowErrors.get(key);
           if (!rosterAgent) {
-            const rowError = rowErrors.get(cardRowKey(target));
             return (
               <li
                 key={`${target.harness}-${index}`}
@@ -1576,9 +1601,12 @@ export function AgentSelector({
                 <fieldset className="contents" disabled={targetLocked}>
                   <HarnessVersionPicker
                     harness={target.harness}
-                    index={index}
                     versions={agent.harnessVersions}
                     value={target.harnessVersion}
+                    requiresPin={requireHarnessVersion}
+                    error={versionFallback && rowError
+                      ? rowError.message
+                      : harnessVersionError?.index === index ? harnessVersionError.message : undefined}
                     onChange={(version) =>
                       emitTargets(
                         targets.map((item, itemIndex) =>

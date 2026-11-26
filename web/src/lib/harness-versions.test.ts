@@ -7,6 +7,7 @@ import {
   cardRow,
   cardRowKey,
   carryHarnessVersions,
+  harnessVersionRefusalIndex,
   harnessVersionsFor,
   stalledIfOverdue,
   resolvedHarnessVersion,
@@ -69,7 +70,30 @@ describe("resolvedHarnessVersion", () => {
   });
 });
 
+describe("harnessVersionRefusalIndex", () => {
+  it("uses the attempted comparison group when two cards share the same release", () => {
+    const targets = [
+      target("codex"),
+      target("claude-code"),
+      target("codex", { harnessVersion: "0.156.1", providerModelId: "openai/gpt-5.5" }),
+    ];
+    const detail = { harness: "codex", version: "0.156.1" };
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 2 }, roster, targets)).toBe(2);
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 1 }, roster, targets)).toBe(0);
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 4 }, roster, targets, 2)).toBe(2);
+    expect(harnessVersionRefusalIndex({ ...detail, comparisonRun: 2 }, roster, targets, 2)).toBe(0);
+  });
+});
+
 describe("siblingDuplicateRefusal", () => {
+  it("refuses a blank arm beside an explicit pin in either order when no live release exists", () => {
+    const empty = { ...codex, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } };
+    const blank = target("codex");
+    const pinned = target("codex", { harnessVersion: "0.155.0" });
+    expect(siblingDuplicateRefusal([empty], [blank, pinned])).toMatch(/choose a cataloged release/i);
+    expect(siblingDuplicateRefusal([empty], [pinned, blank])).toMatch(/choose a cataloged release/i);
+  });
+
   it("refuses a blank pick beside an explicit pick of the same newest release", () => {
     const refusal = siblingDuplicateRefusal(roster, [
       target("codex"),
@@ -116,14 +140,14 @@ describe("siblingDuplicateRefusal", () => {
     expect(siblingDuplicateRefusal([five], cards.slice(0, 4))).toBeNull();
   });
 
-  it("treats an empty release list as unpickable (Codex, PR 491)", () => {
+  it("requires explicit pins on both comparison cards when the live list is empty", () => {
     const empty = {
       name: "codex",
       harnessVersions: { versions: [], newestVersion: null, syncedAt: null },
     } as unknown as AgentRosterEntry;
     expect(
       siblingDuplicateRefusal([empty], [target("codex"), target("codex", { providerModelId: "x/y" })]),
-    ).toMatch(/cannot pick a version/);
+    ).toMatch(/choose a cataloged release/i);
   });
 });
 
@@ -154,10 +178,24 @@ describe("harnessVersionsFor", () => {
     expect(resolvedHarnessVersion([unversioned], pick)).toBeUndefined();
   });
 
-  it("keeps a pick that aged out of the roster window (code review, PR 499)", () => {
+  it("keeps a recorded pick absent from the live suggestions (code review, PR 499)", () => {
     const aged = target("codex", { harnessVersion: "0.140.0" });
     expect(harnessVersionsFor(roster, [aged])).toEqual({ codex: "0.140.0" });
     expect(resolvedHarnessVersion(roster, aged)).toBe("0.140.0");
+  });
+
+  it("preserves an explicit pin when the versionable harness has no live releases", () => {
+    const empty = {
+      ...roster[0]!,
+      harnessVersions: { versions: [], newestVersion: null, syncedAt: null },
+    };
+    const recorded = target("codex", { harnessVersion: "0.140.0" });
+    expect(harnessVersionsFor([empty], [recorded])).toEqual({ codex: "0.140.0" });
+  });
+
+  it("leaves an untouched card unpinned when the versionable harness has no live releases", () => {
+    const empty = { ...codex, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } };
+    expect(harnessVersionsFor([empty], [target("codex")])).toEqual({});
   });
 });
 

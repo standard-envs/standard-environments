@@ -665,6 +665,17 @@ function agentRosterWire(name: string) {
 }
 
 describe("fetchAgentModels", () => {
+  it("preserves the HTTP status and refusal from a release-specific roster read", async () => {
+    const detail = "antigravity-cli has no release '9.9.9'";
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ detail }, { status: 422 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(client.fetchAgentModels("antigravity-cli", undefined, "9.9.9"))
+      .rejects.toMatchObject({ name: "ApiRequestError", status: 422, message: detail });
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), "http://local");
+    expect(url.searchParams.get("version")).toBe("9.9.9");
+  });
+
   it("names each sign-in whose model list the read loads (#1784)", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       Response.json({ items: [agentRosterWire("codex")], total: 1, limit: 50, offset: 0 }),

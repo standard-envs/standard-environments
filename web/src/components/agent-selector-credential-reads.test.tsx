@@ -256,7 +256,10 @@ describe("AgentSelector own-key route picks", () => {
       screen.getByRole("combobox", { name: "goose route" }),
       `byok:${OTHER_CREDENTIAL_ID}`,
     );
-    await user.selectOptions(screen.getByRole("combobox", { name: "goose version" }), "1.3.0");
+    const picker = screen.getByRole("combobox", { name: "goose version" });
+    await user.clear(picker);
+    await user.type(picker, "1.3.0");
+    await user.tab();
     await release();
     // The card is on a new release, so the pick reads that release's row naming the key.
     await waitFor(() => expect(load).toHaveBeenCalledWith("goose", OTHER_CREDENTIAL_ID, "1.3.0"));
@@ -449,10 +452,10 @@ describe("AgentSelector sign-in switches", () => {
     );
 
     await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "claude-code version" }),
-      "2.1.270",
-    );
+    const picker = screen.getByRole("combobox", { name: "claude-code version" });
+    await user.clear(picker);
+    await user.type(picker, "2.1.270");
+    await user.tab();
     await release();
     // The card is on a new release, so the switch reads that release's row too.
     await waitFor(() =>

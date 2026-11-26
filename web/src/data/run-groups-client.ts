@@ -9,9 +9,9 @@ import {
   type SandboxStage,
 } from "./runs-client";
 import {
-  ApiRequestError,
   credentialSourceWireSchema,
   judgeSelectorsWireSchema,
+  launchRequestError,
   requestErrorDetail,
   sandboxBody,
 } from "./client";
@@ -1187,10 +1187,7 @@ export async function submitComparison(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new ApiRequestError(
-      requestErrorDetail(payload, response.status, "Run group"),
-      response.status,
-    );
+    throw launchRequestError(payload, response.status, "Run group");
   }
   const wire = comparisonWireSchema.parse(payload);
   return { comparisonId: wire.comparison_id, groups: wire.groups.map(fromWire) };
@@ -1218,10 +1215,7 @@ export async function submitRunGroupBody(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new ApiRequestError(
-      requestErrorDetail(payload, response.status, "Run group"),
-      response.status,
-    );
+    throw launchRequestError(payload, response.status, "Run group");
   }
   return fromWire(groupWireSchema.parse(payload));
 }

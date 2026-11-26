@@ -701,6 +701,9 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.add_exception_handler(Exception, _unhandled_error_response)
     app.add_exception_handler(LaneOutputUnavailable, _lane_output_unavailable)
     app.add_exception_handler(TaskStorageUnreachable, _task_storage_unreachable)
+    app.add_exception_handler(
+        run_groups.HarnessVersionConflict, run_groups.harness_version_conflict_response
+    )
     for error_type in (
         AuthoringNotFound,
         AuthoringConflict,

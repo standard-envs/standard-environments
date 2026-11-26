@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -4860,7 +4861,10 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
     assert by_kind["api_key"]["model_catalog"]["reason"] == "credential_unusable"
 
 
-async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
+async def _catalog_releases(
+    session: AsyncSession, harness: str, rows, *, source: str = "npm"
+) -> None:
+    """Insert catalog rows with release dates and optional withdrawal."""
     from ge_api.db.tables.harness_releases import HarnessReleaseRow
 
     now = datetime.now(UTC)
@@ -4870,7 +4874,7 @@ async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
                 harness=harness,
                 version=version,
                 published_at=now - timedelta(days=days_old),
-                source="npm",
+                source=source,
                 first_seen_at=now,
                 last_seen_at=now,
                 withdrawn_at=now if withdrawn else None,
@@ -4879,12 +4883,13 @@ async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
     await session.flush()
 
 
-def _enable_harness_versions(api_app, *, window: int) -> None:
+def _enable_harness_versions(api_app) -> None:
+    """Expose the release catalog through the fixture's roster."""
     services = api_app.state.services
     api_app.state.services = dataclasses.replace(
         services,
         settings=services.settings.model_copy(
-            update={"harness_versions_enabled": True, "harness_version_window": window}
+            update={"harness_versions_enabled": True}
         ),
     )
 
@@ -4895,30 +4900,43 @@ async def _roster_items(client: httpx.AsyncClient, user_id: str) -> dict[str, di
     return {row["name"]: row for row in response.json()["items"]}
 
 
-async def test_the_roster_lists_the_newest_live_releases_in_the_window(
+async def test_the_roster_lists_every_live_release_newest_first(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
+    """A prior release stays available as more releases are cataloged."""
     await _catalog_releases(
         session,
-        "claude-code",
-        [("2.1.280", 1, True), ("2.1.279", 2, False), ("2.1.278", 3, False)]
-        + [("2.1.270", 10, False)],
+        "antigravity-cli",
+        [("1.5.19", 0, True)]
+        + [(f"1.5.{patch}", 19 - patch, False) for patch in range(8, 19)],
     )
-    _enable_harness_versions(api_app, window=2)
+    _enable_harness_versions(api_app)
 
     items = await _roster_items(client, users["contributor"])
 
-    versions = items["claude-code"]["harness_versions"]
+    versions = items["antigravity-cli"]["harness_versions"]
     # The withdrawn newest is skipped by the list and by the frozen default alike.
-    assert versions["versions"] == ["2.1.279", "2.1.278"]
-    assert versions["newest_version"] == "2.1.279"
+    assert versions["versions"] == [
+        "1.5.18",
+        "1.5.17",
+        "1.5.16",
+        "1.5.15",
+        "1.5.14",
+        "1.5.13",
+        "1.5.12",
+        "1.5.11",
+        "1.5.10",
+        "1.5.9",
+        "1.5.8",
+    ]
+    assert versions["newest_version"] == "1.5.18"
     assert versions["synced_at"] is not None
 
 
 async def test_a_harness_without_a_release_row_offers_no_versions(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
 
     items = await _roster_items(client, users["contributor"])
 
@@ -4926,12 +4944,79 @@ async def test_a_harness_without_a_release_row_offers_no_versions(
     assert items["aider"]["harness_versions"] is None
 
 
+async def test_roster_release_suggestions_select_only_version_strings(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The roster query projects versions without reading installer artifacts."""
+    from ge_api.services.agents import _harness_versions
+
+    await _catalog_releases(session, "antigravity-cli", [("1.5.18", 0, False)])
+    query = AsyncMock(wraps=session.scalars)
+    monkeypatch.setattr(session, "scalars", query)
+
+    await _harness_versions(session, "antigravity-cli")
+
+    query.assert_awaited_once()
+    assert list(query.await_args.args[0].selected_columns.keys()) == ["version"]
+
+
+async def test_roster_checks_the_pin_before_reading_an_unversioned_model_list(
+    client: httpx.AsyncClient,
+    api_app,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate exact releases before any model read, including withdrawn rows."""
+    from ge_api.routers import agents as agents_router
+
+    _enable_harness_versions(api_app)
+    await _catalog_releases(
+        session, "grok-build", [("1.0.62", 1, True)], source="channel"
+    )
+    read_roster = AsyncMock(wraps=agents_router.list_agent_roster)
+    monkeypatch.setattr(agents_router, "list_agent_roster", read_roster)
+    headers = as_user(users["contributor"])
+    known = await client.get(
+        "/agents", params={"agent": "grok-build", "version": "1.0.62"}, headers=headers
+    )
+    assert known.status_code == 200, known.text
+    read_roster.assert_awaited_once()
+    read_roster.reset_mock()
+    unknown = await client.get(
+        "/agents", params={"agent": "grok-build", "version": "9.9.9"}, headers=headers
+    )
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["detail"] == "grok-build has no release '9.9.9'"
+    read_roster.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("agent", "enabled"), [("grok-build", False), ("aider", True)])
+async def test_roster_keeps_existing_reads_when_a_harness_has_no_picker(
+    client: httpx.AsyncClient, api_app, users: dict[str, str], agent: str, enabled: bool
+) -> None:
+    """Preserve the roster row when exact release picking does not apply."""
+    if enabled:
+        _enable_harness_versions(api_app)
+
+    response = await client.get(
+        "/agents",
+        params={"agent": agent, "version": "9.9.9"},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    (item,) = response.json()["items"]
+    assert item["name"] == agent
+    assert item["harness_versions"] is None
+
+
 async def test_agy_offers_its_cataloged_github_releases_newest_first(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
     """Harbor's agy installer pins a release since harbor-patches #17, so a round
     recorded at 1.1.28 can be completed at 1.1.28."""
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
     await _catalog_releases(
         session, "antigravity-cli", [("1.2.14", 1, False), ("1.1.28", 22, False)]
     )
@@ -4947,7 +5032,7 @@ async def test_cursor_offers_its_cataloged_lab_versions_newest_first(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
     """A cataloged Cursor lab version is offered, newest first."""
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
     await _catalog_releases(
         session,
         "cursor-cli",
@@ -4964,7 +5049,7 @@ async def test_cursor_offers_its_cataloged_lab_versions_newest_first(
 async def test_a_release_row_with_no_catalog_rows_has_an_empty_list(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
 
     items = await _roster_items(client, users["contributor"])
 

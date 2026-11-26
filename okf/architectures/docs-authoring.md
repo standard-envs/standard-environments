@@ -112,6 +112,7 @@ reasoning effort, and that Grok Build's `context window` takes a whole number of
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
+The Agent section also explains choosing or typing Version, the newest-release default, the catalog check, and the campaign join's pinned version.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
 harnesses offer `disable web search`, with the values and default it states.
 `test_run_setup_names_the_unrouted_saved_key_refusal` checks that the Agent paragraph gives Run's words for a key

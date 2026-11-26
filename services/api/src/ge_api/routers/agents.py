@@ -25,6 +25,10 @@ from ge_api.schemas import (
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
+from ge_api.services.harness_releases import (
+    UncatalogedHarnessVersion,
+    freeze_harness_versions,
+)
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     single_provider_catalog,
@@ -34,6 +38,7 @@ from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.model_catalogs import rank_and_filter_models
 from ge_core.agent_catalog import AgentCatalog
+from ge_core.harbor.harness_releases import harness_release
 from ge_core.ports.model_gateway import CatalogModel
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -84,6 +89,25 @@ async def list_agents(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
         )
+    versions_enabled = services.settings.harness_versions_enabled
+    if (
+        agent is not None
+        and version is not None
+        and versions_enabled
+        and harness_release(agent) is not None
+    ):
+        try:
+            await freeze_harness_versions(
+                session,
+                harnesses=(agent,),
+                requested={agent: version},
+                enabled=versions_enabled,
+            )
+        except UncatalogedHarnessVersion as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{agent} has no release {version!r}",
+            ) from exc
     # The repo's one idiom for the app's maker (deps.get_session and eight routes).
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     # A stale public endpoint is re-probed after this response; the read never waits.
@@ -128,11 +152,7 @@ async def list_agents(
             cheaperinference_byok_enabled=(
                 services.settings.cheaperinference_byok_enabled
             ),
-            harness_version_window=(
-                services.settings.harness_version_window
-                if services.settings.harness_versions_enabled
-                else None
-            ),
+            harness_versions_enabled=versions_enabled,
             owner_keys_routes=owner_keys_routes,
             only=agent,
             include_models=not defer_models,

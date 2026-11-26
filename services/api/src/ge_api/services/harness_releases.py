@@ -25,10 +25,12 @@ from ge_core.harbor.harness_releases import (
 
 __all__ = [
     "HarnessVersionRefused",
+    "UncatalogedHarnessVersion",
     "freeze_harness_versions",
     "HarnessSyncOutcome",
     "HarnessSyncReport",
     "sync_harness_releases",
+    "live_release_versions",
     "newest_releases",
     "newest_release",
     "is_cataloged",
@@ -202,11 +204,9 @@ async def sync_harness_releases(
             await client.aclose()
 
 
-async def newest_releases(
-    session: AsyncSession, harness: str, limit: int = 10
-) -> list[HarnessReleaseRow]:
-    """*harness*'s live releases, newest `published_at` first, then later first seen."""
-    result = await session.scalars(
+def _ordered_live_releases(harness: str) -> sa.Select[tuple[HarnessReleaseRow]]:
+    """The shared live release filter and ordering for a harness."""
+    return (
         sa.select(HarnessReleaseRow)
         .where(
             HarnessReleaseRow.harness == harness,
@@ -216,8 +216,22 @@ async def newest_releases(
             HarnessReleaseRow.published_at.desc(),
             HarnessReleaseRow.first_seen_at.desc(),
         )
-        .limit(limit)
     )
+
+
+async def live_release_versions(session: AsyncSession, harness: str) -> list[str]:
+    """Read the picker's live version strings in newest-first order."""
+    values = await session.scalars(
+        _ordered_live_releases(harness).with_only_columns(HarnessReleaseRow.version)
+    )
+    return list(values)
+
+
+async def newest_releases(
+    session: AsyncSession, harness: str, limit: int | None = None
+) -> list[HarnessReleaseRow]:
+    """*harness*'s live releases, newest `published_at` first, then later first seen."""
+    result = await session.scalars(_ordered_live_releases(harness).limit(limit))
     return list(result)
 
 
@@ -245,6 +259,16 @@ async def last_synced_at(session: AsyncSession, harness: str) -> datetime | None
 
 class HarnessVersionRefused(ValueError):
     """A harness version pick the catalog or the feature switch does not allow."""
+
+
+class UncatalogedHarnessVersion(HarnessVersionRefused):
+    """A specific harness/version pair the release catalog cannot admit."""
+
+    def __init__(self, harness: str, version: str) -> None:
+        """Keep the harness and version the catalog refused."""
+        super().__init__(f"{version!r} is not a cataloged {harness} release")
+        self.harness = harness
+        self.version = version
 
 
 async def freeze_harness_versions(
@@ -282,9 +306,7 @@ async def freeze_harness_versions(
                 frozen[harness] = newest.version
             continue
         if not row.admits(pick) or not await is_cataloged(session, harness, pick):
-            raise HarnessVersionRefused(
-                f"{pick!r} is not a cataloged {harness} release"
-            )
+            raise UncatalogedHarnessVersion(harness, pick)
         frozen[harness] = pick
     return frozen
 

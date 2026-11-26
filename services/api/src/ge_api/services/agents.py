@@ -32,7 +32,7 @@ from ge_api.services.credentials import (
     preferred_credential,
     unusable_reason,
 )
-from ge_api.services.harness_releases import last_synced_at, newest_releases
+from ge_api.services.harness_releases import last_synced_at, live_release_versions
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_scope,
@@ -280,15 +280,15 @@ def _openrouter_compatible(
 
 
 async def _harness_versions(
-    session: AsyncSession, harness: str, window: int | None
+    session: AsyncSession, harness: str
 ) -> HarnessVersionsRead | None:
-    """The picker's releases, or None when versions are off or not pickable."""
-    if window is None or harness_release(harness) is None:
+    """The picker's live releases, or None when the harness cannot be pinned."""
+    if harness_release(harness) is None:
         return None
-    releases = await newest_releases(session, harness, limit=window)
+    versions = await live_release_versions(session, harness)
     return HarnessVersionsRead(
-        versions=[release.version for release in releases],
-        newest_version=releases[0].version if releases else None,
+        versions=versions,
+        newest_version=versions[0] if versions else None,
         synced_at=await last_synced_at(session, harness),
     )
 
@@ -516,7 +516,7 @@ async def list_agent_roster(
     platform_gateway_models: Sequence[CatalogModel] = (),
     self_hosted_catalog: ModelCatalog | None = None,
     cheaperinference_byok_enabled: bool = False,
-    harness_version_window: int | None = None,
+    harness_versions_enabled: bool = False,
     owner_keys_routes: bool = True,
     only: str | None = None,
     include_models: bool = True,
@@ -625,13 +625,15 @@ async def list_agent_roster(
         public_openrouter = openrouter_catalog or platform_openrouter_catalog
         listed_row = catalogs.provider_for_harness(definition.name)
         if (
-            include_models
+            not harness_versions_enabled
+            and include_models
             and harness_version is not None
             and listed_row is not None
             and listed_row.catalog_source is CatalogSource.USER_LISTED
             and any(key.provider is listed_row.credential_provider for key in offered)
         ):
-            # An uncataloged release is refused even when no list is derived (#1784).
+            # With the picker off, a stored list still validates its release
+            # even when several sign-ins leave no list selected (#1784).
             await listing_key(session, listed_row, harness_version)
 
         # Sequential on purpose: each call may refresh() a row on the shared
@@ -1014,10 +1016,10 @@ async def list_agent_roster(
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
                 launch_options=_launch_options(definition),
-                harness_versions=await _harness_versions(
-                    session,
-                    definition.name,
-                    harness_version_window if include_models else None,
+                harness_versions=(
+                    await _harness_versions(session, definition.name)
+                    if harness_versions_enabled and include_models
+                    else None
                 ),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 **_compaction_facts(definition.name),
