@@ -732,6 +732,8 @@ async def index_prepared_bundles(
 ) -> list[IngestResult]:
     """`index_prepared_bundle` for bundles of distinct identities, one statement a step
     for the list; the first refused bundle raises what indexing it alone would."""
+    # Identities and digests arrive distinct: `_validate_manifest` refuses a repeated
+    # harbor_name, and `_validate_task_snapshot` binds it to task.toml, which is hashed.
     pairs = [(item.metadata.org, item.metadata.name) for item in prepared]
     await lock_task_identities(session, pairs)
 
