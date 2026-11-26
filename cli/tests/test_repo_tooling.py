@@ -764,8 +764,12 @@ def _system_design_page() -> tuple[str, list[tuple[str, str]], re.Match[str]]:
 
 
 def _attributes(tag: str) -> dict[str, str]:
-    """Read one tag's double-quoted attributes by their full names, in any order."""
-    return dict(re.findall(r'(?<![\w:-])([\w:-]+)="([^"]*)"', tag))
+    """Read one tag's attributes by their full names, in any order, quoted either way
+    or unquoted."""
+    pairs = re.findall(
+        r"""(?<![\w:-])([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", tag
+    )
+    return {name: double or single or bare for name, double, single, bare in pairs}
 
 
 def test_okf_system_design_map_fits_its_wrapper() -> None:
