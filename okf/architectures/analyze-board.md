@@ -1453,7 +1453,11 @@ Only `testing.py` and tests clear the record (`forget_for_harness`), where a tes
 for a request's commit: the API harness's request session, `drain_queued`, the publish
 scope `session_scope_for` and the public-analysis `_pass`. The
 catalog test's seed (`test_leaderboard_model_catalog.py`) commits its queued scores before
-it saves a setup, as production's separate requests do.
+it saves a setup, as production's separate requests do. `worker_sessions` share the test's
+transaction id, so the run-list `_answer_asks` (`test_run_withheld.py`) re-stamps the
+test's queued rows with `xact_id` 0 before its worker pass, so a worker commit's
+`project_pending` leaves them to the drain, as in production, where the worker runs in its
+own transaction.
 
 ## The pass's timing line
 

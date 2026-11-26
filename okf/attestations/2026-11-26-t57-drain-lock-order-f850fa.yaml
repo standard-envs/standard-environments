@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for forget_for_harness, session_scope_for, _pass, test stand-ins, LockOrderError and lock stage: no sentence on them. The change is test-only and touches no campaign behavior. The note was not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T02:30:13.322905Z"
+  kind: reread
+  status: pass
+  method: "Reread the forget_for_harness paragraph of the lock-order section against testing.worker_sessions (create_savepoint on the test's connection), score_projection.project_pending (claims rows whose xact_id is txid_current_if_assigned), _project_families and project_on_commit, and the re-stamp in test_run_withheld._answer_asks; the rest of the note was not read."
+  details: "The paragraph now also says _answer_asks re-stamps the test's queued rows with xact_id 0 before its worker pass, since worker_sessions share the test's transaction id."
