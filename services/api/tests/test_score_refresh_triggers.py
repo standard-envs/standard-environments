@@ -1,15 +1,22 @@
 """Source writes queue their task family for re-projection in the same transaction."""
 
 from collections import Counter
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+from test_custom_benchmark_rounds_api import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
 
 from ge_api.db.tables import (
     JobSubmission,
     ScoreRefreshQueue,
+    TaskShare,
     Trial,
     TrialCriterionResult,
     TrialMetricProjection,
@@ -25,6 +32,20 @@ async def _queued(session) -> Counter[tuple[str, str]]:
         sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
     )
     return Counter(tuple(row) for row in rows.all())
+
+
+async def _queued_rows(session) -> list[tuple[str, str, UUID | None, bool]]:
+    """Every queued change: family, job (None for the family) and whether an insert
+    queued it."""
+    rows = await session.execute(
+        sa.select(
+            ScoreRefreshQueue.task_org,
+            ScoreRefreshQueue.task_name,
+            ScoreRefreshQueue.job_id,
+            ScoreRefreshQueue.queued_by_insert,
+        )
+    )
+    return [(r.task_org, r.task_name, r.job_id, r.queued_by_insert) for r in rows]
 
 
 async def _seeded(session):
@@ -247,3 +268,20 @@ async def test_a_trial_joining_a_job_queues_every_family_in_that_job(session, us
     await session.execute(sa.delete(ScoreRefreshQueue))
     await session.execute(sa.delete(Trial).where(Trial.trial_id == other.trial_id))
     assert set(await _queued(session)) == families
+
+
+async def test_a_task_share_grant_and_revoke_queue_the_family_but_can_edit_does_not(
+    session, users
+):
+    """A share row decides who may read the family's runs, so its insert and delete
+    queue the family; `can_edit` decides nothing a viewer reads."""
+    task, *_ = await _seeded(session)
+    mine = TaskShare.task_id == task.task_id
+    session.add(TaskShare(task_id=task.task_id, user_id=STRANGER, granted_by=OWNER))
+    await session.flush()
+    assert await _queued_rows(session) == [(task.org, task.name, None, True)]
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(sa.update(TaskShare).where(mine).values(can_edit=True))
+    assert await _queued_rows(session) == []
+    await session.execute(sa.delete(TaskShare).where(mine))
+    assert await _queued_rows(session) == [(task.org, task.name, None, False)]
