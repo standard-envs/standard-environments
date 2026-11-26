@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "The Open Code Review evals"
-description: "How a Harbor trial runs Alibaba's Open Code Review on a real General Environments change: a grouping agent, one reviewer agent per file group it makes, then a report step, each a fresh agent session; the generator in the public fork, the tasks for this repository's changes in a private copy of it, the collect hook, the grader, and what a 0 means."
+description: "How a Harbor trial runs Alibaba's Open Code Review on a real General Environments change: a grouping agent, one reviewer agent per file group it makes, then a report step, each agent a fresh session; the generator in the public fork, the tasks for this repository's changes in a private copy of it, the collect hook, the grader, and what a 0 means."
 resource: "packages/plugins/code-review/evals/team-tasks/ge-d04/task.toml"
 status: draft
 tags: [code-review, open-code-review, evals, multi-step, rewardkit]
@@ -23,7 +23,7 @@ covers: []
 
 # The Open Code Review evals
 
-These evals grade Alibaba's Open Code Review (OCR) on the same pull requests the [code-review team](code-review-plugin.md) is graded on, so one benchmark compares models on reviews with known answers. OCR reviews a change in three stages: it groups the changed files, a sub-agent reviews each group, and the comments are checked and reported. A trial runs those stages as Harbor steps. Each step is a fresh agent session with its own trajectory, and only the last step is scored.
+These evals grade Alibaba's Open Code Review (OCR) on the same pull requests the [code-review team](code-review-plugin.md) is graded on, so one benchmark compares models on reviews with known answers. OCR reviews a change in three stages: it groups the changed files, a sub-agent reviews each group, and the comments are checked and reported. A trial runs those stages as Harbor steps. Each step that starts an agent gives it a fresh session with its own trajectory, a step with no work for an agent starts none, and only the last step is scored.
 
 None of it is in this repository. The generator, OCR's skills and a small public set built from the public `code_review` cases live in the public fork `davidbzyk/open-code-review`. The tasks for this repository's changes live in `davidbzyk/open-code-review-private`, a private copy of that fork, because each one carries a snapshot of this repository; they never go to the public fork. This repository supplies the cases: the generator reads the code-review team tasks here at a pinned commit.
 
@@ -55,7 +55,7 @@ The grouping agent decides, during the trial. Harbor fixes a task's steps before
 
 `ocr delegate group` calls the same `groupDiffs` function `ocr review` calls, with a stand-in where the model sits, so the request, the thresholds and the guards are OCR's own and cannot drift from it (`internal/agent/delegate_grouping.go` in the fork).
 
-OCR reviews every changed file here, because every `ocr` call gets `ocr-rule.json`, `{"include": ["**/*"]}`. Out of the box OCR skips tests and Markdown, and one ge-d04 known issue is in a Markdown file.
+OCR reviews every changed file here, because the two `ocr delegate group` calls, which choose the files, and each reviewer's `ocr delegate rule` call get `ocr-rule.json`, `{"include": ["**/*"]}`. `ocr delegate merge` takes no rule. Out of the box OCR skips tests and Markdown, and one ge-d04 known issue is in a Markdown file.
 
 ## Where each part lives
 
