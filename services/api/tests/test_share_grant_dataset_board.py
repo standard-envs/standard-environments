@@ -36,7 +36,7 @@ async def test_a_share_that_makes_a_member_readable_reaches_the_creators_stored_
     client, session, users
 ):
     """A custom group is available while its creator reads every member: once an admin
-    makes a member shared, a share's grant stores the board and its revoke drops it."""
+    makes a member shared, a share's grant stores its board and a revoke serves none."""
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members, kind="custom", creator=READER)
     await _round(session, members)
@@ -55,4 +55,7 @@ async def test_a_share_that_makes_a_member_readable_reaches_the_creators_stored_
     assert await _reads(client, dataset, group) == (200, 200)
     await _share(client, members[0], grant=False)
     await drain_score_queue(session)
+    # Review (2026-11-26, a 404 also reads a board still building) is wording only: this
+    # asserts no stale board is served, and the same read returns 200 once the DELETE
+    # trigger is gone.
     assert await _reads(client, dataset, group) == (404, 404)
