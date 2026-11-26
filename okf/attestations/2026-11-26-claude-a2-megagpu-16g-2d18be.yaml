@@ -1,0 +1,21 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/a2-megagpu-16g"
+  at: "2026-11-26T11:33:24.902579Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks paragraph against gpus.py GPU_OFFERINGS, GpuOffering.type_zones, _A2_HIGH, _A2_MEGA_ZONES, _NAMED_SIZES and zones_for, and the a2-megagpu-16g size and zones recorded on 2026-11-25. The rest of the note was not re-read."
+  details: "GPU tasks: a2-megagpu-16g registered for 16 A100s with its own us-central1 zones through type_zones."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/a2-megagpu-16g"
+  at: "2026-11-26T11:33:25.878968Z"
+  kind: reread
+  status: pass
+  method: "Read the Quota paragraph's A2 sentences against gpus.py _NAMED_SIZES and gpu_of, and placement eligible_candidates' GPU row counting. The rest of the note was not re-read."
+  details: "Quota: a2-megagpu-16g is a shape and counts 16 GPUs on NVIDIA_A100_GPUS and GPUS_ALL_REGIONS."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-megagpu-16g"
+  at: "2026-11-26T11:33:27.347734Z"
+  kind: reread
+  status: pass
+  method: "Read the Task format paragraph against the task-format.json gpus, gpu_types row and test_docs_seed_content.py's GPU row tests. The rest of the note was not re-read."
+  details: "Task format: the GPU row states the 16-GPU A100 VM's 96 vCPU total, held to the registry."
