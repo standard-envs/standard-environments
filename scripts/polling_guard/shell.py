@@ -33,15 +33,15 @@ def shell_closing(source: str, start: int, left: str, right: str) -> int:
     return len(source)
 
 
-def arithmetic_end(source: str) -> int:
+def arithmetic_end(source: str, quoted_newlines: bool = False) -> int:
     """Find a simple arithmetic expansion's end, skipping nested commands."""
     offset, depth = 3, 2
     while offset < len(source) and depth:
         if source.startswith("$(", offset):
             if source.startswith("$((", offset):
-                length = arithmetic_end(source[offset:])
+                length = arithmetic_end(source[offset:], quoted_newlines)
             else:
-                masked = mask_shell(source[offset:])
+                masked = mask_shell(source[offset:], quoted_newlines=quoted_newlines)
                 end = shell_closing(masked, 1, "(", ")")
                 length = end + 1
             offset += length
@@ -53,7 +53,11 @@ def arithmetic_end(source: str) -> int:
 
 
 def mask_parameter(
-    source: str, *, words: bool = False, outer_double: bool = False
+    source: str,
+    *,
+    words: bool = False,
+    outer_double: bool = False,
+    quoted_newlines: bool = False,
 ) -> tuple[str, int] | None:
     """Mask a parameter expansion's data while retaining command substitutions."""
     masked = ["\n" if char == "\n" else " " for char in source]
@@ -62,6 +66,8 @@ def mask_parameter(
     offset, quote = 2, ""
     while offset < len(source):
         char = source[offset]
+        if quoted_newlines and quote and char == "\n":
+            masked[offset] = " "
         if char == "\\":
             offset += 2
             continue
@@ -74,7 +80,10 @@ def mask_parameter(
             continue
         if quote != "'" and source.startswith("${", offset):
             nested = mask_parameter(
-                source[offset:], words=words, outer_double=outer_double or quote == '"'
+                source[offset:],
+                words=words,
+                outer_double=outer_double or quote == '"',
+                quoted_newlines=quoted_newlines,
             )
             if nested is None:
                 return None
@@ -84,10 +93,16 @@ def mask_parameter(
             continue
         if quote != "'" and source.startswith("$(", offset):
             if source.startswith("$((", offset):
-                length = arithmetic_end(source[offset:])
-                text = mask_shell(source[offset : offset + length], words=words)
+                length = arithmetic_end(source[offset:], quoted_newlines)
+                text = mask_shell(
+                    source[offset : offset + length],
+                    words=words,
+                    quoted_newlines=quoted_newlines,
+                )
             else:
-                text = mask_shell(source[offset:], words=words)
+                text = mask_shell(
+                    source[offset:], words=words, quoted_newlines=quoted_newlines
+                )
                 end = shell_closing(text, 1, "(", ")")
                 if end == len(text):
                     return None
@@ -99,6 +114,16 @@ def mask_parameter(
             return "".join(masked[: offset + 1]), offset + 1
         offset += 1
     return None
+
+
+def _odd_dollars(source: str, offset: int) -> bool:
+    """Whether an odd number of unescaped `$` directly precede `offset`."""
+    run = 0
+    back = offset - 1
+    while back >= 0 and source[back] == "$" and not escaped(source, back):
+        run += 1
+        back -= 1
+    return run % 2 == 1
 
 
 def mask_shell(
@@ -121,13 +146,16 @@ def mask_shell(
         elif char == "\\":
             if not quote and offset + 1 < len(source):
                 masked[offset : offset + 2] = source[offset : offset + 2]
-            elif words and source[offset + 1 : offset + 2] == "\n":
+            elif (words or quoted_newlines) and source[offset + 1 : offset + 2] == "\n":
                 masked[offset + 1] = " "
             offset += 2
             continue
         elif source.startswith("${", offset):
             parameter = mask_parameter(
-                source[offset:], words=words, outer_double=quote == '"'
+                source[offset:],
+                words=words,
+                outer_double=quote == '"',
+                quoted_newlines=quoted_newlines,
             )
             if parameter is not None:
                 text, length = parameter
@@ -138,7 +166,9 @@ def mask_shell(
             end, depth = offset + 3, 2
             while end < len(source) and depth:
                 if source.startswith("$(", end) and not source.startswith("$((", end):
-                    nested = mask_shell(source[end:], words=words)
+                    nested = mask_shell(
+                        source[end:], words=words, quoted_newlines=quoted_newlines
+                    )
                     stop = shell_closing(nested, 1, "(", ")")
                     length = stop + 1
                     masked[end : end + length] = nested[:length]
@@ -157,13 +187,9 @@ def mask_shell(
         elif (
             not quote
             and source.startswith("$'", offset)
-            and not (
-                offset >= 1
-                and source[offset - 1] == "$"
-                and (offset < 2 or source[offset - 2] != "$")
-            )
+            and not _odd_dollars(source, offset)
         ):
-            masked[offset] = "$" if words else " "
+            masked[offset] = "$" if words or not quoted_newlines else " "
             if words:
                 masked[offset + 1] = "_"
             end = offset + 2

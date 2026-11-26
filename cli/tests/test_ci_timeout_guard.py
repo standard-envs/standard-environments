@@ -294,6 +294,10 @@ def test_a_quoted_newline_does_not_split_a_command():
         "printf %s $$$'a\nb' timeout 5m",
         "printf %s $$'a\nb' timeout 5m",
         'printf %s "a\nb" timeout 5m',
+        'printf %s "a\\\nb" timeout 5m',
+        "printf %s ${x:-'a\nb'} timeout 5m",
+        "printf %s $(echo 'a\nb') timeout 5m",
+        "printf %s $$$$'a\\'b' timeout 5m",
     ):
         assert [command[0] for command in shell_commands(run)] == ["printf"], run
 
