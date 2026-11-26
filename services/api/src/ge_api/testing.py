@@ -264,10 +264,12 @@ def _upgrade_to_head(url: sa.URL) -> None:
     config.set_main_option("sqlalchemy.url", sync_url)
     config.cmd_opts = Namespace(x=[f"url={sync_url}"])
     # Each revision commits one UPDATE of the version table, enough for autovacuum
-    # to analyze it mid-upgrade, so it is created and switched off first. The shared
-    # helper stays, as a lone ALTER would state the disable twice; it skips tables
-    # already off, so a second pass over a migrated database costs about 11 ms.
+    # to analyze it mid-upgrade, so it is created and switched off first.
     command.ensure_version(config)
+    # The shared helper stays, as a lone ALTER would state the disable twice. It skips
+    # tables already off (about 11 ms on a migrated database) and sets what every
+    # migrated test database gets anyway, so a rebuild refused after it leaves that
+    # database's rows and stamp as they were.
     _disable_autovacuum(url)
     command.upgrade(config, "head")
 
@@ -419,6 +421,8 @@ def migrated_template(base_url: str) -> str:
             )
             for stale in sorted(owned - {name}):
                 _drop(connection, stale)
+            # A template built before the version table was switched off first is
+            # reused: it has the same options, and a clone starts with empty stats.
             if name not in owned:
                 build = f"{stem}_tpb_{uuid4().hex[:12]}"
                 _create_database(connection, build)
