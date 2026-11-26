@@ -2,13 +2,12 @@
 drain holds the owner lock and inserts that row, key-sharing the edit's benchmark."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -36,16 +35,19 @@ class SetupStop(Exception):
     """The world or the interleaving is not the one the witness needs: no verdict."""
 
 
-async def _count(session: AsyncSession, column: sa.ColumnElement[Any], *where) -> int:
-    """How many rows of *column*'s table the *where* clauses match."""
-    return await session.scalar(sa.select(sa.func.count(column)).where(*where)) or 0
+async def _count(
+    session: AsyncSession, table: type[Any], *where: sa.ColumnElement[bool]
+) -> int:
+    """How many rows of *table* the *where* clauses match."""
+    count = sa.select(sa.func.count()).select_from(table).where(*where)
+    return await session.scalar(count) or 0
 
 
 async def _rows(session: AsyncSession, world: SimpleNamespace) -> int:
     """How many stored boards the world's saved group has."""
     return await _count(
         session,
-        AnalyzeGroupStats.board_id,
+        AnalyzeGroupStats,
         AnalyzeGroupStats.benchmark_id == world.benchmark,
         AnalyzeGroupStats.group_id == world.group,
     )
@@ -103,7 +105,7 @@ async def _world(
             raise SetupStop(
                 f"hole={hole} but the group has {await _rows(probe, world)}"
             )
-        if await _count(probe, ScoreRefreshQueue.queue_id):
+        if await _count(probe, ScoreRefreshQueue):
             raise SetupStop("the setup left queue rows for the drain to take")
     return world
 
@@ -141,17 +143,27 @@ async def _waits_on_the_holder(observer: AsyncSession, holder: int, other: int) 
         raise SetupStop(f"pid {other} does not wait on an advisory lock of {holder}")
 
 
+async def _as_request(session: AsyncSession, work: Callable[[], Awaitable[Any]]) -> Any:
+    """Run *work*, rolling *session* back on an error as `deps.get_session` does."""
+    try:
+        return await work()
+    except Exception:
+        await session.rollback()
+        raise
+
+
 async def _collide(
-    holder: Callable[[], Awaitable[Any]],
-    intruder: Callable[[], Awaitable[Any]],
+    holder: Callable[[], Coroutine[Any, Any, Any]],
+    intruder: Callable[[], Coroutine[Any, Any, Any]],
     pause: tuple[asyncio.Event, asyncio.Event],
     observer: AsyncSession,
     pids: tuple[int, int],
-) -> list[Any]:
+) -> list[Any] | None:
     """Run *holder* to its pause, start *intruder* until it waits on the holder's lock,
-    release the holder and return both outcomes, a lost deadlock among them."""
+    release the holder and return both outcomes (None when they hang 30 s)."""
     reached, release = pause
-    holding, crossing = asyncio.create_task(holder()), None
+    holding: asyncio.Task[Any] = asyncio.create_task(holder())
+    crossing: asyncio.Task[Any] | None = None
     try:
         await asyncio.wait_for(reached.wait(), 20)
         crossing = asyncio.create_task(intruder())
@@ -159,7 +171,10 @@ async def _collide(
         await _waits_on_the_holder(observer, *pids)
         release.set()
         both = asyncio.gather(holding, crossing, return_exceptions=True)
-        return await asyncio.wait_for(both, 30)
+        try:
+            return await asyncio.wait_for(both, 30)
+        except TimeoutError:
+            return None
     finally:
         release.set()
         tasks = [task for task in (holding, crossing) if task is not None]
@@ -205,18 +220,27 @@ async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_
             data_root=tmp_path,
         )
         with _deadlocks(isolated_engine) as deadlocks:
-            outcomes = await _collide(late.commit, erase, pause, observer, pids)
+            outcomes = await _collide(
+                partial(_as_request, late, late.commit),
+                partial(_as_request, eraser, erase),
+                pause,
+                observer,
+                pids,
+            )
         label = "RED-WITNESS" if hole else "CONTROL"
         if deadlocks:
+            names = "hung" if outcomes is None else [type(o).__name__ for o in outcomes]
             pytest.fail(
                 f"{label} bench-row placeholder lock cycle: 40P01={len(deadlocks)} "
-                f"outcomes={[type(o).__name__ for o in outcomes]}"
+                f"outcomes={names}"
             )
+        if outcomes is None:
+            raise SetupStop("both sides hung 30 s after the release with no 40P01")
         failed = [o for o in outcomes if isinstance(o, BaseException)]
         assert not failed, failed
         async with factory() as check:
             assert await check.get(Task, world.erased) is None
-            assert not await _count(check, ScoreRefreshQueue.queue_id)
+            assert not await _count(check, ScoreRefreshQueue)
             board = await check.scalar(
                 sa.select(AnalyzeGroupStats.board_id).where(
                     AnalyzeGroupStats.benchmark_id == world.benchmark,
@@ -224,4 +248,4 @@ async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_
                 )
             )
             assert board is not None
-            assert (await marks_of(check, [cast(UUID, board)])).get(board)
+            assert (await marks_of(check, [board])).get(board)
