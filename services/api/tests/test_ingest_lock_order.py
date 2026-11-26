@@ -283,32 +283,32 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
 
 @dataclass(frozen=True, slots=True)
 class UploadScene:
-    """Tasks A < B in one org, a dataset adding a version of each in that order,
-    and an upload of another new version of B."""
+    """Tasks A < B (< C < D) in one org, a dataset adding a version of each in that
+    order, and an upload of another new version of the last."""
 
-    names: tuple[str, str]
+    names: tuple[str, ...]
     dataset: Path
     payload: bytes
 
 
-async def _upload_scene(factory, bundle_storage, tmp_path) -> UploadScene:
-    """Seed A and B version 1, then write the dataset and B's upload."""
+async def _upload_scene(factory, bundle_storage, tmp_path, count: int) -> UploadScene:
+    """Seed *count* tasks at version 1, then write the dataset and the last's upload."""
     tag = uuid4().hex[:12]
-    names = (f"org-a-{tag}", f"org-b-{tag}")
+    names = tuple(f"org-{letter}-{tag}" for letter in "abcd"[:count])
     async with factory() as seed:
         for name in names:
             source = write_bundle(tmp_path / f"v1-{name}", name=f"{ORG}/{name}")
             await ingest_bundle(seed, bundle_storage, PRINCIPAL, source, layered=True)
         await seed.commit()
     dataset = write_dataset(tmp_path / f"ds-{tag}", list(names), prepare=_changed)
-    upload = write_bundle(tmp_path / f"up-{tag}", name=f"{ORG}/{names[1]}")
+    upload = write_bundle(tmp_path / f"up-{tag}", name=f"{ORG}/{names[-1]}")
     (upload / "instruction.md").write_text("Run the uploaded task.\n")
     return UploadScene(names, dataset, archive_dir(upload))
 
 
 async def _upload(http, scene: UploadScene) -> httpx.Response:
-    """Upload B's new version through the real bundle route as an admin, the only
-    publisher of a version after the import's canonical one."""
+    """Upload the last task's new version through the real bundle route as an admin,
+    the only publisher of a version after the import's canonical one."""
     token = _ACTOR.set("upload")
     try:
         return await http.post(
@@ -323,7 +323,7 @@ async def _upload(http, scene: UploadScene) -> httpx.Response:
 async def _upload_consequence(
     factory, scene: UploadScene, ingested, uploaded
 ) -> dict[str, object]:
-    """What both sides left committed: the import's two versions and the upload's."""
+    """What both sides left committed: the import's versions and the upload's."""
     async with factory() as check:
         versions = await check.scalar(
             sa.select(sa.func.count())
@@ -343,31 +343,42 @@ async def _upload_consequence(
     }
 
 
-UPLOAD_EXPECTED = {"ingest": ["ingested", "ingested"], "upload": 201, "new_versions": 3}
+def _upload_expected(count: int) -> dict[str, object]:
+    """Both sides committed: *count* imported versions plus the upload's."""
+    return {"ingest": ["ingested"] * count, "upload": 201, "new_versions": count + 1}
 
 
-@pytest.mark.parametrize("commit_every", [25, 1], ids=["one-batch", "two-batches"])
+@pytest.mark.parametrize(
+    ("commit_every", "count"), [(25, 2), (2, 4)], ids=["one-batch", "later-batch"]
+)
 async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
-    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, commit_every
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, commit_every, count
 ):
-    """An upload holding B before its org lock never meets an import holding the
-    org while it waits for B, in the first batch or a later one; both commit."""
+    """An upload holding the last task before its org lock never meets an import
+    holding the org from an earlier task in its batch; both commit."""
+    expected = _upload_expected(count)
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(
         transport=transport, base_url="http://testserver"
     ) as http:
         # Control: on a twin scene, the two are admitted one after the other.
-        twin = await _upload_scene(factory, bundle_storage, tmp_path)
+        twin = await _upload_scene(factory, bundle_storage, tmp_path, count)
         alone = await _upload_consequence(
             factory,
             twin,
-            await _ingest(factory, bundle_storage, twin.dataset, ADMIN_PRINCIPAL),
+            await _ingest(
+                factory,
+                bundle_storage,
+                twin.dataset,
+                ADMIN_PRINCIPAL,
+                commit_every=commit_every,
+            ),
             await _upload(http, twin),
         )
-        if alone != UPLOAD_EXPECTED:
+        if alone != expected:
             raise SetupStop(f"control did not admit both: {alone}")
-        scene = await _upload_scene(factory, bundle_storage, tmp_path)
+        scene = await _upload_scene(factory, bundle_storage, tmp_path, count)
         reached, release, holder = _pause(monkeypatch, "upload")
         tasks: list[asyncio.Task] = []
         with _deadlocks(isolated_engine) as deadlocks:
@@ -401,9 +412,7 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
     found = await _upload_consequence(factory, scene, ingested, uploaded)
-    assert {**found, "40P01": len(deadlocks)} == {**UPLOAD_EXPECTED, "40P01": 0}, (
-        commit_every
-    )
+    assert {**found, "40P01": len(deadlocks)} == {**expected, "40P01": 0}, commit_every
 
 
 @dataclass(frozen=True, slots=True)
