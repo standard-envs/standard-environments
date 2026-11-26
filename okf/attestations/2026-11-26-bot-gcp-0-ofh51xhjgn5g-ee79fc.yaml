@@ -11,3 +11,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because the note cites infra/zero/README.md, which this change edits. Searched the note for WAL, slot and replication content (none present) and read the line that cites infra/zero/README.md. The note's other sections were not re-read against the change, so this is a dependency record, not a reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/bot/gcp-0.ofh51xhjgn5g"
+  at: "2026-11-26T20:18:34.643761Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (360 lines) against the change, which adds one incident-record paragraph to infra/zero/README.md (the note's covers list names infra/zero/**, so the note covers the file directly). The note's infra/zero/README.md description at line 147 (publication/bootstrap sequence, deployment prerequisites, cost assumptions and rollback) stays accurate: the paragraph records a WAL incident and changes none of those. The note's slot and WAL mentions (lines 111, 133, 163, 165, 342) are unaffected. Not run: no pg_stat_activity or pg_replication_slots read was taken, and the GCP readings in the paragraph (WAL series, checkpoint log lines) come from the triage, not from a live read by this run. Browser and live-update acceptance were not run."
