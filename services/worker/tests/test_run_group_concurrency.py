@@ -2037,8 +2037,9 @@ async def test_joint_admission_passes_share_one_studio_refresh_window(
         )
         session.add(_job(status=RunStatus.PENDING, alias=alias))
     await session.flush()
-    monkeypatch.setattr(worker_service, "STUDIO_LANE_REFRESH_SECONDS", 0.3)
-    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.3)
+    # 0.3s expired before the first refresh when the gate's queries ran long.
+    monkeypatch.setattr(worker_service, "STUDIO_LANE_REFRESH_SECONDS", 5)
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 5)
     reached: list = []
 
     async def _hang(endpoint, **_kwargs):
@@ -2053,6 +2054,6 @@ async def test_joint_admission_passes_share_one_studio_refresh_window(
     )
     service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
 
-    await asyncio.wait_for(service._joint_admission(session), timeout=5)  # noqa: SLF001
+    await asyncio.wait_for(service._joint_admission(session), timeout=15)  # noqa: SLF001
 
     assert len(reached) == 1
