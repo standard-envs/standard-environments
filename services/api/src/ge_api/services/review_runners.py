@@ -400,18 +400,35 @@ class GithubRunners:
                 return False
             raise
 
-    async def _status(self, job: ReviewJob) -> str:
-        """GitHub's status for the job: `queued`, `in_progress` or `completed`."""
+    async def _job_read(
+        self, job: ReviewJob, headers: dict[str, str]
+    ) -> httpx.Response:
+        """GET the job's record with *headers*, raising on any error status."""
         response = await self._client.get(
-            f"{API}/repos/{job.repository}/actions/jobs/{job.job_id}",
-            headers=await self._headers(job.installation_id, job.repository),
+            f"{API}/repos/{job.repository}/actions/jobs/{job.job_id}", headers=headers
         )
         response.raise_for_status()
-        return str(response.json()["status"])
+        return response
+
+    async def _status(self, job: ReviewJob) -> str:
+        """GitHub's status for the job: `queued`, `in_progress` or `completed`."""
+        headers = await self._headers(job.installation_id, job.repository)
+        return str((await self._job_read(job, headers)).json()["status"])
 
     async def still_queued(self, job: ReviewJob) -> bool:
-        """Whether GitHub still has the job waiting, so a late delivery starts none."""
-        return await self._status(job) == "queued"
+        """Whether GitHub still has the job waiting, so a late delivery starts none; a
+        404 on the job read names no job this installation sees, so it is not waiting.
+        """
+        # The token mint is outside the 404 check: a refused mint is no missing job.
+        headers = await self._headers(job.installation_id, job.repository)
+        try:
+            return (
+                str((await self._job_read(job, headers)).json()["status"]) == "queued"
+            )
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                return False
+            raise
 
     async def ended(self, job: ReviewJob) -> bool:
         """Whether the job completed, so a runner started for it has nothing to run."""
