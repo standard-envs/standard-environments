@@ -19,13 +19,21 @@ from test_benchmark_delete_push_lock_order import (
     no_files,  # noqa: F401  (autouse: keeps the run purge off real files)
 )
 from test_campaign_follow_asks import _committed
-from test_corpus_ingest import write_dataset
+from test_corpus_ingest import fake_resolver, write_dataset
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, _group, _trial
 from test_transaction_lock_order import _deadlocks
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, JobSubmission, Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    EnvironmentImage,
+    JobSubmission,
+    Task,
+    TaskEnvironmentImage,
+)
 from ge_api.services import bundles
 from ge_api.services.bundles import archive_dir, ingest_bundle
+from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
 from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
@@ -111,10 +119,17 @@ async def _scene(http, factory, bundle_storage, tmp_path) -> Scene:
 
 
 async def _ingest(
-    factory, bundle_storage, dataset: Path, principal: Principal = PRINCIPAL
+    factory,
+    bundle_storage,
+    dataset: Path,
+    principal: Principal = PRINCIPAL,
+    *,
+    actor: str = "ingest",
+    extra_images: tuple[str, ...] | None = None,
 ) -> DatasetIngestReport:
-    """Import the dataset as `ge-api dataset` does, batched and then committed."""
-    token = _ACTOR.set("ingest")
+    """Import the dataset as `ge-api dataset` does, batched and then committed;
+    *extra_images* records images, with those extra ones first."""
+    token = _ACTOR.set(actor)
     try:
         async with factory() as session:
             report = await ingest_dataset(
@@ -123,7 +138,8 @@ async def _ingest(
                 principal,
                 dataset,
                 commit_every=25,
-                record_images=False,
+                record_images=extra_images is not None,
+                extra_images=extra_images or (),
             )
             await session.commit()
             return report
@@ -374,3 +390,155 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                 await asyncio.gather(*tasks, return_exceptions=True)
     found = await _upload_consequence(factory, scene, ingested, uploaded)
     assert found == UPLOAD_EXPECTED, f"40P01={len(deadlocks)}"
+
+
+@dataclass(frozen=True, slots=True)
+class ImageScene:
+    """Task T already indexed without images, and a dataset of T whose task.toml
+    names an image no row records yet."""
+
+    name: str
+    image: str
+    dataset: Path
+
+
+async def _image_scene(factory, bundle_storage, tmp_path) -> ImageScene:
+    """Index T's only version with no image rows, so both later imports rerun it."""
+    tag = uuid4().hex[:12]
+    name, image = f"img-{tag}", f"apex-agents-env:lock-{tag}"
+    dataset = write_dataset(tmp_path / f"ds-{tag}", [name], image=image)
+    seeded = await _ingest(factory, bundle_storage, dataset, ADMIN_PRINCIPAL)
+    if [outcome.status for outcome in seeded.outcomes] != ["ingested"]:
+        raise SetupStop(f"the seed import did not index T: {seeded.outcomes}")
+    return ImageScene(name, image, dataset)
+
+
+def _pause_after_image(monkeypatch, image: str):
+    """Hold the "extra" import once it has inserted *image* and not committed it;
+    the list gets its backend pid."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    holder: list[int] = []
+
+    async def after_insert(session, resolved, **kwargs):
+        """Record the image, then wait for the other import to queue behind it."""
+        row = await record_image(session, resolved, **kwargs)
+        mine = _ACTOR.get() == "extra" and resolved.reference == image
+        if mine and not reached.is_set():
+            holder.append(await _backend(session))
+            reached.set()
+            await release.wait()
+        return row
+
+    monkeypatch.setattr("ge_api.services.ingest.record_image", after_insert)
+    return reached, release, holder
+
+
+async def _image_consequence(
+    factory, scene: ImageScene, extra, rerun
+) -> dict[str, object]:
+    """What both reruns left committed: one row for the image and T linked to it."""
+    async with factory() as check:
+        rows = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(EnvironmentImage)
+            .where(EnvironmentImage.reference == scene.image)
+        )
+        links = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskEnvironmentImage)
+            .join(Task, Task.task_id == TaskEnvironmentImage.task_id)
+            .join(
+                EnvironmentImage,
+                EnvironmentImage.image_id == TaskEnvironmentImage.image_id,
+            )
+            .where(
+                Task.org == ORG,
+                Task.name == scene.name,
+                EnvironmentImage.reference == scene.image,
+            )
+        )
+
+    def status(report) -> object:
+        """The report's outcome statuses, or the exception's type name."""
+        if isinstance(report, DatasetIngestReport):
+            return [outcome.status for outcome in report.outcomes]
+        return type(report).__name__
+
+    return {
+        "extra": status(extra),
+        "rerun": status(rerun),
+        "image_rows": rows,
+        "task_links": links,
+    }
+
+
+IMAGE_EXPECTED = {
+    "extra": ["already_indexed"],
+    "rerun": ["already_indexed"],
+    "image_rows": 1,
+    "task_links": 1,
+}
+
+
+async def test_an_extra_image_import_and_a_rerun_both_commit(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """An import inserting an extra image before its task identities never meets a
+    rerun holding that identity while it records the same image; both commit."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+
+    def extra(scene: ImageScene):
+        """The import that records *image* as an extra image, as `--extra-image`."""
+        return _ingest(
+            factory,
+            bundle_storage,
+            scene.dataset,
+            ADMIN_PRINCIPAL,
+            actor="extra",
+            extra_images=(scene.image,),
+        )
+
+    def rerun(scene: ImageScene):
+        """The rerun that records only the images its task declares."""
+        return _ingest(
+            factory,
+            bundle_storage,
+            scene.dataset,
+            ADMIN_PRINCIPAL,
+            actor="rerun",
+            extra_images=(),
+        )
+
+    # Control: on a twin scene, the two are admitted one after the other.
+    twin = await _image_scene(factory, bundle_storage, tmp_path)
+    alone = await _image_consequence(
+        factory, twin, await extra(twin), await rerun(twin)
+    )
+    if alone != IMAGE_EXPECTED:
+        raise SetupStop(f"control did not admit both: {alone}")
+    scene = await _image_scene(factory, bundle_storage, tmp_path)
+    reached, release, holder = _pause_after_image(monkeypatch, scene.image)
+    tasks: list[asyncio.Task] = []
+    with _deadlocks(isolated_engine) as deadlocks:
+        try:
+            tasks.append(asyncio.create_task(extra(scene)))
+            try:
+                await asyncio.wait_for(reached.wait(), 20)
+            except TimeoutError as exc:
+                raise SetupStop("the extra import never inserted its image") from exc
+            tasks.append(asyncio.create_task(rerun(scene)))
+            async with factory() as observer:
+                await _some_lock_waits(observer, tasks[1], holder[0])
+            release.set()
+            done = await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True), 60
+            )
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    found = await _image_consequence(factory, scene, *done)
+    assert found == IMAGE_EXPECTED, f"40P01={len(deadlocks)}"
