@@ -55,7 +55,6 @@ async def test_a_share_that_makes_a_member_readable_reaches_the_creators_stored_
     assert await _reads(client, dataset, group) == (200, 200)
     await _share(client, members[0], grant=False)
     await drain_score_queue(session)
-    # Review (2026-11-26, a 404 also reads a board still building) is wording only: this
-    # asserts no stale board is served, and the same read returns 200 once the DELETE
-    # trigger is gone.
+    # A 404 also reads a board still building; this asserts no stale board is served,
+    # and the same read returns 200 once the DELETE trigger is gone.
     assert await _reads(client, dataset, group) == (404, 404)
