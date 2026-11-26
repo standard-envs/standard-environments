@@ -26,9 +26,7 @@ related:
 depends_on: []
 implements: []
 supersedes: []
-covers:
-  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
-  - "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+covers: []
 ---
 
 # Draft User Flows: Sign-in, Credentials, and Runs
@@ -193,9 +191,9 @@ backups belongs in this flow until that policy is defined.
 - Signing back in returns the owner to durable progress and results.
 - **Cancel run** stops that run. **Cancel group** stops trials that have yet
   to start. Outside campaigns, it also stops separate Batch graders that have
-  yet to start. Work already running can finish. The group reports
-  "cancelling — N finishing" while it drains. Retrying another slot keeps the
-  original Batch grader's Cancel in effect.
+  yet to start. Work already running can finish. While it drains the group reads
+  "cancelling — queued trials stopped; N running trials finishing and grading".
+  Retrying another slot keeps the original Batch grader's Cancel in effect.
 - Account suspension, credential disablement and run cancellation remove authority;
   they do not silently move execution to the owner's keys or another user's key.
 
@@ -296,9 +294,9 @@ No vendor provisioning or application implementation has been performed for thes
 
 Every page asks a signed-out visitor to sign in; the visitor browsing of benchmarks that shipped on 2026-09-25 was removed on 2026-09-30. The page goes to `/auth/sign-in?returnTo=<path>`: a plain page saying access is by invitation, whose Continue button starts the WorkOS hosted form (email code, Google or GitHub) through `/auth/start` and returns to that path. Only invited emails can register. The owner then grants Dev in Settings → People ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
 
-## Skill2Env owner flow (2026-10-01)
+## Skill2Env owner flow (removed 2026-11-21)
 
-My Tasks now includes Skill2Env source preview and a saved native Codex credential selector. The live selected-account catalog governs model and effort admission, and a missing default is refused. Tasks remain private after quality validation; optional sharing requests start with no selected trial evidence and await a future security approval workflow.
+Skill2Env was removed on 2026-11-21 (#2571). My Tasks lost its source preview and native Codex credential selector, and the tasks it already generated open as ordinary private tasks. See [Skill2Env private task conversion](skill2env-authoring.md).
 
 ## Check usage in Settings (2026-11-05, stored answers and admin keys 2026-11-11)
 

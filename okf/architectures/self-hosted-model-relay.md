@@ -260,7 +260,8 @@ rows are never rewritten.
    value replaces it, and changing the effective quantization revokes the
    judge certification like any served-model change. The worker's live status
    refresh does the same when it records a new context, native context or build
-   (`_served_facts` in `ge_worker/studio_admission.py`); a lane change alone does
+   (`StudioLaneFacts.served_facts` in `ge_api/db/tables/endpoints.py`, applied by the
+   worker through `EndpointModel.apply_studio_lane_status`); a lane change alone does
    not, since the judge grades the same. Studio-reported context and lanes above
    PostgreSQL's 32-bit integer are read as unknown, as the catalog probe reads them.
 4. **Certify judge** — mint a key scoped to the alias, send the
@@ -405,7 +406,7 @@ rows are never rewritten.
    bare-llama.cpp endpoint's probed `parallel_slots` (valid only while
    `loaded` is true) is the hard ceiling on concurrent trials. Submission
    (`ge_api/services/jobs.py` `_platform_gateway_intent`,
-   `_self_hosted_judge_intent`, `ge_api/services/endpoints.py`
+   `_gateway_judge_intent`, `ge_api/services/endpoints.py`
    `self_hosted_route_refusal`) always accepts and queues; since ticket 423
    it refuses an unloaded alias only when the endpoint is not worker-loadable
    ("load the model on `<label>` before launching"), which is every

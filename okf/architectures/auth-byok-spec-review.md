@@ -26,9 +26,7 @@ related:
 depends_on: []
 implements: []
 supersedes: []
-covers:
-  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
-  - "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+covers: []
 ---
 
 # Identity and BYOK Specification Review Ledger
@@ -114,6 +112,6 @@ The implementation plan's execution ledger records progress; T01–T23 define fu
 
 **2026-09-25 follow-up:** the specification's new "Dev role and owner-only actions" section is implemented by the invite-friends change ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)). This does not mark the full review complete.
 
-## Skill2Env owner flow (2026-10-01)
+## Skill2Env owner flow (removed 2026-11-21)
 
-Skill2Env adds a separate native generation credential channel and credential-free validation VM. The worker reconciles rotated login state only when admitted vault bytes still match, then destroys the channel. The existing auth/BYOK review contract still applies; hosted enablement awaits live GCP isolation proof.
+Skill2Env was removed on 2026-11-21 (#2571), with its native generation credential channel and credential-free validation VM. Only its generated-task tables and receipts remain, until the tables are dropped; see [Skill2Env private task conversion](skill2env-authoring.md).
