@@ -305,6 +305,7 @@ def test_a_quoted_newline_does_not_split_a_command():
 def test_a_mixed_quoted_assignment_keeps_its_command():
     """A quoted run inside an assignment does not split the word before `timeout`."""
     assert _shell_timeout("X=\"a\"$'b' timeout 5m pytest")
+    assert _shell_timeout('X="a\nb" timeout 5m pytest')
 
 
 def test_only_command_positions_are_read():

@@ -161,6 +161,12 @@ def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
+def test_an_executable_newline_in_a_heredoc_substitution_stays_a_boundary():
+    """A real newline in a heredoc substitution is a command boundary, not data."""
+    source = "cat <<EOF\n$(while :; do echo hi\nsleep 1; done)\nEOF"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
 def test_an_ansi_c_newline_in_a_heredoc_substitution_stays_data():
     """A quoted newline inside a heredoc substitution is not a command boundary."""
     source = "cat <<EOF\n$(while :; do printf %s $'a\nb' sleep 1; done)\nEOF"

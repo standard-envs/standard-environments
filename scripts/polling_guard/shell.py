@@ -67,7 +67,7 @@ def mask_parameter(
     while offset < len(source):
         char = source[offset]
         if quoted_newlines and (quote or outer_double) and char == "\n":
-            masked[offset] = " "
+            masked[offset] = "_" if not words else " "
         if char == "\\":
             if (
                 quoted_newlines
@@ -151,7 +151,7 @@ def mask_shell(
                 quote = ""
                 if quoted_newlines and not words:
                     masked[offset] = "_"
-            elif quoted_newlines and not words and char != "\n":
+            elif quoted_newlines and not words:
                 masked[offset] = "_"
         elif char == "\\":
             if not quote and offset + 1 < len(source):
@@ -211,10 +211,10 @@ def mask_shell(
                     break
                 end += 1
             for position in range(offset + 1, min(end, len(source))):
-                if source[position] == "\n":
-                    masked[position] = " "
-                elif quoted_newlines and not words:
+                if quoted_newlines and not words:
                     masked[position] = "_"
+                elif source[position] == "\n":
+                    masked[position] = " "
             offset = end + 1
             continue
         elif quote:
@@ -222,7 +222,7 @@ def mask_shell(
                 quote = ""
                 if quoted_newlines and not words:
                     masked[offset] = "_"
-            elif quoted_newlines and not words and char != "\n":
+            elif quoted_newlines and not words:
                 masked[offset] = "_"
         elif char in {"'", '"'}:
             if quoted_newlines and not words:
@@ -394,10 +394,7 @@ def heredoc_expansions(source: str) -> str:
             end = shell_closing(masked, 1, "(", ")")
             if end == len(masked):
                 break
-            span = masked[: end + 1]
-            result[offset : offset + end + 1] = [
-                " " if char == "\n" else char for char in span
-            ]
+            result[offset : offset + end + 1] = masked[: end + 1]
             offset += end + 1
         else:
             offset += 1
