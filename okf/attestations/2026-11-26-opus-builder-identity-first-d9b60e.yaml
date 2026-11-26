@@ -82,3 +82,17 @@
   status: pass
   method: "Reread the fork paragraph at custom-benchmarks.md:689 against forks.fork_names, fork_for_user's within guard and its two callers (routers/forks.py create_forks, benchmark_builder_tools._fork); other sections not reread"
   details: "A batch names forks with fork_names; within holds the parents and their fork names, and one outside fails the call with ForkSetChanged (a ValueError) before any lock."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-builder-identity-first"
+  at: "2026-11-26T08:29:15.260783Z"
+  kind: reread
+  status: pass
+  method: "Reread the build lock paragraph (lines 138-155) against benchmark_builder_tools.py lock_built_benchmark, _lock_build_parents, _missing, _member_rows and build_benchmark at 39ad6fa616, and forks.fork_for_user's within check; did not reread the rest of the note."
+  details: "Round 3: the lock takes the first FORK_BATCH_LIMIT picks still to fork from _missing, shared with the build; built_benchmark_id is read again after the identity wait; the read-to-lock race ends in the ForkSetChanged 422."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-builder-identity-first"
+  at: "2026-11-26T08:29:19.695792Z"
+  kind: reread
+  status: pass
+  method: "Reread the fork-batch paragraph at line 689 against forks.fork_names and fork_for_user(within=) and the builder's chunk bound; did not reread the rest of the note."
+  details: "Round 3: the within sentence says the builder locks one chunk of at most FORK_BATCH_LIMIT picks."

@@ -143,9 +143,10 @@ order a version push, `task_deletion.lock_versions` and a page fork keep; lockin
 fork name before its parent when the user sorts first. One helper (`_missing`) says which picks are still to fork, for the lock and the build alike:
 neither settled in `result.picks` nor stood in for by an unedited or kept member, so a list over a built benchmark locks the picks it adds,
 and a long list never holds more than one chunk's identities. It then reads `built_benchmark_id` again before locking the benchmark: two builds in one message run in parallel,
-and one that waited on the other's identities would otherwise take the session row before the benchmark the other made. A chunk's names are the
-lowest free ones of fewer tasks; `fork_for_user(within=)` fails the whole call with `ForkSetChanged` (422 saying
-"changed; build again", nothing written) on a parent or fork name outside the locked set, and a retry locks again from the list as it stands. A
+and one that waited on the other's identities would otherwise take the session row before the benchmark the other made. The lock reads members
+without a lock, so a page edit, a parallel build or a page fork taking a planned name before the benchmark lock can leave the build's chunk outside
+the locked set; `fork_for_user(within=)` then fails the whole call with `ForkSetChanged` (422 saying "changed; build again", nothing written),
+and a retry locks again from the state as it stands. A
 malformed `list_id` is a 422, and the pending ids go as one array bind. A fork into a benchmark (`fork_for_user`) and a build each project the scores
 their forks queued (`project_before_locks`, the benchmark named as an owner) before `append_forks` and `set_member_order` mark the
 benchmark's boards, so a score-family or board-owner lock is never asked after a mark (stage order in analyze-board.md). The
