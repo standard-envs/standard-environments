@@ -45,7 +45,7 @@ Accepted
 2026-08-26
 
 ## Context
-Harbor supports 40 autonomous agent harnesses, but each harness possesses divergent assumptions about model providers, authentication mechanisms, and model name formats. Furthermore, evaluating commercial models requires supporting multiple credential modalities:
+Harbor supports 40 autonomous agent harnesses (46 at the current pin, oracle and nop among them, in `HARBOR_PINNED_NATIVE_AGENT_NAMES`; the provider support table adds 12 benchmark agents for 58 rows), but each harness possesses divergent assumptions about model providers, authentication mechanisms, and model name formats. Furthermore, evaluating commercial models requires supporting multiple credential modalities:
 - First-party API keys (OpenAI, Anthropic, Google Vertex).
 - Virtual model aggregators (OpenRouter).
 - Subscription OAuth tokens (OpenAI Codex `auth.json`, Claude Code OAuth tokens).
@@ -59,8 +59,9 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
    - Defines a standardized interface for model routing, pricing lookups, and token metering (`packages/ge-core/src/ge_core/ports/model_gateway.py`).
 2. **Strict Credential Channel Classification**:
    - `connection`: Structured configuration injection for harnesses supporting programmatic base URLs and keys (Codex, Claude Code, Aider, Goose).
-   - `agent env`: Explicitly sanctioned container environment variable injection (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) for supported agents (DeerFlow, Grok-Build).
+   - `agent env`: Explicitly sanctioned container environment variable injection for supported agents (DeerFlow reads `OPENROUTER_API_KEY`, Grok-Build `OPENAI_API_KEY`).
    - `host env`: Prohibited. Reading from worker host `os.environ` is strictly blocked in production execution.
+   - Each row of `PINNED_HARNESS_PROVIDER_SUPPORT` records the channel as a `KeyResolution` (`model_connection`, `harbor_env`, `scoped_env`, `os_environ`, `undetermined`; since 2026-08-25) and the source seam as a `HarnessRoutingMechanism` (since 2026-08-29). `os_environ` is the prohibited `host env`, and the platform never fills it; `undetermined` fails closed. All four `connection` harnesses read a `model_connection`: Codex and Claude Code as `external_cli` harnesses, Aider and Goose through `resolved_model_connection`. Twelve harnesses use `agent_env`, DeerFlow and Grok-Build among them.
 3. **Static Model Gating**:
    - Every agent harness must have a verified provider gate in `ge_core/harbor/provider_support.py`.
    - Submitting jobs with unverified provider-harness combinations or incompatible model name formats (e.g. `:` vs `/`) fails closed at job validation time.
@@ -70,10 +71,12 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
      exact target (`ModelTarget`) holds an OpenRouter model by that unqualified
      name, also when a launch names it `openrouter/<id>` (2026-11-11), and a
      request names a target it refuses with a 422, never a 500.
-     460 added `deepseek/<model>` as a second row in the same registry
-     (`PLATFORM_GATEWAY_PROVIDERS`), proving a third row is a row, not new
-     code; a user's own DeepSeek key funds a run the same way (see
-     `okf/architectures/platform-gateway.md`). DeepSeek has no judge route yet.
+     460 (#476) added `deepseek/<model>` as the third row in the same registry
+     (`PLATFORM_GATEWAY_PROVIDERS`), after OpenRouter and CheaperInference (#338),
+     proving a new provider is a row, not new code; a user's own DeepSeek key
+     funds a run the same way (see `okf/architectures/platform-gateway.md`).
+     Since 2026-11-10 (#1703) a DeepSeek key also judges, like every other
+     own-key provider; no platform-funded DeepSeek judge is wired.
    - Dynamic provider catalogs are stored as provider-tagged LiteLLM database
      rows. Rows reference a process environment variable and never contain the
      upstream API key value.
