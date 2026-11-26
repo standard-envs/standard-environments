@@ -42,7 +42,7 @@ depends_on:
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: an IAM-only Cloud Run
 management service `ge-litellm-<env>`, a public inference-only facade
 `ge-litellm-<env>-runtime`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, six Secret Manager secrets, and a scheduled catalog
+`ge-litellm-<env>-pg`, seven Secret Manager secrets, and a scheduled catalog
 sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
@@ -337,8 +337,11 @@ handful of instances.
   deletion protection. An intentional teardown needs a reviewed change disabling
   both protections first. Backups and point-in-time recovery are on since gateway
   keys (2026-11-08); no restore has been rehearsed.
-- Never delete a `ge-gw-cred-*` row: a missing credential falls back to the gateway's
-  own provider key. Overwrite its value with `ge-revoked` instead.
+- A `ge-sk-cred-*` row is the gateway's copy of a saved key. A call that finds it
+  missing, or overwritten with `ge-revoked`, asks the API to copy the key in again
+  (`POST /internal/gateway/saved-keys`) and is refused when the owner has none live
+  (`_serve_from_saved_key`); it never runs on the gateway's own provider key. Deleting
+  or blanking a row therefore revokes nothing: revoke the saved key itself.
 - The facade's public name: `runtime_public_domain` maps it with a Cloud Run domain
   mapping; `terraform output runtime_public_domain_records` gives the DNS record to
   add at Cloudflare, DNS only so Google can issue the certificate.
@@ -362,7 +365,7 @@ make the gateway HTTP service private. The provider documents the controls in
 | Surface | Checked-in configuration | Evidence still required before production |
 | --- | --- | --- |
 | GE database | Separate instance; backups and PITR enabled; seven retained backups and seven days of transaction logs; dual deletion protection; connector enforcement; runtime and migrator IAM accounts | Live backup success, effective database grants, impersonation policy and isolated restore rehearsal |
-| LiteLLM database | Connector mount and client IAM; enforced connector, encrypted-only transport and dual deletion protection (`main.tf` sets all four); backups still disabled | Approved backup/PITR retention and cost, live connector verification, separate recovery exercise |
+| LiteLLM database | Connector mount and client IAM; enforced connector, encrypted-only transport and dual deletion protection (`main.tf` sets all four); backups and PITR enabled since 2026-11-08 (#1650), retention left at the provider default | Live backup success, approved retention and cost, live connector verification, separate recovery exercise |
 | Gateway HTTP administration | LiteLLM origin has named IAM invokers; a secretless public facade allowlists runtime inference routes | Protected plan, live negative management tests, direct-origin bypass denial, and a budgeted inference canary |
 | Gateway database role | One password-based `litellm` database user; startup image owns migration behavior | Inspect pinned image's runtime/migration requirements, then split and verify actual SQL privileges without breaking startup |
 | Encryption and secret recovery | Master key, database URL, platform upstream key and config are in Secret Manager; secret versions also occur in Terraform state | Determine actual stored-record encryption and required key/salt versions, designate operator access, prove decryption after isolated restore |
@@ -403,7 +406,8 @@ properties.
 
 1. Agree retention, recovery objectives, incident owner and backup costs separately
    for GE and LiteLLM. GE's existing retention is a configuration fact, not an agreed
-   product RPO/RTO. LiteLLM has no configured recovery guarantee today.
+   product RPO/RTO. LiteLLM has backups and point-in-time recovery configured, but no
+   exercised restore and no agreed RPO/RTO.
 2. Inventory recoverable secret version identifiers and encryption dependencies
    outside database backups. Restrict Terraform state and backup access; a database
    backup alone does not restore keys, secret versions or authorization state.

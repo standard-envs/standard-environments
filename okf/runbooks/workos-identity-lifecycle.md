@@ -285,7 +285,7 @@ their user; a revoked key's row stays. Apply it before the API revision that ser
 
 ## Skill2Env integration (2026-10-01)
 
-Apply schema head `2ea34cde8901` before starting this API/worker revision. Skill2Env source, generation, lineage, and sharing records use restricted foreign keys to preserve retained owner history and publication containment. WorkOS subject mapping and identity reconciliation are unchanged; generation remains disabled until separate runtime acceptance.
+Schema head `2ea34cde8901` added the Skill2Env source, generation, lineage and sharing tables, whose foreign keys to users and tasks are RESTRICT to preserve retained owner history and publication containment. Skill2Env was removed on 2026-11-21 (#2571); its tables and restricted keys stay in place (`db/tables/skill2env.py`) for the receipts of tasks it already generated. WorkOS subject mapping and identity reconciliation are unchanged.
 
 ## Prepared display credential generation
 

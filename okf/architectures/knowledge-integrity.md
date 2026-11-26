@@ -212,7 +212,7 @@ merge base or an older commit of main (merging main into the branch moves the me
 base past the one review) (the first word of its `scope.base`, or the SHA of an exact
 `<ref> (merge-base <sha>)`; a SHA mentioned anywhere else does not count; a report with a prose `scope` and no `scope.base` is judged on its head alone, which must be in the push and not on main). The review runs once per branch, and its findings are fixed after it
 without another pass, so neither the verdict nor the findings gate the push
-(CLAUDE.md Git rule 6). Tags are not checked. The hook runs the checker and
+(CLAUDE.md Git rule 6). A Codex review's `codex-exec-review-v1` receipt, or an alert-triage actor's `agent-review-v1` receipt, also satisfies the check. Tags are not checked. The hook runs the checker and
 `run_touched_tests.py` from its own `scripts/`, since `core.hooksPath` shares it
 across worktrees. Pre-push selects the `contracts-*` targets whose inputs changed; `make contracts` remains the complete aggregate. Knowledge validation and the temp-folder guard run for production and documentation changes, including OKF attestations. Attestations do not select the OKF implementation suite or either language's static checks. Dependency manifests and pins select dependency policy; Python manifests, locks, and interpreter pins select resolver checks; the LiteLLM GCP module and mise pins select Terraform; API and package inputs select OpenAPI and schema checks. The Makefile and selector themselves retain all contracts and both language checks.
 
@@ -253,7 +253,7 @@ runs only on dispatch; the pre-push gate runs them through `make contracts`.
 Local pre-push checks use the complete
 PR diff and run the union of touched surfaces. While tests are paused, downstream
 compatibility rests on that gate and on dispatching the complete manual CI.
-The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.
+The hook runs no repository-wide suite: it refuses the push with exit 2 when `GE_PRE_PUSH_FULL` is set to anything but `0`.
 
 The `lint` job also installs `mise.toml`'s Terraform pin (1.16.4, with
 `TERRAFORM=terraform` since its runner has no mise) and runs the mocked LiteLLM GCP

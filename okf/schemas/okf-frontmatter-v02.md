@@ -55,6 +55,7 @@ description: "One-sentence summary." # Recommended
 # OPTIONAL METADATA & TAXONOMY
 # ==============================================================================
 resource: "packages/core/...py"  # Optional: Canonical source code or schema file
+timestamp: "2026-08-30T12:00:00Z" # Optional: creation or primary modification time (VAL-S05)
 tags:                            # Optional list of domain and indexing keywords
   - tag1
   - tag2
@@ -98,8 +99,9 @@ links:                           # Supplementary internal or external references
 Unknown types and extension keys must be preserved. A bare `verified` mapping
 normalizes to a one-element list. A GE PR may record a stamp in its own file under
 `okf/attestations/` instead of in the note's `verified` (see OKF Integrity and
-Maintenance); the note's frontmatter is untouched. Every timestamp-valued v0.2 field uses an ISO
-8601 datetime with an explicit UTC offset. `index.md` and `log.md` are reserved
+Maintenance); the note's frontmatter is untouched. Every timestamp-valued v0.2 field that
+`VAL-S06` lists uses an ISO 8601 datetime with an explicit UTC offset; the top-level `timestamp`
+is the exception and may be a plain date (`VAL-S05`). `index.md` and `log.md` are reserved
 files and follow their own structures.
 
 `resource` and local `sources[].resource` entries establish exact source
@@ -125,7 +127,11 @@ profile and the impact gate require it to be a list of non-empty strings.
 
 Malformed optional families remain consumable and are surfaced as guidance:
 
-- **`VAL-S06`**: Offset-aware ISO 8601 timestamp-valued fields.
+- **`VAL-S05`**: The `timestamp` field (creation or primary modification time) must parse as an
+  ISO 8601 date or datetime.
+- **`VAL-S06`**: `stale_after`, `generated.at`, `verified[].at`, `usage_window.from`/`to`,
+  `sources[].last_modified` and `sources[].usage_window.from`/`to` must be ISO 8601 datetimes
+  with an offset; the top-level `timestamp` is not among them, so a plain date passes.
 - **`VAL-S07`**: Canonical lifecycle state.
 - **`VAL-S08`**: Structured provenance and list shapes.
 - **`VAL-A01` / `VAL-A02`**: Attested Computation contract.

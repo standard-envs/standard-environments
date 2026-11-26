@@ -155,7 +155,7 @@ The scaffold stamps `harbor_version` from `HARBOR_PINNED_VERSION` in
 
 Creating a task no longer writes its scaffold to a temporary directory (SN-U4).
 `scaffold.scaffold_directories` lists every directory the scaffold creates, parents
-included, and refuses an absolute, empty or `..` path, the same rule `write_scaffold`
+included, and refuses an absolute, empty or `..` path, the same rule `write_task_scaffold`
 applies on disk. Authoring stores the scaffold's files and those directory entries
 straight from memory through `derive_bundle`, and computes the Harbor digest over the
 resulting `ManifestTree`, so the stored manifest and digest equal what `put_dir_layered`

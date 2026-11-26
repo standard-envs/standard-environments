@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Nightly Database Dumps"
-description: "Install, check and restore from the nightly local backup on the operator's Mac: a verified pg_dump of ge, a hash-verified copy of the CAS, and a mirror of the batch bucket's jobs/ run data and skill2env/."
+description: "Install, check and restore from the nightly local backup on the operator's Mac: a verified pg_dump of ge, a hash-verified copy of the CAS, and a mirror of the batch bucket's jobs/ run data and its leftover skill2env/ prefix."
 resource: "infra/db-dumps/dump.sh"
 tags:
   - runbook
@@ -18,9 +18,6 @@ sources:
   - resource: "infra/db-dumps/install-backup-agent.sh"
 covers:
   - "infra/db-dumps/**"
-  # Kept on review (2026-10-04): the OKF impact gate treats dropped coverage as orphaning a
-  # changed path, and this runbook's History section records both removals.
-  - "images/db-dump/**"
   - "scripts/build_hosted_image.py"
   - "mise.toml"
   - "infra/control-plane/dev/db_dumps.tf"
@@ -96,6 +93,8 @@ Stopping a run (`launchctl kickstart -k`, logout) also stops its copy.
    defaults it to `<project>-batch/jobs` and `<project>-batch/skill2env`: `jobs/<job_id>/` is the
    run data every GCP Batch run's handle and `artifact_ref` point at (manifests, done markers,
    live transcript batches; 39,196 objects, 0.2 GiB on 2026-10-05) and exists nowhere else.
+   Skill2Env wrote `skill2env/` and was removed on 2026-11-21 (#2571), so that second default is a
+   leftover the installer still carries.
    These files are not named by their hash and some change while a run is live, so a newer cloud
    file replaces the local one; nothing is ever deleted locally. A running job's VM rewrites
    `agent/live/harbor.log.tail` every time its log changes (`live_relay.py`). gcloud spends about
@@ -123,7 +122,7 @@ this Mac is the copy that survives that.
   reaches it through the pinned `cloud-sql-proxy` with `--impersonate-service-account`; only
   `operator_impersonator_member` holds Token Creator on that account (`db_dumps.tf`).
 - Everything runs under `umask 077`: the dump (it holds user emails) and every copied CAS file
-  are readable only by you, and the installer creates both folders mode 0700. Work files sit
+  are readable only by you, and the installer creates the three default folders (`ge-db`, `ge-cas`, `ge-mirror`) mode 0700. Work files sit
   beside the destination, never under `/tmp`; the proxy socket lives under `~/.cache` for the run.
 - A destination folder that does not exist (an unmounted external drive) is never created:
   the run logs `destination ... is missing` and fails without writing to the boot disk.

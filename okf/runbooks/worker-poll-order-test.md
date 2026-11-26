@@ -51,13 +51,10 @@ A gcpbatch row's `external_ref` in a worker test is the JSON of a typed
 builds one. `launch_ref` returns it for a gcpbatch job and the plain `"4242"` for a
 docker or local one; `FakeRunner.submit` in `test_durability.py` and
 `test_job_submission.py` uses it. A test that moves a launched job onto the gcpbatch
-lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the typed ref. The
-skill2env `ConversionRunner` returns its `ConversionHandle` journal as the ref, as its
-production runner does. `services/worker/tests/conftest.py` refuses, when the ORM
-inserts or updates one, a gcpbatch `JobSubmission` whose ref the production reader for
-its kind cannot decode (`_parse_handle` for ordinary kinds, `ConversionHandle` for
-`skill2env_generate`; a new creation kind needs a reader added there), and
-`test_gcpbatch_ref_guard.py` pins that. A bulk `sa.update` is not checked, because it
+lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the typed ref.
+`services/worker/tests/conftest.py` refuses, when the ORM inserts or updates one, a
+gcpbatch `JobSubmission` whose ref the production reader cannot decode (`_parse_handle`;
+a new creation kind needs a reader added there), and `test_gcpbatch_ref_guard.py` pins that. A bulk `sa.update` is not checked, because it
 can set a ref without naming the row's lane. The guard is armed only while a worker
 test runs. A test that must store an undecodable ref past the flush carries
 `@pytest.mark.corrupt_gcpbatch_ref`, which turns the guard off for that test; a test

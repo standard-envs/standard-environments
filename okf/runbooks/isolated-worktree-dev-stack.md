@@ -459,19 +459,30 @@ An imported Codex `auth.json` shares a login with the laptop CLI, and Codex
 rotates the refresh token on every refresh. The vault copy is dead the next
 time the CLI refreshes, and the symptom is a graded run voided with
 `401 Unauthorized: Provided authentication token is expired` from the judge.
-The platform now rotates vault tokens itself (ADR-0008): a worker sweep every
-reconcile pass (`GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`, default six
-hours) and a submit preflight for the credentials a run names. For that to
+The platform now rotates vault tokens itself (ADR-0008): a submit preflight and a
+launch refresh for the credentials a run names (`refresh_due_sign_ins`), with no
+clock-driven sweep over idle sign-ins. For that to
 hold, give the platform its own Codex login and import that file; keep using
 the laptop CLI under a different login. A provider refusal is logged as
 "re-login required" and the run is refused by name at submit.
 
-The first version of the sweep ran on every worker tick and treated a
+An earlier clock-driven sweep ran on every worker tick and treated a
 credential registered without `expires_at` as due, so one dead token sent a
-refresh to `auth.openai.com` every two seconds (428 refusals in an hour). The
-sweep now reads the expiry out of the stored token before deciding, runs at
-most once per reconcile interval, and goes quiet for six hours after a
-refusal. A dedicated login for the platform:
+refresh to `auth.openai.com` every two seconds (428 refusals in an hour). That
+sweep is gone: a sign-in is refreshed only when something is about to use it.
+A job's submit preflight (`preflight_refresh`) and launch, a plugin run's order
+and launch, and a Task QA chat's launch read the expiry out of the stored token
+and refresh within its lead (`SubscriptionRefresh.preflight_lead`, one hour for
+Codex, five for Grok). A Codex job's submit and launch add the run's declared
+duration to that hour (`run_lead`, on because the Codex row sets `covers_run`),
+so a token due to expire before the run ends plus that hour is refreshed first.
+Nothing then checks that the new token lasts that long. Plugin runs and Task QA
+use the lead alone.
+Two reads that launch nothing refresh as well: a CLI
+model listing refreshes a sign-in due within an hour (`REFRESH_LEAD` in
+`cli_model_listing.py`), and a credential usage read refreshes one only once it
+has expired (`_secret_for_read` in `credential_usage.py`). A dedicated login for
+the platform:
 
 ```
 CODEX_HOME=~/.codex-platform codex login
