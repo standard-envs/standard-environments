@@ -2,6 +2,7 @@
 drain, and the drain writes the scores the commit would have written."""
 
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from test_custom_benchmark_rounds_api import (
     _group,
     _trial,
 )
+from test_drain_timing import _drain_lines, _fields
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -34,6 +36,7 @@ from ge_api.services.score_projection import (
     projection_differences,
     queue_waits,
 )
+from ge_api.testing import HANG_GUARD_S
 from ge_core.ports.identity import Role
 
 
@@ -455,27 +458,45 @@ async def _drain_family(factory, task, pid=None):
         return await score_projection.drain(session, queued)
 
 
+async def _stop_drains(release, *drains):
+    """Release the held drain, then cancel any drain a failed test left running."""
+    release.set()
+    for drain in drains:
+        if drain is not None and not drain.done():
+            drain.cancel()
+            with suppress(asyncio.CancelledError):
+                await drain
+
+
 async def test_a_second_drain_over_a_projected_family_does_not_project_it_again(
-    world, asks, monkeypatch
+    world, asks, monkeypatch, caplog
 ):
-    """A drain that waited on the family lock finds the first drain's rows gone, so the
-    family projects once, not once per drain."""
+    """A drain that waited on the family lock finds the first drain's rows gone: the
+    family projects once and the second drain's line reports families=0."""
     factory, tasks, group = world
     runs = await _write_both(factory, tasks, group)
     calls, inside, release = _spy_projection(monkeypatch)
     pid = asyncio.get_running_loop().create_future()
+    caplog.clear()
 
     first = asyncio.create_task(_drain_family(factory, tasks[0]))
-    await asyncio.wait_for(inside.wait(), 10)
-    second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
-    async with factory() as observer:
-        await _wait_locked(observer, await pid, second)
-    release.set()
+    second = None
+    try:
+        await asyncio.wait_for(inside.wait(), HANG_GUARD_S)
+        second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+        async with factory() as observer:
+            await _wait_locked(observer, await pid, second)
+        release.set()
+        results = await asyncio.gather(first, second)
+    finally:
+        await _stop_drains(release, first, second)
 
-    assert await asyncio.gather(first, second) == [0, 0]
+    assert results == [0, 0]
     assert [name for name, _ in calls] == [tasks[0].name]
     assert {row.task_name for row in await _queue(factory)} == {tasks[1].name}
     assert len(await _outcomes(factory, runs[:1])) == 1
+    families = [_fields(line)["families"] for line in _drain_lines(caplog)]
+    assert sorted(families) == [0, 1]
 
 
 async def test_a_second_drain_still_projects_a_row_the_first_never_read(
@@ -489,14 +510,19 @@ async def test_a_second_drain_still_projects_a_row_the_first_never_read(
     pid = asyncio.get_running_loop().create_future()
 
     first = asyncio.create_task(_drain_family(factory, tasks[0]))
-    await asyncio.wait_for(inside.wait(), 10)
-    later = await asyncio.wait_for(_write_both(factory, tasks, group), 10)
-    second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
-    async with factory() as observer:
-        await _wait_locked(observer, await pid, second)
-    release.set()
+    second = None
+    try:
+        await asyncio.wait_for(inside.wait(), HANG_GUARD_S)
+        later = await asyncio.wait_for(_write_both(factory, tasks, group), HANG_GUARD_S)
+        second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+        async with factory() as observer:
+            await _wait_locked(observer, await pid, second)
+        release.set()
+        results = await asyncio.gather(first, second)
+    finally:
+        await _stop_drains(release, first, second)
 
-    assert await asyncio.gather(first, second) == [0, 0]
+    assert results == [0, 0]
     assert calls == [
         (tasks[0].name, {earlier[0][0].job_id}),
         (tasks[0].name, {later[0][0].job_id}),
