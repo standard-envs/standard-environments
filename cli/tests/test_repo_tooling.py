@@ -793,8 +793,8 @@ def _page_tags(page: str) -> list[_Tag]:
 
 
 def _view_width(view_box: str) -> float | None:
-    """Width of an origin viewBox, or None when SVG would not draw it. Its ASCII numbers
-    may take a sign, fraction or exponent, split by whitespace, one comma or both."""
+    """Width of a viewBox wherever its corner sits, or None when SVG would not draw it.
+    Its ASCII numbers may take a sign, fraction or exponent."""
     # SVG 1.1's <number> needs a digit after a decimal point, so "1280." is refused;
     # only transform's own grammar takes it (PR 2832 review round 4).
     num = r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)"
@@ -804,8 +804,8 @@ def _view_width(view_box: str) -> float | None:
     if not view:
         return None
     x, y, width, height = (float(number) for number in view.groups())
-    drawn = x == y == 0 and 0 < width < math.inf and 0 < height < math.inf
-    return width if drawn else None
+    finite = all(math.isfinite(number) for number in (x, y, width, height))
+    return width if finite and width > 0 and height > 0 else None
 
 
 def _system_design_page() -> tuple[str, list[tuple[str, str]], list[_Tag], float]:
@@ -836,6 +836,8 @@ def test_okf_view_width_takes_only_viewboxes_svg_accepts() -> None:
         "0 0 1.28e3 520",
         "-0 +0 128E1 5.2e2",
         "0 0 .128e4 520",
+        "10 0 1280 520",
+        "-10 5.5 1280 520",
     ):
         assert _view_width(view_box) == 1280, view_box
     for view_box in (
@@ -846,7 +848,7 @@ def test_okf_view_width_takes_only_viewboxes_svg_accepts() -> None:
         "0 0 1280e 520",
         "0 0 -1280 520",
         "0 0 1280 0",
-        "10 0 1280 520",
+        "1e999 0 1280 520",
         "٠ 0 1280 520",
         "0 0 1280 520",
         "0 0 1280 1e999",
