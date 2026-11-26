@@ -39,6 +39,24 @@ async def _put(client, benchmark_id: UUID, version: str, groups: list[dict]):
     )
 
 
+async def _put_selection(client, benchmark_id: UUID, selection: dict):
+    """The owner's real settings save of *selection* unchanged, which marks the member
+    boards (`mark_member_boards`) while holding the benchmark FOR UPDATE."""
+    return await client.put(
+        f"/custom-benchmarks/{benchmark_id}/leaderboard/settings",
+        headers=as_user(OWNER),
+        json={
+            key: selection[key]
+            for key in (
+                "version",
+                "task_ids",
+                "source_group_id",
+                "ignore_task_versions",
+            )
+        },
+    )
+
+
 async def _holds_a_row(plain, benchmark_id: UUID, group_id: UUID) -> bool:
     """Whether another transaction holds a row of the group: a NOWAIT lock refuses."""
     async with plain() as probe:
@@ -120,12 +138,14 @@ async def _numbered(client, plain, benchmark_id: UUID, *group_ids: UUID) -> None
     )
 
 
-@pytest.mark.parametrize("save", ["reorder", "rename_unnumbered", "rename_numbered"])
+@pytest.mark.parametrize(
+    "save", ["reorder", "rename_unnumbered", "rename_numbered", "settings_save"]
+)
 async def test_a_group_step_and_a_group_save_finish_without_deadlock(
     client, api_app, isolated_engine, monkeypatch, save
 ):
     """A paused group step crosses a save whose renumbering matches its row (a move, a
-    NULL position) and a control save matching none, all without a deadlock."""
+    NULL position, a settings save's member marks) or none (control), without a loss."""
     factory, plain, benchmark_id, split_id, other_id = await _ready(
         client, api_app, isolated_engine, monkeypatch
     )
@@ -153,9 +173,14 @@ async def test_a_group_step_and_a_group_save_finish_without_deadlock(
     if save == "reorder":
         i, j = at[split_id], at[other_id]
         groups[i], groups[j] = groups[j], groups[i]
-    else:
+    elif save != "settings_save":
         groups[at[other_id]] = {**groups[at[other_id]], "name": "Renamed"}
     order = [g["group_id"] for g in groups]
+    selection = await client.get(
+        f"/custom-benchmarks/{benchmark_id}/leaderboard/settings",
+        headers=as_user(OWNER),
+    )
+    assert selection.status_code == 200, f"setup: {selection.text}"
 
     with _deadlocks(isolated_engine) as deadlocks:
         holding = asyncio.create_task(
@@ -171,7 +196,9 @@ async def test_a_group_step_and_a_group_save_finish_without_deadlock(
                 "setup: the paused step holds no row of its group"
             )
             crossing = asyncio.create_task(
-                _put(client, benchmark_id, settings["version"], groups)
+                _put_selection(client, benchmark_id, selection.json())
+                if save == "settings_save"
+                else _put(client, benchmark_id, settings["version"], groups)
             )
             async with plain() as observer:
                 # Review finding shown invalid: PostgreSQL emits no event when a
