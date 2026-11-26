@@ -578,13 +578,13 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
     """A dry run locks no task identity, so it verifies [A, B] while an upload's
-    transaction holds A, instead of waiting on that writer until it commits."""
+    transaction holds A and B, instead of waiting on that writer until it commits."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     tag = uuid4().hex[:12]
     names = [f"dry-a-{tag}", f"dry-b-{tag}"]
     dataset = write_dataset(tmp_path / f"ds-{tag}", names)
     async with factory() as holder, factory() as session:
-        await bundles.lock_task_identity(holder, ORG, names[0])
+        await bundles.lock_task_identities(holder, [(ORG, name) for name in names])
         try:
             report = await asyncio.wait_for(
                 ingest_dataset(
@@ -594,10 +594,10 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
             )
             verified: object = report.verified_only
         except TimeoutError:
-            verified = "still waiting on A's identity lock"
+            verified = "still waiting on a held identity lock"
             # Review finding shown invalid (2026-11-26): 20 s is a one-shot deadline
             # (Code rule 11), as spotting the blocked wait would poll pg_locks; this
-            # frees A and drops the cancelled connection so teardown cannot hide it.
+            # frees A and B, drops the cancelled connection, so teardown can't hide it.
             await holder.rollback()
             with contextlib.suppress(Exception):
                 await session.invalidate()
