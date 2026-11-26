@@ -66,9 +66,15 @@ def mask_parameter(
     offset, quote = 2, ""
     while offset < len(source):
         char = source[offset]
-        if quoted_newlines and quote and char == "\n":
+        if quoted_newlines and (quote or outer_double) and char == "\n":
             masked[offset] = " "
         if char == "\\":
+            if (
+                quoted_newlines
+                and source[offset + 1 : offset + 2] == "\n"
+                and (quote or outer_double)
+            ):
+                masked[offset + 1] = " "
             offset += 2
             continue
         if char in {"'", '"'} and not (char == "'" and outer_double and not quote):
@@ -143,6 +149,10 @@ def mask_shell(
         if quote == "'":
             if char == quote:
                 quote = ""
+                if quoted_newlines and not words:
+                    masked[offset] = "_"
+            elif quoted_newlines and not words and char != "\n":
+                masked[offset] = "_"
         elif char == "\\":
             if not quote and offset + 1 < len(source):
                 masked[offset : offset + 2] = source[offset : offset + 2]
@@ -189,7 +199,7 @@ def mask_shell(
             and source.startswith("$'", offset)
             and not _odd_dollars(source, offset)
         ):
-            masked[offset] = "$" if words or not quoted_newlines else " "
+            masked[offset] = "$" if words or quoted_newlines else " "
             if words:
                 masked[offset + 1] = "_"
             end = offset + 2
@@ -200,16 +210,23 @@ def mask_shell(
                 if source[end] == "'":
                     break
                 end += 1
-            if words or quoted_newlines:
-                for position in range(offset + 1, min(end, len(source))):
-                    if source[position] == "\n":
-                        masked[position] = " "
+            for position in range(offset + 1, min(end, len(source))):
+                if source[position] == "\n":
+                    masked[position] = " "
+                elif quoted_newlines and not words:
+                    masked[position] = "_"
             offset = end + 1
             continue
         elif quote:
             if char == quote:
                 quote = ""
+                if quoted_newlines and not words:
+                    masked[offset] = "_"
+            elif quoted_newlines and not words and char != "\n":
+                masked[offset] = "_"
         elif char in {"'", '"'}:
+            if quoted_newlines and not words:
+                masked[offset] = "_"
             literal = re.match(r"(['\"])((?:/[^\s'\"]*/)?sleep)\1", source[offset:])
             if literal:
                 start = offset + 1
@@ -377,7 +394,10 @@ def heredoc_expansions(source: str) -> str:
             end = shell_closing(masked, 1, "(", ")")
             if end == len(masked):
                 break
-            result[offset : offset + end + 1] = masked[: end + 1]
+            span = masked[: end + 1]
+            result[offset : offset + end + 1] = [
+                " " if char == "\n" else char for char in span
+            ]
             offset += end + 1
         else:
             offset += 1

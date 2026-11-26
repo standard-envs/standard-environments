@@ -318,8 +318,8 @@ def test_only_command_positions_are_read():
         "(( timeout + 1 ))",
         "[[ x == x && timeout == timeout ]]",
         "echo { timeout 5m pytest }",
-        'sudo -u "root" timeout 5m pytest',
         '"timeout" 5m pytest',
+        '"echo" timeout',
     ):
         assert not _shell_timeout(run), run
 
@@ -327,7 +327,6 @@ def test_only_command_positions_are_read():
 def test_ambiguous_forms_fail_closed():
     """A form the reader cannot place behind a boundary fails closed for review."""
     for run in (
-        '"echo" timeout',
         "case $s in\n timeout | foo) echo hi ;;\nesac",
         "echo @(ok|timeout|error)",
     ):
@@ -369,6 +368,11 @@ jobs:
         "env timeout 5m pytest",
         "FOO=1 BAR=2 timeout 5m pytest",
         "sudo -u root timeout 5m pytest",
+        'sudo -u "root" timeout 5m pytest',
+        "exec -a $'ci' timeout 5m pytest",
+        "> $'build.log' timeout 5m pytest",
+        "X=\"a\"$'b' timeout 5m pytest",
+        "printf %s $$$$'a\\'; timeout 5m pytest",
         "time -p timeout 5m pytest",
         "xargs -n 1 timeout 5m pytest",
         "nice -n 10 timeout 5m pytest",
@@ -422,6 +426,9 @@ jobs:
         "command -v timeout",
         "command -p -v timeout",
         "echo @(a|b) timeout",
+        'printf %s "${x:-a\nb}" timeout 5m',
+        "printf %s $(( $(printf %s 'a\nb') )) timeout 5m",
+        'echo "a\nb" timeout 5m',
         "printf '%s\\n' @(timeout|foo)",
         "bash -c 'timeout 5m pytest'",
         "sh -c 'timeout 5m pytest'",

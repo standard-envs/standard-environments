@@ -19,3 +19,10 @@
   status: pass
   method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the guard reader stopped treating a quoted newline as a command boundary; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
   details: "Names the quoted newline as data for the guard reader."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T09:14:38.119525Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after making a quoted word opaque to the guard reader (underscore filler, newlines blanked) and blanking newlines inside parameter defaults and heredoc substitutions; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "A quoted word is opaque to the guard reader; its newline is data."

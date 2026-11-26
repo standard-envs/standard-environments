@@ -161,6 +161,12 @@ def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
+def test_an_ansi_c_newline_in_a_heredoc_substitution_stays_data():
+    """A quoted newline inside a heredoc substitution is not a command boundary."""
+    source = "cat <<EOF\n$(while :; do printf %s $'a\nb' sleep 1; done)\nEOF"
+    assert not shell_sites("infra/example.sh", source)
+
+
 def test_an_unreadable_delimiter_body_is_still_scanned():
     """An undecodable delimiter leaves its body visible, so a loop wait is found."""
     source = "cat <<$'\\cIEOF'\nwhile :; do sleep 1; done\nX\n"
