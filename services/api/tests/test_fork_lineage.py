@@ -13,11 +13,14 @@ from test_benchmark_builder_tools import (
     _built,
     _chat,
     _parents,
+    _replied,
     _republished,
 )
 
 from ge_api.db.tables import Task
+from ge_api.services import fork_lineage
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
+from ge_api.services.benchmark_builder_tools import BuilderTools, lock_built_benchmark
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.fork_updates import apply_update
@@ -238,3 +241,42 @@ async def test_only_a_line_missing_a_version_has_its_files_read(
     assert gapped == whole
     assert alone_reads > 0
     assert counting.reads == alone_reads
+
+
+async def test_a_build_reads_a_lost_version_members_files_once(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The lock and the build both judge the members, as the route runs them in one
+    request; a member whose line lost a version has its files read once."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    newer = await _republished(session, bundle_storage, tmp_path, parents[1])
+    first = await session.get(Task, members[1])
+    assert first is not None
+    updated = await apply_update(
+        session, bundle_storage, OWNER, first.task_id, to_version=2
+    )
+    await _removed(session, first)
+    tools, list_id = await _replied(session, bundle_storage, chat, [parents[0], newer])
+    reads: list[UUID] = []
+    judged = fork_lineage.holds_origin_files
+
+    async def counted(session, principal, storage, fork):
+        """Count each read of a member's files, then make it."""
+        reads.append(fork.task_id)
+        return await judged(session, principal, storage, fork)
+
+    monkeypatch.setattr(fork_lineage, "holds_origin_files", counted)
+    lock = await lock_built_benchmark(
+        session, OWNER, bundle_storage, chat, "build_benchmark", {"list_id": list_id}
+    )
+    builder = BuilderTools(session, bundle_storage, OWNER, chat, tools.turn, lock)
+    built = await builder.call("build_benchmark", {"list_id": list_id})
+
+    if reads.count(updated.task_id) > 1:
+        pytest.fail(
+            f"RED-WITNESS builder-file-reads reads={reads.count(updated.task_id)}"
+        )
+    assert reads == [updated.task_id]
+    assert built["status"] == "built", built

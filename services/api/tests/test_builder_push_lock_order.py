@@ -111,9 +111,11 @@ async def _say(http, session_id: str, text: str) -> None:
         raise SetupStop(f"message refused: {sent.text}")
 
 
-async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_id):
+async def _builder_chat(
+    http, api_app, factory, monkeypatch, parent, benchmark_id, more=()
+):
     """The owner's builder chat on that benchmark (None: a new one), a list of the
-    parent shown, then confirmed; the runtime path, headers, turn and list ids."""
+    parent and *more* shown, then confirmed; runtime path, headers, turn and list id."""
     _with_gateway(api_app, monkeypatch)
 
     async def admit(*args, **kwargs):
@@ -154,7 +156,10 @@ async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_i
                 "description": "Ledger tasks.",
                 "domain_keys": [DOMAIN],
                 "capability_keys": [CAPABILITY],
-                "picks": [{"task_id": str(parent.task_id), "reason": "fits"}],
+                "picks": [
+                    {"task_id": str(task.task_id), "reason": "fits"}
+                    for task in (parent, *more)
+                ],
             },
         },
         headers=headers,
@@ -449,7 +454,7 @@ async def test_a_list_past_the_driver_bind_limit_still_locks_its_parents(
             {"list_id": list_id},
         )
         await session.rollback()
-    assert (parent.org, parent.name) in held
+    assert (parent.org, parent.name) in held.identities
 
 
 async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothing(
@@ -469,7 +474,7 @@ async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothin
 
         async def stale(*args, **named):
             """The list changed after this lock set was read."""
-            return frozenset()
+            return benchmark_builder_tools.BuildLock(frozenset(), {})
 
         monkeypatch.setattr(benchmark_builder_tools, "_lock_build_parents", stale)
         owned = (
@@ -608,22 +613,14 @@ async def test_a_build_locks_only_the_identities_of_the_chunk_it_forks(
         parent, benchmark_id, _ = await _parent_in_benchmark(
             factory, bundle_storage, tmp_path
         )
-        last, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+        more = [
+            (await _parent_in_benchmark(factory, bundle_storage, tmp_path))[0]
+            for _ in range(FORK_BATCH_LIMIT)
+        ]
+        last = more[-1]
         path, headers, turn_id, list_id = await _builder_chat(
-            http, api_app, factory, monkeypatch, parent, benchmark_id
+            http, api_app, factory, monkeypatch, parent, benchmark_id, more
         )
-        async with factory() as seed:
-            listing = await seed.get(TaskQaProposal, UUID(list_id))
-            shown = listing.changes[0]
-            listing.changes = (
-                [shown]
-                + [
-                    {**shown, "task_id": str(uuid4())}
-                    for _ in range(FORK_BATCH_LIMIT - 1)
-                ]
-                + [{**shown, "task_id": str(last.task_id), "digest": last.digest}]
-            )
-            await seed.commit()
         reached, release, _ = await _pause_fork(monkeypatch)
         tasks: list[asyncio.Task] = []
         try:
@@ -658,6 +655,8 @@ async def test_a_build_locks_only_the_identities_of_the_chunk_it_forks(
     if not free:
         pytest.fail(f"RED-WITNESS builder-chunk-locks pick {FORK_BATCH_LIMIT + 1} held")
     assert built.status_code == 200, built.text
+    assert len(built.json()["added"]) == FORK_BATCH_LIMIT, built.text
+    assert built.json()["remaining"] == 1, built.text
     assert built.json()["status"] == "building", built.text
 
 
@@ -709,11 +708,20 @@ async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
                 await asyncio.wait_for(planned.wait(), timeout=10)
             except TimeoutError as exc:
                 raise SetupStop("the build never named its forks") from exc
-            page = await http.post(
-                "/forks",
-                json={"task_ids": [str(parent.task_id)]},
-                headers=as_user(OWNER),
-            )
+            try:
+                page = await asyncio.wait_for(
+                    http.post(
+                        "/forks",
+                        json={"task_ids": [str(parent.task_id)]},
+                        headers=as_user(OWNER),
+                    ),
+                    timeout=30,
+                )
+            except TimeoutError:
+                pytest.fail(
+                    "the page fork waited on the paused build, which held a lock "
+                    "before its identities"
+                )
             if page.status_code != 201:
                 raise SetupStop(f"the page fork failed: {page.text}")
             async with factory() as check:

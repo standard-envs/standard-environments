@@ -105,6 +105,15 @@ def _refused(reason: str, **details: Any) -> dict[str, Any]:
     return {"status": "refused", "reason": reason, **details}
 
 
+@dataclass(frozen=True, slots=True)
+class BuildLock:
+    """What a build's lock took: the identities its forks may use, and the file verdicts
+    it read for members whose line lost a version, which the build reads again."""
+
+    identities: frozenset[tuple[str, str]]
+    files: dict[UUID, bool]
+
+
 async def lock_built_benchmark(
     db: AsyncSession,
     principal: Principal,
@@ -112,7 +121,7 @@ async def lock_built_benchmark(
     conversation: TaskQaSession,
     name: str,
     args: Mapping[str, Any],
-) -> frozenset[tuple[str, str]] | None:
+) -> BuildLock | None:
     """Take what a build may fork, then the chat's benchmark before its session row:
     a push or deletion takes identities before benchmarks, and the session row last."""
     builds = name == "build_benchmark"
@@ -142,7 +151,7 @@ async def _lock_build_parents(
     storage: ObjectStorage,
     conversation: TaskQaSession,
     args: Mapping[str, Any],
-) -> frozenset[tuple[str, str]]:
+) -> BuildLock:
     """Lock the identities of the picks the build's next chunk forks and their fork
     names in (org, name) order; `fork_for_user(within=)` refuses a fork outside them."""
     try:
@@ -162,11 +171,12 @@ async def _lock_build_parents(
             )
         )
     ).one_or_none()
+    files: dict[UUID, bool] = {}
     if listing is None:
-        return frozenset()
+        return BuildLock(frozenset(), files)
     built = conversation.built_benchmark_id
     live = await _member_rows(db, built) if built is not None else {}
-    _, missing = await _missing(db, principal, storage, listing, live)
+    _, missing = await _missing(db, principal, storage, listing, live, files)
     pending = missing[:FORK_BATCH_LIMIT]
     rows = (
         await db.execute(
@@ -181,7 +191,7 @@ async def _lock_build_parents(
     held = frozenset(parents | {(user, name) for name in names.values()})
     for org, name in sorted(held):
         await lock_task_identity(db, org, name)
-    return held
+    return BuildLock(held, files)
 
 
 async def _member_rows(db: AsyncSession, benchmark_id: UUID) -> dict[UUID, sa.Row[Any]]:
@@ -207,14 +217,15 @@ async def _missing(
     storage: ObjectStorage,
     listing: Any,
     live: dict[UUID, sa.Row[Any]],
+    files: dict[UUID, bool] | None = None,
 ) -> tuple[dict[str, Any], list[UUID]]:
     """Each pick's status so far and, in list order, the picks still to fork: neither
-    settled nor stood in for by an unedited or kept member."""
+    settled nor stood in for by an unedited or kept member (*files*: verdicts known)."""
     statuses = dict(listing.result.get("picks", {}))
     # An edited fork is no longer the task a pick names, so a pick forks that task
     # again, unless the list keeps the edit and it stands in for the task.
     kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
-    unedited = await unedited_forks(db, principal, storage, live)
+    unedited = await unedited_forks(db, principal, storage, live, files)
     made = {
         row.origin_digest: task_id
         for task_id, row in live.items()
@@ -321,8 +332,8 @@ class BuilderTools:
     principal: Principal
     conversation: TaskQaSession
     turn: TaskQaTurn
-    #: The parent identities `lock_built_benchmark` took; a fork outside them refuses.
-    held_identities: frozenset[tuple[str, str]] | None = None
+    #: What `lock_built_benchmark` took; a fork outside its identities refuses.
+    lock: BuildLock | None = None
 
     async def call(self, name: str, args: dict[str, Any]) -> Any:
         """Dispatch only the registered builder operations."""
@@ -690,7 +701,7 @@ class BuilderTools:
                     remaining,
                     benchmark_id=benchmark_id,
                     expected_task_ids=expected,
-                    within=self.held_identities,
+                    within=None if self.lock is None else self.lock.identities,
                 )
             except ForkRefused as exc:
                 assert exc.task_id is not None
@@ -859,8 +870,13 @@ class BuilderTools:
         edited = await self._page_edit(lists, listing, benchmark_id, live)
         if edited is not None:
             return edited
+        # Review (PR 2801): the lock already judged members that lost a version by their
+        # files; those files and the lineage they name never change (`unedited_forks`),
+        # so the build reuses that verdict, both ways, for this one request. Access is
+        # read once per request, as the route's check is not repeated after its wait.
+        files = None if self.lock is None else self.lock.files
         statuses, missing = await _missing(
-            self.db, self.principal, self.storage, listing, live
+            self.db, self.principal, self.storage, listing, live, files
         )
         # Review (Codex, PR 1331): forks append before removals, so a benchmark at
         # CUSTOM_BENCHMARK_MEMBER_LIMIT refuses a swap. That limit is 100,000 and the
