@@ -100,16 +100,37 @@ async def _ready(client, api_app, isolated_engine, monkeypatch):
     return factory, plain, benchmark_id, split_id, other_id
 
 
-@pytest.mark.parametrize("save", ["reorder", "rename"])
+async def _numbered(client, plain, benchmark_id: UUID, *group_ids: UUID) -> None:
+    """Resave the groups unchanged, which numbers placeholders inserted after the last
+    renumbering, and require each named group's rows at its saved index."""
+    settings = await _groups(client, benchmark_id)
+    saved = await _put(client, benchmark_id, settings["version"], settings["groups"])
+    assert saved.status_code == 200, saved.text
+    at = {UUID(g["group_id"]): i for i, g in enumerate(settings["groups"])}
+    async with plain() as check:
+        rows = list(
+            await check.execute(
+                sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.group_position)
+                .where(AnalyzeGroupStats.benchmark_id == benchmark_id)
+                .where(AnalyzeGroupStats.group_id.in_(group_ids))
+            )
+        )
+    assert rows and all(p == at[g] for g, p in rows), (
+        f"setup: the unchanged save left positions {rows}, not {at}"
+    )
+
+
+@pytest.mark.parametrize("save", ["reorder", "rename_unnumbered", "rename_numbered"])
 async def test_a_group_step_and_a_group_save_finish_without_deadlock(
     client, api_app, isolated_engine, monkeypatch, save
 ):
-    """The group step, paused holding its placeholder row before a new partition's
-    insert, crosses a save holding the benchmark FOR UPDATE that renumbers the group;
-    a save that leaves the group's position alone never waits on that row."""
+    """A paused group step crosses a save whose renumbering matches its row (a move, a
+    NULL position) and a control save matching none, all without a deadlock."""
     factory, plain, benchmark_id, split_id, other_id = await _ready(
         client, api_app, isolated_engine, monkeypatch
     )
+    if save == "rename_numbered":
+        await _numbered(client, plain, benchmark_id, split_id, other_id)
     reached, release = asyncio.Event(), asyncio.Event()
     real = analyze_stats._store_board
 
@@ -152,15 +173,16 @@ async def test_a_group_step_and_a_group_save_finish_without_deadlock(
             crossing = asyncio.create_task(
                 _put(client, benchmark_id, settings["version"], groups)
             )
-            if save == "reorder":
-                async with plain() as observer:
-                    # Review finding shown invalid: PostgreSQL emits no event when a
-                    # backend starts a lock wait, so this bounded read of
-                    # pg_stat_activity is test-only sequencing (Code rule 11).
+            async with plain() as observer:
+                # Review finding shown invalid: PostgreSQL emits no event when a
+                # backend starts a lock wait, so this bounded read of
+                # pg_stat_activity is test-only sequencing (Code rule 11).
+                try:
                     await _waits_on_a_lock(observer, crossing)
-            else:
-                renamed = await asyncio.wait_for(crossing, 60)
-                assert renamed.status_code == 200, renamed.text
+                except AssertionError:
+                    # Only the control may finish first: it matches none of S's rows.
+                    if save != "rename_numbered" or not crossing.done():
+                        raise AssertionError("setup: the save never waited") from None
             release.set()
             held, crossed = await asyncio.wait_for(
                 asyncio.gather(holding, crossing, return_exceptions=True), 60
