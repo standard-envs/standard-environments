@@ -657,6 +657,8 @@ identity; unresolved evidence remains explicitly unresolved.
 
 When a version-specific model read returns 422, the launcher uses the harness's unversioned row to keep the fields editable and shows the refusal under Version. Launch stays disabled until the exact row loads for a corrected pick.
 
+A picker with no live suggestions still accepts an exact cataloged version, including a recorded withdrawn release. An empty field with no live release submits without a pin.
+
 ## Platform routes are the owner's (2026-09-25)
 
 `list_agent_roster(..., owner_keys_routes=False)` (`platform_funded_routes` until #1581) omits the `platform` model route (the owner's keys; the wire value stays `platform` this release) and does not mark a harness gateway-proven through it. The web reads a route as the caller's own key when it carries a `credential_id` (`isByokRoute`), so `funding_route` stays on the wire but no reader depends on it. A harness left with no route reads "This harness runs only on the owner's own key." (since 2026-11-14, #1581; it read "...on the platform key, which is the owner's.")

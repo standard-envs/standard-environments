@@ -37,50 +37,47 @@ export function HarnessVersionPicker({
       <label htmlFor={id} className="font-mono text-[10.5px] text-faint">
         Version
       </label>
-      {versions.versions.length > 0 ? (
-        <>
-          <input
-            id={id}
-            type="text"
-            list={`${id}-releases`}
-            aria-label={`${harness} version`}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${id}-error` : undefined}
-            autoComplete="off"
-            spellCheck={false}
-            className="h-7 w-full max-w-48 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
-            value={draft ?? value ?? newest ?? ""}
-            onChange={(event) => {
-              const text = event.currentTarget.value;
-              if (
-                event.nativeEvent instanceof InputEvent &&
-                event.nativeEvent.inputType === "insertReplacementText" &&
-                versions.versions.includes(text)
-              ) {
-                commit(text);
-              } else {
-                setDraft(text);
-              }
-            }}
-            onBlur={() => {
-              if (draft !== null) commit(draft);
-            }}
-            onKeyDown={(event) => {
-              if (draft !== null && event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          <datalist id={`${id}-releases`}>
-            {versions.versions.map((version) => <option key={version} value={version} />)}
-          </datalist>
-        </>
-      ) : (
+      <input
+        id={id}
+        type="text"
+        list={`${id}-releases`}
+        aria-label={`${harness} version`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        autoComplete="off"
+        spellCheck={false}
+        className="h-7 w-full max-w-48 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+        value={draft ?? value ?? newest ?? ""}
+        onChange={(event) => {
+          const text = event.currentTarget.value;
+          if (
+            event.nativeEvent instanceof InputEvent &&
+            event.nativeEvent.inputType === "insertReplacementText" &&
+            versions.versions.includes(text)
+          ) {
+            commit(text);
+          } else {
+            setDraft(text);
+          }
+        }}
+        onBlur={() => {
+          if (draft !== null) commit(draft);
+        }}
+        onKeyDown={(event) => {
+          if (draft !== null && event.key === "Enter" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <datalist id={`${id}-releases`}>
+        {versions.versions.map((version) => <option key={version} value={version} />)}
+      </datalist>
+      {versions.versions.length === 0 && !value ? (
         <span className="font-mono text-[11px] text-muted">
           Release list unavailable. The launch chooses the version.
         </span>
-      )}
+      ) : null}
       {error ? (
         <span id={`${id}-error`} role="alert" className="font-mono text-[11px] text-err">
           {error}

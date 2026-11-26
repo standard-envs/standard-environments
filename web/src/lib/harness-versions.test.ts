@@ -159,6 +159,15 @@ describe("harnessVersionsFor", () => {
     expect(harnessVersionsFor(roster, [aged])).toEqual({ codex: "0.140.0" });
     expect(resolvedHarnessVersion(roster, aged)).toBe("0.140.0");
   });
+
+  it("preserves an explicit pin when the versionable harness has no live releases", () => {
+    const empty = {
+      ...roster[0]!,
+      harnessVersions: { versions: [], newestVersion: null, syncedAt: null },
+    };
+    const recorded = target("codex", { harnessVersion: "0.140.0" });
+    expect(harnessVersionsFor([empty], [recorded])).toEqual({ codex: "0.140.0" });
+  });
 });
 
 describe("carryHarnessVersions", () => {

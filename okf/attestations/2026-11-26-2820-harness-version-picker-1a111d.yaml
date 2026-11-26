@@ -166,3 +166,17 @@
   status: unknown
   method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
   details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:29:34.912832Z"
+  kind: reread
+  status: pass
+  method: "Read the new empty-suggestion behavior against the picker, pin resolver, and the catalog check that retains withdrawn rows."
+  details: "Keep the field editable and preserve a typed or recorded pin when every live release is withdrawn."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:29:34.912832Z"
+  kind: reread
+  status: pass
+  method: "Read the new empty-suggestion behavior against the picker, pin resolver, and the catalog check that retains withdrawn rows."
+  details: "Keep the field editable and preserve a typed or recorded pin when every live release is withdrawn."

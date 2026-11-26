@@ -11,6 +11,18 @@ const versions = {
 };
 
 describe("HarnessVersionPicker", () => {
+  it("keeps a recorded release editable when every live suggestion is gone", async () => {
+    const change = vi.fn();
+    const user = userEvent.setup();
+    render(<HarnessVersionPicker harness="codex" versions={{ versions: [], newestVersion: null, syncedAt: null }} value="0.140.0" onChange={change} />);
+    const input = screen.getByRole("combobox", { name: "codex version" });
+    expect(input).toHaveValue("0.140.0");
+    await user.clear(input);
+    await user.type(input, "0.141.0");
+    await user.keyboard("{Enter}");
+    expect(change).toHaveBeenCalledExactlyOnceWith("0.141.0");
+  });
+
   it("keeps a recorded pin when the live catalog no longer suggests it", async () => {
     const change = vi.fn();
     const user = userEvent.setup();

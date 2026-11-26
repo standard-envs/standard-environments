@@ -134,7 +134,7 @@ function livePick(
 ): string | undefined {
   const entry = roster.find((candidate) => candidate.name === target.harness);
   const pick = target.harnessVersion;
-  return pick && entry?.harnessVersions?.versions.length ? pick : undefined;
+  return pick && entry?.harnessVersions ? pick : undefined;
 }
 
 /** The release a card shows and runs: its pick, else the newest the picker loaded. */
@@ -156,8 +156,7 @@ export function siblingDuplicateRefusal(
   const seen = new Set<string>();
   for (const target of targets) {
     const version = resolvedHarnessVersion(roster, target);
-    const entry = roster.find((candidate) => candidate.name === target.harness);
-    if (!entry?.harnessVersions?.versions.length && seen.has(`harness:${target.harness}`)) {
+    if (!version && seen.has(`harness:${target.harness}`)) {
       return `${target.harness} cannot pick a version, so a second card would repeat the first.`;
     }
     seen.add(`harness:${target.harness}`);

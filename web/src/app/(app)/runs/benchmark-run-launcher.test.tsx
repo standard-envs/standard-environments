@@ -1562,7 +1562,7 @@ describe("BenchmarkRunLauncher", () => {
 
     // The refreshed roster can no longer version aider, so the pick drops out.
     roster.serve({
-      items: [{ ...versioned, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+      items: [{ ...versioned, harnessVersions: undefined }],
     });
     const reads = roster.models.mock.calls.length;
     await act(async () => {
