@@ -1326,17 +1326,22 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
     from ge_core.adapters.factory import build_services
 
     class BlockingRunner(FakeRunner):
+        """A runner whose `submit` parks until the test releases it."""
+
         def __init__(self) -> None:
+            """Create the `started` and `release` events."""
             super().__init__()
             self.started = asyncio.Event()
             self.release = asyncio.Event()
 
         async def submit(self, spec: JobSpec) -> RunHandle:
+            """Signal `started`, wait for `release`, then submit."""
             self.started.set()
             await self.release.wait()
             return await super().submit(spec)
 
         async def cancel(self, handle: RunHandle) -> RunHandle:
+            """Record the cancelled job and keep the run RUNNING."""
             self.cancellations.append(handle.job_id)
             return handle.model_copy(update={"status": RunStatus.RUNNING})
 

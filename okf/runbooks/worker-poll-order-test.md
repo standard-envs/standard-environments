@@ -73,9 +73,10 @@ are hang guards: a regression blocks on the lock rather than running slowly.
 
 `test_slow_launch_cancellation_is_attempted_only_once_in_the_tick` also ends
 each wait on an event. It races the runner's `started` event against the tick
-itself. A tick that dies before `runner.submit` fails the test with its own
-error, and a tick that has not reached `runner.submit` when `HANG_GUARD_S` runs
-out fails it with "runner.submit was not reached". The cancelling session then
+itself. If the tick ends first or `HANG_GUARD_S` runs out,
+`assert started.done()` fails with "runner.submit was not reached", unless the
+tick ended with an exception: the `finally` block awaits the tick and raises
+that exception in the assertion's place. The cancelling session then
 selects the job row with `FOR UPDATE NOWAIT`. The worker holds no row lock
 across `runner.submit`, so the select answers at once, and a lock held there
 fails the test with `LockNotAvailableError` on `job_submissions`. After
