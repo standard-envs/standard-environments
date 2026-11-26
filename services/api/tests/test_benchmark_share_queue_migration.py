@@ -1,4 +1,4 @@
-"""The benchmark share queue triggers install and drop with their own revision, and the
+"""The benchmark share queue trigger installs and drops with its own revision, and the
 upgrade queues each member family of every share already stored."""
 
 from uuid import UUID
@@ -15,12 +15,12 @@ from ge_api.testing import temporary_migrated_database
 
 BEFORE = "b93eba7a8b05"
 REVISION = "e2a58c3f91d7"
-QUEUE = {"score_refresh_insert", "score_refresh_delete"}
+QUEUE = {"score_refresh_insert"}
 
 
-def test_benchmark_share_queue_triggers_roundtrip(database_url):
-    """Downgrade drops the two queue triggers and no other custom_benchmark_shares
-    trigger."""
+def test_benchmark_share_queue_trigger_roundtrip(database_url):
+    """Downgrade drops the queue trigger and no other custom_benchmark_shares trigger,
+    and no trigger there queues a delete."""
     with temporary_migrated_database(database_url, purpose="bshare-queue") as url:
         config = _alembic_config(url)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
@@ -41,7 +41,7 @@ def test_benchmark_share_queue_triggers_roundtrip(database_url):
         try:
             others = triggers() - QUEUE
             assert triggers() >= QUEUE
-            assert others
+            assert others and "score_refresh_delete" not in others
             command.downgrade(config, BEFORE)
             assert triggers() == others
             command.upgrade(config, "head")

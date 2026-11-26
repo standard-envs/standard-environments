@@ -288,11 +288,11 @@ async def test_a_task_share_grant_and_revoke_queue_the_family_but_can_edit_does_
     assert await _queued_rows(session) == [(task.org, task.name, None, False)]
 
 
-async def test_a_benchmark_share_queues_each_member_family_on_grant_and_revoke(
+async def test_a_benchmark_share_grant_queues_each_member_family_and_a_revoke_none(
     session, users
 ):
-    """A benchmark share decides who may read every member, so its insert and delete
-    queue each member's family; `can_edit` decides nothing a viewer reads."""
+    """A benchmark share's insert queues each member's family; `can_edit` and a delete
+    queue none, since a viewer who loses a member reads the live page."""
     benchmark, tasks = await _benchmark(session, 2)
     await session.execute(sa.delete(ScoreRefreshQueue))
     mine = CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
@@ -311,6 +311,4 @@ async def test_a_benchmark_share_queues_each_member_family_on_grant_and_revoke(
     )
     assert await _queued_rows(session) == []
     await session.execute(sa.delete(CustomBenchmarkShare).where(mine))
-    assert set(await _queued_rows(session)) == {
-        (task.org, task.name, None, False) for task in tasks
-    }
+    assert await _queued_rows(session) == []

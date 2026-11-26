@@ -99,9 +99,8 @@ async def _regrade_on_a_lent_version(session):
 async def test_a_benchmark_grant_reaches_the_owners_stored_legacy_board(
     client, session, users, monkeypatch
 ):
-    """The owner's regrade on a version only another benchmark's grant lets them read
-    does not count until it is granted; the grant, a revoke and a re-grant must each
-    leave the stored board equal to the live computation."""
+    """A grant that lets the owner read a regrade's version reaches their stored board;
+    a revoke leaves them on the live page."""
     benchmark, lender = await _regrade_on_a_lent_version(session)
     await session.execute(
         sa.update(User).where(User.user_id == OWNER).values(email=EMAIL)
@@ -125,12 +124,5 @@ async def test_a_benchmark_grant_reaches_the_owners_stored_legacy_board(
     assert stored.json()["computed_at"] is not None
     await _grant(client, lender, STRANGER, OWNER, grant=False)
     stored, live = await _reads(client, monkeypatch, benchmark)
+    # A revoke queues nothing: the owner, who lost the version, reads the live page.
     assert _body(stored) == _body(live) and _means(stored) == []
-    await drain_score_queue(session)
-    stored, live = await _reads(client, monkeypatch, benchmark)
-    assert stored.json()["computed_at"] is not None and _means(stored) == []
-    await _grant(client, lender, STRANGER, OWNER, grant=True)
-    await drain_score_queue(session)
-    stored, live = await _reads(client, monkeypatch, benchmark)
-    assert _body(stored) == _body(live)
-    assert stored.json()["computed_at"] is not None and _means(stored) == [0.75]
