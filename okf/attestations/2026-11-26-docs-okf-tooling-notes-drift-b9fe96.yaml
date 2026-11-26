@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Whole note (70 lines) read. Checked against ge_worker/testing.py (batch_handle_json, launch_ref, move_to_lane, launch_next's job_ids filter, the driver's submitted_at order), tests/conftest.py (_decode_gcpbatch_ref decodes with _parse_handle only), the corrupt_gcpbatch_ref users (test_batch_sweep.py, test_gcpbatch_ref_guard.py) and test_durability.py (the rollback regression; the capacity-lock test waits on started with 60s guards). The Skill2Env ConversionHandle reader is gone, so that sentence was removed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/docs/okf-tooling-notes-drift"
+  at: "2026-11-26T14:38:42.299196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The WorkOS identity runbook's change is one paragraph: schema head 2ea34cde8901's Skill2Env tables are history since Skill2Env's removal on 2026-11-21 (#2571). Searched this note for skill2env, 2ea34cde8901, RESTRICT and workos-identity-lifecycle: the body never mentions Skill2Env, and it cites the runbook only in TM-31, TM-32 and the WorkOS webhook entry, for MFA, session revocation and webhook behavior, which the change does not touch. The rest of the note was not read."
