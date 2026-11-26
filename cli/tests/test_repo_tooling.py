@@ -792,6 +792,14 @@ def _page_tags(page: str) -> list[_Tag]:
     return parser.tags
 
 
+def _view_width(view_box: str) -> float | None:
+    """The width of a `0 0 W H` viewBox, or None when SVG would reject it; SVG puts
+    whitespace with at most one comma, or a comma alone, between numbers."""
+    sep = r"(?:\s+,?\s*|,\s*)"
+    view = re.fullmatch(rf"\s*0{sep}0{sep}([\d.]+){sep}[\d.]+\s*", view_box)
+    return float(view[1]) if view else None
+
+
 def _system_design_page() -> tuple[str, list[tuple[str, str]], list[_Tag], float]:
     """Load the system design page, its flat CSS rules, the tags inside its map (the
     `<svg>` inside the `.scroll` box) and the map's viewBox width."""
@@ -805,12 +813,18 @@ def _system_design_page() -> tuple[str, list[tuple[str, str]], list[_Tag], float
         if name == "div" and "scroll" in attrs.get("class", "").split()
     ]
     end = next(at for at in range(start, len(tags)) if tags[at][0] == "/svg")
-    # SVG separates the viewBox numbers with spaces, newlines or commas.
-    view = re.fullmatch(
-        r"\s*0[\s,]+0[\s,]+([\d.]+)[\s,]+[\d.]+\s*", tags[start][1].get("viewbox", "")
-    )
-    assert tags[start][0] == "svg" and view is not None, tags[start]
-    return page, rules, tags[start + 1 : end], float(view[1])
+    view_width = _view_width(tags[start][1].get("viewbox", ""))
+    assert tags[start][0] == "svg" and view_width is not None, tags[start]
+    return page, rules, tags[start + 1 : end], view_width
+
+
+def test_okf_view_width_takes_only_viewboxes_svg_accepts() -> None:
+    """Spaces, newlines and single commas separate viewBox numbers; a doubled comma or
+    a missing number is a viewBox the browser ignores, so the map tests refuse it."""
+    for view_box in ("0 0 1280 520", "0,0,1280,520", " 0, 0 ,1280\n520 "):
+        assert _view_width(view_box) == 1280, view_box
+    for view_box in ("0,,0,1280,520", "0 0 1280", "0 0 1280 , , 520"):
+        assert _view_width(view_box) is None, view_box
 
 
 def test_okf_page_tags_read_past_a_quoted_greater_than() -> None:
