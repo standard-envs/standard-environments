@@ -1579,7 +1579,12 @@ export function AgentSelector({
           const cardVersion = resolvedHarnessVersion(targetRows, target);
           const comparisonCard = targets.some((other, otherIndex) =>
             otherIndex !== index && other.harness === target.harness);
-          const pinRequiredFor = requireHarnessVersion ? "campaign" : comparisonCard ? "comparison" : undefined;
+          let pinRequiredFor: "campaign" | "comparison" | undefined;
+          if (requireHarnessVersion) {
+            pinRequiredFor = "campaign";
+          } else if (comparisonCard) {
+            pinRequiredFor = "comparison";
+          }
           const listedElsewhere =
             listedCatalog?.freshness === "fresh" &&
             listedCatalog.listedRelease !== undefined &&

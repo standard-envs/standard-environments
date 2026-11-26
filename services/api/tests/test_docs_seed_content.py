@@ -631,6 +631,7 @@ def test_run_setup_describes_the_free_text_model_field():
 
 
 def test_run_setup_explains_comparisons_without_live_releases():
+    """Run setup explains comparing recorded releases with no live suggestions."""
     text = _inline(_block("run-setup", "run-setup-agent-harness-version")["content"])
     assert "type a cataloged release on the first card" in text
     assert "select the same harness again" in text

@@ -817,31 +817,35 @@ it("sends harness version picks, and a comparison as one request (PR 499)", asyn
   expect(compared.groups).toHaveLength(2);
 });
 
-it("preserves the run index from an HTTP 409 version comparison refusal", async () => {
-  const detail = "Codex release 0.155.0 is unavailable for comparison run 2.";
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
-    detail,
-    harness_version_refusal: {
-      code: "uncataloged_harness_version",
-      harness: "codex",
-      version: "0.155.0",
-      comparison_run: 2,
-    },
-  }, { status: 409 })));
-  const run = { agents: ["codex"], models: ["openai/gpt-6"], nAttempts: 1, sandbox: "docker" as const };
+it(
+  "preserves the run index from an HTTP 409 version comparison refusal",
+  /** The client error keeps the server's one-based comparison run index. */
+  async () => {
+    const detail = "Codex release 0.155.0 is unavailable for comparison run 2.";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      detail,
+      harness_version_refusal: {
+        code: "uncataloged_harness_version",
+        harness: "codex",
+        version: "0.155.0",
+        comparison_run: 2,
+      },
+    }, { status: 409 })));
+    const run = { agents: ["codex"], models: ["openai/gpt-6"], nAttempts: 1, sandbox: "docker" as const };
 
-  await expect(submitComparison({
-    source: datasetSource(DATASET_ID),
-    selection: { mode: "all" },
-    idempotencyKey: "refused-comparison",
-    runs: [run, { ...run, harnessVersions: { codex: "0.155.0" } }],
-  })).rejects.toMatchObject({
-    constructor: HarnessVersionRequestError,
-    message: detail,
-    status: 409,
-    refusal: { harness: "codex", version: "0.155.0", comparisonRun: 2 },
-  });
-});
+    await expect(submitComparison({
+      source: datasetSource(DATASET_ID),
+      selection: { mode: "all" },
+      idempotencyKey: "refused-comparison",
+      runs: [run, { ...run, harnessVersions: { codex: "0.155.0" } }],
+    })).rejects.toMatchObject({
+      constructor: HarnessVersionRequestError,
+      message: detail,
+      status: 409,
+      refusal: { harness: "codex", version: "0.155.0", comparisonRun: 2 },
+    });
+  },
+);
 
 it("keeps a group's comparison id when reading it back (code review, PR 499)", async () => {
   const comparisonId = "9f7c1e2a-0000-4000-8000-000000000002";

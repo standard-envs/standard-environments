@@ -1213,6 +1213,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  /** The blank card's hint changes when a recorded pin enables a comparison. */
   it("compares two recorded releases when the live suggestions are empty", async () => {
     const { row } = stubCodexVersionRoster();
     stubAgentRoster({

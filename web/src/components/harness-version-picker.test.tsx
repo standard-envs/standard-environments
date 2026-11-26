@@ -11,6 +11,26 @@ const versions = {
 };
 
 describe("HarnessVersionPicker", () => {
+  it.each([
+    ["campaign", "Enter a cataloged release to start the campaign."],
+    ["comparison", "Enter a cataloged release for this comparison card."],
+  ] as const)(
+    "describes the required release on a blank %s card",
+    /** Focusing the input exposes the hint for the current launch context. */
+    (context, hint) => {
+      render(
+        <HarnessVersionPicker
+          harness="codex"
+          versions={{ versions: [], newestVersion: null, syncedAt: null }}
+          value={undefined}
+          pinRequiredFor={context}
+          onChange={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole("combobox", { name: "codex version" })).toHaveAccessibleDescription(hint);
+    },
+  );
+
   it("keeps a recorded release editable when every live suggestion is gone", async () => {
     const change = vi.fn();
     const user = userEvent.setup();
