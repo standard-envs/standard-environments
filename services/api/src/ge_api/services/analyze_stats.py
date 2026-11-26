@@ -1539,14 +1539,22 @@ _JudgedRead = tuple[
 async def _judged_boards(
     session: AsyncSession, query: sa.Select[Any]
 ) -> tuple[list[tuple[dict[str, Any], list[UUID], list[UUID]]], _JudgedRead]:
-    """Each (board id, trials, runs) row as the (document, trials, runs) the pairing
-    reads, its document holding only the parts it needs, and what was read."""
+    """Each listed row whose board holds a document as the (document, trials, runs)
+    the pairing reads, with only the parts it needs, and what was listed and read."""
     listed = [
         (board, trials, runs) for board, trials, runs in await session.execute(query)
     ]
     boards = [board for board, *_ in listed]
     documents, digests = await read_documents_digested(session, boards, _JUDGED_PARTS)
-    rows = [(documents.get(board, {}), trials, runs) for board, trials, runs in listed]
+    # Review finding shown invalid: an unbuilt board (a placeholder or blank row) has no
+    # document to pair, and the save that made it marks it, so its build's pass pairs
+    # the boards again; a built board holds every part, since `store_parts` writes the
+    # whole document in one transaction.
+    rows = [
+        (documents[board], trials, runs)
+        for board, trials, runs in listed
+        if board in documents
+    ]
     return rows, (listed, digests)
 
 

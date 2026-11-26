@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-judge-unbuilt-board"
+  at: "2026-11-26T07:36:02.245539Z"
+  kind: reread
+  status: pass
+  method: "Read the judge freshness paragraph (lines 322-336) against analyze_stats.py _judged_boards, _judged_now, _judge_pairing, _refresh_judge.fresh and the dataset refresh_judge.fresh, the judge-step gate in _rebuild_marked, and _held_boards; the rest of the note was not re-read."
+  details: "The judge pairing leaves out a saved group's board with no document yet (placeholder or blank row) instead of failing the step with KeyError 'configurations'; its build's mark re-runs the judge step."
