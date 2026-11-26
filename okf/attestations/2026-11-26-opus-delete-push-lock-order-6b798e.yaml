@@ -1,0 +1,49 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:43.841917Z"
+  kind: reread
+  status: pass
+  method: "Read \u00a7 Deleting a benchmark (who may delete, what goes, locks, order, outcome) against benchmark_deletion.delete_benchmark, owned_run_deletion.delete_owned_runs/_eligible/lock_job_identities and run_purge.preview_job_ids/_consume_preview; other sections not reread"
+  details: "New Locks line: the confirm locks its preview's task identities in sorted order before the benchmark row and refuses a preview needing an identity not locked first (409)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:44.782242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for owned_run_deletion.py/run_purge.py. Searched for preview token, _consume_preview, task identity, _eligible, delete_owned_runs; read skill2env-authoring.md:893-900 (owned deletion locks jobs and task identities: still true) and run-submission.md:1730-1742 (admin purge preview/consume: unchanged) and :1890-1912; rest not read"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:44.782242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for owned_run_deletion.py/run_purge.py. Searched for preview token, _consume_preview, task identity, _eligible, delete_owned_runs; read skill2env-authoring.md:893-900 (owned deletion locks jobs and task identities: still true) and run-submission.md:1730-1742 (admin purge preview/consume: unchanged) and :1890-1912; rest not read"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/opus-delete-push-lock-order"
+  at: "2026-11-26T05:54:45.714303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of custom-benchmarks.md, run_purge.py or owned_run_deletion.py. Searched each for preview token, _consume_preview, preview_job_ids, task identity lock, _eligible, delete_owned_runs, benchmark deletion; hits (security-threat-model TM-28/TM-35, two-vm-gcp-batch:1002) describe behavior this change keeps; notes not otherwise read"
