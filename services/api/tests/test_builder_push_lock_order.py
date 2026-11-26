@@ -284,7 +284,8 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
             f"statuses=build:{built.status_code},push:{pushed.status_code}"
         )
     assert built.status_code == 200, built.text
-    assert built.json()["status"] in ("built", "building"), built.text
+    assert built.json()["status"] == "built", built.text
+    assert list(built.json()["added"]) == [str(parent.task_id)], built.text
     assert pushed.status_code == 201, pushed.text
 
 
@@ -387,7 +388,8 @@ async def test_a_build_and_a_page_fork_of_its_parent_never_deadlock(
             f"statuses=build:{built.status_code},fork:{forked.status_code}"
         )
     assert built.status_code == 200, built.text
-    assert built.json()["status"] in ("built", "building"), built.text
+    assert built.json()["status"] == "built", built.text
+    assert list(built.json()["added"]) == [str(parent.task_id)], built.text
     # Either passes: a page fork that named the free name before it waited is refused
     # (409), and one that named it after the build gets the next free name (201).
     assert forked.status_code in (201, 409), forked.text

@@ -191,6 +191,9 @@ async def _lock_build_parents(
     # performance change that waits on a measured baseline.
     _, missing = await _missing(db, principal, storage, listing, live, files)
     pending = missing[:FORK_BATCH_LIMIT]
+    # Review finding shown invalid (PR 2801): a stale pick is still a Task row, so its
+    # planned fork name is held too, and `within` is set membership (`fork_for_user`):
+    # a live pick renamed once the build drops the stale one still forks inside it.
     rows = (
         await db.execute(
             sa.select(Task.task_id, Task.org, Task.name).where(
