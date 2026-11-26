@@ -324,7 +324,7 @@ async def test_a_publish_queues_each_member_family_as_added_and_an_unpublish_not
     await session.execute(sa.delete(ScoreRefreshQueue))
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
-    benchmark.published_by = OWNER
+    benchmark.published_by = users["admin"]
     await session.flush()
     assert set(await _queued_rows(session)) == {
         (task.org, task.name, None, True) for task in tasks

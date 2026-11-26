@@ -19,6 +19,10 @@ ADDED = CURRENT.replace(
     "TG_ARGV[0], TG_OP = 'INSERT');",
     "TG_ARGV[0], COALESCE(TG_ARGV[2]::boolean, TG_OP = 'INSERT'));",
 )
+# Review finding answered (2026-11-26): an unpublish queues nothing for dataset groups
+# either, so a creator's stored board can outlast their member access until the next
+# mark; `_checked_dataset` still runs `authorize_trial_set`, so no unreadable trial is
+# served, as the dataset-group sentence in okf/architectures/analyze-board.md states.
 #: Each member's family when the benchmark turns public; an unpublish queues nothing,
 #: since the stored page's `viewer_may_read_stored_page` check covers it.
 PUBLISHED = (

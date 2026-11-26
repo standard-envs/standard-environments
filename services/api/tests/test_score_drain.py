@@ -8,7 +8,14 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group, _trial
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    OWNER,
+    _benchmark,
+    _digest,
+    _group,
+    _trial,
+)
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -35,6 +42,7 @@ async def world(isolated_engine):
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        seed.add(User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"))
         await seed.flush()
         benchmark, tasks = await _benchmark(seed, 2)
         group = await _group(seed, benchmark, tasks)
@@ -193,7 +201,7 @@ async def test_a_benchmark_publish_leaves_its_member_families_for_one_drain(
         benchmark = await writer.get(CustomBenchmark, group.custom_benchmark_id)
         benchmark.visibility = "public"
         benchmark.published_at = datetime.now(UTC)
-        benchmark.published_by = OWNER
+        benchmark.published_by = ADMIN
         await writer.commit()
     await asyncio.sleep(0)
 
