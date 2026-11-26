@@ -791,6 +791,19 @@ async def test_a_job_github_does_not_list_is_not_waiting(app_key) -> None:
     assert batch.requests == []
 
 
+async def test_a_404_minting_the_installation_token_still_raises(app_key) -> None:
+    """Only the job read's 404 means the job is gone, not a refused token mint."""
+    pem, _ = app_key
+
+    def github(request: httpx.Request) -> httpx.Response:
+        """Refuse the token mint with 404, so the job is never read."""
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await GithubRunners(5772031, pem, client).still_queued(JOB)
+
+
 @pytest.mark.parametrize("status", [403, 500, 502])
 async def test_another_github_error_on_the_job_read_still_raises(
     app_key, status: int
