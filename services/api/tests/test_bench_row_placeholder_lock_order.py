@@ -1,4 +1,4 @@
-"""An unavailable saved group keeps a blank row, so a grade's drain inserts none and
+"""A saved group's board row, blank or healed, means a grade's drain inserts none and
 never waits on a member edit that holds the benchmark row and wants the owner lock."""
 
 import asyncio
@@ -13,10 +13,11 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, store_groups
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
+from test_heal_holed_group_boards_migration import HEAL
 from test_transaction_lock_order import _deadlocks
 
 from ge_api.db.tables import AnalyzeGroupStats, RunGroup, ScoreRefreshQueue, Task, User
@@ -190,15 +191,16 @@ async def _collide(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_row(
-    isolated_engine, monkeypatch, tmp_path: Path
+async def _drain_meets_task_delete(
+    factory: async_sessionmaker[AsyncSession],
+    isolated_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    world: SimpleNamespace,
+    leg: str,
 ) -> None:
-    """A grade's drain and a task delete on one benchmark both finish once a member edit
-    left its saved group unavailable: the drain finds the blank row, inserts none."""
-    factory = async_sessionmaker(
-        isolated_engine, expire_on_commit=False, autoflush=False
-    )
-    world = await _world(factory)
+    """Run a grade's drain and a task delete on the world's benchmark into each other;
+    a 40P01 fails as RED-WITNESS *leg*, and both must finish."""
     async with factory() as late, factory() as eraser, factory() as observer:
         run, task = (
             await late.get(RunGroup, world.run),
@@ -234,16 +236,63 @@ async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_
             )
         if deadlocks:
             names = "hung" if outcomes is None else [type(o).__name__ for o in outcomes]
-            pytest.fail(
-                f"RED-WITNESS bench-row placeholder lock cycle: 40P01={len(deadlocks)} "
-                f"outcomes={names}"
-            )
+            pytest.fail(f"RED-WITNESS {leg}: 40P01={len(deadlocks)} outcomes={names}")
         if outcomes is None:
             raise SetupStop("both sides hung 30 s after the release with no 40P01")
         failed = [o for o in outcomes if isinstance(o, BaseException)]
         assert not failed, failed
-        async with factory() as check:
-            assert await check.get(Task, world.erased) is None
-            assert not await _count(check, ScoreRefreshQueue)
-            assert [r.board_id for r in await _rows(check, world)] == [world.board]
-            assert (await marks_of(check, [world.board])).get(world.board)
+
+
+async def test_a_drain_and_a_member_edit_do_not_wait_on_each_other_over_a_group_row(
+    isolated_engine, monkeypatch, tmp_path: Path
+) -> None:
+    """A grade's drain and a task delete on one benchmark both finish once a member edit
+    left its saved group unavailable: the drain finds the blank row, inserts none."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _world(factory)
+    await _drain_meets_task_delete(
+        factory,
+        isolated_engine,
+        monkeypatch,
+        tmp_path,
+        world,
+        "bench-row placeholder lock cycle",
+    )
+    async with factory() as check:
+        assert await check.get(Task, world.erased) is None
+        assert not await _count(check, ScoreRefreshQueue)
+        assert [r.board_id for r in await _rows(check, world)] == [world.board]
+        assert (await marks_of(check, [world.board])).get(world.board)
+
+
+async def test_a_legacy_hole_is_healed_before_a_drain_and_a_task_delete_meet(
+    isolated_engine, monkeypatch, tmp_path: Path
+) -> None:
+    """A saved group left with no row at all gets one from the heal statement, so the
+    drain inserts none and no task delete deadlocks with it."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _world(factory)
+    async with factory() as session:
+        await session.execute(
+            sa.delete(AnalyzeGroupStats).where(
+                AnalyzeGroupStats.benchmark_id == world.benchmark
+            )
+        )
+        await session.commit()
+        assert not await _rows(session, world)
+        await session.execute(sa.text(HEAL))
+        await session.commit()
+        healed = [row.board_id for row in await _rows(session, world)]
+    await _drain_meets_task_delete(
+        factory, isolated_engine, monkeypatch, tmp_path, world, "legacy hole heal"
+    )
+    async with factory() as check:
+        rows = [row.board_id for row in await _rows(check, world)]
+        assert await check.get(Task, world.erased) is None
+        assert not await _count(check, ScoreRefreshQueue)
+        assert rows == healed and len(rows) == 1 and rows != [world.board]
+        assert (await marks_of(check, rows)).get(rows[0])
