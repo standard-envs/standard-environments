@@ -75,6 +75,35 @@ def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
         assert "from a separate" in where, (label, where)
 
 
+def _code_blocks():
+    """Every seeded code block with its guide slug and joined text."""
+    for guide in load_seed_guides():
+        for block in walk_blocks(guide["blocks"]):
+            if block["type"] == "codeBlock":
+                yield guide["slug"], block["id"], _inline(block["content"])
+
+
+def test_every_guide_creates_a_custom_codex_home_before_using_it():
+    """Codex exits when a set CODEX_HOME is missing, so a block makes it first."""
+    homes = 0
+    for slug, block_id, text in _code_blocks():
+        lines = text.splitlines()
+        for at, line in enumerate(lines):
+            for home in re.findall(r'CODEX_HOME="([^"]+)"', line):
+                homes += 1
+                made = [m for m in lines[:at] if "mkdir -p" in m and f'"{home}"' in m]
+                assert made, (slug, block_id, home)
+    assert homes
+
+
+def test_no_guide_code_block_holds_commands_for_two_machines():
+    """Copy drops a block's comments and joins its commands, so one block is one
+    machine and a second `# on …` label means a paste runs on the wrong one."""
+    for slug, block_id, text in _code_blocks():
+        machines = re.findall(r"^#\s*on\b.*$", text, re.M)
+        assert len(machines) <= 1, (slug, block_id, machines)
+
+
 # Review finding shown invalid (tautological): this guards the guide text In-app
 # docs rule 1 requires, as this module's other guide tests do, and fails if that
 # sentence is removed.
