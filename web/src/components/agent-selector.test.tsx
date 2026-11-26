@@ -4992,6 +4992,33 @@ describe("AgentSelector with a deferred roster", () => {
     expect(onTargetsChange).not.toHaveBeenCalled();
   });
 
+  it("refuses a deferred pick whose full row has no pinnable release where a campaign needs one", async () => {
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[verdictOf(openRouterAgent("muse-code"))]}
+        rows={new Map()}
+        targets={[]}
+        onTargetsChange={onTargetsChange}
+        onLoadAgentModels={() =>
+          Promise.resolve({ ...openRouterAgent("muse-code"), releasePinnable: false })
+        }
+        requireHarnessVersion
+      />,
+    );
+    expect(enabledHarnessOptions()).toEqual(["muse-code"]);
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "muse-code",
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "muse-code: no pinnable CLI release",
+    );
+    expect(onTargetsChange).not.toHaveBeenCalled();
+  });
+
   it("says a picked target's full read failed instead of rendering no model control", () => {
     render(
       <AgentSelector
