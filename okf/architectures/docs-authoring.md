@@ -155,6 +155,11 @@ otherwise use the system keychain, and add `--device-auth` and `scp` for a machi
 Each step creates that home with `mkdir -p` first, because Codex refuses to start when a set
 `CODEX_HOME` does not exist. The SSH steps put the remote commands and the `scp` in separate code
 blocks, because Copy drops a block's comment lines and joins its commands into one paste.
+The steps for signing in again start by deleting a folder left from the last sign-in, because
+`mkdir -p -m 700` leaves an existing folder's mode and `auth.json` as they were. A paragraph after
+the sign-in table says macOS and most Linux file pickers hide dot folders such as
+`~/.codex-platform` and `~/.grok`, and names the keys that
+open one (Cmd+Shift+G or Cmd+Shift+. on macOS, Ctrl+H in most Linux pickers).
 Its sign-in table names that file for Codex and a separate grok login for Grok, and
 `test_docs_seed_content.py` holds each row to the home the guide's code signs that CLI in under
 (`CODEX_HOME="$HOME/<dir>" codex`, at any spacing): the row must name `~/<dir>/auth.json`. Its Studio section explains that an interrupted
