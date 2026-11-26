@@ -294,7 +294,7 @@ async def lock_task_identities(
     session: AsyncSession, identities: Iterable[tuple[str, str]]
 ) -> None:
     """Lock several Harbor identities in (org, name) order, the one order every caller
-    holding more than one uses, so no two of them can wait on each other."""
+    that holds more than one uses, so two such callers never deadlock."""
     for org, name in sorted(set(identities)):
         await lock_task_identity(session, org, name)
 
