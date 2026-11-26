@@ -148,18 +148,41 @@ export function resolvedHarnessVersion(
   return entry?.harnessVersions?.newestVersion ?? entry?.harnessVersions?.versions[0];
 }
 
+/** Locate the target named by a launch's catalog refusal. */
+export function harnessVersionRefusalIndex(
+  error: string,
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+  runsPerGroup = 1,
+): number {
+  const comparison = /^compared version (\d+): /.exec(error);
+  const attemptedGroup = comparison
+    ? siblingRunGroups(targets)[Math.floor((Number(comparison[1]) - 1) / runsPerGroup)]
+    : targets;
+  if (!attemptedGroup) return -1;
+  const detail = error.slice(comparison?.[0].length ?? 0);
+  return targets.findIndex((target) => {
+    const version = resolvedHarnessVersion(roster, target);
+    return attemptedGroup.includes(target) && version !== undefined &&
+      detail === `'${version}' is not a cataloged ${target.harness} release`;
+  });
+}
+
 /** Refuse two cards that would run the same harness, route, model and release. */
 export function siblingDuplicateRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
 ): string | null {
   const seen = new Set<string>();
+  const pinnedByHarness = new Map<string, boolean>();
   for (const target of targets) {
     const version = resolvedHarnessVersion(roster, target);
-    if (!version && seen.has(`harness:${target.harness}`)) {
+    const pinned = version !== undefined;
+    const previousPin = pinnedByHarness.get(target.harness);
+    if (previousPin !== undefined && (!previousPin || !pinned)) {
       return `${target.harness} cannot pick a version, so a second card would repeat the first.`;
     }
-    seen.add(`harness:${target.harness}`);
+    pinnedByHarness.set(target.harness, pinned);
     const key = [
       target.harness,
       target.gateway ?? "",

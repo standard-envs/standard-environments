@@ -4860,7 +4860,10 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
     assert by_kind["api_key"]["model_catalog"]["reason"] == "credential_unusable"
 
 
-async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
+async def _catalog_releases(
+    session: AsyncSession, harness: str, rows, *, source: str = "npm"
+) -> None:
+    """Insert catalog rows with release dates and optional withdrawal."""
     from ge_api.db.tables.harness_releases import HarnessReleaseRow
 
     now = datetime.now(UTC)
@@ -4870,7 +4873,7 @@ async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
                 harness=harness,
                 version=version,
                 published_at=now - timedelta(days=days_old),
-                source="npm",
+                source=source,
                 first_seen_at=now,
                 last_seen_at=now,
                 withdrawn_at=now if withdrawn else None,
@@ -4938,6 +4941,25 @@ async def test_a_harness_without_a_release_row_offers_no_versions(
 
     # aider's pinned installer never reads a version, so it has no release row.
     assert items["aider"]["harness_versions"] is None
+
+
+async def test_roster_checks_the_pin_before_reading_an_unversioned_model_list(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Validate exact releases before any model read, including withdrawn rows."""
+    await _catalog_releases(
+        session, "grok-build", [("1.0.62", 1, True)], source="channel"
+    )
+    headers = as_user(users["contributor"])
+    known = await client.get(
+        "/agents", params={"agent": "grok-build", "version": "1.0.62"}, headers=headers
+    )
+    assert known.status_code == 200, known.text
+    unknown = await client.get(
+        "/agents", params={"agent": "grok-build", "version": "9.9.9"}, headers=headers
+    )
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["detail"] == "grok-build has no release '9.9.9'"
 
 
 async def test_agy_offers_its_cataloged_github_releases_newest_first(

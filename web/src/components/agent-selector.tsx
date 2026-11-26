@@ -163,13 +163,14 @@ function targetFor(
   preferredModel?: string,
   gateway?: "litellm",
   credentialId?: string,
+  pickVersionFirst = false,
 ): RunTargetSelection | null {
   if (agent.state !== "available") return null;
   const preferred =
     preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
   const fallback = preferred ? undefined : firstSelectableRoute(agent);
   const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
-  if (agent.modelCatalog.models && !providerModelId) return null;
+  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst) return null;
   gateway = gateway ?? fallback?.gateway;
   credentialId = credentialId ?? fallback?.credentialId;
   const gatewayRouted = agentUsesGatewayRoute(
@@ -214,6 +215,12 @@ function selectionUsesOrderedRoute(
  *  sign-in's list; each key's list is in its credential choice (#1784). */
 function listingFor(row: AgentRosterEntry, key: string | undefined): boolean {
   return catalogIsListing(agentForCredential(row, key));
+}
+
+/** A usable sign-in whose default model read needs a release to list. */
+function needsExactRelease(row: AgentRosterEntry): boolean {
+  return row.harnessVersions?.versions.length === 0 && Boolean(row.satisfyingCredentialId) &&
+    row.modelCatalog.userListed === true && row.modelCatalog.reason === "listing_unsupported";
 }
 
 /** An option's refusal from its verdict; the model checks need its full row,
@@ -318,7 +325,7 @@ function harnessReason(
   ) {
     return "different satisfying credential";
   }
-  if (row.modelCatalog.models && !firstSelectableModel(row)) {
+  if (row.modelCatalog.models && !firstSelectableModel(row) && !(pickHarnessVersions && needsExactRelease(row))) {
     return (
       catalogUnavailableReasonLabel(
         row.modelCatalog.reason,
@@ -1138,6 +1145,7 @@ export function AgentSelector({
       joiningGateway ? selected?.providerModelId : undefined,
       joiningGateway ? "litellm" : undefined,
       joiningGateway ? selected?.credentialId : undefined,
+      pickHarnessVersions && needsExactRelease(agent),
     );
     if (!target) return;
     const routed = agentUsesOrderedRoute;

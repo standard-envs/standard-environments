@@ -180,3 +180,31 @@
   status: pass
   method: "Read the new empty-suggestion behavior against the picker, pin resolver, and the catalog check that retains withdrawn rows."
   details: "Keep the field editable and preserve a typed or recorded pin when every live release is withdrawn."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-11-26T16:04:16.735268Z"
+  kind: reread
+  status: pass
+  method: "Read the roster, launch and guide passages against the exact-version lookup, empty-catalog card creation, comparison refusal mapping, and campaign version lock."
+  details: "Record the pre-model catalog check, opening a fresh card for a usable sign-in with no live default, and the campaign version requirement."

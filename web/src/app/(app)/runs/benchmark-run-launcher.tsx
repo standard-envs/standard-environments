@@ -21,7 +21,7 @@ import type { ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   cardRow,
   harnessVersionsFor,
-  resolvedHarnessVersion,
+  harnessVersionRefusalIndex,
   rowKeyOf,
   siblingDuplicateRefusal,
   siblingRunGroups,
@@ -829,13 +829,8 @@ function BenchmarkRunLauncherIntent({
     }
   }
 
-  const versionError = error?.replace(/^compared version \d+: /, "");
-  const refusedVersionIndex = versionError
-    ? targets.findIndex((target) => {
-        const version = resolvedHarnessVersion(roster, target);
-        return version !== undefined && versionError === `'${version}' is not a cataloged ${target.harness} release`;
-      })
-    : -1;
+  const runsPerGroup = promptArms || (skillOverlay.compare && skillOverlay.overlayId && comparedVersions === 1) ? 2 : 1;
+  const refusedVersionIndex = error ? harnessVersionRefusalIndex(error, roster, targets, runsPerGroup) : -1;
 
   return (
     <section className="border-b border-border-soft p-3.5" aria-label="Launch benchmark">

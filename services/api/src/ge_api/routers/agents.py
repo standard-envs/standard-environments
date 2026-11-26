@@ -25,6 +25,10 @@ from ge_api.schemas import (
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
+from ge_api.services.harness_releases import (
+    HarnessVersionRefused,
+    freeze_harness_versions,
+)
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     single_provider_catalog,
@@ -80,10 +84,20 @@ async def list_agents(
     limit = min(limit, settings.max_page_size)
     if agent is not None and agent not in {d.name for d in native_agent_definitions()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no native agent {agent!r}")
-    if version is not None and agent is None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
-        )
+    if version is not None:
+        if agent is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
+            )
+        try:
+            await freeze_harness_versions(
+                session, harnesses=(agent,), requested={agent: version}, enabled=True
+            )
+        except HarnessVersionRefused as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{agent} has no release {version!r}",
+            ) from exc
     # The repo's one idiom for the app's maker (deps.get_session and eight routes).
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     # A stale public endpoint is re-probed after this response; the read never waits.
