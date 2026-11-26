@@ -17,6 +17,7 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.gpus import DEFAULT_GPU_TYPES, GPU_OFFERINGS
 from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
@@ -104,6 +105,18 @@ def test_task_format_names_the_shared_origin_an_allowlisted_antigravity_run_reac
     assert added
     assert all(host in row for host in added)
     assert "Cloud Storage" in row
+
+
+def test_task_format_gpu_row_names_every_offering_its_counts_and_the_default():
+    """The gpus row lists each registered GPU type with the counts it sells, and
+    the types a task naming none gets, in their order."""
+    row = _table("task-format", "task-format-task-toml-table")[
+        "[environment] gpus, gpu_types"
+    ]
+    for name, offering in GPU_OFFERINGS.items():
+        *head, last = sorted(offering.machine_types)
+        assert f"{name} {', '.join(map(str, head))} or {last}" in row
+    assert "a task gets " + ", then ".join(DEFAULT_GPU_TYPES) in row
 
 
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
