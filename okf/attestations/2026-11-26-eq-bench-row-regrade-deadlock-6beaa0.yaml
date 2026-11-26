@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for judge pairing, _lock_judge, analyze-judge, _refresh_judge and analyze_judge_stats: no hits. Its key share, owner lock and lock order sentences (lines 59, 60, 72, 124, 128, 132) are about locks on campaign rows and family owners, not the judge store. Not read: the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T05:57:21.353025Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence added after 'asks again' ('A pass that read no boards has nothing to pair' to 'gets no insert from it') against analyze_stats.py: _refresh_judge (passes the pairing and whether a judge row is stored to _store_judge), _judge_pairing (returns None when _judge_values yields no values), _judge_values (yields none for an empty document list), _store_judge (given None, deletes a stored row and inserts none). Not done: a run of the no-boards deleted-benchmark case, so the claim is from reading, not a test; _judged_now was not read."
+  details: "Adds that a pass which read no boards pairs nothing, so a benchmark deleted meanwhile gets no judge insert from it."

@@ -1312,6 +1312,9 @@ async def _refresh_group(
             await writer.delete(stored_row)
         await writer.flush()
 
+    # Review finding shown invalid: the judge store's cycle needs an editor waiting on
+    # a lock this step holds. No editor asks `analyze:{benchmark}/{group}`; only the
+    # group steps take it, and they take no owner lock.
     return Computed(
         partial(
             _lock_group, benchmark_id=benchmark.benchmark_id, group_id=group.group_id
@@ -1814,6 +1817,9 @@ async def build_model_setup(
 
 async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock, so two rebuilds or a save take turns."""
+    # Review finding shown invalid: no editor asks this key. Only the dataset steps take
+    # it, and they take no owner lock, so an editor holding the publication row never
+    # waits on a step that waits for that row.
     await _take(session, f"analyze-dataset:{dataset_id}")
 
 

@@ -1432,7 +1432,10 @@ holds the lock and waits for the row's foreign-key check. The key share does not
 store for a benchmark deleted after the pass read its boards. It finds no row and goes on.
 `computed.fresh` in `_rebuild_step`, which runs after the lock, stops it. The deleted
 benchmark's boards and saved groups cascade away, so `fresh` reads no boards, which differs
-from what the pairing read, and the pass stores nothing and asks again. A repoint, a task-version delete
+from what the pairing read, and the pass stores nothing and asks again. A pass that read
+no boards has nothing to pair: `_judge_pairing` returns `None` and `_store_judge` inserts
+no judge row, so a deleted benchmark gets no insert from it.
+A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
 their first mark, so those marks land there and not at commit. Every member mark
