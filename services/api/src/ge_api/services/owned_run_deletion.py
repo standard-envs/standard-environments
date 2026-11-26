@@ -45,6 +45,7 @@ from ge_api.services.run_purge import (
     _purge_local,
     _record_outcome,
     _store_preview,
+    preview_job_ids,
 )
 from ge_api.services.trial_policy import (
     authoritative_trial,
@@ -130,7 +131,7 @@ async def lock_job_identities(
     identities = {(row.org, row.name) for row in rows}
     if within is not None and not identities <= within:
         raise ValueError("selected runs changed; preview again")
-    for org, name in sorted(identities, key=lambda pair: f"{pair[0]}/{pair[1]}"):
+    for org, name in sorted(identities):
         await lock_task_identity(session, org, name)
     return identities
 
@@ -361,10 +362,14 @@ async def delete_owned_runs(
     requested_by: str | None = None,
     submitters: Collection[str] = (),
     within_job_ids: set[UUID] | None = None,
-    held_identities: set[tuple[str, str]] | None = None,
 ) -> dict:
     """Delete the previewed runs' outputs but keep task CAS and job tombstones; the
-    keywords bound the preview, its runs and identities, and who the audit names."""
+    keywords bound the preview and its runs, and name who the audit credits."""
+    # Identities before the token row, as a benchmark confirm takes them before its
+    # benchmark row, so two confirms of one token wait on each other, never deadlock.
+    held = await lock_job_identities(
+        session, await preview_job_ids(session, token, owner_id=owner_id)
+    )
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
@@ -380,7 +385,7 @@ async def delete_owned_runs(
         ids,
         lock=True,
         submitters=submitters,
-        held_identities=held_identities,
+        held_identities=held,
     )
     fresh_jobs = await _eligible(session, owner_id, ids, submitters=submitters)
     if {job.job_id for job in fresh_jobs} != set(ids):

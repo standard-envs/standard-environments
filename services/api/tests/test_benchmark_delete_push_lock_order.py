@@ -132,7 +132,10 @@ async def _some_lock_waits(observer, pending: asyncio.Task) -> None:
     """Require a real PostgreSQL lock wait in this database, as `_wait_locked` does."""
     for _ in range(200):
         waiting = await observer.scalar(
-            sa.text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
         )
         await observer.rollback()
         if waiting:
@@ -309,3 +312,91 @@ async def test_a_trial_landing_after_the_identity_locks_refuses_the_delete(
     async with factory() as check:
         benchmark = await check.get(CustomBenchmark, scene.benchmark_id)
         assert benchmark is not None and benchmark.deletion_started_at is None
+
+
+async def _delete_runs(http, scene: Scene) -> httpx.Response:
+    """Spend the same benchmark preview through the owner's run-delete route."""
+    token = _ACTOR.set("runs")
+    try:
+        return await http.post(
+            "/runs/delete",
+            json={"preview_token": scene.token},
+            headers=as_user(OWNER),
+        )
+    finally:
+        _ACTOR.reset(token)
+
+
+async def test_one_preview_confirmed_on_both_delete_routes_never_deadlocks(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """The run delete spends the token first; the benchmark confirm waits, no 40P01."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    reached, release = asyncio.Event(), asyncio.Event()
+    eligible = owned_run_deletion._eligible
+
+    async def spent_token(session, owner_id, ids, *, lock=False, **named):
+        """The run delete holds the consumed token row, before its run locks."""
+        if lock and _ACTOR.get() == "runs" and not reached.is_set():
+            reached.set()
+            await release.wait()
+        return await eligible(session, owner_id, ids, lock=lock, **named)
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        scene = await _scene(http, factory, bundle_storage, tmp_path)
+        monkeypatch.setattr(owned_run_deletion, "_eligible", spent_token)
+        tasks: list[asyncio.Task] = []
+        with _deadlocks(isolated_engine) as deadlocks:
+            try:
+                tasks.append(asyncio.create_task(_delete_runs(http, scene)))
+                try:
+                    await asyncio.wait_for(reached.wait(), 20)
+                except TimeoutError as exc:
+                    raise SetupStop("the run delete never reached its pause") from exc
+                tasks.append(asyncio.create_task(_confirm(http, scene)))
+                async with factory() as observer:
+                    await _some_lock_waits(observer, tasks[1])
+                release.set()
+                runs, confirm = await asyncio.wait_for(asyncio.gather(*tasks), 30)
+            finally:
+                release.set()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    if deadlocks:
+        pytest.fail(
+            f"RED-WITNESS token-race 40P01={len(deadlocks)} "
+            f"statuses=runs:{runs.status_code},confirm:{confirm.status_code}"
+        )
+    assert runs.status_code == 200, runs.text
+    assert str(scene.job_id) in runs.json()["deleted_job_ids"]
+    assert confirm.status_code == 409, confirm.text
+
+
+async def test_run_identities_lock_in_the_org_then_name_order_lock_versions_uses(
+    monkeypatch,
+):
+    """`acme-east/a` sorts before `acme/b` as one string, but after it by org."""
+    locked: list[tuple[str, str]] = []
+
+    async def record(_session, org, name):
+        """Note the order identities are asked for."""
+        locked.append((org, name))
+
+    class Rows:
+        """The (org, name) rows the identity query returns."""
+
+        async def execute(self, _query):
+            """Return the runs' identities in the order the database might."""
+            return [
+                type("Row", (), {"org": "acme-east", "name": "a"}),
+                type("Row", (), {"org": "acme", "name": "b"}),
+            ]
+
+    monkeypatch.setattr(owned_run_deletion, "lock_task_identity", record)
+    await owned_run_deletion.lock_job_identities(Rows(), [uuid4()])  # type: ignore[arg-type]
+    assert locked == [("acme", "b"), ("acme-east", "a")]
