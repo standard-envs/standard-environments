@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T12:15:39.891378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a dependent of analyze-board.md; searched campaigns.md for CountedBy, read_change, builder, 32,767 and analyze-board with no passage on the per-builder union; the note was not re-read in full."
+  details: "analyze-board.md's per-builder union passage changed; nothing in campaigns.md states it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T12:48:57.730214Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph (lines 196-216) against analyze_parts.py _read_change/_answered/_too_many_binds, analyze_stats.py mark_family_boards (views from jobs) and score_projection.py _plan/_project_and_mark (:1265, :1314, :1325, :1335); bind counts compiled offline per role and confirmed by a 1,001-builder drain (42,043 binds refused, halves 21,001/21,043). The rest of the note was not re-read."
+  details: "Bind figures corrected to 40 per contributor or lab arm and 11 per admin or dev arm with one shared jobs bind, about 820 contributor builders to the limit; the community figure removed (the public pool is one arm); added that only a drain passing jobs asks each builder and a family-wide row marks without asking."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:00:09.594941Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph's statement-count sentence against analyze_parts.py _answered (sends the arms whole, and on a bind refusal recurses on each half, which can refuse and split again). The rest of the note was not re-read."
+  details: "Statement count now holds below the bind limit only: past it each refusal adds a statement per half and a half still past the limit splits again (Devin review on #2811)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:13:57.105721Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph's bind-figure sentences against analyze_parts.py _read_change (an every arm, a some arm, or both per builder, sharing one counted clause) and _counted_families; figures compiled by arm_binds4.py for 10 and 20 contributor builders per shape (40 some-only, 38 listing-only, 41 both); the 42,043-bind 1,001-builder drain is the earlier measurement. The admin or dev figure was not recompiled; the rest of the note was not re-read."
+  details: "Bind figures now per shape: 40 holding saved groups, 38 only the listing, 41 both, 11 admin or dev; a builder's arms share its visibility binds; 780 to 860 contributor builders reach the limit (CodeRabbit on #2811). The _answered comment now points here instead of repeating the figures (Codex CI on #2811)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:20:10.003123Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph's bind-figure sentences against arm_binds5.py output: the same compile as before with render_postcompile, so expanding list parameters count as asyncpg receives them (42 saved groups only, 40 listing only, 43 both per contributor builder; 1,001 saved-group builders compile to 42,043, the drain's measured figure). The admin or dev figure was not recompiled expanded, so it was removed; the rest of the note was not re-read."
+  details: "Bind figures now counted with expanded list parameters (42/40/43), reconciling the compile with the 42,043-bind drain; the limit range is 763 to 820 contributor builders; the unexpanded admin or dev figure was dropped (Devin on #2811)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:22:12.923161Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bind-figure sentences against every CountedBy.read_all and view call in services/api/src: the only CountedBy is built in mark_family_boards (analyze_stats.py:3382) and every view asked is narrowed there (change.on(h), :3404) or further (:3008, :3120, leaderboard_model_refresh.py:242); mark_model_group_settings' one caller (:1937) passes no counted. _read_change puts each narrowed key in its builder's one family-scoped arm (analyze_parts.py:451). Figures from arm_binds5.py (render_postcompile). The rest of the note was not re-read."
+  details: "No drain asks a view of every family, so a builder's listing and saved-group keys share one family-scoped arm of 42 binds (compiled expanded, matching the 42,043-bind drain of 1,001 builders); limit about 780 contributor builders; the listing-only and both-shape figures were removed (orchestrator review of Devin's #2811 finding)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:51:24.101445Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Devin r4: the 42,043 drain is 1,000 holders (listing + saved group, _holder test:128-139) plus the benchmark owner's listing alone (_benchmark, test_custom_benchmark_rounds_api.py:79, OWNER dev-contributor); 42,042/1,001 = 42, so listing-only and listing+groups builders cost the same 42-bind arm. Reread the 'When a board is marked' paragraph against those fixtures."

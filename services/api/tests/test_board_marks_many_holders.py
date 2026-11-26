@@ -17,6 +17,7 @@ from test_fork_run_returns import _fork
 from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import (
+    AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
@@ -27,11 +28,13 @@ from ge_api.db.tables import (
     Identity,
     IdentityDeletion,
     LeaderboardGroup,
+    ScoreRefreshQueue,
     Task,
+    Trial,
     User,
 )
 from ge_api.services import analyze_parts, analyze_stats
-from ge_api.services.analyze_parts import DATA, SCORE, CountedBy
+from ge_api.services.analyze_parts import DATA, MARK, SCORE, CountedBy
 from ge_api.services.analyze_stats import mark_family_boards
 from ge_api.services.group_owners import dataset_owner
 from ge_api.services.identity import DatabasePrincipalRepository, read_principals
@@ -72,20 +75,37 @@ async def _listing(session, owner: str, tasks) -> CustomBenchmark:
 
 async def _statements(session, families, jobs) -> tuple[int, set]:
     """How many statements one mark of these families for *jobs* runs, after a first
-    mark has placed every holder's boards, and the owners it marked; each commits."""
+    mark has placed every holder's boards, and the owners whose boards it marked."""
     await session.commit()
     await mark_family_boards(session, families, jobs=jobs)
+    # Owners come from the marks written; the mark's return could list one it skipped.
+    await session.execute(
+        sa.delete(AnalyzeBoardPart).where(AnalyzeBoardPart.part == MARK)
+    )
     await session.commit()
     seen = []
     connection = (await session.connection()).sync_connection
     count = lambda *_args: seen.append(1)  # noqa: E731
     sa.event.listen(connection, "before_cursor_execute", count)
     try:
-        owners = await mark_family_boards(session, families, jobs=jobs)
+        await mark_family_boards(session, families, jobs=jobs)
     finally:
         sa.event.remove(connection, "before_cursor_execute", count)
     await session.commit()
-    return len(seen), {owner for _, owner in owners}
+    return len(seen), await _marked_owners(session)
+
+
+async def _marked_owners(session) -> set:
+    """Each benchmark or dataset whose group or judge board carries a written mark."""
+    marked = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part == MARK)
+    owners = [
+        sa.select(table.benchmark_id).where(table.board_id.in_(marked))
+        for table in (AnalyzeGroupStats, AnalyzeJudgeStats)
+    ] + [
+        sa.select(table.dataset_id).where(table.board_id.in_(marked))
+        for table in (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats)
+    ]
+    return set(await session.scalars(sa.union(*owners)))
 
 
 def _saved(tasks) -> dict:
@@ -357,6 +377,61 @@ async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind
     assert other not in boards
 
 
+async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
+    session, users
+):
+    """A family held by 1,000 contributors' saved groups, past the binds asyncpg sends
+    in one statement, still projects on one connection and marks the last holder."""
+    _, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    holders = [await _holder(session, tasks, True) for _ in range(1000)]
+    # The setup's job-less rows drain first, as their own commits would, so the score
+    # takes the branch that passes its jobs (`_project_and_mark`) and asks each builder.
+    await drain_score_queue(session, rebuild=False)
+    # That drain marked every holder; only the scored drain's marks may remain.
+    await session.execute(
+        sa.delete(AnalyzeBoardPart).where(AnalyzeBoardPart.part == MARK)
+    )
+    await session.commit()
+    connection = (await session.connection()).sync_connection
+    before = connection.connection.dbapi_connection
+    refused: list[str] = []
+
+    def note(context):
+        """Keep each driver error the drain meets."""
+        refused.append(str(context.original_exception))
+
+    sa.event.listen(connection.engine, "handle_error", note)
+    try:
+        job = await _run(
+            session, tasks[0], status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+        )
+        trial = await _score(session, job, tasks[0], seed="many", config_version="1")
+        await drain_score_queue(session, rebuild=False)
+    finally:
+        sa.event.remove(connection.engine, "handle_error", note)
+    assert any("query arguments cannot exceed" in error for error in refused), (
+        "1,000 builders no longer exceed asyncpg's bind limit; raise the count",
+        refused,
+    )
+    failed = sa.select(sa.func.count()).where(ScoreRefreshQueue.failed_at.is_not(None))
+    assert await session.scalar(failed) == 0
+    # Projected rows are dequeued, so an empty queue is the projection's outcome.
+    left = sa.select(sa.func.count()).select_from(ScoreRefreshQueue)
+    assert await session.scalar(left) == 0
+    last = (await _boards(session, [("benchmark", holders[-1])]))[
+        "benchmark", holders[-1]
+    ]
+    assert last and set(await analyze_parts.marks_of(session, list(last))) == last
+    # Each half of a refused union answers its own builders, so none may go unmarked.
+    assert set(holders) <= await _marked_owners(session)
+    after = (await session.connection()).sync_connection
+    assert not after.invalidated and after.connection.dbapi_connection is before
+    await session.commit()
+    found = sa.select(Trial.trial_id).where(Trial.trial_id == trial.trial_id)
+    assert await session.scalar(found) == trial.trial_id
+
+
 def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):
     """Each of 30 saved groups gets only its own 10 task rows, as a drain hands every
     holder's rows to one pass: the work grows with the rows, not groups times rows."""
@@ -381,6 +456,41 @@ def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):
     expected = {frozenset((t.org, t.name) for t in tasks) for tasks in groups}
     assert {frozenset(families or ()) for families in compared.values()} == expected
     assert sum(handed) == len(rows)
+
+
+class Visited(list):
+    """A benchmark's stored group definitions, counting each one a reader visits."""
+
+    visits = 0
+
+    def __iter__(self):
+        """Every definition, each counted as visited."""
+        for definition in super().__iter__():
+            self.visits += 1
+            yield definition
+
+
+def _definition_visits(groups: int) -> int:
+    """How many stored definitions one pass over *groups* saved groups visits, after
+    checking each group compares its own task's family."""
+    owner = uuid4()
+    tasks = [Task(task_id=uuid4(), org="org", name=f"g{g}") for g in range(groups)]
+    stored = Visited(_saved([task]) for task in tasks)
+    saved = {owner: saved_groups(list(stored))}
+    stored.visits = 0
+    rows = [(task,) for task in tasks]
+    compared = analyze_stats._groups_compared({owner: stored}, saved, rows)
+    families = [compared[owner, group.group_id] for group in saved[owner]]
+    assert families == [{(task.org, task.name)} for task in tasks]
+    return stored.visits
+
+
+def test_a_pass_reads_each_saved_group_definition_a_fixed_number_of_times():
+    """Four times the saved groups visit four times the stored definitions, as a drain
+    looks each group's definition up rather than scanning every group per group."""
+    few, many = _definition_visits(30), _definition_visits(120)
+    assert few >= 30
+    assert many <= 4 * few, (few, many)
 
 
 async def test_one_setup_mark_takes_more_setups_than_one_statement_can_bind(

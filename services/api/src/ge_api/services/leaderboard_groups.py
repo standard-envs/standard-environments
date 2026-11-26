@@ -382,13 +382,30 @@ def without_removed_members(
     return group.model_copy(update={"task_ids": kept})
 
 
+def saved_definitions(stored: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each stored group definition by its `group_id`, read once per owner so a pass
+    over its groups looks each one up rather than scanning them all per group."""
+    # Review finding answered: first- and last-wins agree, as an owner stores each
+    # group_id once (LeaderboardGroup's unique owner and group_id) and every stored
+    # definition carries the group_id its row is keyed by.
+    return {g["group_id"]: g for g in stored}
+
+
+def group_rows(
+    group: LeaderboardComparisonGroup, by_task: Mapping[UUID, Any]
+) -> list[Any]:
+    """The task rows in *by_task* that *group* lists, so a pass over many groups hands
+    each only its own rows rather than every group's."""
+    return [by_task[t] for t in group.task_ids if t in by_task]
+
+
 def selected_families(
-    stored: list[dict[str, Any]], group: LeaderboardComparisonGroup, tasks: list[Any]
+    definitions: Mapping[str, dict[str, Any]],
+    group: LeaderboardComparisonGroup,
+    tasks: list[Any],
 ) -> dict[UUID, tuple[str, str]]:
     """Resolve saved family identities, falling back to older UUID-only settings."""
-    retained: dict[str, Any] = next(
-        (g for g in stored if g["group_id"] == str(group.group_id)), {}
-    )
+    retained = definitions.get(str(group.group_id), {})
     # A set, as every saved identity and task row is checked against the group's tasks.
     listed = set(group.task_ids)
     identities = {
@@ -496,10 +513,14 @@ async def read_groups(
     saved = [
         r for r in saved_rows if r[1] and (r[0].org, r[0].name) in visible_families
     ]
+    definitions = saved_definitions(stored)
+    by_task = {row[0].task_id: row for row in saved_rows}
     chosen_families = {
         task_id: family
         for group in groups
-        for task_id, family in selected_families(stored, group, saved_rows).items()
+        for task_id, family in selected_families(
+            definitions, group, group_rows(group, by_task)
+        ).items()
     }
     members = await benchmark_member_families(session, benchmark)
     # Review finding (PR 1472, a save made while a member is out drops its id, so
@@ -1133,10 +1154,11 @@ async def group_page(
             Task.task_id == sa.any_(uuid_array(group.task_ids))
         ),
     )
+    definitions = saved_definitions(source.stored)
     group = without_removed_members(
-        group, selected_families(source.stored, group, chosen), source.members
+        group, selected_families(definitions, group, chosen), source.members
     )
-    chosen_families = selected_families(source.stored, group, chosen)
+    chosen_families = selected_families(definitions, group, chosen)
     visible_families = {(task.org, task.name) for task in source.visible_tasks}
     if group_unavailable(
         group, chosen_families, visible_families, {r[0].group_id for r in runs}

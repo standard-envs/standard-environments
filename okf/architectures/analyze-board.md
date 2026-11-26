@@ -201,10 +201,24 @@ the commit (see "Marks and the rebuild"). The writers:
   groups of 500 families took 3,363 ms checking each pair, 45 ms joined (2026-11-24).
   No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767
   parameters; a custom dataset group is any user's to save,
-  and one select carries every holder's groups. Each distinct builder adds its own
-  `counted_trials` binds (about 11), so roughly 2,000 builders in one change would still
-  reach the parameter limit. A drain's statements then grow with neither the holders
-  nor how many users own them. Before this, each of 30 owners added four statements.
+  and one select carries every holder's groups. Only a drain that passes the change's
+  jobs (the scored and run-end branches of `_project_and_mark` in `score_projection.py`)
+  asks each builder; a family-wide row marks without asking any. Every arm shares one
+  jobs bind. A drain asks only through views `mark_family_boards` narrows to the
+  families each owner holds (`change.on`), so a builder's keys, its listing's and each
+  saved group's, go in as rows of one family-scoped arm; no drain asks a view of every
+  family. Compiled with list parameters expanded as asyncpg receives them (2026-11-26),
+  that arm costs a contributor or lab builder 42 binds, whether it holds a listing
+  alone or a listing and saved groups. That matches the 42,043 a drain of 1,001
+  builders sent (1,000 with a listing and a saved group, and the benchmark's owner with
+  its listing alone), so about 780 contributor builders in one change reach the
+  parameter limit. The select is sent whole, and only
+  when asyncpg refuses it for that limit (`_answered` in `analyze_parts.py`) are its
+  arms asked in halves, so the change projects on the same connection and transaction.
+  Counting binds before every send added 64 to 135 ms per drain at 30 builders. Below
+  that limit a drain's statements grow with neither the holders nor how many users own
+  them; past it each refusal adds a statement per half, and a half still past the limit
+  splits again. Before this, each of 30 owners added four statements.
   The pause-only /rounds check still issues reads per eligible idle benchmark
   (`_rounds_owners` with `held_only` reads its owner's account and stored page).
   `db_ms` measures elapsed time within the driver's cursor calls during

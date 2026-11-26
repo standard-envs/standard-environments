@@ -41,6 +41,7 @@ from ge_api.services.leaderboard_groups import (
     group_page,
     group_unavailable,
     observed_harness_choices,
+    saved_definitions,
     selected_families,
     stored_definition,
     validate_groups,
@@ -138,7 +139,9 @@ def _read(
     """*row* as *principal* reads it, masked when a chosen family is not visible."""
     group = LeaderboardComparisonGroup.model_validate(row.definition)
     visible = {(task.org, task.name) for task in members}
-    chosen = selected_families([row.definition], group, [(t,) for t in members])
+    chosen = selected_families(
+        saved_definitions([row.definition]), group, [(t,) for t in members]
+    )
     if group_unavailable(group, chosen, visible, set()):
         group = group.model_copy(
             update={
