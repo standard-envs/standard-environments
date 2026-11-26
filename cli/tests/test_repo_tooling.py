@@ -21,6 +21,7 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Callable
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -763,13 +764,28 @@ def _system_design_page() -> tuple[str, list[tuple[str, str]], re.Match[str]]:
     return page, rules, view
 
 
+class _StartTag(HTMLParser):
+    """Collect a start tag's attributes as the HTML parser reads them."""
+
+    def __init__(self) -> None:
+        """Start with no attributes read."""
+        super().__init__()
+        self.pairs: list[tuple[str, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Keep the tag's attributes in source order, repeats included."""
+        self.pairs.extend(attrs)
+
+
 def _attributes(tag: str) -> dict[str, str]:
-    """Read one tag's attributes by their full names, in any order, quoted either way
-    or unquoted."""
-    pairs = re.findall(
-        r"""(?<![\w:-])([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", tag
-    )
-    return {name: double or single or bare for name, double, single, bare in pairs}
+    """Read one tag's attributes as a browser does: the HTML parser splits the names,
+    and the first of a repeated name wins."""
+    parser = _StartTag()
+    parser.feed(f"<x {tag}>")
+    attrs: dict[str, str] = {}
+    for name, value in parser.pairs:
+        attrs.setdefault(name, value or "")
+    return attrs
 
 
 def test_okf_system_design_map_fits_its_wrapper() -> None:
