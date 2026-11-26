@@ -1115,7 +1115,7 @@ async def _take(session: AsyncSession, key: str) -> None:
 
 async def _share_benchmark(session: AsyncSession, benchmark_id: UUID) -> bool:
     """Key-share the benchmark's row before any of its board rows, as an editor takes
-    it first; whether the row exists, held now against a delete until commit."""
+    it first; returns whether the row exists, which then stays held until commit."""
     found = await session.scalar(
         sa.select(CustomBenchmark.benchmark_id)
         .where(CustomBenchmark.benchmark_id == benchmark_id)

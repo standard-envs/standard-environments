@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/group-step-deleted-fk"
+  at: "2026-11-26T10:22:55.698426Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deleted-benchmark paragraph (the judge store, _moved, computed.fresh) and the stored-rounds sentence against analyze_stats.py at 1ae3349aa2: _share_benchmark, _lock_group, _lock_judge_store, the _refresh_group store, _rebuild_step, _store_benchmark_rounds and _write_stored_rounds. The rest of the note was not re-read."
+  details: "The group store and the stored-rounds write call _share_benchmark first and store nothing when the benchmark is gone; the rounds write now key-shares the benchmark row."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/group-step-deleted-fk"
+  at: "2026-11-26T10:22:56.930086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a dependent of analyze-board.md. Searched campaigns.md for analyze-board, _share_benchmark, stored rounds, _write_stored_rounds and benchmark deletion: only its sources line names analyze-board.md, and none of the changed behavior. Its body was not read."
