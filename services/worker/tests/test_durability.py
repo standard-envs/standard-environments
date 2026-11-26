@@ -56,7 +56,7 @@ from ge_api.services.jobs import (
     request_job_cancellation,
 )
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes, worker_wakes
-from ge_api.testing import SuiteSession, local_trial_dir, ship_local_run
+from ge_api.testing import HANG_GUARD_S, SuiteSession, local_trial_dir, ship_local_run
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
@@ -1321,6 +1321,8 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
 async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
     engine,
 ) -> None:
+    """A cancel committed while `runner.submit` runs reaches `runner.cancel`
+    once per tick."""
     from ge_core.adapters.factory import build_services
 
     class BlockingRunner(FakeRunner):
@@ -1350,21 +1352,23 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
         await session.commit()
 
     tick = asyncio.create_task(drive(worker))
+    started = asyncio.create_task(runner.started.wait())
     try:
-        await asyncio.wait_for(runner.started.wait(), timeout=5)
+        await asyncio.wait(
+            {started, tick}, timeout=HANG_GUARD_S, return_when=asyncio.FIRST_COMPLETED
+        )
+        assert started.done(), "runner.submit was not reached"
         async with factory() as cancel_session:
-            cancelling = await asyncio.wait_for(
-                cancel_session.scalar(
-                    sa.select(JobSubmission)
-                    .where(JobSubmission.job_id == job_id)
-                    .with_for_update()
-                ),
-                timeout=5,
+            # The worker holds no row lock across submit, so NOWAIT answers at once.
+            cancelling = await cancel_session.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .with_for_update(nowait=True)
             )
             assert cancelling is not None
             await request_job_cancellation(cancel_session, cancelling)
         runner.release.set()
-        await asyncio.wait_for(tick, timeout=5)
+        await asyncio.wait_for(tick, timeout=HANG_GUARD_S)
         async with factory() as check:
             finished = await check.get(JobSubmission, job_id)
             assert finished is not None
@@ -1373,6 +1377,7 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
         assert len(runner.submissions) == 1
         assert runner.cancellations == [job_id]
     finally:
+        started.cancel()
         runner.release.set()
         if not tick.done():
             tick.cancel()
