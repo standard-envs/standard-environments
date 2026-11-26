@@ -2,6 +2,7 @@
 nothing for it, so the pass fails no step and its workflow does not back off."""
 
 import asyncio
+from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
@@ -164,6 +165,79 @@ async def test_a_benchmark_deleted_after_its_rounds_read_fails_no_step(
     monkeypatch.setattr(analyze_stats, "_read_stored_rounds", then_wait)
     rebuilt = await _crossed(client, factory, plain, benchmark_id, reached, release)
     assert not rebuilt.failed, rebuilt
+
+
+async def test_a_delete_after_the_rounds_check_lands_after_their_write(
+    client, api_app, isolated_engine, monkeypatch
+):
+    """A delete starting once the rounds write has checked the benchmark waits for that
+    write to commit, so the rounds step fails nothing."""
+    factory, plain, benchmark_id, _, _ = await _ready(
+        client, api_app, isolated_engine, monkeypatch
+    )
+    await _built(factory, benchmark_id)
+    reached, release = asyncio.Event(), asyncio.Event()
+    writing: ContextVar[bool] = ContextVar("writing", default=False)
+    real_write = analyze_stats._write_stored_rounds
+    real_share = analyze_stats._share_benchmark
+
+    async def flagged(session, benchmark_id: UUID, written) -> None:
+        """Run the rounds write with its flag set, so only its own check pauses."""
+        token = writing.set(True)
+        try:
+            await real_write(session, benchmark_id, written)
+        finally:
+            writing.reset(token)
+
+    async def then_wait(session, benchmark_id: UUID) -> bool:
+        """Check the benchmark; inside the rounds write, wait once it is found."""
+        found = await real_share(session, benchmark_id)
+        if writing.get() and found and not reached.is_set():
+            reached.set()
+            await release.wait()
+        return found
+
+    monkeypatch.setattr(analyze_stats, "_write_stored_rounds", flagged)
+    monkeypatch.setattr(analyze_stats, "_share_benchmark", then_wait)
+    holding = asyncio.create_task(
+        analyze_stats.rebuild_benchmark(factory, benchmark_id)
+    )
+    arrived = asyncio.create_task(reached.wait())
+    deleted = False
+    try:
+        await asyncio.wait(
+            {arrived, holding}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+        )
+        if not reached.is_set():
+            ended: Any = holding.exception() if holding.done() else "still running"
+            raise AssertionError(f"setup: the write never reached its check: {ended!r}")
+        async with plain() as probe:
+            try:
+                await probe.execute(
+                    sa.select(CustomBenchmark.benchmark_id)
+                    .where(CustomBenchmark.benchmark_id == benchmark_id)
+                    .with_for_update(nowait=True)
+                )
+            except sa.exc.DBAPIError as exc:
+                if getattr(exc.orig, "sqlstate", None) != "55P03":
+                    raise
+            else:
+                # Nothing holds the row: the delete lands before the rounds insert.
+                await probe.rollback()
+                await asyncio.wait_for(_delete_benchmark(client, benchmark_id), 60)
+                deleted = True
+        release.set()
+        rebuilt = await asyncio.wait_for(holding, 60)
+    finally:
+        release.set()
+        for task in (holding, arrived):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(holding, arrived, return_exceptions=True)
+    assert not rebuilt.failed, rebuilt
+    if not deleted:
+        await asyncio.wait_for(_delete_benchmark(client, benchmark_id), 60)
+    assert not await _group_rows(plain, benchmark_id), "a deleted benchmark kept rows"
 
 
 async def test_a_marked_held_group_deleted_before_its_store_fails_no_step(

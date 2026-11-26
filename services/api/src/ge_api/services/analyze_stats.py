@@ -1274,6 +1274,9 @@ async def _refresh_group(
     async def store(writer: AsyncSession) -> None:
         """Replace the group's stored partitions with the computed ones, unless the
         benchmark was deleted after the compute."""
+        # Review finding answered: `_lock_group` already holds this row, so this re-read
+        # waits on nothing; it stays beside the insert it guards because `Computed.lock`
+        # reports nothing to the store.
         if not await _share_benchmark(writer, benchmark.benchmark_id):
             return
         kept = await _stored_partitions(writer, benchmark.benchmark_id, group.group_id)
