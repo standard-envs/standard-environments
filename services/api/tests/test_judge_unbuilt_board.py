@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
+    CanonicalDatasetTask,
     TrialMetricValue,
 )
 from ge_api.deps import get_session
@@ -65,7 +66,9 @@ async def _benchmark(session) -> tuple[UUID, Add]:
         response = await client.get(path, headers=as_user(OWNER))
         assert response.status_code == 200, response.text
         settings = response.json()
-        added = comparison_document(settings, name=name)
+        # The seed's runs are Codex 1.0.0, the one harness version it observes.
+        versions = {"codex": ["1.0.0"]}
+        added = comparison_document(settings, name=name, harness_versions=versions)
         groups = [*settings["groups"], added]
         body = {"version": settings["version"], "groups": groups}
         return UUID(added["group_id"]), await client.put(
@@ -80,6 +83,12 @@ async def _published(session) -> tuple[UUID, Add]:
     recall on one and review on the other, stored as projection stores them."""
     dataset, members, _ = await _dataset(session)
     trials = await _round(session, members)
+    # As the dataset removal case seeds it: members bound to no app component.
+    await session.execute(
+        sa.update(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset)
+        .values(app_identities=[])
+    )
     await drain_score_queue(session, rebuild=False)
     for task in members:
         task.case_key = "case-1"
