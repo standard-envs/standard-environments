@@ -36,6 +36,13 @@ BOARDS = (
 )
 
 
+def _definition(group: UUID, position: int) -> dict:
+    """The definition production stores for the saved group *group* at *position*."""
+    return LeaderboardComparisonGroup(
+        group_id=group, name=f"Group {position + 1}"
+    ).model_dump(mode="json")
+
+
 def _group(session: Session, benchmark: UUID, position: int) -> UUID:
     """Store a saved group of *benchmark* at *position* and return its id."""
     group = uuid4()
@@ -46,11 +53,54 @@ def _group(session: Session, benchmark: UUID, position: int) -> UUID:
         custom_benchmark_id=benchmark,
         kind="benchmark",
         position=position,
-        definition=LeaderboardComparisonGroup(
-            group_id=group, name=f"Group {position + 1}"
-        ).model_dump(mode="json"),
+        definition=_definition(group, position),
     )
     return group
+
+
+def _dataset_group(session: Session) -> None:
+    """Store a dataset's published group, which `leaderboard_groups` holds beside the
+    benchmark groups and which has no benchmark to give a board row to."""
+    dataset, group = uuid4(), uuid4()
+    insert_migration_row(
+        session,
+        "datasets",
+        dataset_id=dataset,
+        name="migration/heal",
+        org="migration",
+        version="1",
+        content_hash="heal",
+        task_count=0,
+        harbor_payload={},
+    )
+    insert_migration_row(
+        session,
+        "canonical_dataset_publications",
+        dataset_id=dataset,
+        name="migration/heal",
+        version="1",
+        source_revision_kind="opaque",
+        source_revision_value="migration",
+        manifest_digest="sha256:" + "a" * 64,
+        manifest_format="ge.harbor-dataset-manifest/v1",
+        converter_name="migration",
+        converter_version="1",
+        converter_mapping_digest="sha256:" + "b" * 64,
+        harbor_version="test",
+        source_upstream="urn:migration:heal",
+        license_expression="UNKNOWN",
+        notices=[],
+        created_by="owner",
+    )
+    insert_migration_row(
+        session,
+        "leaderboard_groups",
+        group_id=group,
+        dataset_id=dataset,
+        kind="public",
+        position=0,
+        definition=_definition(group, 0),
+    )
 
 
 def _board(session: Session, benchmark: UUID, group: UUID, partition: str) -> None:
@@ -71,9 +121,10 @@ def _board(session: Session, benchmark: UUID, group: UUID, partition: str) -> No
 # tests here import each other's helpers throughout.
 def _seed(engine) -> dict[str, UUID]:
     """Store benchmarks whose groups have a board row, lack one or split theirs over
-    partitions, and return the ids the test names."""
+    partitions, and a dataset's group, and return the ids the test names."""
     with Session(engine) as session:
         _seed_user(session, "owner")
+        _dataset_group(session)
         task = _task(session, "family")
         saved = _benchmark(session, "saved", [task])
         built, holed, split = (_group(session, saved, n) for n in range(3))
