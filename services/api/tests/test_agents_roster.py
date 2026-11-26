@@ -4879,12 +4879,13 @@ async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
     await session.flush()
 
 
-def _enable_harness_versions(api_app, *, window: int) -> None:
+def _enable_harness_versions(api_app) -> None:
+    """Expose the release catalog through the fixture's roster."""
     services = api_app.state.services
     api_app.state.services = dataclasses.replace(
         services,
         settings=services.settings.model_copy(
-            update={"harness_versions_enabled": True, "harness_version_window": window}
+            update={"harness_versions_enabled": True}
         ),
     )
 
@@ -4895,30 +4896,43 @@ async def _roster_items(client: httpx.AsyncClient, user_id: str) -> dict[str, di
     return {row["name"]: row for row in response.json()["items"]}
 
 
-async def test_the_roster_lists_the_newest_live_releases_in_the_window(
+async def test_the_roster_lists_every_live_release_newest_first(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
+    """A prior release stays available as more releases are cataloged."""
     await _catalog_releases(
         session,
-        "claude-code",
-        [("2.1.280", 1, True), ("2.1.279", 2, False), ("2.1.278", 3, False)]
-        + [("2.1.270", 10, False)],
+        "antigravity-cli",
+        [("1.5.19", 0, True)]
+        + [(f"1.5.{patch}", 19 - patch, False) for patch in range(8, 19)],
     )
-    _enable_harness_versions(api_app, window=2)
+    _enable_harness_versions(api_app)
 
     items = await _roster_items(client, users["contributor"])
 
-    versions = items["claude-code"]["harness_versions"]
+    versions = items["antigravity-cli"]["harness_versions"]
     # The withdrawn newest is skipped by the list and by the frozen default alike.
-    assert versions["versions"] == ["2.1.279", "2.1.278"]
-    assert versions["newest_version"] == "2.1.279"
+    assert versions["versions"] == [
+        "1.5.18",
+        "1.5.17",
+        "1.5.16",
+        "1.5.15",
+        "1.5.14",
+        "1.5.13",
+        "1.5.12",
+        "1.5.11",
+        "1.5.10",
+        "1.5.9",
+        "1.5.8",
+    ]
+    assert versions["newest_version"] == "1.5.18"
     assert versions["synced_at"] is not None
 
 
 async def test_a_harness_without_a_release_row_offers_no_versions(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
 
     items = await _roster_items(client, users["contributor"])
 
@@ -4931,7 +4945,7 @@ async def test_agy_offers_its_cataloged_github_releases_newest_first(
 ) -> None:
     """Harbor's agy installer pins a release since harbor-patches #17, so a round
     recorded at 1.1.28 can be completed at 1.1.28."""
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
     await _catalog_releases(
         session, "antigravity-cli", [("1.2.14", 1, False), ("1.1.28", 22, False)]
     )
@@ -4947,7 +4961,7 @@ async def test_cursor_offers_its_cataloged_lab_versions_newest_first(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
     """A cataloged Cursor lab version is offered, newest first."""
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
     await _catalog_releases(
         session,
         "cursor-cli",
@@ -4964,7 +4978,7 @@ async def test_cursor_offers_its_cataloged_lab_versions_newest_first(
 async def test_a_release_row_with_no_catalog_rows_has_an_empty_list(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    _enable_harness_versions(api_app, window=20)
+    _enable_harness_versions(api_app)
 
     items = await _roster_items(client, users["contributor"])
 

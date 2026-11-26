@@ -915,8 +915,6 @@ class Settings(BaseSettings):
     cheaperinference_byok_enabled: bool = False
     #: Hidden until switched on: the harness version picker and launch-time freeze.
     harness_versions_enabled: bool = False
-    #: How many of a harness's newest live releases the picker lists.
-    harness_version_window: int = Field(default=10, ge=1, le=100)
     #: Enable listings on the main VM; isolated dev uses its own worker without
     #: this switch, while other local workers read the shared rows.
     cli_model_listing_enabled: bool = False

@@ -653,7 +653,7 @@ identity; unresolved evidence remains explicitly unresolved.
 
 ## Harness versions (2026-09-23)
 
-`AgentRosterRead.harness_versions` lists the releases a harness card may pick: `versions` is the newest `GE_HARNESS_VERSION_WINDOW` (default 10 since 2026-10-01) live releases, newest first; `newest_version` is the release a launch with no pick freezes; `synced_at` is the last successful catalog sync. It is `null` while `GE_HARNESS_VERSIONS_ENABLED` is off or when the harness's installer ignores a version, and an empty list with null fields for a pickable harness whose catalog is still empty.
+`AgentRosterRead.harness_versions.versions` lists every live catalog release for the harness, newest first. `newest_version` is the release a launch with no pick freezes. `synced_at` is the last successful catalog sync. The roster returns `harness_versions: null` while `GE_HARNESS_VERSIONS_ENABLED` is off, when models are deferred, or when the harness installer ignores a version. A pickable harness with an empty catalog returns an empty list and null for the other fields. The launch card uses these releases as suggestions and sends the exact version you type or select to launch admission.
 
 ## Platform routes are the owner's (2026-09-25)
 

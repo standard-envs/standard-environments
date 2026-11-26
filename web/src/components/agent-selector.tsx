@@ -245,8 +245,7 @@ function harnessReason(
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
   if (cards > 0) {
-    // Another card of a pickable harness is a version A/B while a release is unused;
-    // a kept pick that aged out of the roster window still counts as a release.
+    // A kept pick outside the live list also counts when adding a comparison card.
     const listed = row?.harnessVersions?.versions ?? [];
     const releases = listed.length
       ? new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]).size
@@ -608,6 +607,7 @@ export function AgentSelector({
   onModelSamplingPending,
   onModelSettingsReady,
   pickHarnessVersions = false,
+  harnessVersionError,
   ownRoutesOnly = false,
   targetLocked = false,
   onLoadAgentModels: loadAgentModels,
@@ -672,6 +672,8 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
+  /** Launch refusal associated with the attempted pin on one card. */
+  harnessVersionError?: { index: number; message: string };
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
    *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
@@ -1576,9 +1578,9 @@ export function AgentSelector({
                 <fieldset className="contents" disabled={targetLocked}>
                   <HarnessVersionPicker
                     harness={target.harness}
-                    index={index}
                     versions={agent.harnessVersions}
                     value={target.harnessVersion}
+                    error={harnessVersionError?.index === index ? harnessVersionError.message : undefined}
                     onChange={(version) =>
                       emitTargets(
                         targets.map((item, itemIndex) =>

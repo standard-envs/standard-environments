@@ -126,8 +126,8 @@ export function siblingRunGroups(
   return groups;
 }
 
-/** A card's pick while the roster can version its harness; the API checks the
- *  catalog, so a pick older than the roster's window is still sent. */
+/** A card's pick while the roster can version its harness; the API checks
+ *  the catalog, including recorded picks outside the live suggestions. */
 function livePick(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,

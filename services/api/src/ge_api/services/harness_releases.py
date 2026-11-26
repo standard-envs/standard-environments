@@ -203,7 +203,7 @@ async def sync_harness_releases(
 
 
 async def newest_releases(
-    session: AsyncSession, harness: str, limit: int = 10
+    session: AsyncSession, harness: str, limit: int | None = None
 ) -> list[HarnessReleaseRow]:
     """*harness*'s live releases, newest `published_at` first, then later first seen."""
     result = await session.scalars(

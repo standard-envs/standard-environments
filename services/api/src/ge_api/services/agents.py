@@ -280,12 +280,12 @@ def _openrouter_compatible(
 
 
 async def _harness_versions(
-    session: AsyncSession, harness: str, window: int | None
+    session: AsyncSession, harness: str
 ) -> HarnessVersionsRead | None:
-    """The picker's releases, or None when versions are off or not pickable."""
-    if window is None or harness_release(harness) is None:
+    """The picker's live releases, or None when the harness cannot be pinned."""
+    if harness_release(harness) is None:
         return None
-    releases = await newest_releases(session, harness, limit=window)
+    releases = await newest_releases(session, harness)
     return HarnessVersionsRead(
         versions=[release.version for release in releases],
         newest_version=releases[0].version if releases else None,
@@ -516,7 +516,7 @@ async def list_agent_roster(
     platform_gateway_models: Sequence[CatalogModel] = (),
     self_hosted_catalog: ModelCatalog | None = None,
     cheaperinference_byok_enabled: bool = False,
-    harness_version_window: int | None = None,
+    harness_versions_enabled: bool = False,
     owner_keys_routes: bool = True,
     only: str | None = None,
     include_models: bool = True,
@@ -1014,10 +1014,10 @@ async def list_agent_roster(
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
                 launch_options=_launch_options(definition),
-                harness_versions=await _harness_versions(
-                    session,
-                    definition.name,
-                    harness_version_window if include_models else None,
+                harness_versions=(
+                    await _harness_versions(session, definition.name)
+                    if harness_versions_enabled and include_models
+                    else None
                 ),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 **_compaction_facts(definition.name),

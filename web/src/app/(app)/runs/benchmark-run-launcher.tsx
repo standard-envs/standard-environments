@@ -21,6 +21,7 @@ import type { ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   cardRow,
   harnessVersionsFor,
+  resolvedHarnessVersion,
   rowKeyOf,
   siblingDuplicateRefusal,
   siblingRunGroups,
@@ -828,6 +829,13 @@ function BenchmarkRunLauncherIntent({
     }
   }
 
+  const refusedVersionIndex = error
+    ? targets.findIndex((target) => {
+        const version = resolvedHarnessVersion(roster, target);
+        return version !== undefined && error === `'${version}' is not a cataloged ${target.harness} release`;
+      })
+    : -1;
+
   return (
     <section className="border-b border-border-soft p-3.5" aria-label="Launch benchmark">
       <div className="mb-3 flex flex-wrap items-center gap-3">
@@ -980,6 +988,9 @@ function BenchmarkRunLauncherIntent({
               onStudioLoadActive={onStudioLoadActive}
               onCredentialListingsChange={setCredentialListings}
               pickHarnessVersions
+              harnessVersionError={error && refusedVersionIndex >= 0
+                ? { index: refusedVersionIndex, message: error }
+                : undefined}
               maxTargets={campaign ? 1 : undefined}
               ownRoutesOnly={Boolean(campaign)}
               targetLocked={Boolean(locked)}
@@ -1241,7 +1252,7 @@ function BenchmarkRunLauncherIntent({
             : refusal}
         </p>
       ) : null}
-      {error ? (
+      {error && refusedVersionIndex < 0 ? (
         <p role="alert" className="mb-2 font-mono text-[11px] text-err">
           {error}
         </p>

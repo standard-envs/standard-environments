@@ -154,7 +154,7 @@ describe("harnessVersionsFor", () => {
     expect(resolvedHarnessVersion([unversioned], pick)).toBeUndefined();
   });
 
-  it("keeps a pick that aged out of the roster window (code review, PR 499)", () => {
+  it("keeps a recorded pick absent from the live suggestions (code review, PR 499)", () => {
     const aged = target("codex", { harnessVersion: "0.140.0" });
     expect(harnessVersionsFor(roster, [aged])).toEqual({ codex: "0.140.0" });
     expect(resolvedHarnessVersion(roster, aged)).toBe("0.140.0");

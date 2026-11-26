@@ -175,6 +175,13 @@ function task(index: number): CorpusTask {
   };
 }
 
+/** Edit the version field and move focus to commit the pin. */
+async function typeHarnessVersion(user: ReturnType<typeof userEvent.setup>, input: HTMLElement, version: string) {
+  await user.clear(input);
+  await user.type(input, version);
+  await user.tab();
+}
+
 function rosterEntry(): AgentRosterEntry {
   return {
     name: "aider",
@@ -1120,6 +1127,54 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
+  it.each(["1.5.8", "1.5.999"])(
+    "submits a typed harness version %s and surfaces a catalog refusal on its card",
+    async (version) => {
+      const detail = "'1.5.999' is not a cataloged aider release";
+      stubAgentRoster({
+        items: [{
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["1.5.18", "1.5.8"],
+            newestVersion: "1.5.18",
+            syncedAt: "2026-11-26T14:03:12Z",
+          },
+        }],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
+      if (version === "1.5.8") {
+        submit.mockResolvedValue(runGroup());
+      } else {
+        submit.mockRejectedValue(new api.ApiRequestError(detail, 409));
+      }
+      const user = userEvent.setup();
+      await renderLauncher(DATASET_ID, "dev-contributor", true, {
+        taskSelection: { mode: "subset", taskIds: [task(1).id] },
+        selectedTaskCount: 1,
+        totalTaskCount: 1,
+      });
+      await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
+      const picker = screen.getByLabelText("aider version", { selector: "input" });
+      await user.clear(picker);
+      await user.type(picker, version);
+      await user.keyboard("{Enter}");
+      const launch = screen.getByRole("button", { name: "Launch run group" });
+      await waitFor(() => expect(launch).toBeEnabled());
+      await user.click(launch);
+
+      await waitFor(() => expect(submit.mock.calls[0]?.[0].run.harnessVersions).toEqual({ aider: version }));
+      if (version === "1.5.999") {
+        const currentPicker = screen.getByLabelText("aider version", { selector: "input" });
+        const card = currentPicker.closest("li")!;
+        expect(await within(card).findByRole("alert")).toHaveTextContent(detail);
+        expect(currentPicker).toHaveAccessibleDescription(detail);
+      }
+    },
+  );
+
   it("launches a harness version A/B as one comparison request (PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -1152,10 +1207,7 @@ describe("BenchmarkRunLauncher", () => {
     const harness = screen.getByRole("combobox", { name: "Harness" });
     await user.selectOptions(harness, "aider");
     await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
+    await typeHarnessVersion(user, screen.getAllByRole("combobox", { name: "aider version" })[1]!, "0.9.0");
     expect(screen.getAllByRole("combobox", { name: "aider version" })).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
@@ -1203,7 +1255,7 @@ describe("BenchmarkRunLauncher", () => {
     for (const version of ["0.10.0", "0.9.0", "0.8.0"]) {
       await user.selectOptions(harness, "aider");
       const pickers = screen.getAllByRole("combobox", { name: "aider version" });
-      await user.selectOptions(pickers[pickers.length - 1]!, version);
+      await typeHarnessVersion(user, pickers[pickers.length - 1]!, version);
     }
 
     expect(screen.getByText(/at most 2 versions/)).toBeInTheDocument();
@@ -1238,7 +1290,7 @@ describe("BenchmarkRunLauncher", () => {
     for (const version of versions) {
       await user.selectOptions(harness, "aider");
       const pickers = screen.getAllByRole("combobox", { name: "aider version" });
-      await user.selectOptions(pickers[pickers.length - 1]!, version);
+      await typeHarnessVersion(user, pickers[pickers.length - 1]!, version);
     }
     const launch = screen.getByRole("button", { name: "Launch run group" });
     if (!expectedRuns) {
@@ -1287,10 +1339,7 @@ describe("BenchmarkRunLauncher", () => {
     const harness = screen.getByRole("combobox", { name: "Harness" });
     await user.selectOptions(harness, "aider");
     await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
+    await typeHarnessVersion(user, screen.getAllByRole("combobox", { name: "aider version" })[1]!, "0.9.0");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     expect(await screen.findByText(/compared version 2/)).toBeVisible();
@@ -1329,10 +1378,7 @@ describe("BenchmarkRunLauncher", () => {
     const harness = screen.getByRole("combobox", { name: "Harness" });
     await user.selectOptions(harness, "aider");
     await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
+    await typeHarnessVersion(user, screen.getAllByRole("combobox", { name: "aider version" })[1]!, "0.9.0");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await screen.findByText(/Failed to fetch/);
     first.unmount();
@@ -1342,10 +1388,7 @@ describe("BenchmarkRunLauncher", () => {
     const reloaded = screen.getByRole("combobox", { name: "Harness" });
     await user.selectOptions(reloaded, "aider");
     await user.selectOptions(reloaded, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
+    await typeHarnessVersion(user, screen.getAllByRole("combobox", { name: "aider version" })[1]!, "0.9.0");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
@@ -1469,7 +1512,7 @@ describe("BenchmarkRunLauncher", () => {
     fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
-    await user.selectOptions(screen.getByRole("combobox", { name: "aider version" }), "0.9.0");
+    await typeHarnessVersion(user, screen.getByRole("combobox", { name: "aider version" }), "0.9.0");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await screen.findByText(/Failed to fetch/);
 
@@ -1527,14 +1570,14 @@ describe("BenchmarkRunLauncher", () => {
     await user.selectOptions(harness, "aider");
     await user.selectOptions(harness, "aider");
     const second = () => screen.getAllByRole("combobox", { name: "aider version" })[1]!;
-    await user.selectOptions(second(), "0.9.0");
+    await typeHarnessVersion(user, second(), "0.9.0");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await screen.findByText(/Failed to fetch/);
 
-    await user.selectOptions(second(), "0.8.0");
+    await typeHarnessVersion(user, second(), "0.8.0");
     await user.click(screen.getByRole("button", { name: /launch/i }));
     await screen.findByText(/Submitted 2 linked run groups/);
-    await user.selectOptions(second(), "0.9.0");
+    await typeHarnessVersion(user, second(), "0.9.0");
     await user.click(screen.getByRole("button", { name: /launch/i }));
 
     await waitFor(() => expect(compare).toHaveBeenCalledTimes(3));
@@ -1574,10 +1617,7 @@ describe("BenchmarkRunLauncher", () => {
     const harness = screen.getByRole("combobox", { name: "Harness" });
     await user.selectOptions(harness, "aider");
     await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
+    await typeHarnessVersion(user, screen.getAllByRole("combobox", { name: "aider version" })[1]!, "0.9.0");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     await screen.findByText(/Submitted 2 linked run groups/);
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
@@ -2704,7 +2744,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.selectOptions(screen.getByRole("combobox", {name: "Harness"}), "grok-build");
     await user.selectOptions(screen.getAllByRole("combobox", {name: "grok-build route"})[1]!,
       "self-hosted:endpoint:1a2b3c4d-0000-4000-8000-000000000001");
-    await user.selectOptions(screen.getAllByRole("combobox", {name: "grok-build version"})[1]!, "0.9.0");
+    await typeHarnessVersion(user, screen.getAllByRole("combobox", {name: "grok-build version"})[1]!, "0.9.0");
     await user.click(screen.getAllByRole("combobox", {name: "grok-build model"})[1]!);
     await user.click((await screen.findAllByRole("option", {name: /Nemotron/}))[1]!);
     await user.click(screen.getByRole("button", {name: "Load and run"}));

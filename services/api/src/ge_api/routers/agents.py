@@ -128,11 +128,7 @@ async def list_agents(
             cheaperinference_byok_enabled=(
                 services.settings.cheaperinference_byok_enabled
             ),
-            harness_version_window=(
-                services.settings.harness_version_window
-                if services.settings.harness_versions_enabled
-                else None
-            ),
+            harness_versions_enabled=services.settings.harness_versions_enabled,
             owner_keys_routes=owner_keys_routes,
             only=agent,
             include_models=not defer_models,

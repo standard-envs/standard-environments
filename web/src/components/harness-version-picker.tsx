@@ -1,50 +1,91 @@
+import { useId, useState } from "react";
+
 import type { HarnessVersions } from "@/contracts";
 
 /** The harness CLI release on one card; untouched, it shows the newest, which the launch pins. */
 export function HarnessVersionPicker({
   harness,
-  index,
   versions,
   value,
+  error,
   onChange,
 }: {
   harness: string;
-  index: number;
   versions: HarnessVersions;
   value: string | undefined;
+  error?: string;
   onChange: (version: string | undefined) => void;
 }) {
-  const id = `target-${index}-version`;
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const newest = versions.newestVersion ?? versions.versions[0];
   const synced = versions.syncedAt
     ? new Date(versions.syncedAt).toLocaleString()
     : null;
+
+  /** Commit a complete pick so model lookups don't run for each typed prefix. */
+  function commit(text: string) {
+    const version = text.trim() || undefined;
+    setDraft(null);
+    if (version !== value && (value !== undefined || version !== newest)) {
+      onChange(version);
+    }
+  }
+
   return (
     <div data-launch-step="version" className="grid min-w-0 gap-1">
       <label htmlFor={id} className="font-mono text-[10.5px] text-faint">
         Version
       </label>
       {versions.versions.length > 0 ? (
-        <select
-          id={id}
-          aria-label={`${harness} version`}
-          className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
-          value={value ?? versions.newestVersion ?? versions.versions[0]}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          {versions.versions.map((version) => (
-            <option key={version} value={version}>
-              {version}
-            </option>
-          ))}
-          {value && !versions.versions.includes(value) ? (
-            <option value={value}>{`${value} (older than the list)`}</option>
-          ) : null}
-        </select>
+        <>
+          <input
+            id={id}
+            type="text"
+            list={`${id}-releases`}
+            aria-label={`${harness} version`}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${id}-error` : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            className="h-7 w-full max-w-48 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+            value={draft ?? value ?? newest ?? ""}
+            onChange={(event) => {
+              const text = event.currentTarget.value;
+              if (
+                event.nativeEvent instanceof InputEvent &&
+                event.nativeEvent.inputType === "insertReplacementText" &&
+                versions.versions.includes(text)
+              ) {
+                commit(text);
+              } else {
+                setDraft(text);
+              }
+            }}
+            onBlur={() => {
+              if (draft !== null) commit(draft);
+            }}
+            onKeyDown={(event) => {
+              if (draft !== null && event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+          />
+          <datalist id={`${id}-releases`}>
+            {versions.versions.map((version) => <option key={version} value={version} />)}
+          </datalist>
+        </>
       ) : (
         <span className="font-mono text-[11px] text-muted">
-          Release list unavailable; this run installs the newest release.
+          Release list unavailable. The launch chooses the version.
         </span>
       )}
+      {error ? (
+        <span id={`${id}-error`} role="alert" className="font-mono text-[11px] text-err">
+          {error}
+        </span>
+      ) : null}
       {synced ? (
         <span className="font-mono text-[10px] text-faint">
           releases as of {synced}

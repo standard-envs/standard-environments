@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 
 import { HarnessVersionPicker } from "./harness-version-picker";
 
@@ -10,19 +11,37 @@ const versions = {
 };
 
 describe("HarnessVersionPicker", () => {
-  it("still shows a pick that aged out of the roster window (code review, PR 499)", () => {
+  it("keeps a recorded pin when the live catalog no longer suggests it", async () => {
+    const change = vi.fn();
+    const user = userEvent.setup();
     render(
       <HarnessVersionPicker
         harness="codex"
-        index={0}
         versions={versions}
         value="0.140.0"
-        onChange={() => undefined}
+        onChange={change}
       />,
     );
 
-    const select = screen.getByRole("combobox", { name: "codex version" });
-    expect(select).toHaveValue("0.140.0");
-    expect(screen.getByRole("option", { name: "0.140.0 (older than the list)" })).toBeInTheDocument();
+    const input = screen.getByRole("combobox", { name: "codex version" });
+    expect(input).toHaveValue("0.140.0");
+    await user.click(input);
+    await user.tab();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it("clears the explicit pin and leaves the newest release as the default", async () => {
+    const change = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <HarnessVersionPicker harness="codex" versions={versions} value="0.155.0" onChange={change} />,
+    );
+    const input = screen.getByRole("combobox", { name: "codex version" });
+    await user.clear(input);
+    await user.keyboard("{Enter}");
+
+    expect(change).toHaveBeenCalledExactlyOnceWith(undefined);
+    rerender(<HarnessVersionPicker harness="codex" versions={versions} value={undefined} onChange={change} />);
+    expect(input).toHaveValue("0.156.1");
   });
 });

@@ -92,6 +92,8 @@ An image build resolves its baked CLIs from the same listings, so Build images a
 
 ## Freezing a launch
 
+The shared Version field suggests every live release from the roster, newest first. An exact version typed on a benchmark or campaign launch card uses the same catalog and version-shape check as a suggestion. The card shows the refusal for an unknown release. Campaign joins keep the host's pin. Clearing a version restores the newest release the card shows.
+
 `freeze_harness_versions` turns a launch's picks into the releases it runs: a pick must pass `admits()` and exist in the catalog (withdrawn rows included, so retries of old launches still validate); a pickable harness without a pick takes the newest live release, and runs unpinned when it has none; a harness with no row may not be picked. Nothing is frozen, and any pick is refused, while `GE_HARNESS_VERSIONS_ENABLED` is off. [Run submission](run-submission.md) covers where the frozen map goes. `freeze_launch_versions` wraps it for a whole launch (its targets, else its agents) and re-raises a refusal as the caller's own error; the CLI, `/jobs` and run-group routes all go through it, and the comparison route resolves a harness left on newest once for every sibling.
 
 ## Runner re-admission

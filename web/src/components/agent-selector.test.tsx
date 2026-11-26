@@ -4705,19 +4705,23 @@ describe("harness versions", () => {
 
   it("offers the harness's releases, newest first and shown by default", () => {
     renderSelector([pickable], [card]);
-    const select = screen.getByRole("combobox", { name: "claude-code version" });
-    const options = within(select).getAllByRole("option").map((o) => o.textContent);
+    const input = screen.getByRole<HTMLInputElement>("combobox", { name: "claude-code version" });
+    const options = Array.from(input.list!.options, (option) => option.value);
     expect(options).toEqual(["2.1.280", "2.1.279", "2.1.270"]);
-    expect(select).toHaveValue("2.1.280");
+    expect(input).toHaveValue("2.1.280");
     expect(screen.getByText(/releases as of/)).toBeVisible();
   });
 
-  it("puts a picked release on its card and clears it back to newest", async () => {
+  it("puts a typed release on its card after editing the field", async () => {
     const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
     renderSelector([pickable], [card], onTargetsChange);
-    const select = screen.getByRole("combobox", { name: "claude-code version" });
+    const input = screen.getByRole("combobox", { name: "claude-code version" });
 
-    await userEvent.selectOptions(select, "2.1.270");
+    await user.clear(input);
+    await user.type(input, "2.1.270");
+    expect(onTargetsChange).not.toHaveBeenCalled();
+    await user.tab();
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { ...card, harnessVersion: "2.1.270" },
     ]);
