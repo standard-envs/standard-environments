@@ -138,8 +138,10 @@ A per-job retry of a job outside a run group can carry a different credential, b
 one the request names. `POST /jobs/{job_id}/retry-agent` takes
 `AgentRetryRequest.credential_id` and `judge_credential_id`, and `retry_agent_job`
 prefers them over the source bindings; a run-group job refuses both and reruns on the
-run's own credentials. The trial grading retry takes
-`GradingRetryRequest.judge_credential_id`.
+run's own credentials. The trial grading retry has no run-group rule: `retry_grading_job`
+takes `GradingRetryRequest.judge_credential_id` for any trial it may regrade, grouped or
+not. Without one, the graded job's own submitter inherits its judge key, unless the judge
+rides the platform gateway.
 
 Implicit substitution on retry is therefore gone, while explicit per-request
 replacement exists without the approved replacement receipt this draft requires.
@@ -230,8 +232,11 @@ the verified token/session policy; do not advertise universal instantaneous logo
 
 The implemented profile-completion gate (`require_complete_profile` in
 `services/api/src/ge_api/deps.py`) applies to OIDC HTTP requests, API-key callers included.
-An account without a first and last name can still read: `GET`, `HEAD` and `OPTIONS`, a
-short list of lookup-only `POST`s, and its identity and Profile, which it can also save.
+An account without a first and last name can still read: `GET`, `HEAD` and `OPTIONS`; the
+four `POST`s in `_READ_POSTS`, two lookups (`/runs/by-tasks`, `/custom-benchmarks/match`)
+and two that mint read tokens (`/sync/token`, Zero's five-minute replica-only token, and
+`/blog/draft-access`, an admin's or dev's twelve-hour draft token); and its identity and
+Profile, which it can also save.
 Every other write is refused with a 403. LinkedIn, GitHub and website are optional. This
 gate does not alter `principal_for` authority for already queued work. Local development
 fixtures are exempt. Profile fields do not grant roles or capabilities.
@@ -639,7 +644,7 @@ Unless a local `dev_header` fixture is in use (`may_spend_owner_keys`), a non-ow
 
 ## Skill2Env integration (removed 2026-11-21)
 
-Skill2Env was removed on 2026-11-21 (#2571), with its native Codex credential admission and its credential-free validation process. Only its generated-task tables and receipts remain, until the tables are dropped; see [Skill2Env private task conversion](skill2env-authoring.md).
+Skill2Env was removed on 2026-11-21 (#2571), with its native Codex credential admission and its credential-free validation process. Its generated-task tables, privacy triggers and receipts remain until the tables are dropped, and the receipts still gate launches: `_require_generated_validation` in `sandbox.py` refuses a generated task version with no exact Skill2Env receipt, and with revalidation gone an edited version cannot get one. See [Skill2Env private task conversion](skill2env-authoring.md).
 
 ## In-app plugin runs spend the launcher's or an admin's credential (2026-10-11)
 

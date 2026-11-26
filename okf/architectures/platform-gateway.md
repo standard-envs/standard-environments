@@ -511,13 +511,14 @@ no price from a list that is not fresh, and `admit_own_key_price` refuses the un
 reads the row at any age when that fetch fails or lists no models, as before. The
 public row check applies even when the launch uses a different provider. Concurrent
 eligible requests that miss each fetch and store, and the advisory lock below keeps
-the newest list. Plugin runs and Harbor checks
+the newest list. Plugin runs, Task QA chat sessions and Harbor checks
 read the row when first needed and, on a miss, fetch live without storing,
 once per check, so a plugin run fetches once per role. They are not primed, because
 their transaction is already open before the check (a Harbor check has locked its task
-or draft). A prime would have to run before that in both
-Harbor check routes and all three plugin-run callers (analysis, refinement and event
-launches). On a miss their fetch holds the transaction their earlier reads
+or draft, and a chat session has flushed its row). A prime would have to run before that in both
+Harbor check routes, all three plugin-run callers (analysis, refinement and event
+launches) and `task_qa.create_session`, which prices an own-key route through the same
+`freeze_gateway_route`. On a miss their fetch holds the transaction their earlier reads
 opened, as it did before ticket 37. Own-key task and run-group
 pricing borrows from the same stored snapshot when the credential's listing has no
 launch-fresh price for the exact model. A price keeps its own observation time and
