@@ -1817,9 +1817,10 @@ async def build_model_setup(
 
 async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock, so two rebuilds or a save take turns."""
-    # Review finding shown invalid: no editor asks this key. Only the dataset steps take
-    # it, and they take no owner lock, so an editor holding the publication row never
-    # waits on a step that waits for that row.
+    # Review finding shown invalid: `mark_dataset_boards` does take this key, but these
+    # steps only insert rows that reference the publication, and no editor holds it FOR
+    # UPDATE while waiting here. Publish inserts it new, and the one FOR UPDATE on it,
+    # in the licence refresh, never takes this key.
     await _take(session, f"analyze-dataset:{dataset_id}")
 
 

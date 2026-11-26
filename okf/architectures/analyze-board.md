@@ -1430,9 +1430,12 @@ so its lock step key-shares the benchmark's row first and then takes the owner's
 for the owner lock, as every member write does, can no longer deadlock with a step that
 holds the lock and waits for the row's foreign-key check. The key share does not stop a
 store for a benchmark deleted after the pass read its boards. It finds no row and goes on.
-`computed.fresh` in `_rebuild_step`, which runs after the lock, stops it. The deleted
-benchmark's boards and saved groups cascade away, so `fresh` reads no boards, which differs
-from what the pairing read, and the pass stores nothing and asks again. A pass that read
+`_rebuild_step` stops it after the lock, by one of two checks. The deletion cascades to the
+judge row, and the trigger that drops a deleted board's parts takes its mark with it. If the
+step saw that mark, `_moved` returns: the pass stores nothing and does not ask again.
+If it saw none, `computed.fresh` runs. The deleted benchmark's boards and saved groups
+cascade away, so `fresh` reads no boards, which differs from what the pairing read, and the
+pass stores nothing and asks again. A pass that read
 no boards has nothing to pair: `_judge_pairing` returns `None` and `_store_judge` inserts
 no judge row, so a deleted benchmark gets no insert from it.
 A repoint, a task-version delete
