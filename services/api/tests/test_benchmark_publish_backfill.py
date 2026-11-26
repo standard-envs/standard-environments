@@ -43,6 +43,10 @@ async def test_the_backfill_rebuilds_a_board_built_before_its_publish(
     await session.execute(sa.delete(ScoreRefreshQueue))
     stored, live = await _reads(client, monkeypatch, benchmark)
     assert _means(stored) == [] and _means(live) == [0.75]
+    # Review finding answered (2026-11-26): this runs the QUEUE_PUBLIC text upgrade()
+    # executes, as test_share_grant_owner_board.py and test_analyze_board_public.py run
+    # their backfills; upgrade() is three op.execute calls, so a dropped one shows in
+    # review, and a parent-revision test would be owed to those backfills too.
     await session.execute(sa.text(PUBLISH_MIGRATION["QUEUE_PUBLIC"]))
     await drain_score_queue(session)
     stored, live = await _reads(client, monkeypatch, benchmark)
