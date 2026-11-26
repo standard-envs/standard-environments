@@ -25,6 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.services import analyze_parts, analyze_stats
+from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.testing import as_user, drain_score_queue
@@ -204,12 +205,11 @@ async def _stored_judge_row(factory, plain, benchmark_id: UUID) -> None:
         await session.commit()
 
 
-@pytest.mark.parametrize("stored", [False, True], ids=["first-row", "row-stored"])
-async def test_a_judge_pairing_store_and_a_member_append_finish_without_deadlock(
-    client, api_app, isolated_engine, monkeypatch, stored
-):
-    """The judge store, paused holding the owner lock, crosses an append holding the
-    benchmark FOR UPDATE; a stored judge row has no insert to cross."""
+async def _judge_ready(
+    api_app, isolated_engine, monkeypatch, stored: bool
+) -> tuple[async_sessionmaker, async_sessionmaker, UUID, UUID, str]:
+    """A benchmark whose next rebuild pairs its graders, with a judge row already stored
+    when *stored*; returns both session factories and the scene's ids."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -242,6 +242,18 @@ async def test_a_judge_pairing_store_and_a_member_append_finish_without_deadlock
         "setup: the judge row is not as the case says",
         plain,
         benchmark_id,
+    )
+    return factory, plain, benchmark_id, extra_id, digest
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["first-row", "row-stored"])
+async def test_a_judge_pairing_store_and_a_member_append_finish_without_deadlock(
+    client, api_app, isolated_engine, monkeypatch, stored
+):
+    """The judge store, paused holding the owner lock, crosses an append holding the
+    benchmark FOR UPDATE; a stored judge row has no insert to cross."""
+    factory, plain, benchmark_id, extra_id, digest = await _judge_ready(
+        api_app, isolated_engine, monkeypatch, stored
     )
     reached, release, first = asyncio.Event(), asyncio.Event(), []
     real = analyze_stats._store_judge
@@ -299,6 +311,9 @@ async def test_a_judge_pairing_store_and_a_member_append_finish_without_deadlock
             )
             crossing = asyncio.create_task(append())
             async with plain() as observer:
+                # Review finding shown invalid: PostgreSQL emits no event when a backend
+                # starts a lock wait, so this bounded read of pg_stat_activity is the
+                # only signal and is test-only sequencing (Code rule 11), not polling.
                 await _waits_on_a_lock(observer, crossing)
             release.set()
             held, appended = await asyncio.wait_for(
@@ -325,3 +340,67 @@ async def test_a_judge_pairing_store_and_a_member_append_finish_without_deadlock
         )
         assert extra_id in members
         assert await check.get(AnalyzeJudgeStats, benchmark_id) is not None
+
+
+async def _delete_benchmark(client, benchmark_id: UUID) -> None:
+    """Delete the benchmark through its own two-step route, as its owner."""
+    path = f"/custom-benchmarks/{benchmark_id}/delete"
+    preview = await client.post(f"{path}/preview", headers=as_user(OWNER))
+    assert preview.status_code == 200, preview.text
+    done = await client.post(
+        path,
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "deleted", done.text
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["first-row", "row-stored"])
+async def test_a_benchmark_deleted_before_the_judge_store_locks_is_not_stored_into(
+    client, api_app, isolated_engine, monkeypatch, stored
+):
+    """A delete committed after the judge step read the boards stores nothing and fails
+    nothing; only a step that saw no judge mark asks for another pass."""
+    factory, plain, benchmark_id, _, _ = await _judge_ready(
+        api_app, isolated_engine, monkeypatch, stored
+    )
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = analyze_stats._lock_judge_store
+
+    async def paused(session, benchmark_id: UUID) -> None:
+        """Hold the judge step before its key share, then take the real lock."""
+        reached.set()
+        await release.wait()
+        await real(session, benchmark_id)
+
+    monkeypatch.setattr(analyze_stats, "_lock_judge_store", paused)
+    holding = asyncio.create_task(
+        analyze_stats.rebuild_benchmark(factory, benchmark_id)
+    )
+    arrived = asyncio.create_task(reached.wait())
+    try:
+        await asyncio.wait(
+            {arrived, holding}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+        )
+        await _check(
+            reached.is_set(),
+            "setup: the rebuild never reached the judge lock",
+            plain,
+            benchmark_id,
+        )
+        await _delete_benchmark(client, benchmark_id)
+        release.set()
+        rebuilt = await asyncio.wait_for(holding, 60)
+    finally:
+        release.set()
+        for task in (holding, arrived):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(holding, arrived, return_exceptions=True)
+    # No judge row: `computed.fresh` finds no boards and asks again; a stored row's mark
+    # went with its delete, so `_moved` stops the step and asks for nothing.
+    assert rebuilt == RebuildPass(again=not stored), rebuilt
+    async with plain() as check:
+        assert await check.get(CustomBenchmark, benchmark_id) is None
+        assert await check.get(AnalyzeJudgeStats, benchmark_id) is None
