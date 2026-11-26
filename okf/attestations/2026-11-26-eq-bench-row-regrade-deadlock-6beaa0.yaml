@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T05:50:25.946580Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph added to the lock-order section ('The judge pairing's store inserts a row that references the benchmark' to 'asks again') against analyze_stats.py: _lock_judge_store (select on the row with read=True, key_share=True, then _lock_judge) and _refresh_judge's Computed lock; _rebuild_step (the lock, then _moved, then computed.fresh, then store); _saved_order and GroupOwner.definitions (read from leaderboard_groups); the ondelete CASCADE on analyze_group_stats, analyze_judge_stats and leaderboard_groups for the benchmark id; the slot run of 2026-11-26 05:39-05:45Z (witness red 40P01 at :313 on the base source, green with the fix). Not done: a run of a deleted-benchmark case; the fresh claim is from reading, not a test."
+  details: "Adds the judge store's key share before its owner lock to the lock-order section, why an editor holding the row FOR UPDATE no longer deadlocks with it, and that computed.fresh, not the key share, stops a store for a benchmark deleted after the pass read its boards."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T05:50:27.000242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for judge pairing, _lock_judge, analyze-judge, _refresh_judge and analyze_judge_stats: no hits. Its key share, owner lock and lock order sentences (lines 59, 60, 72, 124, 128, 132) are about locks on campaign rows and family owners, not the judge store. Not read: the rest of the note."

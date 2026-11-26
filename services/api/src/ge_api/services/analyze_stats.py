@@ -1126,6 +1126,17 @@ async def _lock_judge(session: AsyncSession, benchmark_id: UUID) -> None:
     await _take(session, f"analyze-judge:{benchmark_id}")
 
 
+async def _lock_judge_store(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Key-share the benchmark's row, then take its judge lock, as an editor does, so
+    the judge insert never waits on the row while holding the lock."""
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(CustomBenchmark.benchmark_id == benchmark_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    await _lock_judge(session, benchmark_id)
+
+
 async def _nothing(_session: AsyncSession) -> None:
     """Store nothing, for a step whose owner is gone."""
 
@@ -1508,7 +1519,7 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
             paired,
         )
 
-    lock = partial(_lock_judge, benchmark_id=benchmark.benchmark_id)
+    lock = partial(_lock_judge_store, benchmark_id=benchmark.benchmark_id)
     return Computed(lock, store, fresh)
 
 
