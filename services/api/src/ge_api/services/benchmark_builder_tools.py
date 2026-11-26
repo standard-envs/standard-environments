@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -49,7 +50,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.dataset_filters import PublicationFilters
 from ge_api.services.dataset_reads import list_publications
 from ge_api.services.fork_lineage import unedited_forks
-from ge_api.services.forks import ForkRefused, fork_for_user
+from ge_api.services.forks import ForkRefused, fork_for_user, fork_names
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
@@ -127,11 +128,12 @@ async def lock_built_benchmark(
 async def _lock_build_parents(
     db: AsyncSession, conversation: TaskQaSession, args: Mapping[str, Any]
 ) -> frozenset[tuple[str, str]]:
-    """Lock the identities of the list's picks not yet settled, in (org, name) order;
-    any chunk's parents are among them, since a list's settled picks only grow."""
-    # Review (Sonnet, builder PR) invalid: `argument_problem` has already refused a
-    # `list_id` that is missing or not a UUID string, so this parse cannot fail.
-    list_id = UUID(args["list_id"])
+    """Lock the identities of the list's unsettled picks and their fork names in (org,
+    name) order; a chunk's are among them, since settled picks only grow."""
+    try:
+        list_id = UUID(args["list_id"])
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid tool arguments") from exc
     listing = (
         await db.execute(
             sa.select(TaskQaProposal.changes, TaskQaProposal.result).where(
@@ -149,10 +151,17 @@ async def _lock_build_parents(
         for pick in listing.changes
         if pick["task_id"] not in settled
     ]
-    rows = await db.execute(
-        sa.select(Task.org, Task.name).where(Task.task_id.in_(pending)).distinct()
-    )
-    held = frozenset((row.org, row.name) for row in rows)
+    rows = (
+        await db.execute(
+            sa.select(Task.task_id, Task.org, Task.name).where(
+                Task.task_id == sa.any_(uuid_array(pending))
+            )
+        )
+    ).all()
+    user = conversation.owner_id
+    names = await fork_names(db, user, [(row.task_id, row.name) for row in rows])
+    parents = {(row.org, row.name) for row in rows}
+    held = frozenset(parents | {(user, name) for name in names.values()})
     for org, name in sorted(held):
         await lock_task_identity(db, org, name)
     return held

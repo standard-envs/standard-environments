@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
 )
-from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services import benchmark_builder_tools, forks, plugin_runs
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.testing import as_user, write_bundle
@@ -37,12 +37,12 @@ class SetupStop(AssertionError):
     """The scene never reached its crossing, so no lock order was tested."""
 
 
-async def _parent_in_benchmark(factory, bundle_storage, tmp_path):
-    """A catalog task the owner published and also holds directly in a benchmark,
-    with its V2 upload; the parent, the benchmark id and that upload."""
+async def _parent_in_benchmark(factory, bundle_storage, tmp_path, org="acme"):
+    """A catalog task the owner published under `org` and holds directly in a
+    benchmark, with its V2 upload; the parent, the benchmark id and that upload."""
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     slug = f"build-{uuid4().hex[:12]}"
-    root = write_bundle(tmp_path / slug, name=f"acme/{slug}")
+    root = write_bundle(tmp_path / slug, name=f"{org}/{slug}")
     async with factory() as seed:
         dataset = await _publication(seed, name=f"b-{slug}", seed=slug, task_count=1)
         parent = (
@@ -56,7 +56,7 @@ async def _parent_in_benchmark(factory, bundle_storage, tmp_path):
                 dataset_id=dataset,
                 ordinal=0,
                 source_task_id=slug,
-                harbor_name=f"acme/{slug}",
+                harbor_name=f"{org}/{slug}",
                 bundle_path=f"tasks/{slug}",
                 task_id=parent.task_id,
                 task_digest=parent.digest,
@@ -110,8 +110,8 @@ async def _say(http, session_id: str, text: str) -> None:
 
 
 async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_id):
-    """The owner's builder chat on that benchmark, a list of the parent shown in one
-    turn and confirmed in the next; the runtime path, headers, turn and list ids."""
+    """The owner's builder chat on that benchmark (None: a new one), a list of the
+    parent shown, then confirmed; the runtime path, headers, turn and list ids."""
     _with_gateway(api_app, monkeypatch)
 
     async def admit(*args, **kwargs):
@@ -132,10 +132,11 @@ async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_i
     if started.status_code != 201:
         raise SetupStop(f"chat refused: {started.text}")
     session_id = started.json()["session_id"]
-    async with factory() as seed:
-        chat = await seed.get(TaskQaSession, UUID(session_id))
-        chat.built_benchmark_id = benchmark_id
-        await seed.commit()
+    if benchmark_id is not None:
+        async with factory() as seed:
+            chat = await seed.get(TaskQaSession, UUID(session_id))
+            chat.built_benchmark_id = benchmark_id
+            await seed.commit()
     await _say(http, session_id, "Measure ledger work.")
     async with factory() as seed:
         path, headers = await runtime(seed, started.json())
@@ -195,7 +196,7 @@ async def _lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
         if pending.done():
             break
         await asyncio.sleep(0.01)
-    raise SetupStop("the push never waited on a PostgreSQL lock")
+    raise SetupStop("nothing waited on a lock the paused build held")
 
 
 async def test_a_build_and_a_push_of_its_parent_never_deadlock(
@@ -285,3 +286,186 @@ async def test_a_fork_outside_the_held_identities_fails_the_whole_call(
                 within=frozenset(),
             )
         await session.rollback()
+
+
+async def _pause_fork(monkeypatch):
+    """Stop the build at its fork; the pause event, the release and the build's pid."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    fork = benchmark_builder_tools.fork_for_user
+    holder: list[int] = []
+
+    async def paused(*args, **named):
+        """The build holds its locks and has not forked yet."""
+        holder.append(await args[0].scalar(sa.text("SELECT pg_backend_pid()")))
+        reached.set()
+        await release.wait()
+        return await fork(*args, **named)
+
+    monkeypatch.setattr(benchmark_builder_tools, "fork_for_user", paused)
+    return reached, release, holder
+
+
+async def test_a_build_and_a_page_fork_of_its_parent_never_deadlock(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """The build is about to fork a parent whose org sorts after the owner's when the
+    owner forks it from its page, which takes the fork name first: both finish."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path, org=f"zz{uuid4().hex[:8]}"
+        )
+        path, headers, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, benchmark_id
+        )
+        reached, release, holder = await _pause_fork(monkeypatch)
+        with _deadlocks(isolated_engine) as deadlocks:
+            build = asyncio.create_task(
+                http.post(
+                    path + "/tools",
+                    json={
+                        "turn_id": turn_id,
+                        "name": "build_benchmark",
+                        "arguments": {"list_id": list_id},
+                    },
+                    headers=headers,
+                )
+            )
+            try:
+                await asyncio.wait_for(reached.wait(), timeout=10)
+            except TimeoutError as exc:
+                build.cancel()
+                raise SetupStop("the build never reached its fork") from exc
+            page = asyncio.create_task(
+                http.post(
+                    "/forks",
+                    json={"task_ids": [str(parent.task_id)]},
+                    headers=as_user(OWNER),
+                )
+            )
+            async with factory() as observer:
+                try:
+                    await _lock_waits(observer, page, holder[0])
+                finally:
+                    release.set()
+            built, forked = await asyncio.wait_for(
+                asyncio.gather(build, page), timeout=30
+            )
+    if deadlocks:
+        pytest.fail(
+            f"RED-WITNESS builder-page-fork 40P01={len(deadlocks)} "
+            f"statuses=build:{built.status_code},fork:{forked.status_code}"
+        )
+    assert built.status_code == 200, built.text
+    assert built.json()["status"] in ("built", "building"), built.text
+    # The page fork named the same free name before it waited, so it is refused.
+    assert forked.status_code in (201, 409), forked.text
+
+
+async def test_a_list_id_ending_in_a_newline_is_an_argument_refusal(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """The schema's pattern admits a final newline that `UUID` rejects: a 422."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path
+        )
+        path, headers, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, benchmark_id
+        )
+        built = await http.post(
+            path + "/tools",
+            json={
+                "turn_id": turn_id,
+                "name": "build_benchmark",
+                "arguments": {"list_id": list_id + "\n"},
+            },
+            headers=headers,
+        )
+    assert built.status_code == 422, built.text
+
+
+async def test_a_list_past_the_driver_bind_limit_still_locks_its_parents(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A list of 32,768 unsettled picks, one past asyncpg's bind limit, locks the
+    identities of the picks that are tasks."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path
+        )
+        _, _, _, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, benchmark_id
+        )
+    async with factory() as seed:
+        listing = await seed.get(TaskQaProposal, UUID(list_id))
+        shown = listing.changes[0]
+        listing.changes = [shown] + [
+            {**shown, "task_id": str(uuid4())} for _ in range(32_767)
+        ]
+        session_id = listing.session_id
+        await seed.commit()
+    async with factory() as session:
+        chat = await session.get(TaskQaSession, session_id)
+        held = await benchmark_builder_tools._lock_build_parents(
+            session, chat, {"list_id": list_id}
+        )
+        await session.rollback()
+    assert (parent.org, parent.name) in held
+
+
+async def test_a_list_changed_before_its_fork_says_build_again_and_writes_nothing(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """When the locked set misses a parent the build forks, the 422 tells the agent to
+    build again and the benchmark the call made is rolled back."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+        path, headers, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, None
+        )
+
+        async def stale(*args, **named):
+            """The list changed after this lock set was read."""
+            return frozenset()
+
+        monkeypatch.setattr(benchmark_builder_tools, "_lock_build_parents", stale)
+        built = await http.post(
+            path + "/tools",
+            json={
+                "turn_id": turn_id,
+                "name": "build_benchmark",
+                "arguments": {"list_id": list_id},
+            },
+            headers=headers,
+        )
+    assert built.status_code == 422, built.text
+    assert "build again" in built.json()["detail"], built.text
+    async with factory() as check:
+        listing = await check.get(TaskQaProposal, UUID(list_id))
+        chat = await check.get(TaskQaSession, listing.session_id)
+        made = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(CustomBenchmark)
+            .where(
+                CustomBenchmark.owner_id == OWNER,
+                CustomBenchmark.name == "Ledger work",
+            )
+        )
+    assert chat.built_benchmark_id is None
+    assert made == 0

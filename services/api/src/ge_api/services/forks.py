@@ -118,6 +118,10 @@ class ForkRefused(RuntimeError):
     task_id: UUID | None = None
 
 
+class ForkSetChanged(ValueError):
+    """A parent or fork name fell outside the identities the caller locked first."""
+
+
 def rewrite_task_name(task_toml: TaskPath, qualified_name: str) -> None:
     """Point `[task] name` at `qualified_name`, touching nothing else.
 
@@ -396,6 +400,20 @@ async def _free_fork_name(
     return candidate(n)
 
 
+async def fork_names(
+    session: AsyncSession, user_id: str, sources: Sequence[tuple[UUID, str]]
+) -> dict[UUID, str]:
+    """Each (task id, name) source's free fork name under `user_id`, none shared."""
+    names: dict[UUID, str] = {}
+    reserved: set[str] = set()
+    for task_id, name in sorted(sources, key=lambda row: (_fork_stem(row[1]), row[0])):
+        names[task_id] = await _free_fork_name(
+            session, user_id, name, reserved=reserved
+        )
+        reserved.add(names[task_id])
+    return names
+
+
 async def fork_for_user(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -407,26 +425,26 @@ async def fork_for_user(
     expected_task_ids: Sequence[UUID] | None = None,
     within: frozenset[tuple[str, str]] | None = None,
 ) -> ForkBatch:
-    """Fork accepted, ungenerated runnable tasks under the caller's org, optionally into
-    a benchmark holding `expected_task_ids`; a parent outside `within` refuses."""
+    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
+    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
     sources = list(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
     )
+    names = await fork_names(
+        session, principal.user_id, [(task.task_id, task.name) for task in sources]
+    )
     if within is not None:
-        outside = [task for task in sources if (task.org, task.name) not in within]
+        outside = [
+            task
+            for task in sources
+            if (task.org, task.name) not in within
+            or (principal.user_id, names[task.task_id]) not in within
+        ]
         if outside:
-            # The caller's lock set, not these tasks, is wrong, so the whole call fails
-            # and a retry locks again from what it reads then.
+            # A parent or fork name outside the caller's lock set fails the whole call;
+            # a retry locks again from what it reads then.
             ids = ", ".join(sorted(str(task.task_id) for task in outside))
-            raise ValueError(f"tasks {ids} changed; build again")
-    names: dict[UUID, str] = {}
-    reserved: set[str] = set()
-    for task in sorted(sources, key=lambda task: (_fork_stem(task.name), task.task_id)):
-        name = await _free_fork_name(
-            session, principal.user_id, task.name, reserved=reserved
-        )
-        names[task.task_id] = name
-        reserved.add(name)
+            raise ForkSetChanged(f"tasks {ids} changed; build again")
     identities = {(task.org, task.name) for task in sources}
     identities.update((principal.user_id, name) for name in names.values())
     for org, name in sorted(identities):

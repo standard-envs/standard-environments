@@ -45,6 +45,7 @@ from ge_api.services.benchmark_builder_tools import (
     BuilderTools,
     lock_built_benchmark,
 )
+from ge_api.services.forks import ForkSetChanged
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -369,6 +370,9 @@ async def runtime_tool(
             result = await tools.call(body.name, body.arguments)
     except WORKSPACE_FAILURES:
         raise
+    except ForkSetChanged as exc:
+        # The list changed between its lock and its fork; the message says to retry.
+        raise HTTPException(422, str(exc)) from exc
     except (KeyError, ValueError, TypeError) as exc:
         raise HTTPException(422, "Invalid tool arguments") from exc
     if not writes_proposal:
