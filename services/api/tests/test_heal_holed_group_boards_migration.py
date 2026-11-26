@@ -34,6 +34,10 @@ HEAL = run_path(
 BOARDS = (
     "SELECT benchmark_id, group_id, partition_id, board_id FROM analyze_group_stats"
 )
+DEFINITIONS = (
+    "SELECT definition FROM leaderboard_groups"
+    " WHERE custom_benchmark_id = :b ORDER BY position"
+)
 
 
 def _definition(group: UUID, position: int) -> dict:
@@ -157,6 +161,9 @@ def test_the_upgrade_inserts_the_missing_row_of_each_saved_group_and_nothing_els
                     (b, g, p): board
                     for b, g, p, board in connection.execute(sa.text(BOARDS))
                 }
+                seeded = connection.scalars(
+                    sa.text(DEFINITIONS), {"b": ids["saved"]}
+                ).all()
 
             command.upgrade(config, REVISION)
 
@@ -181,15 +188,12 @@ def test_the_upgrade_inserts_the_missing_row_of_each_saved_group_and_nothing_els
                     {"ids": healed},
                 )
                 stored = connection.scalars(
-                    sa.text(
-                        "SELECT definition FROM leaderboard_groups"
-                        " WHERE custom_benchmark_id = :b ORDER BY position"
-                    ),
-                    {"b": ids["saved"]},
+                    sa.text(DEFINITIONS), {"b": ids["saved"]}
                 ).all()
-            groups = saved_groups(list(stored))
+            groups = saved_groups(list(seeded))
             assert ids["holed"] in {g.group_id for g in groups}
-            assert list(stored) == [stored_definition(g, []) for g in groups]
+            assert list(seeded) == [stored_definition(g, []) for g in groups]
+            assert stored == seeded
             assert set(after) - set(before) == {
                 (ids["saved"], ids["holed"], ""),
                 (ids["legacy_holed"], LEGACY, ""),
