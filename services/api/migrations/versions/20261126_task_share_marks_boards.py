@@ -11,6 +11,9 @@ depends_on = None
 # Review (2026-11-26) kept: 20261022's `_source_triggers` makes INSERT, UPDATE and
 # DELETE triggers for every table, and 20261027 writes its skill2env_task_origins
 # triggers by hand the same way, so this table's two events are written here.
+# Review (CWE-200, a share change flips a public board's `scores_updating`) does not
+# hold: a `tasks` insert or delete of any version, private too, already queues the same
+# jobless family (20261022:61-65), and the flag names no task, owner or share.
 
 #: The shared version's family with no job, so the whole family is marked.
 FAMILIES = (
