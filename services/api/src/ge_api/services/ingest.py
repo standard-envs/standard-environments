@@ -605,6 +605,8 @@ async def ingest_dataset(
     report.sampled = len(sample)
     # Indexed in (org, name) order, the order lock_task_identities takes, so a batch
     # never deadlocks a sorted caller; the sample is drawn over manifest order first.
+    # Keyed on the manifest name, which Harbor writes from each bundle's task.toml; a
+    # mismatch only weakens the order for that entry (review finding, 2026-11-26).
     ordered = sorted(
         ((entry, index in sample) for index, entry in enumerate(selected)),
         key=lambda pair: tuple(pair[0].qualified_name.partition("/")[::2]),
