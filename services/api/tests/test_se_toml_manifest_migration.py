@@ -54,23 +54,27 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     key: insert_migration_row(
                         session,
                         "repo_sources",
+                        source_id=uuid4(),
                         owner_id=owner_id,
                         installation_id=1,
                         github_repo_id=number,
                         github_user_id=3,
                         full_name=f"davidbzyk/repo-{number}",
                         default_branch="main",
-                        manifest_path=path,
+                        **({"manifest_path": path} if key != "root" else {}),
                     )
                     for number, (key, path) in enumerate(GE_PATHS.items(), start=1)
                 }
+                assert sources["root"]["manifest_path"] == "ge.toml"
                 root = sources["root"]["source_id"]
                 insert_migration_row(
                     session,
                     "repo_imports",
+                    import_id=uuid4(),
                     source_id=root,
                     manifest_path=SET_PATH,
                     commit_sha="a" * 40,
+                    gate_evidence="gate.json",
                     state="done",
                 )
                 benchmark = insert_migration_row(
@@ -95,14 +99,27 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                 qa = insert_migration_row(
                     session,
                     "task_qa_sessions",
+                    session_id=uuid4(),
                     owner_id=owner_id,
                     plugin="code-review",
+                    title="Task QA",
+                    context={},
+                    context_revision=1,
                     plugin_version="0.1.0",
+                    skill_text="",
+                    agent="codex",
                     model="gpt-6-luna",
+                    deployment="local",
+                    status="idle",
+                    generation=0,
+                    token_totals={},
+                    artifacts=[],
+                    next_sequence=1,
                 )
                 overlay = insert_migration_row(
                     session,
                     "skill_overlays",
+                    overlay_id=uuid4(),
                     owner_id=owner_id,
                     manifest_digest="sha256:" + "c" * 64,
                     folders=["code-review"],
@@ -113,12 +130,14 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                 insert_migration_row(
                     session,
                     "skill_refinements",
+                    refinement_id=uuid4(),
                     session_id=qa["session_id"],
                     request_id=uuid4(),
                     target={"prompt_snapshot": snapshot, "prompt_workspace": True},
                     context={},
                     objective="Tighten the review",
                     base_overlay_id=overlay["overlay_id"],
+                    candidate={},
                     feedback=[
                         {"decision": "apply_draft", "prompt_snapshot": snapshot},
                         {"decision": "comment", "text": "keep ge.toml here"},

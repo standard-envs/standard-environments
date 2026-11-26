@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Searched the survey for fixture, reflected, migration, replacement failure, owner restore and trial refusal. Read the reward-contract reference. The fixture-only change does not touch the survey findings, and the figures and sources were not reverified."
   details: "Named because the run outcome classification note it references now describes the historical migration test fixtures."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/t58-migration-fixtures"
+  at: "2026-11-26T02:08:23.229877Z"
+  kind: reread
+  status: pass
+  method: "Read the manifest migration paragraph against the omitted-path fixture, the reflected server default guard, and the failing and passing local Postgres results. The rest of the note was not reread."
+  details: "The migration fixture now checks that the historical ge.toml default applies before upgrade."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/t58-migration-fixtures"
+  at: "2026-11-26T02:11:32.333411Z"
+  kind: reread
+  status: pass
+  method: "Read the migration fixture paragraph against the reflected insert without ORM defaults, the reported non-null columns at the historical revisions, and the focused Postgres test results. The rest of the note was not reread."
+  details: "The historical fixtures supply required values without a database default."

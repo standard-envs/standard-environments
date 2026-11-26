@@ -21,3 +21,20 @@ def test_insert_rejects_a_column_missing_from_the_reflected_table() -> None:
             assert session.scalar(sa.text("SELECT count(*) FROM users")) == 0
     finally:
         engine.dispose()
+
+
+def test_insert_uses_the_schema_when_an_omitted_column_has_no_default() -> None:
+    """An omitted nullable column stays null if the database has no default."""
+    engine = sa.create_engine("sqlite://")
+    try:
+        with Session(engine) as session:
+            session.execute(
+                sa.text(
+                    "CREATE TABLE repo_sources (source_id TEXT PRIMARY KEY, "
+                    "manifest_path TEXT)"
+                )
+            )
+            row = insert_migration_row(session, "repo_sources", source_id="source")
+            assert row["manifest_path"] is None
+    finally:
+        engine.dispose()

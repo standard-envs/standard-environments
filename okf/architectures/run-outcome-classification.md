@@ -1440,8 +1440,9 @@ stored against its lineage root: admission has stored no retry that points at an
 retry since #397 (2026-09-15), and production held none on 2026-11-23.
 
 The replacement, owner-restore and trial-refusal migration tests seed rows using
-tables reflected at the revision under test. The shared insert rejects fixture
-values that name columns absent at that revision.
+tables reflected at the revision under test. Fixtures supply required values
+that have no database default. The shared insert rejects fixture values that
+name columns absent at that revision.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an

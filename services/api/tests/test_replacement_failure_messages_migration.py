@@ -52,6 +52,23 @@ def _seed_user(session: Session, name: str) -> None:
     )
 
 
+def _seed_job_result(session: Session, job_id: UUID) -> None:
+    """Store the initial Harbor job result for a one-trial fixture."""
+    insert_migration_row(
+        session,
+        "jobs",
+        job_id=job_id,
+        n_total_trials=1,
+        n_completed_trials=0,
+        n_errored_trials=0,
+        n_running_trials=0,
+        n_pending_trials=0,
+        n_cancelled_trials=0,
+        n_retries=0,
+        harbor_payload={},
+    )
+
+
 def _job(session: Session, owner: str | None, **links: UUID | None) -> UUID:
     """A stored job *owner* submitted, grading what *links* name."""
     job = insert_migration_row(
@@ -64,9 +81,7 @@ def _job(session: Session, owner: str | None, **links: UUID | None) -> UUID:
         **links,
     )
     job_id = job["job_id"]
-    insert_migration_row(
-        session, "jobs", job_id=job_id, harbor_payload={}, n_total_trials=1
-    )
+    _seed_job_result(session, job_id)
     return job_id
 
 
@@ -316,9 +331,7 @@ def _failed_refusal(session: Session) -> tuple[UUID, UUID]:
         terminal_error=REFUSAL,
     )
     job_id = job["job_id"]
-    insert_migration_row(
-        session, "jobs", job_id=job_id, n_total_trials=1, n_errored_trials=0
-    )
+    _seed_job_result(session, job_id)
     trial_id = _store_trial(
         session,
         job_id,
