@@ -54,7 +54,9 @@ of polling; dynamic syntax and unsupported shell grammar require manual review.
 `shell_commands` reads a step script's own command positions for the CI timeout guard in
 `cli/tests/test_ci_timeout_guard.py`; substitutions, inline `case` arms, `[[ ... ]]`
 conditions, nested shell strings and forms it cannot place fall to manual review there,
-while `shell_sites` keeps the boundaries described above. Backtick substitutions, concatenated quoted
+while `shell_sites` keeps the boundaries described above. A newline inside a quoted word
+is data to that reader, so it never starts a command, and a `$'...'` word keeps no bare
+`$` outside the word-slot mode. Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.
 Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
 operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.
