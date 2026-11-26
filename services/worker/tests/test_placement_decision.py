@@ -1732,8 +1732,10 @@ async def _solo(session: AsyncSession, gpu_types: list[str] | None) -> JobSubmis
     return job
 
 
-async def test_a_solo_a100_then_l4_keeps_the_estate_floor(session, users) -> None:
-    """us-east1 sells L4. The solo index stays there and machine_type is unset."""
+async def test_a_solo_l4_agent_and_a100_grader_keeps_the_estate_floor(
+    session, users
+) -> None:
+    """Agent L4 and grader A100-80GB. us-east1 sells L4; machine_type stays unset."""
     job = await _solo(session, None)
     session.add_all(
         [

@@ -249,7 +249,7 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
-from ge_core.gcp_batch.manifest import GRADER_PEAK
+from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementConfigError,
@@ -1882,7 +1882,11 @@ class JobService:
         else:
             # The index is the seller. The GPU host stays out of machine_type, so a
             # later phase keeps the estate vCPU floor. A regrade places its grader.
-            phase = "grader" if job.source_agent_job_id is not None else "agent"
+            phase = (
+                BatchPhase.GRADER
+                if job.source_agent_job_id is not None
+                else BatchPhase.AGENT
+            ).value
             gcp, requested = phase_placement(
                 self._services.settings.gcpbatch, spec.environment_kwargs, phase
             )
