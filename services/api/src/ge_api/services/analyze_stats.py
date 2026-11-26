@@ -1174,6 +1174,9 @@ async def _stored_partitions(
 async def _blank_board(session: AsyncSession, row: AnalyzeGroupStats) -> None:
     """Empty *row* in place, leaving a placeholder: its page, parts and inputs go; its
     `board_id`, mark, `computed_at` and `group_position` stay."""
+    # Review finding shown invalid: a repeat blank costs one mark read, one delete that
+    # matches nothing and one config read, only while the group stays unavailable; no
+    # incident measured them, and an early return would skip the `scores_updating` read.
     row.partition_id = ""
     row.revision = row.page = row.page_orders = row.page_id = row.group_summary = None
     row.task_ids = row.named_run_group_ids = row.page_trial_ids = None
@@ -1196,7 +1199,7 @@ async def _refresh_group(
     group: LeaderboardComparisonGroup,
 ) -> Computed:
     """Read and compute a group's fresh documents, as its owner sees it; the result
-    replaces its stored partitions with them; an unavailable one keeps a blank row."""
+    replaces its stored partitions with them; an unavailable group keeps a blank row."""
     boards = {
         partition: board
         for partition, board in await session.execute(
@@ -3803,7 +3806,7 @@ async def _partition_rows(
     partition_id: str | None,
 ) -> tuple[list[Any], bool]:
     """A group's built rows for `partition_id` (all when None); with none built, its
-    marked ones and True, which the page waits on. A blank row is no row."""
+    marked ones and True (not built), which the page waits on. A blank row is no row."""
     query = (
         sa.select(table)
         .where(owned, table.group_id == group_id)

@@ -282,7 +282,7 @@ the commit (see "Marks and the rebuild"). The writers:
   group and model setup naming it, whose board is rebuilt over the rest and stops recording
   that task's id; re-adding a version of the family brings it back to a group or setup that
   still names it, while one saved in between stored what its editor showed and no longer does.
-  Only a group left with no task keeps no board.
+  Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
@@ -494,9 +494,10 @@ it appears here when the build finishes." and reads its page once more when the 
 `leaderboard:<benchmark or dataset id>` live subject fires. It fires when the build finishes
 (`20261107_live_leaderboard_pages`): when the build clears the board's mark, in the commit
 that stores its page, whether or not the page changed, or when it deletes the row because it
-stores nothing (a dataset group, a model setup) or blanks it (a custom group left unavailable:
-clearing its mark fires the live subject, which finds the owner through the kept row), so a
-Building page then reads live and gets the unavailable answer. A save's
+stores nothing (a dataset group, a model setup) or blanks it (a custom group left
+unavailable), so a Building page then reads live and gets the unavailable answer. Clearing a
+blanked row's mark fires the live subject too, and the subject finds the owner through the
+kept row. A save's
 marked placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
 already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
 Analyze's row list shows the same message for a Building page, and its model rows re-read on
@@ -1501,9 +1502,10 @@ change to the family projects them.
 The drain inserts a placeholder row for a saved group that has none (`_held_boards`), under
 the owner lock, and that insert key-shares the benchmark row. A member edit holds that row
 `FOR UPDATE` and then asks for the owner lock, so a drain that inserts would wait on an edit
-that waits on the drain. A rebuild therefore never deletes a still-saved group's row: it
-empties it in place (`_blank_board`) and a later build reuses it, so the drain finds a row
-and inserts none.
+that waits on the drain. A rebuild therefore never deletes a still-saved group's row. It
+empties the row in place (`_blank_board`) and a later build reuses it, so the drain finds a
+row and inserts none. A dataset group's rebuild still deletes its row, because no dataset
+editor holds the publication `FOR UPDATE` while it waits on the dataset lock (`_lock_dataset`).
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,

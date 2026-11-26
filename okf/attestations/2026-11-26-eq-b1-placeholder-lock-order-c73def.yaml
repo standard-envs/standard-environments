@@ -5,3 +5,17 @@
   status: pass
   method: "Read the reads, live-event and lock-order passages of analyze-board.md against analyze_stats.py (_blank_board, store, _partition_rows, _rebuild_marked) and analyze_parts.py (holding, built_boards); did not re-read the dataset, model-setup or judge sections beyond the lines edited."
   details: "An unavailable custom-benchmark group keeps one blank row emptied in place; the REST reads and the rebuild retry count a row only when it holds a built board or a mark; the drain inserts no row under the owner lock."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-b1-placeholder-lock-order"
+  at: "2026-11-26T13:25:20.467006Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three passages the review round changed (the family-removal paragraph's last sentence, the drain paragraph's new dataset sentence, the reads passage) against analyze_stats.py (_blank_board, _lock_dataset, _refresh_group.store); did not re-read the rest of the note."
+  details: "Review round: the removal passage now says a group left with no task keeps a blank row and no board; the drain passage names that a dataset group's rebuild still deletes its row and why (_lock_dataset)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-b1-placeholder-lock-order"
+  at: "2026-11-26T13:27:43.900083Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages the noslop pass reworded (the live-subject sentence in the Building passage and the drain paragraph) against analyze_stats.py (_blank_board, _lock_dataset); did not re-read the rest of the note."
+  details: "Wording only: the blanked-row mark clear is its own sentence and the drain passage gives its dataset reason with 'because'; no claim changed."

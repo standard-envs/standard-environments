@@ -683,9 +683,9 @@ async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
 def holding(board_id: Any, *parts: str) -> sa.ColumnElement[bool]:
     """A clause of the caller's own query: whether the board holds one of *parts*; a
     blank row holds none, so it counts as no row."""
-    # Review finding shown invalid: no slow read is on record, the key is
-    # (board_id, part) so the semi-join can probe by board, and `backfill_stored_pages`
-    # lists boards the same way; a correlated EXISTS waits for a measured case.
+    # Review finding shown invalid: no slow read is on record. The key is
+    # (board_id, part), so the semi-join can probe by board, and `backfill_stored_pages`
+    # lists boards the same way; a correlated EXISTS needs a measured case.
     held = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part.in_(parts))
     return board_id.in_(held)
 
