@@ -326,7 +326,10 @@ its build runs is stored each pass, and one that takes definition marks that fas
 pairing, of a benchmark and of a dataset alike, also stores nothing, and the pass is `again`,
 when the boards it read (their ids and their trial and run lists) are not those of the saved
 groups, or the digest of a part it judged (tasks, cells, the board-wide rest) has moved, once the lock is held (`Computed.fresh`):
-a group removed or rebuilt meanwhile leaves no mark on a judge row not yet built. Until
+a group removed or rebuilt meanwhile leaves no mark on a judge row not yet built. The pairing
+leaves out a saved group's board that holds no document yet (a placeholder, or a blank row),
+which until 2026-11-26 failed the judge step with a `KeyError`; that board's build is a
+marked pass, which runs the judge step again (`_judged_boards`). Until
 2026-11-23 the lock came first and the reads, the
 compute and the write shared one transaction, 90 to 175 s a step on production, so its
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,

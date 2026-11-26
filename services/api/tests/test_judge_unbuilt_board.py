@@ -3,78 +3,133 @@ reads the saved groups now, so it meets the new group's unbuilt placeholder."""
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import comparison_document
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_board import _copied, _metric_rows, _scored
+from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import OWNER
+from test_dataset_groups import _definition
+from test_dataset_reads_api import CURATOR
 from test_rebuild_holds_no_lock import _users
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
+    AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
-    Task,
-    Trial,
     TrialMetricValue,
-    TrialOutcome,
 )
 from ge_api.deps import get_session
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.testing import as_user, drain_score_queue
 
-
-async def _add(client, benchmark_id: UUID, name: str):
-    """The owner's real save of one more group; its id and the response."""
-    response = await client.get(
-        f"/custom-benchmarks/{benchmark_id}/leaderboard/groups",
-        headers=as_user(OWNER),
-    )
-    assert response.status_code == 200, response.text
-    settings = response.json()
-    added = comparison_document(settings, name=name)
-    saved = await client.put(
-        f"/custom-benchmarks/{benchmark_id}/leaderboard/groups",
-        headers=as_user(OWNER),
-        json={"version": settings["version"], "groups": [*settings["groups"], added]},
-    )
-    return UUID(added["group_id"]), saved
+#: A real save of one more group: its id and the response.
+Add = Callable[[Any, str], Awaitable[tuple[UUID, Any]]]
 
 
-async def _graders(session, benchmark_id: UUID) -> None:
-    """Put both tasks on one case, a recall grader on one and a review grader on the
-    other, stored as projection stores them, so the judge has a case to pair."""
-    trials = list(
-        await session.execute(
-            sa.select(Trial.trial_id, Task)
-            .join(Task, Task.task_id == Trial.task_id)
-            .where(Trial.job_id.is_not(None))
+@dataclass(frozen=True)
+class Owner:
+    """One kind of board owner: its graded seed and the tables and pass it uses."""
+
+    seed: Callable[[Any], Awaitable[tuple[UUID, Add]]]
+    groups: Any
+    column: str
+    judge: Any
+    rebuild: Callable[[Any, UUID], Coroutine[Any, Any, Any]]
+    saved: int
+
+
+async def _benchmark(session) -> tuple[UUID, Add]:
+    """A scored benchmark whose first two tasks share a case, graded by recall on one
+    and review on the other, as the board test that pairs them seeds it."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session, rebuild=False)
+    tasks[0].case_key = tasks[1].case_key = "case-1"
+    for model, (first, second) in (("model-a", (0.9, 0.8)), ("model-b", (0.2, 0.3))):
+        recall, review, _ = await _metric_rows(session, model, "input_tokens")
+        session.add(_copied(recall, "reward:recall", first))
+        session.add(_copied(review, "reward:review", second))
+    await session.flush()
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups"
+
+    async def add(client, name: str) -> tuple[UUID, Any]:
+        """The owner's save of the groups with one more appended."""
+        response = await client.get(path, headers=as_user(OWNER))
+        assert response.status_code == 200, response.text
+        settings = response.json()
+        added = comparison_document(settings, name=name)
+        groups = [*settings["groups"], added]
+        body = {"version": settings["version"], "groups": groups}
+        return UUID(added["group_id"]), await client.put(
+            path, headers=as_user(OWNER), json=body
         )
-    )
-    names = sorted({task.name for _, task in trials})
-    assert len(names) == 2, f"setup: the seed has tasks {names}, not two"
-    for trial_id, task in trials:
+
+    return benchmark.benchmark_id, add
+
+
+async def _published(session) -> tuple[UUID, Add]:
+    """A published dataset whose two member tasks share a case, one round graded by
+    recall on one and review on the other, stored as projection stores them."""
+    dataset, members, _ = await _dataset(session)
+    trials = await _round(session, members)
+    await drain_score_queue(session, rebuild=False)
+    for task in members:
         task.case_key = "case-1"
-        outcome = await session.get(TrialOutcome, trial_id)
-        reward = outcome.score_reward if outcome is not None else None
-        assert reward is not None, f"setup: trial {trial_id} has no stored reward"
-        key = "reward:recall" if task.name == names[0] else "reward:review"
-        session.add(
-            TrialMetricValue(
-                trial_id=trial_id, metric_key=key, value=reward, complete=True
-            )
+    for (trial_id, _job), key in zip(trials, ("recall", "review"), strict=True):
+        row = TrialMetricValue(
+            trial_id=trial_id, metric_key=f"reward:{key}", value=0.7, complete=True
         )
+        session.add(row)
     await session.flush()
 
+    async def add(client, name: str) -> tuple[UUID, Any]:
+        """An admin's save of one more public group."""
+        definition = _definition(members, name=name)
+        return UUID(definition["group_id"]), await client.post(
+            f"/datasets/{dataset}/leaderboard/groups",
+            headers=as_user(CURATOR),
+            json={"kind": "public", "group": definition},
+        )
 
+    return dataset, add
+
+
+OWNERS = {
+    "benchmark": Owner(
+        _benchmark,
+        AnalyzeGroupStats,
+        "benchmark_id",
+        AnalyzeJudgeStats,
+        analyze_stats.rebuild_benchmark,
+        200,
+    ),
+    "dataset": Owner(
+        _published,
+        AnalyzeDatasetStats,
+        "dataset_id",
+        AnalyzeDatasetJudgeStats,
+        analyze_stats.rebuild_dataset,
+        201,
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", list(OWNERS))
 @pytest.mark.parametrize("save", ["control", "added"])
 async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
-    client, api_app, isolated_engine, monkeypatch, caplog, save
+    client, api_app, isolated_engine, monkeypatch, caplog, save, kind
 ):
     """A pass paused before its judge step meets a save adding a group (or, as the
     control, none); released, its judge pairs the built boards and stores its row."""
+    owner = OWNERS[kind]
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -83,29 +138,24 @@ async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
     monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
     async with plain() as seed:
         await _users(seed)
-        benchmark, _, _ = await seed_comparison_evidence(seed)
-        await drain_score_queue(seed, rebuild=False)
-        await _graders(seed, benchmark.benchmark_id)
-        benchmark_id = benchmark.benchmark_id
+        owner_id, add = await owner.seed(seed)
         await seed.commit()
-    _, built = await _add(client, benchmark_id, "Built")
-    assert built.status_code == 200, f"setup: {built.text}"
+    _, built = await add(client, "Built")
+    assert built.status_code == owner.saved, f"setup: {built.text}"
 
     reached, release = asyncio.Event(), asyncio.Event()
     real = analyze_stats._rebuild_step
 
-    async def paused(sessions, owner, step, *args, **named):
+    async def paused(sessions, board_owner, step, *args, **named):
         """Hold the pass between its last group step and its judge step."""
         if step == "judge" and not reached.is_set():
             reached.set()
             await release.wait()
-        return await real(sessions, owner, step, *args, **named)
+        return await real(sessions, board_owner, step, *args, **named)
 
     monkeypatch.setattr(analyze_stats, "_rebuild_step", paused)
     caplog.set_level(logging.WARNING, logger="ge_api.services.analyze_stats")
-    holding = asyncio.create_task(
-        analyze_stats.rebuild_benchmark(factory, benchmark_id)
-    )
+    holding = asyncio.create_task(owner.rebuild(factory, owner_id))
     arrived = asyncio.create_task(reached.wait())
     try:
         await asyncio.wait(
@@ -113,16 +163,14 @@ async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
         )
         assert reached.is_set(), "setup: the pass never reached its judge step"
         if save == "added":
-            added, saved = await asyncio.wait_for(
-                _add(client, benchmark_id, "Added"), 60
-            )
-            assert saved.status_code == 200, f"setup: {saved.text}"
+            added, saved = await asyncio.wait_for(add(client, "Added"), 60)
+            assert saved.status_code == owner.saved, f"setup: {saved.text}"
             async with plain() as check:
                 boards = list(
                     await check.scalars(
-                        sa.select(AnalyzeGroupStats.board_id).where(
-                            AnalyzeGroupStats.benchmark_id == benchmark_id,
-                            AnalyzeGroupStats.group_id == added,
+                        sa.select(owner.groups.board_id).where(
+                            getattr(owner.groups, owner.column) == owner_id,
+                            owner.groups.group_id == added,
                         )
                     )
                 )
@@ -144,5 +192,5 @@ async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
     assert not held.failed, failures
     assert not failures, failures
     async with plain() as check:
-        judge = await check.get(AnalyzeJudgeStats, benchmark_id)
+        judge = await check.get(owner.judge, owner_id)
     assert judge is not None, "the pass stored no judge pairing"
