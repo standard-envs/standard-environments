@@ -235,7 +235,7 @@ Each usage day is reported once, so a line that ramps up over several days is re
 day that reaches the floor and three times the week before it. The Spot Preemptible N2 core and
 RAM lines did so for the 12th, after `gcpbatch` defaulted to Spot (#1729): $3.74 and $2.33
 against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC. Nothing was broken.
-The pass of 2026-11-26 18:33 UTC reported Spot N2 core for 2026-11-25 at $15.00 against $4.63, Spot N2 RAM for 2026-11-25 at $14.01 against $3.42, and registry inter-region egress North America to North America for 2026-11-26 at $1.27 against $0: the Spot lines fit more batch VMs on the 25th, and the egress line fits batch VMs pulling the runner image from outside us-east1, where the A100 offerings merged that day (#2784, #2790, #2809) are a candidate cause that is not confirmed, since no billing export or Batch placement data was readable, so the log figures come from the triage's log read and the cause was not verified. Nothing was broken, and the job exited 0.
+The pass of 2026-11-26 18:33 UTC reported Spot N2 core for 2026-11-25 at $15.00 against $4.63, Spot N2 RAM for 2026-11-25 at $14.01 against $3.42, and registry inter-region egress North America to North America for 2026-11-26 at $1.27 against $0: the Spot lines fit more batch VMs on the 25th, and the egress line fits batch VMs pulling the runner image from outside us-east1. A candidate cause, not confirmed, is the A100 offerings merged that day (#2784, #2790, #2809). No billing export or Batch placement data was readable, so the log figures come from the triage's log read and the cause was not verified. Nothing was broken, and the job exited 0.
 
 ## The month close and the owner's page
 
