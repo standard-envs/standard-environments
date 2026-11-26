@@ -168,7 +168,8 @@ the commit (see "Marks and the rebuild"). The writers:
   16383 jobs exceeded asyncpg's 32767-parameter limit; as arrays, a drain of any size, such as
   an automatic retry's replacements for one large source, still finds their comparisons. Each `drain`
   call given rows logs one `score drain` line, even when it raises and even when the
-  unscored skip removes every row (then `families=0`): its families, its projected jobs, the
+  unscored skip removes every row or the re-read under the family locks finds each
+  already projected (then `families=0`): its families, its projected jobs, the
   statements its connection sent (counted by a listener for the call only; the jobs
   read and its planner and savepoint statements are gone, folded into the family read), and the milliseconds of the
   unscored skip, the projection, the run-end reads
@@ -1554,7 +1555,11 @@ version's removal would queue a family after the first one's marks began. A drai
 family while it skips the unscored ones and blocks on the families it projects after that.
 It takes those locks under `_isolated`, so its transient retry (`TRANSIENT_ATTEMPTS`)
 applies. A lock that still fails leaves the rows queued and stamped, and the caller's
-write commits. Every row a drain fails (the family lock, one family's projection, or the
+write commits. Once it holds the locks it reads its queue rows again by `queue_id`
+(`_still_queued`) and drops those another drain projected and dequeued while it waited,
+so two drains over one family project it once, and a row queued after the other drain's
+read is still there and projects (2026-11-26: 476 of the 488 drains that waited over 3 s
+logged the same `statements=` as the line before). Every row a drain fails (the family lock, one family's projection, or the
 skipped families' marks) is left by its own commit (`FAILED_KEY`, set in `_fail`), since it
 cannot lock or mark a family after the marks or a campaign follow began, and the next
 change to the family projects them.

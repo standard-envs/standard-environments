@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     OWNER,
@@ -416,3 +417,89 @@ async def test_the_sweep_locks_and_commits_a_chunk_of_families_at_a_time(
     await drain_queued(factory)
 
     assert sizes == [2, 2, 1] and await _queue(factory) == []
+
+
+def _spy_projection(monkeypatch):
+    """Wrap `project_family`: log each call's family and jobs, and hold the first open
+    until released; returns the log and its two events."""
+    real = score_projection.project_family
+    calls: list[tuple[str, set | None]] = []
+    inside, release = asyncio.Event(), asyncio.Event()
+
+    async def spy(session, org, name, jobs):
+        """Log the call, hold the first one inside its projection, then project."""
+        calls.append((name, None if jobs is None else set(jobs)))
+        if len(calls) == 1:
+            inside.set()
+            await release.wait()
+        return await real(session, org, name, jobs)
+
+    monkeypatch.setattr(score_projection, "project_family", spy)
+    return calls, inside, release
+
+
+async def _drain_family(factory, task, pid=None):
+    """Drain one family as `_project_families` does, reading its rows and then draining
+    them; *pid* gets this transaction's backend pid before the read."""
+    async with factory() as session, session.begin():
+        if pid is not None:
+            pid.set_result(await session.scalar(sa.text("SELECT pg_backend_pid()")))
+        queued = (
+            await session.execute(
+                sa.select(*score_projection.QUEUE_COLUMNS).where(
+                    ScoreRefreshQueue.task_org == task.org,
+                    ScoreRefreshQueue.task_name == task.name,
+                )
+            )
+        ).all()
+        return await score_projection.drain(session, queued)
+
+
+async def test_a_second_drain_over_a_projected_family_does_not_project_it_again(
+    world, asks, monkeypatch
+):
+    """A drain that waited on the family lock finds the first drain's rows gone, so the
+    family projects once, not once per drain."""
+    factory, tasks, group = world
+    runs = await _write_both(factory, tasks, group)
+    calls, inside, release = _spy_projection(monkeypatch)
+    pid = asyncio.get_running_loop().create_future()
+
+    first = asyncio.create_task(_drain_family(factory, tasks[0]))
+    await asyncio.wait_for(inside.wait(), 10)
+    second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+    async with factory() as observer:
+        await _wait_locked(observer, await pid, second)
+    release.set()
+
+    assert await asyncio.gather(first, second) == [0, 0]
+    assert [name for name, _ in calls] == [tasks[0].name]
+    assert {row.task_name for row in await _queue(factory)} == {tasks[1].name}
+    assert len(await _outcomes(factory, runs[:1])) == 1
+
+
+async def test_a_second_drain_still_projects_a_row_the_first_never_read(
+    world, asks, monkeypatch
+):
+    """The re-read drops only the rows already projected, so a row queued while the
+    first drain ran still projects."""
+    factory, tasks, group = world
+    earlier = await _write_both(factory, tasks, group)
+    calls, inside, release = _spy_projection(monkeypatch)
+    pid = asyncio.get_running_loop().create_future()
+
+    first = asyncio.create_task(_drain_family(factory, tasks[0]))
+    await asyncio.wait_for(inside.wait(), 10)
+    later = await asyncio.wait_for(_write_both(factory, tasks, group), 10)
+    second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+    async with factory() as observer:
+        await _wait_locked(observer, await pid, second)
+    release.set()
+
+    assert await asyncio.gather(first, second) == [0, 0]
+    assert calls == [
+        (tasks[0].name, {earlier[0][0].job_id}),
+        (tasks[0].name, {later[0][0].job_id}),
+    ]
+    assert len(await _outcomes(factory, [earlier[0], later[0]])) == 2
+    assert {row.task_name for row in await _queue(factory)} == {tasks[1].name}
