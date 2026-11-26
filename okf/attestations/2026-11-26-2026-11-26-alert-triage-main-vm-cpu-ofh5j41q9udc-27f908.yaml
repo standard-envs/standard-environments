@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/alert-triage-gcp-0-ofh5j41q9udc"
+  at: "2026-11-26T19:45:21.990018Z"
+  kind: reread
+  status: pass
+  method: "Reread the main-vm.md CPU section, the cloud_sql_cpu policy in infra/control-plane/dev/main_vm.tf and its assertions in infra/control-plane/dev/tests/main_vm.tftest.hcl (threshold 0.9, duration 900s, 60s ALIGN_MEAN, filter on ge-dev-pg). Not read: GCP metric series, Cloud SQL logs, pg_stat_activity, or any alert data; the 2026-11-26 readings are the triage's reads from the alert record, not checked here."
+  details: "Added a dated 2026-11-26 paragraph to the CPU section recording the open alert at 19:39 UTC, the 60-second mean readings from 18:21 to 19:40 UTC, the temporary-file spill at 18:00 UTC, the WAL alert at 19:18 UTC, and that no statement was identified. No change to the policy or its test."
