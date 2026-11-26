@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,15 +62,24 @@ class GpuOffering(NamedTuple):
     attached: bool
     #: Zones that sell this GPU. Empty: every zone the candidate already lists.
     zones: tuple[str, ...] = ()
+    # Review finding shown invalid: nothing in this repo unpacks a `GpuOffering` (its
+    # users read fields by name), so a last field with a default changes no caller.
+    #: Machine type -> its own zones, for a type sold in fewer zones than `zones`.
+    type_zones: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 _N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
 #: A2 types, whose name counts GPUs, not vCPUs: name -> (GPUs, vCPUs, MiB), as
 #: `gcloud compute machine-types describe` reported them on 2026-11-25.
-_A2_HIGH = {f"a2-highgpu-{n}g": (n, 12 * n, 85 * 1024 * n) for n in (1, 2, 4, 8)}
+_A2_HIGH = {
+    **{f"a2-highgpu-{n}g": (n, 12 * n, 85 * 1024 * n) for n in (1, 2, 4, 8)},
+    "a2-megagpu-16g": (16, 96, 1360 * 1024),
+}
 _A2_ULTRA = {f"a2-ultragpu-{n}g": (n, 12 * n, 170 * 1024 * n) for n in (1, 2, 4, 8)}
 _NAMED_SIZES: dict[str, tuple[int, int, int]] = {**_A2_HIGH, **_A2_ULTRA}
-#: US zones selling `a2-highgpu` (`gcloud compute machine-types list`, 2026-11-25).
+#: US zones selling `a2-highgpu`, and the fewer selling `a2-megagpu-16g`
+#: (`gcloud compute machine-types list`, 2026-11-25).
+_A2_MEGA_ZONES = ("us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f")
 _A2_HIGH_ZONES = (
     "us-central1-a",
     "us-central1-b",
@@ -118,8 +128,6 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         },
         attached=False,
     ),
-    # `a2-megagpu-16g` is left out: only us-central1 sells it, fewer zones than this
-    # row's, so a 16-GPU task is refused at submit instead.
     "A100": GpuOffering(
         accelerator="nvidia-tesla-a100",
         quota_metric="NVIDIA_A100_GPUS",
@@ -127,6 +135,7 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         machine_types=_by_gpus(_A2_HIGH),
         attached=False,
         zones=_A2_HIGH_ZONES,
+        type_zones=MappingProxyType({"a2-megagpu-16g": _A2_MEGA_ZONES}),
     ),
     "A100-80GB": GpuOffering(
         accelerator="nvidia-a100-80gb",
@@ -138,6 +147,8 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
     ),
 }
 #: What a task naming no `gpu_types` gets, in order; an A100 only when named.
+#: Review finding shown invalid: A100-80GB left this default by design (#2790); T4
+#: and L4 hold every count it held, and a task wanting an A2 names it.
 DEFAULT_GPU_TYPES: tuple[str, ...] = ("T4", "L4")
 
 
@@ -209,14 +220,15 @@ def _vcpus(machine_type: str) -> int:
 
 
 def zones_for(shapes: list[str]) -> tuple[str, ...] | None:
-    """Union of offering zones, or None when any shape is unrestricted."""
+    """Union of the zones selling each shape, or None when any shape is unrestricted."""
     found: list[str] = []
     seen: set[str] = set()
     for shape in shapes:
         gpu = gpu_of(shape)
         if gpu is None or not gpu.offering.zones:
             return None
-        for zone in gpu.offering.zones:
+        offering = gpu.offering
+        for zone in offering.type_zones.get(machine_of(shape), offering.zones):
             if zone not in seen:
                 seen.add(zone)
                 found.append(zone)

@@ -1100,6 +1100,10 @@ def phase_shapes(
             return []
         # A run group's decided GPU host sizes no phase (a 2-GPU A2's 24 vCPUs fit no
         # 1-GPU grader): each phase sizes from the estate's type, as a solo job's does.
+        # Review finding shown invalid: that host came from these shapes on the same
+        # estate type, since `ge_worker.service._with_placement_candidate` writes it
+        # only when the launch named none, so it stays in the list; a CPU-decided host
+        # still sizes the GPUs.
         inherited = (
             requested is not None
             and requested == environment_kwargs.get("placement_machine_type")

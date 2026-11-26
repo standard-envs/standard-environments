@@ -28,6 +28,7 @@ from ge_core.gcp_batch.client import (
 )
 from ge_core.gcp_batch.gpus import (
     GLOBAL_GPUS_METRIC,
+    GPU_OFFERINGS,
     GpuRequest,
     GpuUnavailable,
     gpu_of,
@@ -134,16 +135,19 @@ def test_bare_a100_is_not_the_80gb_offering(name: str) -> None:
     assert gpu_shapes(GpuRequest(count=1, types=(name,)), vcpus=4) == [A100_40GB]
 
 
-def test_a100_takes_the_smallest_a2_highgpu_that_holds_it() -> None:
-    """12 vCPUs come with each A100; 16 GPUs need a2-megagpu-16g, left out."""
+def test_a100_takes_the_smallest_a2_type_that_holds_it() -> None:
+    """12 vCPUs come with each A100 up to 8 GPUs; 16 take a2-megagpu-16g's 96."""
     for count in (2, 4, 8):
         assert gpu_shapes(GpuRequest(count=count, types=("A100",)), vcpus=4) == [
             f"a2-highgpu-{count}g"
         ]
+    assert gpu_shapes(GpuRequest(count=16, types=("A100",)), vcpus=96) == [
+        "a2-megagpu-16g"
+    ]
     with pytest.raises(GpuUnavailable, match="1 x A100 with 13 vCPUs"):
         gpu_shapes(GpuRequest(count=1, types=("A100",)), vcpus=13)
-    with pytest.raises(GpuUnavailable, match="16 x A100 with"):
-        gpu_shapes(GpuRequest(count=16, types=("A100",)), vcpus=4)
+    with pytest.raises(GpuUnavailable, match="16 x A100 with 97 vCPUs"):
+        gpu_shapes(GpuRequest(count=16, types=("A100",)), vcpus=97)
 
 
 def test_a100_reads_back_its_shape_size_quota_and_zones() -> None:
@@ -156,7 +160,9 @@ def test_a100_reads_back_its_shape_size_quota_and_zones() -> None:
     assert machine_shape(A100_40GB) == MachineShape(12, 87040)
     assert machine_shape("a2-highgpu-8g") == MachineShape(96, 696320)
     assert machine_shape(A100) == MachineShape(12, 174080)
-    assert gpu_of("a2-megagpu-16g") is None
+    mega = gpu_of("a2-megagpu-16g")
+    assert mega is not None and (mega.gpu_type, mega.gpus) == ("A100", 16)
+    assert machine_shape("a2-megagpu-16g") == MachineShape(96, 1392640)
     assert gpu.offering.zones == (
         "us-central1-a",
         "us-central1-b",
@@ -167,6 +173,15 @@ def test_a100_reads_back_its_shape_size_quota_and_zones() -> None:
         "us-west3-b",
         "us-west4-b",
     )
+
+
+def test_no_registry_row_can_change_the_shared_type_zones() -> None:
+    """Every row's `type_zones` is read-only, so the default all rows share stays
+    empty and no row's write moves another row's zones."""
+    for offering in GPU_OFFERINGS.values():
+        with pytest.raises(TypeError):
+            offering.type_zones["a2-highgpu-1g"] = ()  # type: ignore[index]
+    assert not any(GPU_OFFERINGS[n].type_zones for n in ("T4", "L4", "A100-80GB"))
 
 
 def test_a100_80gb_reads_back_its_shape_quota_and_zones() -> None:
@@ -621,8 +636,8 @@ def test_a_group_decided_gpu_shape_leads_and_never_sizes_a_cpu_phase() -> None:
 def test_a_group_decided_a2_host_does_not_size_a_smaller_gpu_grader(
     gpu_type: str, family: str
 ) -> None:
-    """Devin on #2790: a 2-GPU agent's 24 vCPUs fit no 1-GPU A2, so the grader sizes
-    from the estate type and the agent keeps the group's host."""
+    """A 2-GPU agent's 24 vCPUs fit no 1-GPU A2, so the grader sizes from the estate
+    type and the agent keeps the group's host."""
     host = f"a2-{family}-2g"
     kwargs = {
         "gpus": {
@@ -854,7 +869,7 @@ async def test_a100_places_on_its_gpu_quota_not_cpus() -> None:
 
 
 async def test_an_8_gpu_a100_takes_8_of_its_region_row_and_the_project_cap() -> None:
-    """Review on #2790: `a2-highgpu-8g` counts as 8 GPUs on both quota rows, never 1."""
+    """`a2-highgpu-8g` counts as 8 GPUs on both quota rows, never 1."""
     gpus = {"agent": {"count": 8, "types": ["A100"]}}
     settings, _ = phase_placement(_wide_settings(), {"gpus": gpus})
     capacity = _GpuCapacity(global_gpus=8.0)
@@ -870,6 +885,48 @@ async def test_an_8_gpu_a100_takes_8_of_its_region_row_and_the_project_cap() -> 
     )
     capacity.region["NVIDIA_A100_GPUS"] = (8.0, 0.0)
     capacity.project[GLOBAL_GPUS_METRIC] = (8.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
+        == []
+    )
+
+
+async def test_a_16_gpu_a100_places_only_where_a2_megagpu_16g_sells() -> None:
+    """16 A100s skip us-east1-b (a2-highgpu only) and a listed us-central1-d that
+    sells neither, then take 16 of the us-central1 region row and the project row."""
+    gpus = {"agent": {"count": 16, "types": ["A100"]}}
+    wide = _wide_settings()
+    listed = [
+        c.model_copy(update={"zones": [*c.zones, "us-central1-d"]})
+        if c.region == "us-central1"
+        else c
+        for c in wide.placements
+    ]
+    settings, _ = phase_placement(
+        wide.model_copy(update={"placements": listed}), {"gpus": gpus}
+    )
+    shape = "a2-megagpu-16g"
+    chosen = declared_fallback(settings, None, 1)
+    assert (chosen.region, chosen.machine_type) == ("us-central1", shape)
+    assert chosen.zones == [
+        "us-central1-a",
+        "us-central1-b",
+        "us-central1-c",
+        "us-central1-f",
+    ]
+    capacity = _GpuCapacity(global_gpus=32.0)
+    capacity.region["NVIDIA_A100_GPUS"] = (16.0, 0.0)
+    fits = await eligible_candidates(settings, capacity, machine_type=shape, vm_count=2)
+    assert [(fit.region, fit.available_vm_count) for fit in fits] == [
+        ("us-central1", 1)
+    ]
+    capacity.region["NVIDIA_A100_GPUS"] = (16.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
+        == []
+    )
+    capacity.region["NVIDIA_A100_GPUS"] = (16.0, 0.0)
+    capacity.project[GLOBAL_GPUS_METRIC] = (32.0, 17.0)
     assert (
         await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
         == []
