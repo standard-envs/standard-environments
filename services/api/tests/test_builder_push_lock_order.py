@@ -201,8 +201,8 @@ async def _lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
 async def test_a_build_and_a_push_of_its_parent_never_deadlock(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
-    """The build holds its benchmark and is about to fork the parent when the parent's
-    owner pushes V2, whose save moves that benchmark: both finish in turn."""
+    """The build holds its benchmark and is about to fork the canonical parent when an
+    admin pushes its V2, whose save moves that benchmark: both finish in turn."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(
@@ -247,7 +247,7 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
                 http.post(
                     "/bundles",
                     files={"bundle": ("task.tar.gz", payload, "application/gzip")},
-                    headers=as_user(OWNER),
+                    headers=as_user(ADMIN),
                 )
             )
             async with factory() as observer:
