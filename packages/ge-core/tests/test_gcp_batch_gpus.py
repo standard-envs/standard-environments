@@ -28,6 +28,7 @@ from ge_core.gcp_batch.client import (
 )
 from ge_core.gcp_batch.gpus import (
     GLOBAL_GPUS_METRIC,
+    GPU_OFFERINGS,
     GpuRequest,
     GpuUnavailable,
     gpu_of,
@@ -172,6 +173,15 @@ def test_a100_reads_back_its_shape_size_quota_and_zones() -> None:
         "us-west3-b",
         "us-west4-b",
     )
+
+
+def test_no_registry_row_can_change_the_shared_type_zones() -> None:
+    """Every row's `type_zones` is read-only, so the default all rows share stays
+    empty and no row's write moves another row's zones."""
+    for offering in GPU_OFFERINGS.values():
+        with pytest.raises(TypeError):
+            offering.type_zones["a2-highgpu-1g"] = ()  # type: ignore[index]
+    assert not any(GPU_OFFERINGS[n].type_zones for n in ("T4", "L4", "A100-80GB"))
 
 
 def test_a100_80gb_reads_back_its_shape_quota_and_zones() -> None:

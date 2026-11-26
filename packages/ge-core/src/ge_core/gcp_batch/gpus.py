@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,7 +63,7 @@ class GpuOffering(NamedTuple):
     #: Zones that sell this GPU. Empty: every zone the candidate already lists.
     zones: tuple[str, ...] = ()
     #: Machine type -> its own zones, for a type sold in fewer zones than `zones`.
-    type_zones: Mapping[str, tuple[str, ...]] = {}
+    type_zones: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 _N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
@@ -132,7 +133,7 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         machine_types=_by_gpus(_A2_HIGH),
         attached=False,
         zones=_A2_HIGH_ZONES,
-        type_zones={"a2-megagpu-16g": _A2_MEGA_ZONES},
+        type_zones=MappingProxyType({"a2-megagpu-16g": _A2_MEGA_ZONES}),
     ),
     "A100-80GB": GpuOffering(
         accelerator="nvidia-a100-80gb",
@@ -144,6 +145,8 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
     ),
 }
 #: What a task naming no `gpu_types` gets, in order; an A100 only when named.
+#: Review finding shown invalid: A100-80GB left this default by design (#2790); T4
+#: and L4 hold every count it held, and a task wanting an A2 names it.
 DEFAULT_GPU_TYPES: tuple[str, ...] = ("T4", "L4")
 
 
