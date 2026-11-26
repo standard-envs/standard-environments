@@ -246,11 +246,10 @@ def _timeout_command(commands: list[list[str]]) -> bool:
         index = 0
         while index < len(words):
             word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ")
-            if _REDIRECT_OPERATOR.match(word):
-                index += 2
-                continue
-            if _REDIRECT_TARGET.match(word):
+            if _REDIRECT_OPERATOR.match(word) or _REDIRECT_TARGET.match(word):
                 index += 1
+                if re.search(r"(?:<|>)+$", word):
+                    index += 1
                 continue
             if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
                 index += 1
@@ -400,6 +399,7 @@ jobs:
         'sudo -u "root" timeout 5m pytest',
         "exec -a $'ci' timeout 5m pytest",
         "X=$'a'\"b\" timeout 5m pytest",
+        ">$'a'2> log timeout 5m pytest",
         "> $'build.log' timeout 5m pytest",
         "X=\"a\"$'b' timeout 5m pytest",
         "printf %s $$$$'a\\'; timeout 5m pytest",
@@ -458,6 +458,7 @@ jobs:
         "echo @(a|b) timeout",
         'command "-v" timeout',
         '"time out" 5m pytest',
+        "time${sep:-_}out 5m pytest",
         'time"stamp" timeout 5m pytest',
         '"ti"me"stamp" timeout 5m pytest',
         'printf %s "${x:-a\nb}" timeout 5m',

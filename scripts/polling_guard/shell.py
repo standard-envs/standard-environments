@@ -191,7 +191,7 @@ def mask_shell(
             if parameter is not None:
                 text, length = parameter
                 if quoted_newlines and not words:
-                    masked[offset : offset + length] = [QUOTED] * length
+                    masked[offset : offset + length] = [QUOTED_SPACE] * length
                 else:
                     masked[offset : offset + length] = text
                 offset += length
