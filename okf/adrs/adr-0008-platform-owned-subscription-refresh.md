@@ -171,10 +171,9 @@ or corrupt copies refuse the diagnostic read. This is read-time masking, not
 capture-time sanitization of raw artifacts. See the retained-job-log section in
 [run submission](../architectures/run-submission.md).
 
-Since 2026-09-29 new runs keep no such copy: the launch refuses a revoked injected
-credential under the secret-registry lock and sets `job_submissions.log_redaction_by_pattern`
-(`_capture_log_redaction_context`), and its logs are scrubbed on read by vault material and
-token patterns. Copies made before then keep the rules above until their runs are purged.
+Since 2026-09-29 new runs keep no such copy; ADR-0009's
+[diagnostic masking retention](adr-0009-explicit-credential-retry.md#diagnostic-masking-retention-2026-09-11)
+records the pattern-based read scrubbing that replaced it and how older copies age out.
 
 ## Skill2Env integration (2026-10-01)
 
