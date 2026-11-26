@@ -15,6 +15,7 @@ import pytest
 from ge_core.adapters.gcp_batch_runner import (
     GcpBatchRefused,
     GcpBatchRunner,
+    gpu_reasons,
     preflight_reasons,
 )
 from ge_core.gcp_batch.client import (
@@ -35,7 +36,12 @@ from ge_core.gcp_batch.gpus import (
     task_gpu_requests,
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle
-from ge_core.gcp_batch.machine_types import machine_vcpus, quota_metric_for
+from ge_core.gcp_batch.machine_types import (
+    MachineShape,
+    machine_shape,
+    machine_vcpus,
+    quota_metric_for,
+)
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import (
     CapacityClient,
@@ -45,6 +51,7 @@ from ge_core.gcp_batch.placement import (
     declared_fallback,
     eligible_candidates,
     phase_placement,
+    phase_shapes,
 )
 from ge_core.gcp_batch.testing import (
     REGION,
@@ -60,6 +67,7 @@ T4 = "n1-standard-4+nvidia-tesla-t4:1"
 L4 = "g2-standard-4"
 A100 = "a2-ultragpu-1g"
 A100_GPUS = {"agent": {"count": 1, "types": ["A100-80GB"]}}
+A100_40GB = "a2-highgpu-1g"
 #: What admission writes for a worldauditbench task (`JobSubmission.sandbox_gpus`).
 WORLD_GPUS = {"agent": {"count": 1, "types": ["T4", "L4"]}}
 
@@ -85,8 +93,12 @@ def test_shapes_follow_the_tasks_type_order() -> None:
     assert gpu_shapes(GpuRequest(count=1, types=("L4", "T4")), vcpus=4) == [L4, T4]
 
 
-def test_no_declared_types_means_any_small_gpu_t4_first() -> None:
-    assert gpu_shapes(GpuRequest(count=1), vcpus=4) == [T4, L4, A100]
+def test_no_declared_types_means_t4_then_l4_and_never_an_a100() -> None:
+    """An A100 is used only when a task names it, even as a later fallback."""
+    assert gpu_shapes(GpuRequest(count=1), vcpus=4) == [T4, L4]
+    assert gpu_shapes(GpuRequest(count=8), vcpus=4) == ["g2-standard-96"]
+    with pytest.raises(GpuUnavailable, match="1 x T4/L4 with 33 vCPUs"):
+        gpu_shapes(GpuRequest(count=1), vcpus=33)
 
 
 def test_unregistered_types_are_skipped_and_none_left_refuses() -> None:
@@ -116,10 +128,45 @@ def test_a100_80gb_matches_its_names(name: str) -> None:
     assert gpu_shapes(GpuRequest(count=1, types=(name,)), vcpus=4) == [A100]
 
 
-def test_bare_a100_is_not_the_80gb_offering() -> None:
-    """The bare name A100 is not the 80GB offering."""
-    with pytest.raises(GpuUnavailable, match="A100"):
-        gpu_shapes(GpuRequest(count=1, types=("A100",)), vcpus=4)
+@pytest.mark.parametrize("name", ["A100", "a100", "nvidia-tesla-a100"])
+def test_bare_a100_is_not_the_80gb_offering(name: str) -> None:
+    """The bare name A100 is the 40GB offering on a2-highgpu, never a2-ultragpu."""
+    assert gpu_shapes(GpuRequest(count=1, types=(name,)), vcpus=4) == [A100_40GB]
+
+
+def test_a100_takes_the_smallest_a2_highgpu_that_holds_it() -> None:
+    """12 vCPUs come with each A100; 16 GPUs need a2-megagpu-16g, left out."""
+    for count in (2, 4, 8):
+        assert gpu_shapes(GpuRequest(count=count, types=("A100",)), vcpus=4) == [
+            f"a2-highgpu-{count}g"
+        ]
+    with pytest.raises(GpuUnavailable, match="1 x A100 with 13 vCPUs"):
+        gpu_shapes(GpuRequest(count=1, types=("A100",)), vcpus=13)
+    with pytest.raises(GpuUnavailable, match="16 x A100 with"):
+        gpu_shapes(GpuRequest(count=16, types=("A100",)), vcpus=4)
+
+
+def test_a100_reads_back_its_shape_size_quota_and_zones() -> None:
+    """a2-highgpu sizes as GCP describes them, on the A100 rows and selling zones."""
+    gpu = gpu_of("a2-highgpu-4g")
+    assert gpu is not None and (gpu.gpu_type, gpu.gpus) == ("A100", 4)
+    assert gpu.quota_metric("STANDARD") == "NVIDIA_A100_GPUS"
+    assert gpu.quota_metric("SPOT") == "PREEMPTIBLE_NVIDIA_A100_GPUS"
+    assert machine_vcpus("a2-highgpu-8g") == 96
+    assert machine_shape(A100_40GB) == MachineShape(12, 87040)
+    assert machine_shape("a2-highgpu-8g") == MachineShape(96, 696320)
+    assert machine_shape(A100) == MachineShape(12, 174080)
+    assert gpu_of("a2-megagpu-16g") is None
+    assert gpu.offering.zones == (
+        "us-central1-a",
+        "us-central1-b",
+        "us-central1-c",
+        "us-central1-f",
+        "us-east1-b",
+        "us-west1-b",
+        "us-west3-b",
+        "us-west4-b",
+    )
 
 
 def test_a100_80gb_reads_back_its_shape_quota_and_zones() -> None:
@@ -568,6 +615,28 @@ def test_a_group_decided_gpu_shape_leads_and_never_sizes_a_cpu_phase() -> None:
     assert cpu.placements[0].machine_types == ["n2-standard-4", "c2d-standard-4"]
 
 
+@pytest.mark.parametrize(
+    ("gpu_type", "family"), [("A100", "highgpu"), ("A100-80GB", "ultragpu")]
+)
+def test_a_group_decided_a2_host_does_not_size_a_smaller_gpu_grader(
+    gpu_type: str, family: str
+) -> None:
+    """Devin on #2790: a 2-GPU agent's 24 vCPUs fit no 1-GPU A2, so the grader sizes
+    from the estate type and the agent keeps the group's host."""
+    host = f"a2-{family}-2g"
+    kwargs = {
+        "gpus": {
+            "agent": {"count": 2, "types": [gpu_type]},
+            "grader": {"count": 1, "types": [gpu_type]},
+        },
+        "machine_type": host,
+        "placement_machine_type": host,
+    }
+    assert phase_shapes(_settings(), kwargs, "agent") == [host]
+    assert phase_shapes(_settings(), kwargs, "grader") == [f"a2-{family}-1g"]
+    assert gpu_reasons(_settings(), kwargs) == []
+
+
 def _wide_settings() -> Any:
     """Home us-east1 plus the regions that sell a2-ultragpu, each with its zones."""
     rows = (
@@ -724,6 +793,23 @@ def test_runner_placement_settings_narrow_a100_zones() -> None:
     assert placed.placements[1].zones == ["us-central1-a", "us-central1-c"]
 
 
+def test_a100_40gb_phase_keeps_only_zones_that_sell_a2_highgpu() -> None:
+    """us-east1-b sells a2-highgpu, so the home region places an A100 itself."""
+    gpus = {"agent": {"count": 1, "types": ["A100"]}}
+    settings, _ = phase_placement(_wide_settings(), {"gpus": gpus})
+    assert [(c.region, c.zones) for c in settings.placements] == [
+        ("us-east1", ["us-east1-b"]),
+        (
+            "us-central1",
+            ["us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"],
+        ),
+        ("us-east4", ["us-east4-a", "us-east4-b", "us-east4-c"]),
+        ("us-east5", ["us-east5-a", "us-east5-b", "us-east5-c"]),
+    ]
+    chosen = declared_fallback(settings, None, 1)
+    assert (chosen.region, chosen.machine_type) == ("us-east1", A100_40GB)
+
+
 def test_a100_then_l4_keeps_every_zone() -> None:
     """L4 is unrestricted, so an A100-then-L4 phase keeps every zone."""
     before = _wide_settings()
@@ -763,6 +849,29 @@ async def test_a100_places_on_its_gpu_quota_not_cpus() -> None:
     capacity.region["NVIDIA_A100_80GB_GPUS"] = (0.0, 0.0)
     assert (
         await eligible_candidates(settings, capacity, machine_type=A100, vm_count=1)
+        == []
+    )
+
+
+async def test_an_8_gpu_a100_takes_8_of_its_region_row_and_the_project_cap() -> None:
+    """Review on #2790: `a2-highgpu-8g` counts as 8 GPUs on both quota rows, never 1."""
+    gpus = {"agent": {"count": 8, "types": ["A100"]}}
+    settings, _ = phase_placement(_wide_settings(), {"gpus": gpus})
+    capacity = _GpuCapacity(global_gpus=8.0)
+    capacity.region["NVIDIA_A100_GPUS"] = (8.0, 0.0)
+    shape = "a2-highgpu-8g"
+    fits = await eligible_candidates(settings, capacity, machine_type=shape, vm_count=2)
+    assert [fit.region for fit in fits] == ["us-east1", "us-central1"]
+    assert all(fit.available_vm_count == 1 for fit in fits)
+    capacity.region["NVIDIA_A100_GPUS"] = (8.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
+        == []
+    )
+    capacity.region["NVIDIA_A100_GPUS"] = (8.0, 0.0)
+    capacity.project[GLOBAL_GPUS_METRIC] = (8.0, 1.0)
+    assert (
+        await eligible_candidates(settings, capacity, machine_type=shape, vm_count=1)
         == []
     )
 

@@ -1,0 +1,63 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:39:54.166598Z"
+  kind: reread
+  status: pass
+  method: "Read the GPU tasks and Quota paragraphs against gpus.py GPU_OFFERINGS, _NAMED_SIZES, _A2_HIGH_ZONES, DEFAULT_GPU_TYPES, gpu_shapes and placement._limit_zones, gcloud machine-types list for a2-highgpu/megagpu zones, and the us-central1 quota rows read 2026-11-25. The rest of the note was not re-read."
+  details: "GPU tasks: the A100 (40GB) a2-highgpu row, _NAMED_SIZES, DEFAULT_GPU_TYPES, megagpu left out, NVIDIA_A100_GPUS."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:39:56.153859Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against gpus.py _NAMED_SIZES, builtin_vcpus, gpu_of and machine_types.machine_vcpus, and the us-central1 NVIDIA_A100_GPUS row (16 on-demand, 64 preemptible) read 2026-11-25. The rest of the note was not re-read."
+  details: "The A2 paragraph: A100 (40GB) on a2-highgpu binds NVIDIA_A100_GPUS; A2 types outside _NAMED_SIZES are not shapes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:39:58.027568Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against pricing.FAMILY_SKU, GPU_SKU, part_of and machine_types.machine_shape, and test_an_a2_highgpu_attempt_prices_cores_ram_and_the_a100_gpu. The rest of the note was not re-read."
+  details: "The A2 sentence: a2-highgpu prices A2 core/RAM and Nvidia Tesla A100 GPU; machine_shape reads _NAMED_SIZES."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:39:59.352481Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against task-format.json's new row and test_task_format_gpu_row_names_every_offering_its_counts_and_the_default. The rest of the note was not re-read."
+  details: "The Task format guide's gpus, gpu_types row and its registry-held content test."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:48:48.595269Z"
+  kind: reread
+  status: pass
+  method: "Read the phase_shapes sentence against placement.phase_shapes, the worker's _with_placement_candidate (machine_type and placement_machine_type), and the runner's _shapes and gpu_reasons, plus test_a_group_decided_a2_host_does_not_size_a_smaller_gpu_grader. The rest of the note was not re-read."
+  details: "GPU tasks: a run group's decided GPU host sizes no phase; each phase sizes from the configured CPU type."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T10:48:49.908163Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against task-format.json's row, placement.phase_shapes and test_task_format_gpu_row_sizes_the_vm_from_the_run_machine_type. The rest of the note was not re-read."
+  details: "The Task format gpus row: the VM is sized from the run's CPU machine type, never the task's cpus."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T11:01:49.373829Z"
+  kind: reread
+  status: pass
+  method: "Read the size-table sentence against gpus._NAMED_SIZES, _by_gpus and the A100 and A100-80GB rows, and the new GPU-phase sizing sentence against gcp_batch_runner phase_need (a GPU phase returns LaunchNeed()) and _with_derived. The rest of the note was not re-read."
+  details: "The A2 size table now carries GPU counts and the A100 rows take their machine types from it; the task's cpus and memory_mb size no GPU phase."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T11:01:50.513639Z"
+  kind: reread
+  status: pass
+  method: "Read the Task format sentence against task-format.json's resource and gpus rows, phase_need in gcp_batch_runner and test_task_format_resource_row_exempts_a_gpu_phase_and_names_a100_sizes. The rest of the note was not re-read."
+  details: "The guide's resource row exempts GPU phases, and the gpus row names each A100 type's size per GPU."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/a2-gpu-offerings"
+  at: "2026-11-26T11:08:45.593809Z"
+  kind: reread
+  status: pass
+  method: "Read the resource-row sentence against task-format.json's cpus, memory_mb, storage_mb row, gcp_batch_runner phase_need and shape.boot_disk_gb (declared storage_mib is added for every phase). The rest of the note was not re-read."
+  details: "The note says cpus and memory_mb size no GPU phase's VM, and storage_mb still sizes every phase's boot disk."

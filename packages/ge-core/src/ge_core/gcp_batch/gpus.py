@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_core.gcp_batch.manifest import BatchPhase
 
 __all__ = [
+    "DEFAULT_GPU_TYPES",
     "GLOBAL_GPUS_METRIC",
     "GPU_OFFERINGS",
     "GpuOffering",
@@ -39,7 +40,7 @@ class GpuUnavailable(ValueError):
 
 
 class GpuRequest(BaseModel):
-    """One phase's declared `gpus` and `gpu_types`; no types: any, cheapest first."""
+    """One phase's declared `gpus` and `gpu_types`; no types: `DEFAULT_GPU_TYPES`."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -55,16 +56,30 @@ class GpuOffering(NamedTuple):
     preemptible_metric: str
     #: GPU count -> machine types that can hold that many, smallest first.
     machine_types: Mapping[int, tuple[str, ...]]
-    #: True: Batch takes an `accelerators` block (N1); False: the type implies it (G2).
+    #: True: Batch takes an `accelerators` block (N1); False: the type implies it (G2,
+    #: A2).
     attached: bool
     #: Zones that sell this GPU. Empty: every zone the candidate already lists.
     zones: tuple[str, ...] = ()
 
 
 _N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
-#: `a2-ultragpu-Ng` sells N GPUs, 12 vCPUs and 170 GiB per GPU (GCP machine table).
-_A2_ULTRA_VCPUS_PER_GPU = 12
-_A2_ULTRA_MEMORY_MIB_PER_GPU = 170 * 1024
+#: A2 types, whose name counts GPUs, not vCPUs: name -> (GPUs, vCPUs, MiB), as
+#: `gcloud compute machine-types describe` reported them on 2026-11-25.
+_A2_HIGH = {f"a2-highgpu-{n}g": (n, 12 * n, 85 * 1024 * n) for n in (1, 2, 4, 8)}
+_A2_ULTRA = {f"a2-ultragpu-{n}g": (n, 12 * n, 170 * 1024 * n) for n in (1, 2, 4, 8)}
+_NAMED_SIZES: dict[str, tuple[int, int, int]] = {**_A2_HIGH, **_A2_ULTRA}
+#: US zones selling `a2-highgpu` (`gcloud compute machine-types list`, 2026-11-25).
+_A2_HIGH_ZONES = (
+    "us-central1-a",
+    "us-central1-b",
+    "us-central1-c",
+    "us-central1-f",
+    "us-east1-b",
+    "us-west1-b",
+    "us-west3-b",
+    "us-west4-b",
+)
 _A2_ULTRA_ZONES = (
     "us-central1-a",
     "us-central1-c",
@@ -73,7 +88,16 @@ _A2_ULTRA_ZONES = (
     "us-east5-b",
 )
 
-#: GPU type -> offering, cheapest first: the order a task without `gpu_types` gets.
+
+def _by_gpus(sizes: Mapping[str, tuple[int, int, int]]) -> dict[int, tuple[str, ...]]:
+    """`GpuOffering.machine_types` for the types in `sizes`, so each is named once."""
+    found: dict[int, tuple[str, ...]] = {}
+    for name, (gpus, _, _) in sizes.items():
+        found[gpus] = (*found.get(gpus, ()), name)
+    return found
+
+
+#: GPU type -> offering, cheapest first.
 GPU_OFFERINGS: dict[str, GpuOffering] = {
     "T4": GpuOffering(
         accelerator="nvidia-tesla-t4",
@@ -94,23 +118,27 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         },
         attached=False,
     ),
-    # Review finding shown invalid (PR 2784): task-format.json names no GPU
-    # offering, so A100-80GB is not a missing row beside T4 or L4. Those names
-    # are absent there too. This dict is the placement registry, not that guide.
+    # `a2-megagpu-16g` is left out: only us-central1 sells it, fewer zones than this
+    # row's, so a 16-GPU task is refused at submit instead.
+    "A100": GpuOffering(
+        accelerator="nvidia-tesla-a100",
+        quota_metric="NVIDIA_A100_GPUS",
+        preemptible_metric="PREEMPTIBLE_NVIDIA_A100_GPUS",
+        machine_types=_by_gpus(_A2_HIGH),
+        attached=False,
+        zones=_A2_HIGH_ZONES,
+    ),
     "A100-80GB": GpuOffering(
         accelerator="nvidia-a100-80gb",
         quota_metric="NVIDIA_A100_80GB_GPUS",
         preemptible_metric="PREEMPTIBLE_NVIDIA_A100_80GB_GPUS",
-        machine_types={
-            1: ("a2-ultragpu-1g",),
-            2: ("a2-ultragpu-2g",),
-            4: ("a2-ultragpu-4g",),
-            8: ("a2-ultragpu-8g",),
-        },
+        machine_types=_by_gpus(_A2_ULTRA),
         attached=False,
         zones=_A2_ULTRA_ZONES,
     ),
 }
+#: What a task naming no `gpu_types` gets, in order; an A100 only when named.
+DEFAULT_GPU_TYPES: tuple[str, ...] = ("T4", "L4")
 
 
 class ShapeGpu(NamedTuple):
@@ -160,37 +188,16 @@ def gpu_of(shape: str) -> ShapeGpu | None:
     return None
 
 
-# Review asked to derive the count from gpu_of. Invalid. The count is returned
-# only when the base is a registered A100-80GB machine type.
-def _ultra_gpus(machine_type: str) -> int | None:
-    """GPU count of a registered `a2-ultragpu-Ng`, else None."""
-    base = machine_type.partition("+")[0]
-    suffix = base.rsplit("-", 1)[-1]
-    digits = suffix[:-1]
-    if not (
-        base.startswith("a2-ultragpu-")
-        and suffix.endswith("g")
-        and digits.isascii()
-        and digits.isdigit()
-    ):
-        return None
-    count = int(digits)
-    names = GPU_OFFERINGS["A100-80GB"].machine_types.get(count)
-    if not names or base not in names:
-        return None
-    return count
-
-
 def builtin_vcpus(machine_type: str) -> int | None:
-    """vCPUs of `a2-ultragpu-Ng` (12 per GPU), else None."""
-    count = _ultra_gpus(machine_type)
-    return None if count is None else count * _A2_ULTRA_VCPUS_PER_GPU
+    """vCPUs of a `_NAMED_SIZES` type (an A2), else None."""
+    size = _NAMED_SIZES.get(machine_of(machine_type))
+    return None if size is None else size[1]
 
 
 def builtin_memory_mib(machine_type: str) -> int | None:
-    """Host MiB of `a2-ultragpu-Ng` (170 GiB per GPU), else None."""
-    count = _ultra_gpus(machine_type)
-    return None if count is None else count * _A2_ULTRA_MEMORY_MIB_PER_GPU
+    """Host MiB of a `_NAMED_SIZES` type (an A2), else None."""
+    size = _NAMED_SIZES.get(machine_of(machine_type))
+    return None if size is None else size[2]
 
 
 def _vcpus(machine_type: str) -> int:
@@ -228,7 +235,7 @@ def _canonical(gpu_type: str) -> str | None:
 def gpu_shapes(request: GpuRequest, *, vcpus: int) -> list[str]:
     """Every registered shape for `request`, in the task's type order, each the
     smallest machine with `vcpus` or more; `GpuUnavailable` when none fits."""
-    declared = request.types or tuple(GPU_OFFERINGS)
+    declared = request.types or DEFAULT_GPU_TYPES
     shapes: list[str] = []
     for gpu_type in dict.fromkeys(filter(None, map(_canonical, declared))):
         offering = GPU_OFFERINGS[gpu_type]
