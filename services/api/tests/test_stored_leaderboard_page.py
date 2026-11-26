@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
+from test_custom_benchmarks_api import BODY, _create
 from test_dataset_reads_api import _publication
 from test_leaderboard_groups import _save, _settings
 from test_score_projection import _sessions
@@ -389,20 +390,25 @@ async def test_a_marked_blank_row_reads_building_and_settles_back_to_blank(
 async def test_a_blank_row_is_retried_each_pass_and_rebuilds_on_its_own_board(
     client, session, users
 ):
-    """A share grant marks no board, so a blank unmarked group is retried by the next
-    pass and builds on the board id its blank row kept."""
+    """A benchmark share marks no board, so a blank unmarked group is retried by the
+    next pass and builds on the board id its blank row kept."""
     benchmark, group_id, board_ids, named = await _shared_away(client, session)
     [blank] = await _blank_rows(session, benchmark, group_id)
     assert (blank.partition_id, blank.page_id) == ("", None)
     assert blank.board_id in board_ids and not await marks_of(session, board_ids)
-    granted = await client.post(
-        f"/tasks/{named.task_id}/shares",
-        headers=as_user(STRANGER),
-        json={"user_id": OWNER},
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(email="owner@example.com")
     )
-    assert granted.status_code == 201, granted.text
+    held = [{"task_id": str(named.task_id), "digest": named.digest}]
+    shared = await _create(client, {**BODY, "tasks": held}, user=STRANGER)
+    granted = await client.put(
+        f"/custom-benchmarks/{shared['benchmark_id']}/shares",
+        headers=as_user(STRANGER),
+        json={"email": "owner@example.com", "can_edit": False},
+    )
+    assert granted.status_code == 204, granted.text
     await session.commit()
-    assert not await marks_of(session, board_ids)
+    assert not await marks_of(session, board_ids), "setup: the share marked the board"
     rebuilt = await rebuild_owner(
         worker_sessions(session), "benchmark", benchmark.benchmark_id
     )
