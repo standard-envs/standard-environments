@@ -2,12 +2,19 @@
   by: "claude/eq/share-grant-marks-board"
   at: "2026-11-26T09:13:52.720455Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the two bullets added to analyze-board.md (a task share is granted or revoked, and the sentence added to the public-pool bullet in the later section) against migration 20261126_task_share_marks_boards.py (EVENTS insert and delete only, COLUMNS task_id, FAMILIES the shared version family with a null job, the no-UPDATE comment), visibility.grant_share (a repeat grant sets only can_edit and granted_by, lines 365-375), analyze_stats.BOARD_OWNERS (a benchmark row and a dataset row) and mark_family_boards (loops BOARD_OWNERS). Not done: the witness final re-grant assertion has not been run on this head, so the claim that a share change marks the boards is from reading plus the trigger tests, not a passing board test; the rest of the note was not read."
-  details: "Adds that a task share insert or delete queues the shared version family and marks the boards that count it, benchmark and dataset alike, and why an update has no trigger."
+  details: "Adds that a task share insert or delete queues the shared version family and marks the boards that count it, benchmark and dataset alike, and why an update has no trigger.\nRetraction: Retracted: the 09:13 reread named the dataset board as marked the same way as a benchmark board, which no test shows, and said the witness had not run; the 09:24 reread replaces it."
 - note: "okf/architectures/campaigns.md"
   by: "claude/eq/share-grant-marks-board"
   at: "2026-11-26T09:13:53.866332Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for task_shares, task share, grant_share, score_refresh_insert, score_refresh_delete and visibility trigger: no hits for a share trigger. Not read: the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T09:24:02.811404Z"
+  kind: reread
+  status: pass
+  method: "Reread the two share passages in analyze-board.md (the 'task share is granted or revoked' bullet and the sentence in the public-pool bullet) against migration 20261126_task_share_marks_boards.py (INSERT and DELETE only, COLUMNS task_id, FAMILIES the shared version's family with a null job), visibility.grant_share (a repeat grant sets only can_edit and granted_by) and analyze_stats.mark_family_boards (the loop over BOARD_OWNERS). Ran the witness test_share_grant_owner_board.py on ec327aee31, where it passed through its final stored-equals-live check, and the same test on main's source, where it failed there; its two final assertions were tightened afterwards and have not been run. No test builds a dataset board for a share change. The rest of the note was not read."
+  details: "Says a task share insert or delete queues the shared version's family, that the drain marks every board kind holding it, that no test builds a dataset board for it, and why an update has no trigger."

@@ -2,7 +2,6 @@
 
 from uuid import uuid4
 
-import pytest
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
     OWNER,
@@ -88,8 +87,5 @@ async def test_a_regranted_share_reaches_the_owners_stored_legacy_board(
     await _share(client, successor, grant=True)
     await drain_score_queue(session)
     stored, live = await reads()
-    if _body(stored) != _body(live):
-        pytest.fail(
-            "RED-WITNESS share re-grant: owner stored mean "
-            f"{_means(stored)} != live mean {_means(live)}"
-        )
+    assert _body(stored) == _body(live)
+    assert stored.json()["computed_at"] is not None and _means(stored) == [0.75]

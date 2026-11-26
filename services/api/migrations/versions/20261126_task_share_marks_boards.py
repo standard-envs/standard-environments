@@ -8,6 +8,10 @@ down_revision = "7d41c0e9a5b3"
 branch_labels = None
 depends_on = None
 
+# Review (2026-11-26) kept: 20261022's `_source_triggers` makes INSERT, UPDATE and
+# DELETE triggers for every table, and 20261027 writes its skill2env_task_origins
+# triggers by hand the same way, so this table's two events are written here.
+
 #: The shared version's family with no job, so the whole family is marked.
 FAMILIES = (
     "SELECT t.org, t.name, NULL::uuid FROM changed c"

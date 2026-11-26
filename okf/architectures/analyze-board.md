@@ -515,8 +515,9 @@ A dataset group's board is calculated again when:
   task's `visibility` and `state`, a trial's `owner_only`, and `skill2env_task_origins`
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
   marking a trial owner-only and approving a Skill2Env task's security review each queue
-  the family. A task share's insert or delete (`task_shares.task_id`) queues it too; a
-  dataset board is marked the same way as a benchmark board.
+  the family. A task share's insert or delete (`task_shares.task_id`) queues it too, and
+  the drain marks every board kind that holds the family; no test builds a dataset board
+  for a share change.
 
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin
