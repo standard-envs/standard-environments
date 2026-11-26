@@ -883,10 +883,12 @@ class BuilderTools:
         edited = await self._page_edit(lists, listing, benchmark_id, live)
         if edited is not None:
             return edited
-        # Review (PR 2801): the lock already judged members that lost a version by their
-        # files; those files and the lineage they name never change (`unedited_forks`),
-        # so the build reuses that verdict, true or false, for this one request. Access
-        # is read once per request, as the route's check is not repeated after its wait.
+        # Review (PR 2801): this request reuses the lock's file verdicts, true or false;
+        # access is read once, as the route's check is not repeated after its wait.
+        # Review finding shown invalid (PR 2801): an Update writes files in place only
+        # when its merge equals the fork's hashed files, so only on a fork already
+        # edited from its origin. That fork is judged false before and after, so the
+        # lock's verdict cannot go stale across the wait.
         files = None if self.lock is None else self.lock.files
         statuses, missing = await _missing(
             self.db, self.principal, self.storage, listing, live, files

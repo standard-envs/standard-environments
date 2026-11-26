@@ -264,6 +264,8 @@ async def test_a_build_reads_a_lost_version_members_files_once(
     tools, list_id = await _replied(
         session, bundle_storage, chat, picks, settles=conflict["member_digest"]
     )
+    # Review finding shown invalid (PR 2801): this PR claims one file read per build
+    # call, not a faster build, so the witness counts reads.
     reads: list[UUID] = []
     judged = fork_lineage.holds_origin_files
 

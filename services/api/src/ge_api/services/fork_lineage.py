@@ -152,10 +152,10 @@ async def unedited_forks(
         if drafts or lineages != held:
             continue
         if held < version:
-            # Findings shown invalid: only a member with a deleted version reads
-            # storage, its own files (approved cost); get_one is a key load. Serial
-            # reads await a measured baseline, and a bound would be a new cap. Files
-            # and lineage never change, so no other save, Update or delete alters this.
+            # Findings shown invalid: only a member with a deleted version reads its
+            # own files (approved cost); get_one is a key load; serial reads await a
+            # measured baseline, and a bound is a new cap. Lineage never changes; an
+            # in-place Update reaches only a fork already edited, so no verdict flips.
             held_files = None if files is None else files.get(task_id)
             if held_files is None:
                 fork = await session.get_one(Task, task_id)
