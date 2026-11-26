@@ -572,6 +572,8 @@ async def test_an_extra_image_import_and_a_rerun_both_commit(
     assert {**found, "40P01": len(deadlocks)} == {**IMAGE_EXPECTED, "40P01": 0}
 
 
+# Review finding shown invalid (2026-11-26): a dry run's ImageCache is disabled
+# (ingest.py:651), so it never calls resolve_image and needs no fake resolver.
 async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
@@ -593,8 +595,9 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
             verified: object = report.verified_only
         except TimeoutError:
             verified = "still waiting on A's identity lock"
-            # Free A, then drop the connection whose lock wait was cancelled, so its
-            # teardown cannot raise over the assert below.
+            # Review finding shown invalid (2026-11-26): 20 s is a one-shot deadline
+            # (Code rule 11), as spotting the blocked wait would poll pg_locks; this
+            # frees A and drops the cancelled connection so teardown cannot hide it.
             await holder.rollback()
             with contextlib.suppress(Exception):
                 await session.invalidate()
