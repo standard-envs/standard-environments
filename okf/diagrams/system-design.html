@@ -80,7 +80,8 @@ code { font-family: var(--mono); font-size: 0.88em; }
 section { display: grid; gap: 16px; min-width: 0; align-content: start; }
 figure { margin: 0; display: grid; gap: 12px; min-width: 0; }
 .scroll { overflow-x: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-/* Safari leaves a scroll box out of the tab order, so each one carries tabindex="0" and shows its focus. */
+/* Safari leaves a scroll box out of the tab order, so each one carries tabindex="0" and shows its focus;
+   a box keeps its stop even when it fits, since the page has no script to tell when it overflows. */
 .scroll:focus-visible, .tablebox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Never below the 1280-unit viewBox, so 12-unit labels draw at 12px or more; .wrap fits it at full width. */
 .scroll svg { display: block; width: 100%; min-width: 1280px; height: auto; }
@@ -182,7 +183,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <rect class="grp exec" x="812" y="48" width="212" height="300" rx="14"/>
           <text class="h" x="1084" y="36">MODELS</text>
           <rect class="grp" x="1084" y="48" width="184" height="300" rx="14"/>
-          <text class="h" x="1024" y="386" text-anchor="end">DATA · ONE AUTHORITY PER STORE</text>
+          <text class="h" x="910" y="386" text-anchor="end">DATA · ONE AUTHORITY PER STORE</text>
           <rect class="grp" x="248" y="392" width="776" height="112" rx="14"/>
 
           <!-- people and sources -->
@@ -256,7 +257,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <text class="t" x="840" y="445">Content store</text>
           <text class="s" x="840" y="463">GCS · files by SHA-256</text>
 
-          <!-- HTTPS, launch, judge, per-job key and "task + files in" are wider than the gap they label, so they sit on a group border. -->
+          <!-- HTTPS, launch, per-job key and "task + files in" are wider than the gap they label, so they sit on a group border. -->
           <!-- edges: coordination -->
           <path class="edge" d="M208 92 H222 V68 H500 V86" marker-end="url(#arr)"/>
           <text class="lbl" x="360" y="64" text-anchor="middle">imports</text>
@@ -288,16 +289,16 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <path class="edge run" d="M918 328 V418" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="926" y="350">task + files in</text>
           <text class="lbl run" x="926" y="362">results out</text>
-          <path class="edge run" d="M1010 208 H1040 V450 H1010" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="1048" y="396">task in,</text>
-          <text class="lbl run" x="1048" y="408">run folder out</text>
+          <path class="edge run" d="M1010 208 H1034 V450 H1010" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
+          <text class="lbl run" x="1042" y="396">task in,</text>
+          <text class="lbl run" x="1042" y="408">run folder out</text>
 
           <!-- edges: models -->
-          <path class="edge" d="M1010 300 H1068 V206 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1024" y="294" text-anchor="middle">judge</text>
-          <path class="edge" d="M1008 189 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1051" y="201" text-anchor="middle">per-job key</text>
-          <path class="edge" d="M1008 174 H1048 V99 H1092" marker-end="url(#arr)"/>
+          <path class="edge" d="M1010 300 H1078 V206 H1092" marker-end="url(#arr)"/>
+          <text class="lbl" x="1056" y="294" text-anchor="middle">judge</text>
+          <path class="edge" d="M1008 178 H1092" marker-end="url(#arr)"/>
+          <text class="lbl" x="1051" y="193" text-anchor="middle">per-job key</text>
+          <path class="edge" d="M1008 171 H1048 V99 H1092" marker-end="url(#arr)"/>
           <text class="lbl" x="1016" y="141" text-anchor="end">own key or</text>
           <text class="lbl" x="1016" y="153" text-anchor="end">subscription</text>
           <path class="edge" d="M1176 162 V128" marker-end="url(#arr)"/>
