@@ -116,7 +116,7 @@ def mask_parameter(
                 span = _substitution_end(source, offset)
                 if span is None:
                     return None
-                length = span
+                length = span - offset
                 text = mask_shell(
                     source[offset : offset + length],
                     words=words,
@@ -136,7 +136,7 @@ def _substitution_end(source: str, offset: int) -> int | None:
     depth, index, quote = 1, offset + 2, ""
     while index < len(source):
         char = source[index]
-        if char == "\\":
+        if char == "\\" and quote != "'":
             index += 2
             continue
         if quote:
@@ -773,7 +773,7 @@ def shell_commands(source: str) -> list[list[str]]:
         if char == "\\" and index + 1 < len(masked):
             if masked[index + 1] != "\n":
                 word.append(masked[index + 1])
-            escaped_word = True
+                escaped_word = True
             tail = ""
             index += 2
             continue
