@@ -101,6 +101,12 @@ def _terminal_worker(order, outcome_status):
         job_id=uuid4(),
         wait_reason=None,
         cancellation_started_at=None,
+        # Not holding a runner image: cancel still reads these columns.
+        runner_image_workflow_id=None,
+        runner_image_digest=None,
+        runner_image_held_at=None,
+        runner_image_retry_at=None,
+        due_at=None,
     )
     # A poll looks at a row Harbor has not yet reported finished.
     session.get.return_value = SimpleNamespace(
