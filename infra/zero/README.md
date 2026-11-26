@@ -33,6 +33,8 @@ WHERE slot_type = 'logical';
 
 An inactive Zero slot or rising retained/backlog bytes calls for inspecting the VM service and upstream connection. Treat 1 GiB retained bytes as a warning alongside the WAL capacity alert; record successive samples to distinguish catch-up from a stalled consumer. This rollout has no dedicated automatic logical-slot lag alarm, and accepting that pilot monitoring boundary is part of enablement review.
 
+A long open write transaction also holds the slot, because logical decoding cannot confirm past a transaction that has not committed, so check Cloud SQL's `vacuum/oldest_transaction_age` first: on 2026-11-26 a 14,042-task dataset publish held one transaction open for 139 minutes.
+
 Health: `docker compose --project-directory /etc/ge-zero ps`, `journalctl -u ge-zero.service`, and the container's loopback `/keepalive`. Inspect replication slot retained bytes and lag on Cloud SQL; never drop slots or delete derived state as a routine restart. Disk contents are a rebuildable replica; upstream Cloud SQL and REST remain authoritative. Zero 1.9 may reset its replica on unsupported DDL; migration/update rehearsals must precede enabling a public client.
 
 Rollback disables web Zero configuration first, then stops the VM service. Nothing in the database needs undoing for authorization: the permission endpoint stores no grants and no epoch. Retain the slot/disk while diagnosing; removing the pilot and its replication slots is a separate reviewed operation. Turning `zero_enabled` off also removes the logical decoding flag and can restart Cloud SQL, so do not use a Terraform toggle as an emergency UI rollback.

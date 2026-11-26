@@ -166,17 +166,17 @@ def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event, list[
         # the push actor pauses, and its first identity lock is still the ingest one
         # (`bundles.index_prepared_bundle`); the delete's run locks fail the _ACTOR
         # check and never pause, so both orders still race the same two locks.
-        lock_identity = bundles.lock_task_identity
+        lock_keys = bundles.lock_keys
 
-        async def after_identity(session, org, name):
+        async def after_identity(session, keys, **named):
             """The push holds its task identity and has not asked for a benchmark."""
-            await lock_identity(session, org, name)
+            await lock_keys(session, keys, **named)
             if _ACTOR.get() == "push" and not reached.is_set():
                 holder.append(await _backend(session))
                 reached.set()
                 await release.wait()
 
-        monkeypatch.setattr(bundles, "lock_task_identity", after_identity)
+        monkeypatch.setattr(bundles, "lock_keys", after_identity)
     else:
         eligible = owned_run_deletion._eligible
 
@@ -443,11 +443,11 @@ async def test_run_identities_lock_in_the_org_then_name_order_lock_versions_uses
     monkeypatch,
 ):
     """`acme-east/a` sorts before `acme/b` as one string, but after it by org."""
-    locked: list[tuple[str, str]] = []
+    locked: list[str] = []
 
-    async def record(_session, org, name):
+    async def record(_session, keys, **_named):
         """Note the order identities are asked for."""
-        locked.append((org, name))
+        locked.extend(keys)
 
     class Rows:
         """The (org, name) rows the identity query returns."""
@@ -459,9 +459,9 @@ async def test_run_identities_lock_in_the_org_then_name_order_lock_versions_uses
                 type("Row", (), {"org": "acme", "name": "b"}),
             ]
 
-    monkeypatch.setattr(bundles, "lock_task_identity", record)
+    monkeypatch.setattr(bundles, "lock_keys", record)
     await owned_run_deletion.lock_job_identities(Rows(), [uuid4()])  # type: ignore[arg-type]
-    assert locked == [("acme", "b"), ("acme-east", "a")]
+    assert locked == ["ge:task:acme/b", "ge:task:acme-east/a"]
 
 
 async def test_dataset_publication_locks_identities_in_the_order_run_deletes_use(
@@ -469,11 +469,11 @@ async def test_dataset_publication_locks_identities_in_the_order_run_deletes_use
 ):
     """A publication covering `acme/b` and `acme-east/a` asks for them by org first,
     as a run delete does, so the two never take the pair in opposite orders."""
-    locked: list[tuple[str, str]] = []
+    locked: list[str] = []
 
-    async def record(_session, org, name):
+    async def record(_session, keys, **_named):
         """Note the order identities are asked for."""
-        locked.append((org, name))
+        locked.extend(keys)
 
     async def other_lock(*_args):
         """The publication's dataset and component keys are not under test."""
@@ -495,9 +495,9 @@ async def test_dataset_publication_locks_identities_in_the_order_run_deletes_use
             "components": [],
         },
     )
-    monkeypatch.setattr(bundles, "lock_task_identity", record)
+    monkeypatch.setattr(bundles, "lock_keys", record)
     monkeypatch.setattr(harbor_dataset_publish, "lock_publication_identity", other_lock)
     monkeypatch.setattr(harbor_dataset_publish, "_advisory_lock", other_lock)
     monkeypatch.setattr(harbor_dataset_publish, "_legacy_content_hash", lambda _v: "h")
     await harbor_dataset_publish._lock_publication_identities(None, validated)  # type: ignore[arg-type]
-    assert locked == [("acme", "b"), ("acme-east", "a")]
+    assert locked == ["ge:task:acme/b", "ge:task:acme-east/a"]

@@ -1,0 +1,52 @@
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:30.633769Z"
+  kind: reread
+  status: pass
+  method: "Read the Idempotent Atomic Commits bullet against harbor_dataset_publish._publish_locked (one index_prepared_bundles call), _classify_locked (one in_arrays read), bundles.lock_task_identities/lock_order.lock_keys, controlled_taxonomy.persist_controlled_taxonomy (one bulk insert) and test_harbor_dataset_publish_statements.py."
+  details: "Each per-task publication step is one statement for the task list; only batched inserts page at 1,000 rows; refusals name the same first task."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:31.600599Z"
+  kind: reread
+  status: pass
+  method: "Read the Who may add a version guard sentence and caller row against orgs.org_refusals (one admin read, one sorted org lock, one newest and one first-version read, member/claim cached per org, stops at the first refusal), org_refusal as its one-name call, and bundles.index_prepared_bundle calling index_prepared_bundles."
+  details: "org_refusals answers a list in order and decides nothing after the first refusal; index_prepared_bundle is the one-bundle call of index_prepared_bundles."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:32.577984Z"
+  kind: reread
+  status: pass
+  method: "Read the run-delete Locks bullet (line 974) against bundles.lock_task_identities, which now calls lock_order.lock_keys once with given_order, and lock_keys' ORDER BY ordinality OFFSET 0 subquery; test_ingest_lock_order's database-held scene shows the first side holding A while it waits on B."
+  details: "lock_task_identities takes its identities in one statement, granted one at a time in (org, name) order."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:33.551216Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-28 row against this head: PostgresDatasetPublisher._publish_locked indexes through index_prepared_bundles, whose one-bundle call is index_prepared_bundle, and orgs.org_refusals (org_refusal's list form) still runs before a version is minted; the rest of the note was not re-read."
+  details: "No change needed: TM-28's claims hold with the batched indexer."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:34.525035Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/zero/README.md changed (one paragraph: a long open write transaction holds the slot; check vacuum/oldest_transaction_age first). Searched the note for slot, oldest_transaction and transaction: no claim about slot retention by open transactions; not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:35.484733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:35.484733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:35.484733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."

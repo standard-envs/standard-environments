@@ -1,6 +1,6 @@
 """One lock order for every transaction, and the seal that keeps a path in it."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, get_args
 from uuid import UUID
 
@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import text_array, uuid_array
 
 Stage = Literal["rows", "families", "turns", "owners", "marks", "campaigns", "issues"]
 #: The stages a transaction takes in order, each once: its own rows, score families,
@@ -102,18 +102,32 @@ async def _lock_sorted(
 ) -> None:
     """Take the advisory locks of the *keys* not yet held, sorted, in one statement."""
     new = sorted(key for key in set(keys) if reach(session, stage, key))
-    if not new:
+    await lock_keys(session, new, extended=stage == "turns")
+
+
+async def lock_keys(
+    session: AsyncSession,
+    keys: Sequence[str],
+    *,
+    extended: bool,
+    given_order: bool = False,
+) -> None:
+    """Take the advisory locks of *keys* in one statement, sorted by key or in the order
+    given; *extended* hashes with `hashtextextended` instead of `hashtext`."""
+    if not keys:
         return
-    # The subquery's order fixes the lock order before the volatile call.
+    keyed = sa.func.unnest(text_array(keys)).table_valued("k", with_ordinality="n")
+    # OFFSET 0 keeps the sorted subquery unflattened, and Postgres evaluates volatile
+    # target-list calls after the sort, so the locks are taken in exactly this order.
     ordered = (
-        sa.select(sa.func.unnest(sa.literal(new, sa.ARRAY(sa.Text))).label("k"))
-        .order_by(sa.text("k"))
+        sa.select(keyed.c.k)
+        .order_by(keyed.c.n if given_order else keyed.c.k)
         .offset(0)
         .subquery()
     )
     number = (
         sa.func.hashtextextended(ordered.c.k, 0)
-        if stage == "turns"
+        if extended
         else sa.func.hashtext(ordered.c.k)
     )
     await session.execute(

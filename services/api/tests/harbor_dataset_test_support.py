@@ -329,46 +329,56 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
     blob -- differ too, so ordinal 1 is a real member rather than the same
     bytes counted twice.
     """
+    return write_n_task_fixture(root, 2)
+
+
+def write_n_task_fixture(root: Path, count: int) -> CanonicalFixture:
+    """The M1 fixture with `count` members: the original, then copies named
+    `minimal-no-app-2` onward, each renamed as `write_two_task_fixture` says."""
     write_base_fixture(root)
     document = _read_manifest(root)
     original = document["tasks"][0]
     source_dir = root / original["bundle_path"]
-    target_dir = root / "tasks/minimal-no-app-2"
-    shutil.copytree(source_dir, target_dir)
-    task_toml = target_dir / "task.toml"
-    renamed = task_toml.read_bytes().replace(
-        b'name = "fixture/minimal-no-app"', b'name = "fixture/minimal-no-app-2"'
-    )
-    task_toml.write_bytes(renamed)
-    renamed_digest = write_object(root, renamed)
-    entries = tree_entries(target_dir)
-    layer_bytes = encode_layer_manifest(entries)
-    layer_digest = write_object(root, layer_bytes)
-    second = dict(original)
-    second["ordinal"] = 1
-    second["source_task_id"] = "minimal-no-app-2"
-    second["harbor_name"] = "fixture/minimal-no-app-2"
-    second["bundle_path"] = "tasks/minimal-no-app-2"
-    second["bundle_digest"] = harbor_content_digest(target_dir)
-    second["bundle_manifest_digest"] = layer_digest
-    second["resources"] = tree_resources(entries)
-    document["tasks"] = [original, second]
-    document["objects"].append(
-        {
-            "content_type": "application/vnd.ge.layer-manifest+json",
-            "digest": layer_digest,
-            "kind": "layered_manifest",
-            "size_bytes": len(layer_bytes),
-        }
-    )
-    document["objects"].append(
-        {
-            "content_type": None,
-            "digest": renamed_digest,
-            "kind": "blob",
-            "size_bytes": len(renamed),
-        }
-    )
+    members = [original]
+    for number in range(2, count + 1):
+        name = f"minimal-no-app-{number}"
+        target_dir = root / f"tasks/{name}"
+        shutil.copytree(source_dir, target_dir)
+        task_toml = target_dir / "task.toml"
+        renamed = task_toml.read_bytes().replace(
+            b'name = "fixture/minimal-no-app"', f'name = "fixture/{name}"'.encode()
+        )
+        task_toml.write_bytes(renamed)
+        renamed_digest = write_object(root, renamed)
+        entries = tree_entries(target_dir)
+        layer_bytes = encode_layer_manifest(entries)
+        layer_digest = write_object(root, layer_bytes)
+        member = dict(original)
+        member["ordinal"] = number - 1
+        member["source_task_id"] = name
+        member["harbor_name"] = f"fixture/{name}"
+        member["bundle_path"] = f"tasks/{name}"
+        member["bundle_digest"] = harbor_content_digest(target_dir)
+        member["bundle_manifest_digest"] = layer_digest
+        member["resources"] = tree_resources(entries)
+        members.append(member)
+        document["objects"].append(
+            {
+                "content_type": "application/vnd.ge.layer-manifest+json",
+                "digest": layer_digest,
+                "kind": "layered_manifest",
+                "size_bytes": len(layer_bytes),
+            }
+        )
+        document["objects"].append(
+            {
+                "content_type": None,
+                "digest": renamed_digest,
+                "kind": "blob",
+                "size_bytes": len(renamed),
+            }
+        )
+    document["tasks"] = members
     document["objects"].sort(key=lambda item: item["digest"])
     return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 

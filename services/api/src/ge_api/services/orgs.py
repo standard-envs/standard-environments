@@ -4,16 +4,17 @@ A leaf module: callers raise their own identity error from `org_refusal`'s reaso
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
     GithubInstallationGrant,
     Org,
@@ -22,6 +23,7 @@ from ge_api.db.tables import (
     TaskDraft,
     User,
 )
+from ge_api.services.lock_order import lock_keys
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import ADMIN_ROLES
 
@@ -39,6 +41,7 @@ __all__ = [
     "link_github",
     "list_orgs",
     "org_refusal",
+    "org_refusals",
     "remove_member",
 ]
 
@@ -79,9 +82,16 @@ class OrgView:
 
 async def _lock_org(session: AsyncSession, org: str) -> None:
     """Serialize claims and membership decisions about one org until commit."""
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:org, 0))"),
-        {"org": f"ge:org:{org}"},
+    await _lock_orgs(session, [org])
+
+
+async def _lock_orgs(session: AsyncSession, orgs: Iterable[str]) -> None:
+    """Take several orgs' locks in name order, in one statement."""
+    await lock_keys(
+        session,
+        [f"ge:org:{org}" for org in sorted(set(orgs))],
+        extended=True,
+        given_order=True,
     )
 
 
@@ -194,56 +204,104 @@ async def org_refusal(
 ) -> str | None:
     """Why the user may not add a version of `org/name`, or None; a new name in an
     unclaimed org claims it, and a fork kept in its parent's org is never refused."""
-    admin = await _is_admin(session, user_id)
-    await _lock_org(session, org)
-    newest = (
-        await session.execute(
-            sa.select(Task.provenance, Task.forked_from_digest)
-            .where(Task.org == org, Task.name == name)
-            .order_by(Task.version.desc())
-            .limit(1)
+    (refusal,) = await org_refusals(session, user_id, [(org, name, fork)])
+    return refusal
+
+
+async def _versions(
+    session: AsyncSession, names: Sequence[tuple[str, str]], *, newest: bool
+) -> dict[tuple[str, str], Any]:
+    """Each named task's newest or first version row, in one read for all names."""
+    if not names:
+        return {}
+    version = Task.version.desc() if newest else Task.version
+    rows = await session.execute(
+        sa.select(
+            Task.org,
+            Task.name,
+            Task.provenance,
+            Task.forked_from_digest,
+            Task.contributor_id,
         )
-    ).first()
-    if newest is not None:
-        if admin:
-            return None
-        # Provenance is fixed at publication, unlike the publisher's role; forks copy
-        # their parent's provenance, so a fork is never canonical.
-        if (
-            newest.provenance is TaskProvenance.BENCHMARK_REFERENCE
-            and newest.forked_from_digest is None
-        ):
-            return (
-                f"{org}/{name}'s current version is canonical; "
-                "only an admin publishes its next version"
+        .where(
+            in_arrays(
+                (Task.org, Task.name),
+                text_array(org for org, _ in names),
+                text_array(name for _, name in names),
             )
-        first = (
-            await session.execute(
-                sa.select(Task.contributor_id, Task.forked_from_digest)
-                .where(Task.org == org, Task.name == name)
-                .order_by(Task.version)
-                .limit(1)
-            )
-        ).one()
-        if first.contributor_id == user_id:
-            return None
-        # A fork skipped membership to land here, so membership does not reach it.
-        if first.forked_from_digest is None and await is_member(session, user_id, org):
-            return None
-        return (
-            f"{org}/{name} belongs to another author: publish under an org of "
-            f"yours, or ask an owner of {org!r} to add you"
         )
-    claimed = await session.get(Org, org) is not None
-    if not claimed:
-        # A fork kept in its parent's org lands without claiming it.
-        return None if fork else await _claim(session, user_id, org, admin)
-    if admin or await is_member(session, user_id, org):
-        return None
-    return (
-        f"{org!r} is an organization you are not a member of: publish under one "
-        "of yours, or ask an owner to add you"
+        .distinct(Task.org, Task.name)
+        .order_by(Task.org, Task.name, version)
     )
+    return {(row.org, row.name): row for row in rows}
+
+
+async def org_refusals(
+    session: AsyncSession, user_id: str, names: Sequence[tuple[str, str, bool]]
+) -> list[str | None]:
+    """`org_refusal` for each `(org, name, fork)` in order, reading each fact once for
+    the list; names after the first refusal are not decided and answer None."""
+    if not names:
+        return []
+    admin = await _is_admin(session, user_id)
+    await _lock_orgs(session, (org for org, _, _ in names))
+    newest = await _versions(session, [(o, n) for o, n, _ in names], newest=True)
+    first = {} if admin else await _versions(session, list(newest), newest=False)
+    claimed: dict[str, bool] = {}
+    members: dict[str, bool] = {}
+
+    async def member(org: str) -> bool:
+        """Whether the user is a member of *org*, asked once per org."""
+        if org not in members:
+            members[org] = await is_member(session, user_id, org)
+        return members[org]
+
+    refusals: list[str | None] = [None] * len(names)
+    for index, (org, name, fork) in enumerate(names):
+        refusal: str | None = None
+        latest = newest.get((org, name))
+        if latest is not None:
+            if admin:
+                continue
+            # Provenance is fixed at publication, unlike the publisher's role; forks
+            # copy their parent's provenance, so a fork is never canonical.
+            if (
+                latest.provenance is TaskProvenance.BENCHMARK_REFERENCE
+                and latest.forked_from_digest is None
+            ):
+                refusal = (
+                    f"{org}/{name}'s current version is canonical; "
+                    "only an admin publishes its next version"
+                )
+            elif first[(org, name)].contributor_id == user_id or (
+                # A fork skipped membership to land here, so membership can't reach it.
+                first[(org, name)].forked_from_digest is None and await member(org)
+            ):
+                continue
+            else:
+                refusal = (
+                    f"{org}/{name} belongs to another author: publish under an org of "
+                    f"yours, or ask an owner of {org!r} to add you"
+                )
+        else:
+            if org not in claimed:
+                claimed[org] = await session.get(Org, org) is not None
+            if not claimed[org]:
+                # A fork kept in its parent's org lands without claiming it.
+                if fork:
+                    continue
+                refusal = await _claim(session, user_id, org, admin)
+                if refusal is None:
+                    claimed[org] = members[org] = True
+            elif not admin and not await member(org):
+                refusal = (
+                    f"{org!r} is an organization you are not a member of: publish "
+                    "under one of yours, or ask an owner to add you"
+                )
+        if refusal is not None:
+            refusals[index] = refusal
+            break
+    return refusals
 
 
 async def fork_org(session: AsyncSession, user_id: str, parent_org: str) -> str:

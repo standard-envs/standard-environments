@@ -61,11 +61,11 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 
 ## Who may add a version
 
-`org_refusal` in `services/orgs.py` is the one guard. It returns why a write is refused, or nothing, and each caller raises its own existing error:
+`org_refusal` in `services/orgs.py` is the one guard. It returns why a write is refused, or nothing, and each caller raises its own existing error. `org_refusals` gives the same answers for a list of names, in list order. It reads each fact once for the whole list, and it decides nothing after the first refusal, so a name later in the list never claims an org:
 
 | Caller | When it asks | Refusal |
 | --- | --- | --- |
-| `index_prepared_bundle` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, fork updates, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
+| `index_prepared_bundle`, the one-bundle call of `index_prepared_bundles` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, fork updates, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
 | `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 
