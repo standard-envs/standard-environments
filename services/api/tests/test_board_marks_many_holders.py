@@ -402,7 +402,10 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
         await drain_score_queue(session, rebuild=False)
     finally:
         sa.event.remove(connection.engine, "handle_error", note)
-    assert any("query arguments cannot exceed" in error for error in refused), refused
+    assert any("query arguments cannot exceed" in error for error in refused), (
+        "800 builders no longer exceed asyncpg's bind limit; raise the count",
+        refused,
+    )
     failed = sa.select(sa.func.count()).where(ScoreRefreshQueue.failed_at.is_not(None))
     assert await session.scalar(failed) == 0
     last = (await _boards(session, [("benchmark", holders[-1])]))[

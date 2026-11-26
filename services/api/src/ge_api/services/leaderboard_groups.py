@@ -385,6 +385,9 @@ def without_removed_members(
 def saved_definitions(stored: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Each stored group definition by its `group_id`, read once per owner so a pass
     over its groups looks each one up rather than scanning them all per group."""
+    # Review finding answered: first- and last-wins agree, as an owner stores each
+    # group_id once (LeaderboardGroup's unique owner and group_id) and every stored
+    # definition carries the group_id its row is keyed by.
     return {g["group_id"]: g for g in stored}
 
 

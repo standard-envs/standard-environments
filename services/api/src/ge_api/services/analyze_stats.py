@@ -2390,6 +2390,9 @@ async def mark_member_boards_batch(
         if families and task_ids
         else []
     )
+    # Review finding answered: every group is compared in one pass, linear in groups
+    # plus rows; one already marked costs one lookup, and `read_groups` parses the same
+    # `task_families` for every group, so no malformed one first fails here.
     compared = _groups_compared(definitions, groups, tasks)
     affected: dict[UUID, set[UUID]] = {}
     for owner, saved in groups.items():

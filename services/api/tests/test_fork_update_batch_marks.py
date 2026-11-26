@@ -396,10 +396,10 @@ async def _member_visits(session, monkeypatch, groups: int) -> int:
         read.extend(found.values())
         return found
 
-    monkeypatch.setattr(analyze_stats, "_member_group_definitions", counted)
     changed = {uuid4(): (tasks[0].org, tasks[0].name)}
-    await mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
-    monkeypatch.undo()
+    with monkeypatch.context() as patch:
+        patch.setattr(analyze_stats, "_member_group_definitions", counted)
+        await mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
     rows = (
         await session.execute(
             sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.board_id).where(
