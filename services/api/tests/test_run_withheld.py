@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     RunListKey,
     RunListPart,
     RunListRow,
+    ScoreRefreshQueue,
     Task,
     Trial,
     User,
@@ -57,6 +58,13 @@ OPERATOR = VIEWERS["operator"]
 
 async def _answer_asks(session) -> None:
     """The consumer's pass after a worker commit: queued grades first, then each ask."""
+    # That commit leaves its queued rows under its own xid, never the consumer's, so a
+    # consumer commit projects none of them inline (`xact_id` 0, as other tests seed).
+    await session.execute(
+        sa.update(ScoreRefreshQueue)
+        .where(ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned())
+        .values(xact_id=0)
+    )
     await drain_queued(worker_sessions(session))
     await stored.drain_run_asks(worker_sessions(session))
 

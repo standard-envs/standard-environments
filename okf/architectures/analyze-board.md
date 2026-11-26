@@ -1450,7 +1450,16 @@ and an end locks its rows `FOR UPDATE` last, after the same projection. A repoin
 (`follow_queued_jobs`, `ending`), since a weaker lock upgraded later deadlocks with a sweep's key share. A repoint runs its comparison step, the only one that locks an issue, after
 its campaign locks.
 Only `testing.py` and tests clear the record (`forget_for_harness`), where a test stands in
-for a request's commit.
+for a request's commit. In `testing.py` these are the API harness's request session and
+`testing.drain_queued`; the score drain of the same name in `score_projection` clears
+nothing. In tests it is each fixture or helper that stands in for a commit, such as the
+publish scope `session_scope_for`, the public-analysis `_pass` and the builder-tool `_turn`.
+The catalog test's seed (`test_leaderboard_model_catalog.py`) commits its queued scores
+before it saves a setup, as production's separate requests do. `worker_sessions` share the
+test's transaction id. The run-list `_answer_asks` (`test_run_withheld.py`) therefore
+re-stamps the test's queued rows with `xact_id` 0 before its worker pass, so a worker
+commit's `project_pending` leaves them to the drain. Production's worker runs in its own
+transaction and never sees them as its own.
 
 ## The pass's timing line
 

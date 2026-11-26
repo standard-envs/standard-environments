@@ -1,0 +1,27 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T01:46:49.052684Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order section (the paragraphs from 'One lock order holds' to the forget_for_harness sentence) against lock_order.py (reach, forget_for_harness), score_projection.py (skip_unscored, _unlocked_unscored, _isolated, _drain) and the three test stand-ins the sentence now names; the rest of the note was not read."
+  details: "The forget_for_harness sentence names the stand-ins that clear lock records (API request session, drain_queued, session_scope_for, the public-analysis _pass) and the catalog seed that commits before a setup save."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T01:46:50.684027Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for forget_for_harness, session_scope_for, _pass, test stand-ins, LockOrderError and lock stage: no sentence on them. The change is test-only and touches no campaign behavior. The note was not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T02:30:13.322905Z"
+  kind: reread
+  status: pass
+  method: "Reread the forget_for_harness paragraph of the lock-order section against testing.worker_sessions (create_savepoint on the test's connection), score_projection.project_pending (claims rows whose xact_id is txid_current_if_assigned), _project_families and project_on_commit, and the re-stamp in test_run_withheld._answer_asks; the rest of the note was not read."
+  details: "The paragraph now also says _answer_asks re-stamps the test's queued rows with xact_id 0 before its worker pass, since worker_sessions share the test's transaction id."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T03:02:40.059317Z"
+  kind: reread
+  status: pass
+  method: "Reread the forget_for_harness paragraph against every forget_for_harness caller (rg over services/api: testing.drain_queued and the api_app request override in testing.py, plus 10 test files including test_benchmark_builder_tools._turn) and score_projection.drain_queued, which never calls it; the rest of the note was not read."
+  details: "The paragraph now gives the callers as examples rather than a full list, names the builder-tool _turn, and qualifies testing.drain_queued against score_projection's drain of the same name, after Devin's review."
