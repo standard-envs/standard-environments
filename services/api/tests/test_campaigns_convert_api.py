@@ -999,6 +999,32 @@ async def test_a_carried_tile_does_not_follow_a_regrade_on_an_unreviewed_success
     assert tile.state == "open"
 
 
+async def test_a_library_tile_does_not_follow_a_regrade_onto_a_readable_newer_version(
+    client, session, users, fake_catalogs
+) -> None:
+    """A Library tile counts only its own task's version or earlier, so a readable
+    regrade on version 2 reopens the version 1 tile instead of moving its score."""
+    converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    campaign_id = converted.json()["campaign_id"]
+    scored_task, scored_job = children[0].task_id, children[0]
+    original = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == scored_job.job_id)
+    )
+    task = await session.get(Task, scored_task)
+    newer = _newer_version(task)
+    session.add(newer)
+    await session.flush()
+    task.superseded_by_task_id = newer.task_id
+    regrade = await _grading(session, scored_job, original)
+    regrade.task_id = newer.task_id
+
+    regraded = (await _land(session, regrade, reward=0.75, version="0.155.0")).trial_id
+
+    tile = await _carried(session, campaign_id, scored_task)
+    assert tile.trial_id != regraded
+    assert tile.state == "open"
+
+
 async def _convert_private_member(client, session, fake_catalogs) -> tuple:
     """A published benchmark whose scored first member is a private task, converted
     by another signed-in user who reads it through the publication."""
