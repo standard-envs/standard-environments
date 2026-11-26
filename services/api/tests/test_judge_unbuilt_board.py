@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board import _copied, _metric_rows, _scored
+from test_analyze_board import _metric_rows, _scored
 from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import OWNER
 from test_dataset_groups import _definition
@@ -26,11 +26,12 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     CanonicalDatasetTask,
-    TrialMetricValue,
+    TrialReward,
 )
 from ge_api.deps import get_session
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.testing import as_user, drain_score_queue
+from ge_core.models.trial import RewardStatus
 
 #: A real save of one more group: its id and the response.
 Add = Callable[[Any, str], Awaitable[tuple[UUID, Any]]]
@@ -48,17 +49,25 @@ class Owner:
     saved: int
 
 
+def _graded(trial_id: UUID, dimension: str, value: float) -> TrialReward:
+    """One grader's scored dimension on a trial, the row projection reads, so a commit
+    that projects the family again keeps its `reward:<dimension>` value."""
+    return TrialReward(
+        trial_id=trial_id, dimension=dimension, value=value, status=RewardStatus.SCORED
+    )
+
+
 async def _benchmark(session) -> tuple[UUID, Add]:
-    """A scored benchmark whose first two tasks share a case, graded by recall on one
-    and review on the other, as the board test that pairs them seeds it."""
+    """A scored benchmark whose first two tasks share a case, each model's trials graded
+    by recall on one and review on the other."""
     benchmark, tasks, _ = await _scored(session)
     await drain_score_queue(session, rebuild=False)
     tasks[0].case_key = tasks[1].case_key = "case-1"
     for model, (first, second) in (("model-a", (0.9, 0.8)), ("model-b", (0.2, 0.3))):
         recall, review, _ = await _metric_rows(session, model, "input_tokens")
-        session.add(_copied(recall, "reward:recall", first))
-        session.add(_copied(review, "reward:review", second))
-    await session.flush()
+        session.add(_graded(recall.trial_id, "recall", first))
+        session.add(_graded(review.trial_id, "review", second))
+    await drain_score_queue(session, rebuild=False)
     path = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups"
 
     async def add(client, name: str) -> tuple[UUID, Any]:
@@ -89,15 +98,11 @@ async def _published(session) -> tuple[UUID, Add]:
         .where(CanonicalDatasetTask.dataset_id == dataset)
         .values(app_identities=[])
     )
-    await drain_score_queue(session, rebuild=False)
     for task in members:
         task.case_key = "case-1"
     for (trial_id, _job), key in zip(trials, ("recall", "review"), strict=True):
-        row = TrialMetricValue(
-            trial_id=trial_id, metric_key=f"reward:{key}", value=0.7, complete=True
-        )
-        session.add(row)
-    await session.flush()
+        session.add(_graded(trial_id, key, 0.7))
+    await drain_score_queue(session, rebuild=False)
 
     async def add(client, name: str) -> tuple[UUID, Any]:
         """An admin's save of one more public group."""
