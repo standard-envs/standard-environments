@@ -1729,12 +1729,12 @@ class JobService:
                     update={"placements": list(settings.placements[start:])}
                 )
                 try:
-                    found = declared_fallback(later, requested, vm_count)
+                    seller = declared_fallback(later, requested, vm_count)
                 except PlacementConfigError:
                     return None, None, 0.0, 0.0
                 # The fallback's index is into this tail. Restore the declared one.
                 return (
-                    found.model_copy(update={"index": found.index + start}),
+                    seller.model_copy(update={"index": seller.index + start}),
                     None,
                     0.0,
                     0.0,
