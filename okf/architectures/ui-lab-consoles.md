@@ -118,7 +118,7 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 - **Turns and following**: turn headers stick while scrolling and the active turn carries the live dot; the view follows the tail while the trial runs until the reader scrolls up, and a pill returns them and counts what arrived meanwhile.
 - **The strip**: status, lane, phase, parser tier, model, agent, wall time, tokens (including `thinking` when `TrialDetail.n_reasoning_tokens` or ATIF `extra` reports it, omitted when absent — never fabricated as zero; per-turn token counts also render on rows when reported) and cost (estimated while running) from data the stream and the job already carry; an error strip appears only when the trial carries an `attempt_failure` or the job a terminal error. The strip and the rows read `extra` through `web/src/lib/atif.ts`, which uses the same paths as the server's `STEP_TOKEN_EXTRAS` and `FINAL_TOKEN_EXTRAS` (`test_metric_registry.py` fails when the two lists differ). A turn that reports only thinking shows only its thinking count, with no input or output shown as zero, and a reported zero shows as `0 thinking` on its row. For every lane and harness the strip's thinking total is hidden unless it is whole: `n_reasoning_tokens` is null unless every source trajectory was read and the trace sealed a total or every agent turn reported a count (`covered == eligible`), the same rule the browser applies. A running trial's live preview shows no thinking total until the trial finishes, and its rows keep their per-turn counts. A count or sum past `Number.MAX_SAFE_INTEGER` is left out rather than shown rounded: `trialWireSchema` passes the trial's input, cache, output and thinking counts through `atif.ts`'s `tokenCount`, and ATIF counts go through the same check. A combined playback also needs every source trajectory read (`_ge_retained_metrics`), and a prepared trajectory needs no pages left to load.
 - **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
-- **Logs tab**: `GET /jobs/{id}/logs` is read every five seconds while the job runs and a log marked `streaming` shows a pulse; a batch lane answers `agent: pending` until the VM has pushed its first tail to the bucket, which is where the API reads it.
+- **Logs tab**: `GET /jobs/{id}/logs` is re-read when a live event says the job's status or stage changed, or when the reader presses Refresh logs, and a log marked `streaming` shows a pulse; a terminal job's retained log is read once. A batch lane answers `agent: pending` until the VM has pushed its first tail to the bucket, which is where the API reads it.
 
 Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
@@ -135,7 +135,7 @@ other grading linking to its own trial page. A run graded once shows no list.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
-stale so queued-trial polling can observe completion. The cached detail omits the
+stale, so each live-event refetch reads the current row. The cached detail omits the
 Harbor payload; when it contains an embedded trajectory, playback reads the raw
 detail separately without caching that document. Starting a grading retry cancels
 pending detail reads and refreshes only detail and retry state. Completion cancels
@@ -307,7 +307,7 @@ visibility, and a failed forks load shows a Retry.
 Dataset benchmark task pages, taxonomy filters and membership counts fetch only while Tasks is visible.
 Public and custom benchmark task pages share the 50, 100, 200 and 500 per-page control;
 their defaults remain 50 and 100 respectively, and changing size returns to the first page.
-On both dataset and custom benchmarks, hidden task histories pause batch polling,
+On both dataset and custom benchmarks, hidden task histories pause the batch read and its live re-reads,
 older-page refresh and continuation loading. Returning to Tasks resumes reads while
 retaining selection, launch settings, expanded rows and any unsaved custom task order.
 
@@ -544,65 +544,33 @@ under their existing access rules. It permits inspection of invalid or absent-au
 reports with a warning, without admitting their scores. Task judge defaults do not establish
 which model judged an attempt and are omitted from normalized native report provenance.
 
-The shared public and private benchmark Analyze dashboard provides overview, comparison and trial
-explorer tabs. Overview charts reward, outcomes, criterion scores, tokens,
-cost, duration, tools and coverage; comparisons plot submission-order trends and
-paired task changes. Clicking outcomes filters the explorer, and scored scatter
-points link to authorized trial pages. Both private run groups and public rounds use
-the same dashboard and recorded configuration labels.
+Metrics on a public dataset and on a custom benchmark is the same view: the group's stored
+Analyze board, one document per leaderboard group that the API calculates and the page reads
+whole, comparing up to twenty run groups (`BOARD_LINEUP` in `components/benchmark-analyze.tsx`;
+[analyze-board](analyze-board.md)). The browser starts no per-run metric requests and calculates
+nothing. `AnalyzeBoard` (`components/analyze-board/analyze-board.tsx`) draws the cards under nine
+sectors (`SECTORS` in `board-cards.tsx`): cost and tokens, time and speed, outcome and quality,
+consistency and reruns, head to head and significance, behaviour, grader agreement, tasks, and
+the taxonomy sector. A card's (i) tooltip says what its metric is and why it matters.
 
-The generic Metrics view does not infer code-review semantics from recall/findings
-reward names: Known bugs found and Review accuracy panels are absent for both public
-and private benchmarks. The redundant Task performance panel is also removed.
-Recorded criteria remain visible under their own task,
-dimension and criterion ID, including negative values; absent criteria do not add an
-empty panel. Failure-pattern interpretation belongs to GE Analyze; execution outcomes
-and the trial explorer retain recorded failure evidence. Resource headline and summary
-means are per execution, not per unique task. Token-outcome shares use only executions
-with complete input and output measurements, and empty execution sets show unknown
-telemetry coverage rather than zero percent. Observability is collapsed at the bottom
-and shows each metric's complete-execution count and percentage for the inspected run;
-coverage describes available evidence, not agent performance.
+A run group goes by its model and effort (`labelFor`). `distinguish` adds the fields that tell
+two groups apart, in a fixed order that ends with the id, only to names that still collide. Each
+run group keeps one colour for its place on the board, so the lineup changes weight and labels,
+never colour.
 
-Selected runs automatically load compact trace metrics. Token comparisons show input,
-output and cached-token histories plus mean usage by agent-turn ordinal, with optional
-per-run peak normalization and changing sample counts. Calculation tooltips state the
-denominators. Cost labels retain sub-cent precision; a source table separates indexed
-cost from ATIF final cost without adding them together. Scored-zero and failed-attempt
-token shares remain separate derived signals, not claims of wasted spend.
+Export downloads the lineup's run groups as one zip of CSV files (`ExportControl`), built from
+the trials the stored board counts for each group. It reads them through
+`POST /observability/trials`, which refuses the whole set when any trial is not visible to the
+reader and answers 413 past 50,000 entries or 32 MiB (`MAX_SNAPSHOT_ENTRIES`,
+`MAX_SNAPSHOT_BYTES`), then reads each trial's cached trace metrics through
+`GET /observability/trials/{id}/trace-metrics`, four at a time. The zip is built only after every
+group's trace reads finish, so a partial load cannot shorten an export. A finished trial whose
+trace exceeds the projection limits or is malformed, or whose native fold passes 64 MiB
+(`MAX_METRIC_FOLD_BYTES`), is cached as a refusal for that source revision, so a repeat read does
+not reread the artifact.
 
-A public dataset's Metrics accepts at most eight selected runs. Oversized URL selections
-remain visible but start no metric requests until reduced, and the selector disables
-adding a ninth run. A custom benchmark's Metrics is instead the group's stored Analyze
-board, comparing up to twenty run groups from one stored document
-([analyze-board](analyze-board.md)); what follows is the public dataset path.
-Metrics first requests one authorized indexed snapshot per selected run or round,
-including task names and current cached trace projections. Both target kinds authorize
-before a SQL admission check caps aggregate source rows at 50,000 and their encoded
-JSON at 32 MiB, including related rewards, criteria and cached projections. Oversized
-selections return 413 without truncation; the response also has a 32 MiB encoded cap.
-Missing projections load
-from the compact trial metrics route with four requests per run and two retained
-reads per API process. The browser does not download trajectory messages to draw
-charts. Ready trials appear progressively; loading and failures remain visible, and
-Retry metrics refreshes the indexed and trace queries. Raw evidence links remain.
-Public-round trials without jobs retain indexed results but skip trace requests;
-they show unavailable trace coverage without a load-failure or retry alert.
-Completed traces over chart limits or permanently malformed cache a source-versioned
-refusal, so retrying unchanged evidence does not reread the full artifact; a native
-fold over 64 MiB is cached the same way. Readable
-siblings retain partial measurements and coverage; changed sources remain retryable.
-
-Chart labels lead with model, harness/version and reasoning effort, followed by
-submission time. Differences across selected runs and mixed configurations show their recorded fields rather
-than config ordinals. UUIDs remain technical identities, not chart labels. Run colors
-stay distinct within a selection and stable when that selection is reordered. Truncated configuration labels expose their
-full text on hover and keyboard focus; distribution labels use responsive HTML rows.
-Isolated token measurements remain visible; connected lines reveal markers on hover
-or keyboard focus, and missing measurements break the line.
-
-Metrics and GE Analyze are distinct subviews within Analyze. The former loads
-observations automatically; the latter explicitly launches per-run analysis and
+Metrics and GE Analyze are distinct subviews within Analyze. The former draws the stored
+board; the latter explicitly launches per-run analysis and
 shows saved master prose, CSV findings and recommendation/verdict metadata. Its status
 queries fetch report metadata only, not unused live snapshots or metric files. Saved
 findings are labeled with analysis provenance. Individual launches do not implicitly
@@ -658,9 +626,6 @@ of the exact turn source, revision and file digest. QA comparisons accept one
 target version to produce exactly the committed and edited arms. See [Task QA](task-qa.md) for scope and refusal rules.
 
 The Harnesses library uses the shared file tree with `revealSelected` to open the selected file's parent folders on mount. Other file-tree callers retain collapsed folders by default. Original and adapter code render with syntax highlighting and line numbers; source upload and download behavior is described in `harness-library.md`.
-
-Progressive chart data uses a separate query cache entry. CSV export waits for the
-complete trace query, so an in-progress chart cannot silently shorten an export.
 
 ## Benchmark recipients
 
