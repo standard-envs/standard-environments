@@ -515,7 +515,7 @@ line tags, the page and view shapes, and every fallback reason.
   `skew` and `revoked`; the read primitives add `not-answering`, `no-row` and `withdrawn`, and
   the leaderboard hook adds `uncut`. Overlay reads (REST answers beside them anyway) report nothing.
   A read kept across a page view reports again for the new one, because the hook runs on every render.
-  `slow` is reported when a read's replica delivers nothing within `ZERO_WAIT_DEADLINE_MS` (3 s) and REST answers instead; `useZeroPendingDeadline` reports it for the read primitives and the leaderboard hook reports it for its pages.
+  `slow` is reported when a read's replica delivers nothing within `ZERO_WAIT_DEADLINE_MS` (3 s), at the moment the wait runs out and REST may answer, before REST's answer arrives; `useZeroPendingDeadline` reports it for the read primitives and the leaderboard hook (`zero-leaderboard-page.ts`) reports it for its pages.
 - Both beacons go with `navigator.sendBeacon` to the web server's own `POST /api/usage/page-reads`
   (`usage-viewer.ts` reads the session), which logs the line and calls no API and no database.
   A malformed beacon is refused (400) and an unsigned one is refused (401). They carry a path, a

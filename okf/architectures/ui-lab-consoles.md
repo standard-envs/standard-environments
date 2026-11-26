@@ -547,8 +547,10 @@ which model judged an attempt and are omitted from normalized native report prov
 Metrics on a public dataset and on a custom benchmark is the same view: the group's stored
 Analyze board, one document per leaderboard group that the API calculates and the page reads
 whole, comparing up to twenty run groups (`BOARD_LINEUP` in `components/benchmark-analyze.tsx`;
-[analyze-board](analyze-board.md)). The browser starts no per-run metric requests and calculates
-nothing. `AnalyzeBoard` (`components/analyze-board/analyze-board.tsx`) draws the cards under nine
+[analyze-board](analyze-board.md)). The browser starts no per-run metric requests, and its figures
+come from the stored board. A chart may still work out from them what to show: `taskDifficulty`
+names only the tasks whose discrimination falls outside Tukey's fences (`outliers` in
+`board-charts.ts`). `AnalyzeBoard` (`components/analyze-board/analyze-board.tsx`) draws the cards under nine
 sectors (`SECTORS` in `board-cards.tsx`): cost and tokens, time and speed, outcome and quality,
 consistency and reruns, head to head and significance, behaviour, grader agreement, tasks, and
 the taxonomy sector. A card's (i) tooltip says what its metric is and why it matters.
@@ -559,11 +561,13 @@ run group keeps one colour for its place on the board, so the lineup changes wei
 never colour.
 
 Export downloads the lineup's run groups as one zip of CSV files (`ExportControl`), built from
-the trials the stored board counts for each group. It reads them through
-`POST /observability/trials`, which refuses the whole set when any trial is not visible to the
-reader and answers 413 past 50,000 entries or 32 MiB (`MAX_SNAPSHOT_ENTRIES`,
-`MAX_SNAPSHOT_BYTES`), then reads each trial's cached trace metrics through
-`GET /observability/trials/{id}/trace-metrics`, four at a time. The zip is built only after every
+the trials the stored board counts for each group. All the groups load at once, and each reads
+its trials through one `POST /observability/trials`, which refuses the whole set when any trial is
+not visible to the reader and answers 413 past 50,000 entries or 32 MiB (`MAX_SNAPSHOT_ENTRIES`,
+`MAX_SNAPSHOT_BYTES`). Each group then reads its trials' cached trace metrics through
+`GET /observability/trials/{id}/trace-metrics`, four at a time per group (`loadRunTraces`), so a
+twenty-group lineup can have eighty trace reads in flight; a trial whose projection is already
+available, or whose trace is unreadable, is skipped. The zip is built only after every
 group's trace reads finish, so a partial load cannot shorten an export. A finished trial whose
 trace exceeds the projection limits or is malformed, or whose native fold passes 64 MiB
 (`MAX_METRIC_FOLD_BYTES`), is cached as a refusal for that source revision, so a repeat read does
