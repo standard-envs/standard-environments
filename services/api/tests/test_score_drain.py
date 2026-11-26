@@ -2,14 +2,29 @@
 drain, and the drain writes the scores the commit would have written."""
 
 import asyncio
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group, _trial
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    OWNER,
+    _benchmark,
+    _digest,
+    _group,
+    _trial,
+)
 
-from ge_api.db.tables import JobSubmission, ScoreRefreshQueue, Task, TrialOutcome, User
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    ScoreRefreshQueue,
+    Task,
+    TrialOutcome,
+    User,
+)
 from ge_api.services import score_projection
 from ge_api.services.score_drain import request_score_drain, set_score_drain_starter
 from ge_api.services.score_projection import (
@@ -27,6 +42,7 @@ async def world(isolated_engine):
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        seed.add(User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"))
         await seed.flush()
         benchmark, tasks = await _benchmark(seed, 2)
         group = await _group(seed, benchmark, tasks)
@@ -172,6 +188,27 @@ async def test_new_tasks_across_families_leave_their_rows_for_one_drain(world, a
 
     queued = await _queue(factory)
     assert len(queued) == 2 and all(row.job_id is None for row in queued)
+    assert asks == [1]
+
+
+async def test_a_benchmark_publish_leaves_its_member_families_for_one_drain(
+    world, asks
+):
+    """A publish only adds readers, so its commit asks for one drain instead of
+    projecting every member's family in its own commit (363 for RandomBench)."""
+    factory, tasks, group = world
+    async with factory() as writer:
+        benchmark = await writer.get(CustomBenchmark, group.custom_benchmark_id)
+        benchmark.visibility = "public"
+        benchmark.published_at = datetime.now(UTC)
+        benchmark.published_by = ADMIN
+        await writer.commit()
+    await asyncio.sleep(0)
+
+    queued = await _queue(factory)
+    assert {(row.task_org, row.task_name) for row in queued} == {
+        (task.org, task.name) for task in tasks
+    }
     assert asks == [1]
 
 

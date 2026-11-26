@@ -1,6 +1,7 @@
 """Source writes queue their task family for re-projection in the same transaction."""
 
 from collections import Counter
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -311,4 +312,26 @@ async def test_a_benchmark_share_grant_queues_each_member_family_and_a_revoke_no
     )
     assert await _queued_rows(session) == []
     await session.execute(sa.delete(CustomBenchmarkShare).where(mine))
+    assert await _queued_rows(session) == []
+
+
+async def test_a_publish_queues_each_member_family_as_added_and_an_unpublish_nothing(
+    session, users
+):
+    """A publish only adds readers, so its rows wait for the drain like an insert's; an
+    unpublish queues nothing, since the stored page's read check covers it."""
+    benchmark, tasks = await _benchmark(session, 2)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = users["admin"]
+    await session.flush()
+    assert set(await _queued_rows(session)) == {
+        (task.org, task.name, None, True) for task in tasks
+    }
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    benchmark.visibility = "private"
+    benchmark.published_at = None
+    benchmark.published_by = None
+    await session.flush()
     assert await _queued_rows(session) == []

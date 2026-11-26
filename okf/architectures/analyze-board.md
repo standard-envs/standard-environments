@@ -269,7 +269,8 @@ the commit (see "Marks and the rebuild"). The writers:
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
   it projects in its commit and asks for the rebuild right after it, so nobody reads a
-  removed trial on a stale board. A task insert's row (`queued_by_insert`) removes nothing,
+  removed trial on a stale board. A task insert's row (`queued_by_insert`, which a
+  trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
   so across several families it waits for the drain, which marks its boards there; until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass) project queued families and mark the same way. Both first drop, in one
@@ -326,6 +327,22 @@ the commit (see "Marks and the rebuild"). The writers:
   group's Analyze board has no such gate (see the dataset-group sentence below). The
   migration queues every member family of every share already stored, one queue row per
   family, a one-time load that was not measured and has no cap.
+- **A benchmark is published.** An update that turns a `custom_benchmarks` row public
+  (new row `public`, old row not) queues the family of every member (all jobs).
+  `public_member()` lets every signed-in account read a published benchmark's members, so
+  a publish adds to what another owner's or creator's stored board may count, such as a
+  regrade on a version only the publish makes readable. The trigger passes a third
+  argument to `queue_score_refresh()` that sets `queued_by_insert`, since a publish
+  removes nothing: across several families its rows wait for the drain instead of
+  projecting in the publish request's commit. An unpublish, an archive or a delete
+  queues nothing; each only closes a publication, and nothing reopens an archive or
+  delete. A stored page covering a trial its reader can no longer open fails
+  `viewer_may_read_stored_page` (`stored_leaderboard.py`) and the read answers live
+  until another mark rebuilds the board. A dataset group's Analyze board has no such gate
+  (see the dataset-group sentence below). The migration queues every member family of
+  each benchmark public at the time, as added rows, a one-time repair for boards a past
+  publish left stale. Adding or removing a member of a published or shared benchmark has
+  no trigger yet.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
@@ -568,8 +585,9 @@ A dataset group's board is calculated again when:
   to `shared` (`set_visibility` refuses no dataset member), after which a share
   (`grant_share`) can give the creator read access again, so a grant stores the board
   and a revoke drops it; a grant on a benchmark holding that member (`grant_benchmark`)
-  stores it too, and its revoke queues nothing, so the stored row stays until the
-  member's family is next marked, and `_checked_dataset` (group ownership and trial
+  or that benchmark's publish stores it too, and neither its revoke nor an unpublish
+  queues anything, so the stored row stays until the member's family is next marked,
+  and `_checked_dataset` (group ownership and trial
   access, not member access) keeps serving it to the creator meanwhile. A public group
   is scored without a viewer, and a read
   without one sees only `benchmark` tasks, so a share does not move it; this comes from

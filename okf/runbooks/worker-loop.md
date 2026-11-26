@@ -1645,7 +1645,8 @@ its commit by the length of the drain. The result is the one `project_family` wr
 commit. Three cases still project in the commit: one family, a change that removes or
 hides data (`_removes`: a family-wide row a task's change or delete queued, or a gone or
 purged job), and a process with no starter, such as a migration or a script. A row an
-insert queued (`queued_by_insert`) removes nothing, so a dataset publish's new task rows,
+insert queued (`queued_by_insert`, also set by a trigger's optional third argument, as a
+benchmark publish's trigger sets it) removes nothing, so a dataset publish's new task rows,
 one family each, wait for the drain; until 2026-11-06 they projected in the publish's
 commit, which held one transaction open for hours and blocked that day's migration. The
 API, the job worker and the dataset orchestrator on beast name a starter; only the score
