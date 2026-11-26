@@ -1433,16 +1433,22 @@ holds its families. The judge pairing's store inserts a row that references the 
 so its lock step key-shares the benchmark's row first and then takes the owner's lock
 (`_lock_judge_store`, 2026-11-26). An editor that holds the row FOR UPDATE while it waits
 for the owner lock, as every member write does, can no longer deadlock with a step that
-holds the lock and waits for the row's foreign-key check. The key share does not stop a
-store for a benchmark deleted after the pass read its boards. It finds no row and goes on.
-`_rebuild_step` stops it after the lock, by one of two checks. The deletion cascades to the
-judge row, and the trigger that drops a deleted board's parts takes its mark with it. If the
-step saw that mark, `_moved` returns: the pass stores nothing and does not ask again.
-If it saw none, `computed.fresh` runs. The deleted benchmark's boards and saved groups
-cascade away, so `fresh` reads no boards, which differs from what the pairing read, and the
-pass stores nothing and asks again. A pass that read
-no boards has nothing to pair: `_judge_pairing` returns `None` and `_store_judge` inserts
-no judge row, so a deleted benchmark gets no insert from it.
+holds the lock and waits for the row's foreign-key check. A group step's lock does the
+same before its group's lock (`_lock_group` through `_share_benchmark`, 2026-11-26).
+Before that, a step held its group's placeholder row and waited on the benchmark row for
+its next partition's insert, while a group save, settings save or member edit held the
+benchmark row FOR UPDATE and its renumbering waited on the placeholder, which deadlocked.
+A group step that saw its boards' marks stops at `_moved` when the benchmark is deleted
+after the read, since the deletion cascades those boards and their marks away. The judge
+store's key share does not stop a store for a benchmark deleted after the pass read its
+boards. It finds no row and goes on. `_rebuild_step` stops it after the lock, by one of
+two checks. The deletion cascades to the judge row, and the trigger that drops a deleted
+board's parts takes its mark with it. If the step saw that mark, `_moved` returns: the
+pass stores nothing and does not ask again. If it saw none, `computed.fresh` runs. The
+deleted benchmark's boards and saved groups cascade away, so `fresh` reads no boards,
+which differs from what the pairing read, and the pass stores nothing and asks again. A
+pass that read no boards has nothing to pair: `_judge_pairing` returns `None` and
+`_store_judge` inserts no judge row, so a deleted benchmark gets no insert from it.
 A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
@@ -1522,8 +1528,10 @@ steps sum to no more than `groups_ms + judge_ms + setups_ms`; once each is round
 differ from it by a millisecond or two. The judge step stores its board through the same
 `_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
 
-- `lock_ms`: the group's advisory lock (a benchmark's, or a dataset's in the group step;
-  the dataset judge step's lock is not counted).
+- `lock_ms`: the group's locks. A benchmark's group step key-shares the benchmark's row
+  and then takes its advisory lock, so a wait behind an editor holding that row FOR UPDATE
+  counts here; a dataset's group step takes only its advisory lock, and the dataset judge
+  step's lock is not counted.
 - `leaderboard_ms`: the read of the group's whole leaderboard (`benchmark_leaderboard`,
   `score_saved_group`, `model_group_page`).
 - `selection_ms`: choosing the trials (`_selection` and `_failed_attempts` in `_document`,

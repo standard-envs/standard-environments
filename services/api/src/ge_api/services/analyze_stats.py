@@ -1113,11 +1113,23 @@ async def _take(session: AsyncSession, key: str) -> None:
     )
 
 
+async def _share_benchmark(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Key-share the benchmark's row before any of its board rows, as an editor takes
+    it first, so a store never waits on the row while holding one of them."""
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(CustomBenchmark.benchmark_id == benchmark_id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
 async def _lock_group(
     session: AsyncSession, benchmark_id: UUID, group_id: UUID
 ) -> None:
-    """Take a group's board lock, so two rebuilds of it take turns."""
+    """Key-share the benchmark, then take a group's board lock, so two rebuilds of it
+    take turns and a save holding the benchmark commits before the step locks a row."""
     with pass_lap("lock"):
+        await _share_benchmark(session, benchmark_id)
         await _take(session, f"analyze:{benchmark_id}/{group_id}")
 
 
@@ -1129,11 +1141,7 @@ async def _lock_judge(session: AsyncSession, benchmark_id: UUID) -> None:
 async def _lock_judge_store(session: AsyncSession, benchmark_id: UUID) -> None:
     """Key-share the benchmark's row, then take its judge lock, as an editor does, so
     the judge insert never waits on the row while holding the lock."""
-    await session.execute(
-        sa.select(CustomBenchmark.benchmark_id)
-        .where(CustomBenchmark.benchmark_id == benchmark_id)
-        .with_for_update(read=True, key_share=True)
-    )
+    await _share_benchmark(session, benchmark_id)
     await _lock_judge(session, benchmark_id)
 
 
@@ -1313,8 +1321,8 @@ async def _refresh_group(
         await writer.flush()
 
     # Review finding shown invalid: the judge store's cycle needs an editor waiting on
-    # a lock this step holds. No editor asks `analyze:{benchmark}/{group}`; only the
-    # group steps take it, and they take no owner lock.
+    # a lock this step holds. No editor asks `analyze:{benchmark}/{group}`, and the
+    # step key-shares its benchmark before any row (`_lock_group`), as editors do.
     return Computed(
         partial(
             _lock_group, benchmark_id=benchmark.benchmark_id, group_id=group.group_id
@@ -1834,6 +1842,10 @@ async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
 
 async def _lock_dataset_group(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock as a group's step does, counted as lock time."""
+    # Review finding shown invalid: the group step's deadlock needs an editor that holds
+    # the parent row FOR UPDATE and then renumbers a row the step holds. No dataset
+    # editor renumbers (`group_position` is only on benchmark group rows), so this
+    # step takes no key share before its lock.
     with pass_lap("lock"):
         await _lock_dataset(session, dataset_id)
 
