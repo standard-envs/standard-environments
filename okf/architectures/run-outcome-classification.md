@@ -1913,9 +1913,12 @@ directly under the round's progress line; its confirm takes an "At most N at a t
 cap, pre-filled with the subscription default when the round rides one.
 The confirm (2026-10-08) shows the round's model locked, lists each missing task as a
 re-run or a regrade, and keeps the round's judge or takes another from the launcher's
-judge picker. A round graded by several judges keeps the one that graded most of it
+judge picker. A round graded by several judges prefers the one that graded most of it
 (2026-11-12: `complete_gap` passes `_source_job` the first of the round's judges,
-which come most-used first), so a campaign converted from the round carries the most tasks. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
+which come most-used first), so a campaign converted from the round usually carries the most
+tasks. The preference ranks below funding: `_source_job` takes first the runs the caller can
+fund best, and when none of them used that judge it returns the closest one, whose judge the
+plan then carries. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
 selectors and `judge_credential_id` (validated like a launch's `env`; a credential that
 is not the caller's live one is a 409) and returns `regrades`: missing tasks whose
 caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`), ran the

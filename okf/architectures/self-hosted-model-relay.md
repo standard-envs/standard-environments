@@ -696,7 +696,7 @@ Three rules keep the recorded value the one that ran:
 A self-hosted judge's deployment samples the grading calls, so its values are
 frozen too, in `job_gateway_routes.judge_model_sampling_*` (`judge_sampling`,
 on the OpenAI protocol the verifier uses), copied by both retry paths, compared
-by `self_hosted_route_refusal` and returned as `JobRead.judge_model_sampling`.
+by `self_hosted_route_refusal` and returned as `JobSubmissionRead.judge_model_sampling`.
 
 Not covered: top-k for Anthropic-protocol agents. A run group's comparison
 fingerprint hashes the frozen model and judge sampling when set
@@ -815,7 +815,7 @@ counts as an empty list, while unrequested text settings do not affect recovery.
 
 A run records them. Submission freezes the model's settings and its lanes on the
 job's route (`model_load_` columns and `model_parallel_slots`), both retry paths
-copy them, and `JobRead` and `RunRead` return them as `model_load_settings` and
+copy them, and `JobSubmissionRead` and `RunRead` return them as `model_load_settings` and
 `model_parallel_slots`. KV cache type and extra arguments can change a model's
 answers, so those two are part of the run's configuration: `evaluation_config`
 writes them under `model_load_settings`, a key that is absent when the load set
