@@ -294,7 +294,8 @@ the commit (see "Marks and the rebuild"). The writers:
 - **A task share is granted or revoked.** An insert or delete on `task_shares` queues the
   shared version's family (all jobs), so the boards that count it mark as a visibility
   change does. A repeat grant only sets `can_edit` and `granted_by`, which no stored page
-  read depends on, so an update has no trigger.
+  read depends on, so an update has no trigger. The migration also queues the family of
+  every share already stored, as a new grant does, so a board built before it is marked.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass

@@ -18,6 +18,13 @@ FAMILIES = (
     " JOIN tasks t ON t.task_id = c.task_id"
 )
 COLUMNS = "task_id"
+#: Every family a share already names, queued as 20261027's `QUEUE_FAMILIES` queues the
+#: scored ones, so a board built before its grant is rebuilt as a new grant's is.
+QUEUE_SHARED = (
+    "INSERT INTO score_refresh_queue(task_org, task_name)"
+    " SELECT DISTINCT t.org, t.name FROM task_shares s"
+    " JOIN tasks t ON t.task_id = s.task_id"
+)
 
 # Review (CWE-200, a share change flips a public board's `scores_updating`) does not
 # hold: a `tasks` insert or delete of any version, private too, already queues the same
@@ -32,7 +39,8 @@ EVENTS = (
 
 
 def upgrade() -> None:
-    """Queue the shared task's family on each share insert and delete."""
+    """Queue the shared task's family on each share insert and delete, and for each
+    share already stored."""
     argument = FAMILIES.replace("'", "''")
     for event, transition in EVENTS:
         op.execute(
@@ -40,6 +48,7 @@ def upgrade() -> None:
             f" ON task_shares REFERENCING {transition} FOR EACH STATEMENT"
             f" EXECUTE FUNCTION queue_score_refresh('{argument}', '{COLUMNS}')"
         )
+    op.execute(QUEUE_SHARED)
 
 
 def downgrade() -> None:
