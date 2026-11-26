@@ -388,6 +388,11 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     # The setup's job-less rows drain first, as their own commits would, so the score
     # takes the branch that passes its jobs (`_project_and_mark`) and asks each builder.
     await drain_score_queue(session, rebuild=False)
+    # That drain marked every holder; only the scored drain's marks may remain.
+    await session.execute(
+        sa.delete(AnalyzeBoardPart).where(AnalyzeBoardPart.part == MARK)
+    )
+    await session.commit()
     connection = (await session.connection()).sync_connection
     before = connection.connection.dbapi_connection
     refused: list[str] = []
@@ -411,6 +416,9 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     )
     failed = sa.select(sa.func.count()).where(ScoreRefreshQueue.failed_at.is_not(None))
     assert await session.scalar(failed) == 0
+    # Projected rows are dequeued, so an empty queue is the projection's outcome.
+    left = sa.select(sa.func.count()).select_from(ScoreRefreshQueue)
+    assert await session.scalar(left) == 0
     last = (await _boards(session, [("benchmark", holders[-1])]))[
         "benchmark", holders[-1]
     ]

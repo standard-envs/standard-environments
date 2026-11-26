@@ -209,9 +209,10 @@ the commit (see "Marks and the rebuild"). The writers:
   builders in one change reach the parameter limit. The select is sent whole, and only
   when asyncpg refuses it for that limit (`_answered` in `analyze_parts.py`) are its
   arms asked in halves, so the change projects on the same connection and transaction.
-  Counting binds before every send added 64 to 135 ms per drain at 30 builders. A
-  drain's statements then grow with neither the holders nor how many users own them.
-  Before this, each of 30 owners added four statements.
+  Counting binds before every send added 64 to 135 ms per drain at 30 builders. Below
+  that limit a drain's statements grow with neither the holders nor how many users own
+  them; past it each refusal adds a statement per half, and a half still past the limit
+  splits again. Before this, each of 30 owners added four statements.
   The pause-only /rounds check still issues reads per eligible idle benchmark
   (`_rounds_owners` with `held_only` reads its owner's account and stored page).
   `db_ms` measures elapsed time within the driver's cursor calls during

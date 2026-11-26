@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the per-builder union paragraph (lines 196-216) against analyze_parts.py _read_change/_answered/_too_many_binds, analyze_stats.py mark_family_boards (views from jobs) and score_projection.py _plan/_project_and_mark (:1265, :1314, :1325, :1335); bind counts compiled offline per role and confirmed by a 1,001-builder drain (42,043 binds refused, halves 21,001/21,043). The rest of the note was not re-read."
   details: "Bind figures corrected to 40 per contributor or lab arm and 11 per admin or dev arm with one shared jobs bind, about 820 contributor builders to the limit; the community figure removed (the public pool is one arm); added that only a drain passing jobs asks each builder and a family-wide row marks without asking."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:00:09.594941Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph's statement-count sentence against analyze_parts.py _answered (sends the arms whole, and on a bind refusal recurses on each half, which can refuse and split again). The rest of the note was not re-read."
+  details: "Statement count now holds below the bind limit only: past it each refusal adds a statement per half and a half still past the limit splits again (Devin review on #2811)."
