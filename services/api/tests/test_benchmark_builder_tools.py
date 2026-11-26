@@ -32,7 +32,11 @@ from ge_api.services.authoring import (
     create_or_resume_fork_draft,
     write_draft_file,
 )
-from ge_api.services.benchmark_builder_tools import UNTRUSTED, BuilderTools
+from ge_api.services.benchmark_builder_tools import (
+    UNTRUSTED,
+    BuilderTools,
+    lock_built_benchmark,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
@@ -1731,6 +1735,78 @@ async def test_a_superseded_pick_comes_back_stale_naming_its_successor(
     stale = built["stale"][str(parents[0].task_id)]
     assert stale["successor_id"] == str(parents[2].task_id)
     assert stale["successor"] == parents[2].qualified_name
+
+
+async def _named_like(session, storage, tmp_path, task: Task, org: str) -> Task:
+    """A catalog task named like *task* under *org*, in *task*'s published benchmark."""
+    row = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == task.task_id
+        )
+    )
+    assert row is not None
+    last = await session.scalar(
+        sa.select(sa.func.max(CanonicalDatasetTask.ordinal)).where(
+            CanonicalDatasetTask.dataset_id == row.dataset_id
+        )
+    )
+    slug = f"{org}-{task.name}"
+    root = write_bundle(tmp_path / slug, name=f"{org}/{task.name}")
+    twin = (await ingest_bundle(session, storage, CURATOR, root, layered=True)).task
+    twin.provenance = TaskProvenance.BENCHMARK_REFERENCE
+    twin.state = ReviewState.ACCEPTED
+    twin.visibility = TaskVisibility.BENCHMARK
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=row.dataset_id,
+            ordinal=last + 1,
+            source_task_id=slug,
+            harbor_name=f"{org}/{task.name}",
+            bundle_path=f"tasks/{slug}",
+            task_id=twin.task_id,
+            task_digest=twin.digest,
+            bundle_manifest_digest=_digest(slug),
+            step_count=1,
+            verifier_environment_mode="shared",
+            environment_type="docker",
+            criterion_count=1,
+            dimensions=["correctness"],
+            app_identities=[],
+        )
+    )
+    await session.flush()
+    return twin
+
+
+async def test_a_stale_pick_keeps_a_live_namesake_inside_the_lock(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The lock names a fork for a stale pick too, so a live pick of the same name,
+    named `-fork-2` there, still forks inside it as `-fork` once the stale one drops."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    twin = await _named_like(session, bundle_storage, tmp_path, parents[0], "beta")
+    stale, live = sorted((parents[0], twin), key=lambda task: task.task_id)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, [stale, live])
+    stale.superseded_by_task_id = parents[1].task_id
+    await session.flush()
+    lock = await lock_built_benchmark(
+        session, OWNER, bundle_storage, chat, "build_benchmark", {"list_id": list_id}
+    )
+    assert lock is not None
+    builder = BuilderTools(session, bundle_storage, OWNER, chat, tools.turn, lock)
+
+    try:
+        built = await builder.call("build_benchmark", {"list_id": list_id})
+    except forks.ForkSetChanged as exc:
+        pytest.fail(f"RED-WITNESS builder-stale-namesake {exc}")
+
+    held = sorted(name for org, name in lock.identities if org == OWNER.user_id)
+    assert held == [f"{live.name}-fork", f"{live.name}-fork-2"]
+    assert built["status"] == "built", built
+    assert list(built["added"]) == [str(live.task_id)], built
+    assert list(built["stale"]) == [str(stale.task_id)], built
+    assert await _member_names(session, chat) == [f"{live.name}-fork"]
 
 
 async def test_a_pick_replaced_twice_names_the_current_version(

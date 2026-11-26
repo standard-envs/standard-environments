@@ -6,6 +6,7 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from test_benchmark_builder_tools import (
     OWNER,
     REWORDED,
@@ -17,7 +18,7 @@ from test_benchmark_builder_tools import (
     _republished,
 )
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import CustomBenchmarkTask, Task
 from ge_api.services import fork_lineage
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.benchmark_builder_tools import BuilderTools, lock_built_benchmark
@@ -243,21 +244,47 @@ async def test_only_a_line_missing_a_version_has_its_files_read(
     assert counting.reads == alone_reads
 
 
+@pytest.mark.parametrize("edited", [False, True])
 async def test_a_build_reads_a_lost_version_members_files_once(
-    session, users, bundle_storage, tmp_path, monkeypatch
+    session, users, bundle_storage, tmp_path, monkeypatch, edited
 ) -> None:
     """The lock and the build both judge the members, as the route runs them in one
-    request; a member whose line lost a version has its files read once."""
+    request; a member whose line lost a version has its files read once, either way."""
     parents = await _parents(session, bundle_storage, tmp_path, 2)
     chat = await _chat(session)
     _, members = await _built(session, bundle_storage, chat, parents)
-    newer = await _republished(session, bundle_storage, tmp_path, parents[1])
     first = await session.get(Task, members[1])
     assert first is not None
+    head = first
+    if edited:
+        head = await _pushed_edit(session, bundle_storage, tmp_path, first)
+        # Review finding shown invalid: `_built` lists a 2-pick build's members by
+        # ordinal, so `first` holds the last one (1); after its delete `_added` counts
+        # 1 member and writes ordinal 1, which is free again.
+        await session.execute(
+            sa.delete(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.task_id == first.task_id
+            )
+        )
+        await _added(session, chat, head)
+    newer = await _republished(session, bundle_storage, tmp_path, parents[1])
     updated = await apply_update(
-        session, bundle_storage, OWNER, first.task_id, to_version=2
+        session,
+        bundle_storage,
+        OWNER,
+        head.task_id,
+        to_version=2,
+        keep_fork=["instruction.md"] if edited else [],
     )
-    await _removed(session, first)
+    await _removed(session, head)
+    live = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == chat.built_benchmark_id
+        )
+    )
+    assert set(live) == {members[0], updated.task_id}
+    verdict = set() if edited else {updated.task_id}
+    assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == verdict
     picks = [parents[0], newer]
     tools, later = await _replied(session, bundle_storage, chat, picks)
     conflict = await tools.call("build_benchmark", {"list_id": later})

@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     TaskDraft,
 )
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.fork_updates import holds_origin_files
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.bundle import bundle_entries, read_bundle_files
 from ge_core.layer_manifest import CONTENT_TYPE, LEGACY_VERSION, _encode
@@ -492,6 +493,42 @@ async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_ver
     assert head.archive_digest is not None
     notes = await read_bundle_files(bundle_storage, head.archive_digest, [NOTES])
     assert notes == {NOTES: b"Revised notes.\n"}
+
+
+async def test_an_in_place_update_reaches_only_a_fork_its_files_judge_edited(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An Update that writes a benchmark member's files in place finds it already edited
+    from its origin, so the builder's file verdict on it is false before and after."""
+    origin = await _origin(
+        session, bundle_storage, tmp_path / "v1", {NOTES: "First notes.\n"}
+    )
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    edited_id = await _save(
+        client, await _edit(client, fork_id, "instruction.md", "Shared wording.\n")
+    )
+    edited = await session.get(Task, UUID(edited_id))
+    assert edited is not None
+    await session.refresh(edited)
+    owner = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
+    stored = (edited.digest, edited.archive_digest)
+    before = await holds_origin_files(session, owner, bundle_storage, edited)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "Shared wording.\n", NOTES: "Revised notes.\n"},
+    )
+
+    applied = await _update(client, edited_id)
+
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == edited_id
+    head = await _current(session, client, edited_id)
+    assert head.digest == stored[0] and head.archive_digest != stored[1]
+    after = await holds_origin_files(session, owner, bundle_storage, head)
+    assert before is False
+    assert after is False
 
 
 @pytest.mark.parametrize(
