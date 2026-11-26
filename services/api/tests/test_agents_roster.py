@@ -4944,6 +4944,22 @@ async def test_a_harness_without_a_release_row_offers_no_versions(
     assert items["aider"]["harness_versions"] is None
 
 
+async def test_roster_release_suggestions_select_only_version_strings(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The roster query projects versions without reading installer artifacts."""
+    from ge_api.services.agents import _harness_versions
+
+    await _catalog_releases(session, "antigravity-cli", [("1.5.18", 0, False)])
+    query = AsyncMock(wraps=session.scalars)
+    monkeypatch.setattr(session, "scalars", query)
+
+    await _harness_versions(session, "antigravity-cli")
+
+    query.assert_awaited_once()
+    assert list(query.await_args.args[0].selected_columns.keys()) == ["version"]
+
+
 async def test_roster_checks_the_pin_before_reading_an_unversioned_model_list(
     client: httpx.AsyncClient,
     api_app,

@@ -32,7 +32,7 @@ from ge_api.services.credentials import (
     preferred_credential,
     unusable_reason,
 )
-from ge_api.services.harness_releases import last_synced_at, newest_releases
+from ge_api.services.harness_releases import last_synced_at, live_release_versions
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_scope,
@@ -285,10 +285,10 @@ async def _harness_versions(
     """The picker's live releases, or None when the harness cannot be pinned."""
     if harness_release(harness) is None:
         return None
-    releases = await newest_releases(session, harness)
+    versions = await live_release_versions(session, harness)
     return HarnessVersionsRead(
-        versions=[release.version for release in releases],
-        newest_version=releases[0].version if releases else None,
+        versions=versions,
+        newest_version=versions[0] if versions else None,
         synced_at=await last_synced_at(session, harness),
     )
 

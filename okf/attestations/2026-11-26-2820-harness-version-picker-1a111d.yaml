@@ -257,3 +257,24 @@
   status: pass
   method: "Read the version-specific agent read against the list_agents feature guard, list_agent_roster exception path, and the user-listed catalog test with two sign-ins and no default. The rest of the schema was outside this verification."
   details: "Restored exact-release validation for a user-listed model catalog even when the picker is off and no sign-in derives a list."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/lane4"
+  at: "2026-11-26T18:45:19.797854Z"
+  kind: reread
+  status: pass
+  method: "Read Freezing a launch against _harness_versions, the new scalar query, and the unchanged newest-release and freeze calls. The rest of the note was outside this verification."
+  details: "The roster now selects just live version strings. The launch code continues to use the same release lookup and installer data."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T18:45:21.386743Z"
+  kind: reread
+  status: pass
+  method: "Read the version-specific roster paragraph against listing_key and the flag-off compatibility guard. The rest of the schema was outside this verification."
+  details: "Clarified that the flag-off check applies to version-specific model lists."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-26T18:45:22.973192Z"
+  kind: reread
+  status: pass
+  method: "Read Joining against the launcher refusal and Start campaign disabled conditions. The rest of the architecture was outside this verification."
+  details: "Campaign start now blocks on an unresolved version in the client before submit."

@@ -158,6 +158,8 @@ function targetsOnListedModels(
   return changed ? next : targets;
 }
 
+/** An available harness's target. Version-first mode allows the card to choose
+ *  a release before it has a model to select. */
 function targetFor(
   agent: AgentRosterEntry,
   preferredModel?: string,

@@ -92,6 +92,8 @@ An image build resolves its baked CLIs from the same listings, so Build images a
 
 ## Freezing a launch
 
+The roster reads the live release version strings for suggestions. Launch admission reads the pinned release's installer data when it needs it.
+
 The shared Version field suggests every live release from the roster, newest first. An exact version typed on a benchmark or campaign launch card uses the same catalog and version-shape check as a suggestion. The card shows the refusal for an unknown release. Campaign joins keep the host's pin. Clearing a version restores the newest release the card shows.
 
 The roster checks exact versions before reading model choices for pickable harnesses while version picking is enabled. A recorded, withdrawn release still passes this check. The version switch and each installer's release row determine which harnesses get this early check.

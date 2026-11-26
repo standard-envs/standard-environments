@@ -1162,22 +1162,35 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
-  it("asks for a cataloged release when starting a campaign without suggestions", async () => {
+  it("starts a campaign with no suggestions only after a cataloged release is entered", async () => {
     const { row } = stubCodexVersionRoster();
     stubAgentRoster({
       items: [{ ...row, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
     });
     const user = userEvent.setup();
+    const submit = vi.fn().mockResolvedValue(undefined);
     await renderLauncher(DATASET_ID, "dev-contributor", true, {
       taskSelection: { mode: "subset", taskIds: [task(1).id] },
       selectedTaskCount: 1,
       totalTaskCount: 1,
-      campaign: { setup: null, action: "Start campaign", intent: "start", submit: vi.fn() },
+      campaign: { setup: null, action: "Start campaign", intent: "start", submit },
     });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
 
     expect(await screen.findByText("Enter a cataloged release to start the campaign.")).toBeVisible();
     expect(screen.queryByText(/The launch chooses the version/)).not.toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Start campaign" });
+    expect(start).toBeDisabled();
+    await user.click(start);
+    expect(submit).not.toHaveBeenCalled();
+
+    await typeHarnessVersion(user, screen.getByRole("combobox", { name: "codex version" }), "0.155.0");
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ harnessVersions: { codex: "0.155.0" } }),
+      expect.any(String),
+    ));
   });
 
   it.each(["0.155.0", "0.155.999"])(

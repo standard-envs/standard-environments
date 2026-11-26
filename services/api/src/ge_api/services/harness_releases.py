@@ -30,6 +30,7 @@ __all__ = [
     "HarnessSyncOutcome",
     "HarnessSyncReport",
     "sync_harness_releases",
+    "live_release_versions",
     "newest_releases",
     "newest_release",
     "is_cataloged",
@@ -203,11 +204,9 @@ async def sync_harness_releases(
             await client.aclose()
 
 
-async def newest_releases(
-    session: AsyncSession, harness: str, limit: int | None = None
-) -> list[HarnessReleaseRow]:
-    """*harness*'s live releases, newest `published_at` first, then later first seen."""
-    result = await session.scalars(
+def _ordered_live_releases(harness: str) -> sa.Select[tuple[HarnessReleaseRow]]:
+    """The shared live release filter and ordering for a harness."""
+    return (
         sa.select(HarnessReleaseRow)
         .where(
             HarnessReleaseRow.harness == harness,
@@ -217,8 +216,22 @@ async def newest_releases(
             HarnessReleaseRow.published_at.desc(),
             HarnessReleaseRow.first_seen_at.desc(),
         )
-        .limit(limit)
     )
+
+
+async def live_release_versions(session: AsyncSession, harness: str) -> list[str]:
+    """Read the picker's live version strings in newest-first order."""
+    values = await session.scalars(
+        _ordered_live_releases(harness).with_only_columns(HarnessReleaseRow.version)
+    )
+    return list(values)
+
+
+async def newest_releases(
+    session: AsyncSession, harness: str, limit: int | None = None
+) -> list[HarnessReleaseRow]:
+    """*harness*'s live releases, newest `published_at` first, then later first seen."""
+    result = await session.scalars(_ordered_live_releases(harness).limit(limit))
     return list(result)
 
 

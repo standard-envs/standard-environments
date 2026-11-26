@@ -289,8 +289,8 @@ It reads the roster twice, both through `GET /agents` and one assembly
   refuses an uncataloged release before reading any model list, including when it
   shares one list across releases. With version picking off, and for harnesses
   without a release row, the request follows the ordinary model-list rules.
-  A user-listed catalog still checks the supplied version when several sign-ins
-  leave no default model list to read (#1784).
+  A version-specific user-listed catalog still checks the supplied version when
+  several sign-ins leave no default model list to read (#1784).
 - Since 2026-11-13 (#1784) a full read derives a choice's model list only for the
   preferred choice and each credential a repeatable `credential=<id>` names. Every other
   choice is still offered, with an empty catalog and no `reason`, and costs no provider

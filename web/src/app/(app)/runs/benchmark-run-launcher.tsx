@@ -22,6 +22,7 @@ import {
   cardRow,
   harnessVersionsFor,
   harnessVersionRefusalIndex,
+  resolvedHarnessVersion,
   rowKeyOf,
   siblingDuplicateRefusal,
   siblingRunGroups,
@@ -417,6 +418,9 @@ function BenchmarkRunLauncherIntent({
       : null) ??
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
+    (campaign && !locked && targets.some((target) => !resolvedHarnessVersion(roster, target))
+      ? "Choose a cataloged harness release to start the campaign."
+      : null) ??
     siblingDuplicateRefusal(roster, targets) ??
     (chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
       .map((group) =>
