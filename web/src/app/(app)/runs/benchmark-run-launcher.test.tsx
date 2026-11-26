@@ -19,6 +19,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+import { PRESETS, setIdentity } from "@/lib/identity-store";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, asPickedCards } from "./benchmark-run-launcher";
 
@@ -5156,5 +5157,54 @@ describe("BenchmarkRunLauncher kept picks", () => {
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
     expect(screen.getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
+  });
+});
+
+describe("Run Harbor Checks on the launch panel", () => {
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ detail: "no Harbor checks sweep" }, { status: 404 })),
+    );
+    setIdentity(PRESETS.contributor);
+  });
+
+  afterEach(() => {
+    setIdentity(PRESETS.contributor);
+  });
+
+  it("hides the button on a library benchmark until the viewer is an admin", async () => {
+    const selection = { taskSelection: { mode: "all" as const }, selectedTaskCount: 1, totalTaskCount: 1 };
+    const hidden = await renderLauncher(DATASET_ID, "dev-contributor", false, selection);
+    expect(screen.queryByRole("button", { name: "Run Harbor Checks" })).toBeNull();
+    hidden.unmount();
+
+    setIdentity(PRESETS.admin);
+    await renderLauncher(DATASET_ID, "dev-admin", false, selection);
+    expect(await screen.findByRole("button", { name: "Run Harbor Checks" })).toBeInTheDocument();
+  });
+
+  it("hides the button on a campaign and on prompt arms", async () => {
+    setIdentity(PRESETS.admin);
+    const selection = { taskSelection: { mode: "all" as const }, selectedTaskCount: 1, totalTaskCount: 1 };
+    const campaign = await renderLauncher(DATASET_ID, "dev-admin", false, {
+      ...selection,
+      campaign: { setup: null, action: "Start campaign", intent: "start", submit: async () => {} },
+    });
+    expect(screen.queryByRole("button", { name: "Run Harbor Checks" })).toBeNull();
+    campaign.unmount();
+
+    await renderLauncher(DATASET_ID, "dev-admin", false, {
+      ...selection,
+      promptArms: { committedOverlayId: null, editedOverlayId: null, taskDrafts: {} },
+    });
+    expect(screen.queryByRole("button", { name: "Run Harbor Checks" })).toBeNull();
   });
 });

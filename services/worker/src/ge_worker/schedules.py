@@ -124,6 +124,14 @@ def housekeeping(
             "A relay can miss CloseProxy and lapse after its last heartbeat.",
         ),
         Sweep(
+            "harbor-check-sweeps",
+            reconcile,
+            "continue_harbor_check_sweeps",
+            Kind.OWN_EVENT,
+            "A Harbor checks job's end enqueues the sweep's next task; this "
+            "continues one a commit missed.",
+        ),
+        Sweep(
             "orphan-reconcile",
             timedelta(minutes=5),
             "reconcile_orphans",

@@ -10,6 +10,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import DraftRevision, Task, UserCredential
@@ -33,6 +34,8 @@ from ge_api.schemas import (
     HarborChecksRunRead,
     PluginPickWrite,
     PluginSettingsWrite,
+    RunGroupAllSelection,
+    RunGroupSubsetSelection,
     SandboxSelection,
 )
 from ge_api.services.authoring import (
@@ -53,6 +56,16 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.gate import GateRunRefused, _GateSubject
+from ge_api.services.harbor_check_sweeps import (
+    HarborSweepNotFound,
+    HarborSweepRefused,
+    _custom_tasks,
+    _dataset_tasks,
+    cancel_harbor_check_sweep,
+    latest_sweep,
+    start_harbor_check_sweep,
+    sweep_tasks,
+)
 from ge_api.services.harbor_checks import (
     HarborChecksCard,
     HarborChecksRefused,
@@ -553,3 +566,248 @@ async def put_harbor_checks_settings(
     with _save_refusals():
         await save_checker_settings(session, principal, body.launch, _written(body))
     return await _pick_read(session, principal)
+
+
+class HarborCheckSweepTaskRead(BaseModel):
+    """One task on a benchmark sweep and the state of its card."""
+
+    task_id: UUID
+    name: str
+    state: str
+    job_id: UUID | None = None
+    passed: bool | None = None
+
+
+class HarborCheckSweepRead(BaseModel):
+    """The sweep the benchmark page lists."""
+
+    sweep_id: UUID
+    status: str
+    stop_reason: str | None
+    tasks: list[HarborCheckSweepTaskRead]
+
+
+class HarborCheckSweepRequest(BaseModel):
+    """The tasks to check: the whole benchmark, or the current selection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    selection: RunGroupAllSelection | RunGroupSubsetSelection
+
+
+def _selected(body: HarborCheckSweepRequest) -> set[UUID] | None:
+    """The subset's ids, or None when the press names the whole benchmark."""
+    if isinstance(body.selection, RunGroupSubsetSelection):
+        return set(body.selection.task_ids)
+    return None
+
+
+async def _sweep_body(session: DbSession, sweep: Any) -> HarborCheckSweepRead:
+    """The sweep and each task's card state."""
+    return HarborCheckSweepRead(
+        sweep_id=sweep.sweep_id,
+        status=sweep.status,
+        stop_reason=sweep.stop_reason,
+        tasks=[
+            HarborCheckSweepTaskRead(
+                task_id=view.task_id,
+                name=view.name,
+                state=view.state,
+                job_id=view.job_id,
+                passed=view.passed,
+            )
+            for view in await sweep_tasks(session, sweep)
+        ],
+    )
+
+
+async def _start_sweep(
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+    principal: CurrentUser,
+    *,
+    source_kind: str,
+    source_id: UUID,
+    tasks: list[Any],
+) -> HarborCheckSweepRead:
+    """Queue the sweep, mapping a refusal to the status the client can act on."""
+    try:
+        sweep = await start_harbor_check_sweep(
+            session,
+            services,
+            principal,
+            source_kind=source_kind,
+            source_id=source_id,
+            tasks=tasks,
+            estimated_usd=_estimate(settings),
+            catalogs=catalogs,
+            image_publisher=image_publisher,
+            image_liveness=image_liveness,
+        )
+    except HarborSweepNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except HarborSweepRefused as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+    return await _sweep_body(session, sweep)
+
+
+@router.post(
+    "/datasets/{dataset_id}/harbor-checks",
+    response_model=HarborCheckSweepRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Run Harbor checks on a library benchmark's selection",
+)
+async def run_dataset_harbor_checks(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+    dataset_id: UUID,
+    body: HarborCheckSweepRequest,
+) -> HarborCheckSweepRead:
+    """An admin presses the library on the admin pick; anyone else is refused."""
+    if not principal.is_admin:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="only an admin can run Harbor checks on a library benchmark",
+        )
+    try:
+        tasks = await _dataset_tasks(session, principal, dataset_id, _selected(body))
+    except HarborSweepNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except HarborSweepRefused as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+    return await _start_sweep(
+        session,
+        services,
+        settings,
+        catalogs,
+        image_publisher,
+        image_liveness,
+        principal,
+        source_kind="dataset",
+        source_id=dataset_id,
+        tasks=tasks,
+    )
+
+
+@router.get(
+    "/datasets/{dataset_id}/harbor-checks",
+    response_model=HarborCheckSweepRead,
+    summary="The library benchmark's latest Harbor checks sweep",
+)
+async def get_dataset_harbor_checks(
+    principal: CurrentUser, session: DbSession, dataset_id: UUID
+) -> HarborCheckSweepRead:
+    """Anyone signed in can read the sweep; the cards stay on the tasks."""
+    del principal
+    sweep = await latest_sweep(session, "dataset", dataset_id)
+    if sweep is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
+    return await _sweep_body(session, sweep)
+
+
+@router.post(
+    "/datasets/{dataset_id}/harbor-checks/cancel",
+    response_model=HarborCheckSweepRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel a library benchmark's Harbor checks sweep",
+)
+async def cancel_dataset_harbor_checks(
+    principal: CurrentUser, session: DbSession, dataset_id: UUID
+) -> HarborCheckSweepRead:
+    """Stop enqueueing and cancel the in-flight job; finished cards stay."""
+    sweep = await latest_sweep(session, "dataset", dataset_id)
+    if sweep is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
+    try:
+        sweep = await cancel_harbor_check_sweep(session, principal, sweep)
+    except HarborSweepRefused as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+    return await _sweep_body(session, sweep)
+
+
+@router.post(
+    "/custom-benchmarks/{benchmark_id}/harbor-checks",
+    response_model=HarborCheckSweepRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Run Harbor checks on a custom benchmark's selection",
+)
+async def run_custom_harbor_checks(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+    benchmark_id: UUID,
+    body: HarborCheckSweepRequest,
+) -> HarborCheckSweepRead:
+    """The presser pays with their own Harbor checks pick."""
+    try:
+        tasks = await _custom_tasks(session, principal, benchmark_id, _selected(body))
+    except HarborSweepNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except HarborSweepRefused as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+    return await _start_sweep(
+        session,
+        services,
+        settings,
+        catalogs,
+        image_publisher,
+        image_liveness,
+        principal,
+        source_kind="custom",
+        source_id=benchmark_id,
+        tasks=tasks,
+    )
+
+
+@router.get(
+    "/custom-benchmarks/{benchmark_id}/harbor-checks",
+    response_model=HarborCheckSweepRead,
+    summary="A custom benchmark's latest Harbor checks sweep",
+)
+async def get_custom_harbor_checks(
+    principal: CurrentUser, session: DbSession, benchmark_id: UUID
+) -> HarborCheckSweepRead:
+    """Someone who can launch the benchmark can read its sweep."""
+    try:
+        await _custom_tasks(session, principal, benchmark_id, None)
+    except HarborSweepNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except HarborSweepRefused as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+    sweep = await latest_sweep(session, "custom", benchmark_id)
+    if sweep is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
+    return await _sweep_body(session, sweep)
+
+
+@router.post(
+    "/custom-benchmarks/{benchmark_id}/harbor-checks/cancel",
+    response_model=HarborCheckSweepRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel a custom benchmark's Harbor checks sweep",
+)
+async def cancel_custom_harbor_checks(
+    principal: CurrentUser, session: DbSession, benchmark_id: UUID
+) -> HarborCheckSweepRead:
+    """Stop enqueueing and cancel the in-flight job; finished cards stay."""
+    sweep = await latest_sweep(session, "custom", benchmark_id)
+    if sweep is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
+    try:
+        sweep = await cancel_harbor_check_sweep(session, principal, sweep)
+    except HarborSweepRefused as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+    return await _sweep_body(session, sweep)

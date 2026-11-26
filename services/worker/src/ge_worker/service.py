@@ -4285,6 +4285,7 @@ class JobService:
             await record_harbor_checks(
                 session, job.job_id, run_status=status, output_dir=None
             )
+            await self._advance_harbor_check_sweep(session, job.job_id)
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
         await self._end_judge_route(session, job.job_id)
@@ -4893,6 +4894,7 @@ class JobService:
                     output_dir=output_dir,
                     scrub=scrub,
                 )
+                await self._advance_harbor_check_sweep(session, job.job_id)
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):
                     logger.exception(
@@ -5474,6 +5476,7 @@ class JobService:
                 await record_harbor_checks(
                     session, job.job_id, run_status=RunStatus.FAILED, output_dir=None
                 )
+                await self._advance_harbor_check_sweep(session, job.job_id)
             except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
                 logger.exception("gate failure bookkeeping failed for %s", job.job_id)
                 await session.flush()
@@ -8193,6 +8196,44 @@ class JobService:
         """Give each newly complete community round a stored id; record changed ones."""
         async with self._sessionmaker() as session:
             return await register_completed_rounds(session)
+
+    async def _advance_harbor_check_sweep(
+        self, session: AsyncSession, job_id: UUID
+    ) -> None:
+        """Enqueue the benchmark sweep's next task now that *job_id* has ended."""
+        from ge_api.services.harbor_check_sweeps import advance_harbor_check_sweep
+
+        async def publish(dataset: str) -> tuple[str, str | None] | None:
+            """Start the image publish an admin's later task may wait on."""
+            started = await self._images_client().start_images(dataset)
+            return started.workflow_id, started.run_id
+
+        await advance_harbor_check_sweep(
+            session,
+            self._services,
+            job_id,
+            catalogs=self._model_catalogs,
+            image_publisher=publish,
+        )
+
+    async def continue_harbor_check_sweeps(self) -> int:
+        """Continue sweeps whose job ended without the next task being queued."""
+        from ge_api.services.harbor_check_sweeps import reconcile_harbor_check_sweeps
+
+        async def publish(dataset: str) -> tuple[str, str | None] | None:
+            """Start the image publish an admin's later task may wait on."""
+            started = await self._images_client().start_images(dataset)
+            return started.workflow_id, started.run_id
+
+        async with self._sessionmaker() as session:
+            moved = await reconcile_harbor_check_sweeps(
+                session,
+                self._services,
+                catalogs=self._model_catalogs,
+                image_publisher=publish,
+            )
+            await session.commit()
+            return moved
 
     async def reconcile_campaigns(self) -> int:
         """Repair campaign cells a commit missed, publish the finished ones, and measure

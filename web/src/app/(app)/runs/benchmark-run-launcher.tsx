@@ -60,7 +60,9 @@ import {
 import type { CampaignSetup } from "@/data/campaigns-client";
 import { lockedTarget, seedTarget } from "@/lib/campaign-target";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+import { useIdentity } from "@/lib/identity";
 
+import { HarborCheckSweepControl, harborCheckSweepOffered } from "./harbor-check-sweep-button";
 import { SkillOverlayStep } from "./skill-overlay-step";
 
 const MAX_ROUNDS = 8;
@@ -250,6 +252,14 @@ function BenchmarkRunLauncherIntent({
   resultKey?: string;
 }) {
   const queryClient = useQueryClient();
+  const { capabilities } = useIdentity();
+  const offerHarborChecks = harborCheckSweepOffered(
+    source,
+    taskSelection,
+    Boolean(campaign),
+    Boolean(promptArms),
+    capabilities.isAdmin,
+  );
   const modelSettings = useModelSettings();
   const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);
@@ -1227,6 +1237,14 @@ function BenchmarkRunLauncherIntent({
             </Button>
             {campaign?.beside}
           </div>
+          {offerHarborChecks && taskSelection ? (
+            <HarborCheckSweepControl
+              source={source}
+              devUserId={devUserId}
+              selection={taskSelection}
+              disabled={selectedCount === 0}
+            />
+          ) : null}
           {campaign?.notice ? (
             <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{campaign.notice}</p>
           ) : null}

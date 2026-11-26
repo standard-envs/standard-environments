@@ -746,3 +746,57 @@ class HarborCheckRun(Base):
     passed: Mapped[bool | None] = mapped_column(sa.Boolean)
     recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
+
+
+class HarborCheckSweep(Base):
+    """One benchmark press: the tasks in order, and the single job it is waiting on."""
+
+    __tablename__ = "harbor_check_sweeps"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "source_kind IN ('dataset', 'custom')", name="harbor_sweep_source_known"
+        ),
+        sa.CheckConstraint(
+            "status IN ('running', 'done', 'stopped', 'cancelled')",
+            name="harbor_sweep_status_known",
+        ),
+        sa.CheckConstraint("next_index >= 0", name="harbor_sweep_index_nonnegative"),
+        sa.Index(
+            "ix_harbor_check_sweeps_current_job",
+            "current_job_id",
+            postgresql_where=sa.text("status = 'running'"),
+        ),
+    )
+
+    sweep_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    source_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    pressed_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    submitted_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    agent_options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
+    credential_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    estimated_usd: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    publish_images: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    task_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    job_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(sa.Uuid), nullable=False, server_default=sa.text("'{}'::uuid[]")
+    )
+    #: The task `current_job_id` is checking; the next claim moves it forward.
+    next_index: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    #: The job this sweep waits on. Null before the first claim and after it stops.
+    current_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    status: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default=sa.text("'running'")
+    )
+    stop_reason: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()

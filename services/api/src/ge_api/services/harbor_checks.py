@@ -488,6 +488,7 @@ async def enqueue_harbor_checks(
     catalogs: ModelCatalogService | None = None,
     judged: bool = False,
     pressed_by: str,
+    job_id: UUID | None = None,
 ) -> GateEnqueueResult:
     """Queue one run for a locked subject on the checker *pick*, run as *submitted_by*
     and pressed by *pressed_by*, who alone names a judge if they are the owner."""
@@ -522,7 +523,7 @@ async def enqueue_harbor_checks(
     # The CLI's own model id for a sign-in; the own-key row's name for a gateway key.
     named = picked_model(saved_model, pick.picked_model, credential)
     model = named.cli_model
-    job_id = uuid4()
+    job_id = job_id or uuid4()
     bindings: dict[CredentialRole, UUID] = {}
     route, channel, gateway_model = None, None, None
     through_gateway = picks_through_gateway(agent, credential)

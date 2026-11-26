@@ -559,7 +559,9 @@ it), `OUTSIDE_SYSTEM` (a system that sends no message) and `KNOWN_TIME` (a lease
 rule 11). A row holding work of two kinds names both until a later PR splits it.
 `test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones` holds the exact list of
 `OWN_EVENT` rows, so adding one fails the test until someone lists it on purpose; each PR that
-removes one shortens the list.
+removes one shortens the list. `harbor-check-sweeps` is one of them: a Harbor checks job's end
+enqueues the benchmark sweep's next task, and this row continues one a commit missed, on the
+reconcile cadence.
 `JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
 result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
 reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the three

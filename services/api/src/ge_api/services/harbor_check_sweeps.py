@@ -1,0 +1,622 @@
+"""One benchmark press chains Harbor checks, one task at a time, without a lock."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.analysis_targets import PluginLaunch
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CustomBenchmarkTask,
+    Dataset,
+    HarborCheckRun,
+    HarborCheckSweep,
+    JobSubmission,
+    Task,
+    UserCredential,
+    ValidityGateRun,
+)
+from ge_api.schemas import SandboxSelection
+from ge_api.services.authoring import (
+    AuthoringNotFound,
+    AuthoringStorageUnavailable,
+    AuthoringValidationError,
+    read_bundle_text,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+    load_launchable,
+)
+from ge_api.services.harbor_checks import (
+    NO_PICK,
+    HarborChecksRefused,
+    checker_of,
+    checks_launch,
+    enqueue_harbor_checks,
+    own_checker_pick,
+)
+from ge_api.services.jobs import image_publish_hold
+from ge_api.services.plugin_runs import (
+    PluginPick,
+    launch_refusal,
+    pick_credential_refusal,
+    pick_of,
+)
+from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+from ge_api.services.task_access import may_run_task, runnable_to
+from ge_api.services.task_display import stored_task_display
+from ge_core.adapters.factory import Services
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import SpendRefused
+from ge_core.ports.runner import RunStatus
+from ge_core.task_judge import task_forwards_judge
+
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+_OSS_FORBIDDEN = "only an admin can run Harbor checks on a library benchmark"
+
+
+class HarborSweepRefused(HarborChecksRefused):
+    """The benchmark press cannot start; `status` is the HTTP status."""
+
+    status = 409
+
+
+class HarborSweepForbidden(HarborSweepRefused):
+    """A non-admin pressed a library benchmark."""
+
+    status = 403
+
+
+class HarborSweepNotFound(LookupError):
+    """The benchmark or its sweep is not there for this caller."""
+
+
+@dataclass(frozen=True, slots=True)
+class SweepTaskView:
+    """One task on the sweep's list, and the card state the page shows."""
+
+    task_id: UUID
+    name: str
+    state: str
+    job_id: UUID | None
+    passed: bool | None
+
+
+def checks_lane(services: Services) -> str:
+    """The lane a single Harbor checks press uses: the default, or the first allowed."""
+    runner = services.settings.runner
+    lane = str(runner.environment)
+    if runner.lane_refusal(lane) is None or not runner.allowed_lanes:
+        return lane
+    return str(sorted(runner.allowed_lanes)[0])
+
+
+async def _pick(
+    session: AsyncSession, principal: Principal, *, oss: bool
+) -> tuple[PluginPick, str]:
+    """The pick this press runs on and the account that pays for it."""
+    launch, row = await checks_launch(session)
+    if oss and not principal.is_admin:
+        raise HarborSweepForbidden(_OSS_FORBIDDEN)
+    if (refused := launch_refusal(launch, {}, principal)) is not None and not oss:
+        raise HarborSweepRefused(refused)
+    if launch == PluginLaunch.OFF:
+        raise HarborSweepRefused(launch_refusal(launch, {}, principal) or "off")
+    pick = pick_of(row) if oss else await own_checker_pick(session, principal.user_id)
+    if checker_of(pick) is None:
+        raise HarborSweepRefused(NO_PICK)
+    credential = await session.get(UserCredential, pick.credential_id)
+    paying = PluginLaunch.ADMINS if oss else PluginLaunch.EVERYONE
+    if (
+        refused := await pick_credential_refusal(session, paying, credential)
+    ) is not None:
+        raise HarborSweepRefused(refused)
+    assert credential is not None
+    return pick, credential.user_id
+
+
+async def _dataset_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    selected: set[UUID] | None,
+) -> list[Task]:
+    """The library benchmark's runnable tasks in corpus order."""
+    found = await session.execute(
+        sa.select(Dataset)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == Dataset.dataset_id,
+        )
+        .where(Dataset.dataset_id == dataset_id)
+    )
+    dataset = found.scalar_one_or_none()
+    if dataset is None:
+        raise HarborSweepNotFound(f"no dataset {dataset_id}")
+    query = (
+        sa.select(Task)
+        .join(
+            CanonicalDatasetTask,
+            sa.and_(
+                CanonicalDatasetTask.task_id == Task.task_id,
+                CanonicalDatasetTask.task_digest == Task.digest,
+            ),
+        )
+        .where(CanonicalDatasetTask.dataset_id == dataset_id, runnable_to(principal))
+        .order_by(CanonicalDatasetTask.ordinal)
+    )
+    if selected is not None:
+        query = query.where(CanonicalDatasetTask.task_id.in_(selected))
+    tasks = list(await session.scalars(query))
+    expected = len(selected) if selected is not None else dataset.task_count
+    if not tasks or len(tasks) != expected:
+        raise HarborSweepRefused("the exact task selection is not runnable")
+    return tasks
+
+
+async def _custom_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    selected: set[UUID] | None,
+) -> list[Task]:
+    """The custom benchmark's member tasks in saved order."""
+    try:
+        await load_launchable(
+            session, principal, benchmark_id, campaign=False, for_share=False
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise HarborSweepNotFound(str(exc)) from exc
+    except CustomBenchmarkConflict as exc:
+        raise HarborSweepRefused(str(exc)) from exc
+    query = (
+        sa.select(Task)
+        .join(
+            CustomBenchmarkTask,
+            sa.and_(
+                CustomBenchmarkTask.task_id == Task.task_id,
+                CustomBenchmarkTask.task_digest == Task.digest,
+            ),
+        )
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        .order_by(CustomBenchmarkTask.ordinal)
+    )
+    if selected is not None:
+        query = query.where(CustomBenchmarkTask.task_id.in_(selected))
+    tasks = list(await session.scalars(query))
+    if selected is not None and len(tasks) != len(selected):
+        raise HarborSweepRefused("the exact task selection is not runnable")
+    if not tasks:
+        raise HarborSweepRefused("the exact task selection is not runnable")
+    return tasks
+
+
+async def _judged(session: AsyncSession, services: Services, task: Task) -> bool:
+    """Whether *task* forwards a judge; an unreadable task.toml runs unjudged."""
+    try:
+        stored = await stored_task_display(session, task)
+        text = (
+            stored[1]
+            if stored is not None
+            else await read_bundle_text(
+                services.storage, task.archive_digest or "", "task.toml"
+            )
+        )
+        return task_forwards_judge(tomllib.loads(text))
+    except (
+        AuthoringNotFound,
+        AuthoringValidationError,
+        AuthoringStorageUnavailable,
+        OSError,
+        tomllib.TOMLDecodeError,
+        TypeError,
+    ):
+        return False
+
+
+async def _enqueue(
+    session: AsyncSession,
+    services: Services,
+    sweep: HarborCheckSweep,
+    task: Task,
+    job_id: UUID,
+    *,
+    catalogs: Any,
+    image_publisher: Any,
+    image_liveness: Any,
+) -> None:
+    """Queue *task* as *job_id* on the pick the sweep stored."""
+
+    async def admit(gateway: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Admit the task on the sweep's lane, holding a publish an admin starts."""
+        try:
+            _, kwargs = await resolve_sandbox(
+                SandboxSelection(provider=sweep.environment),
+                settings=services.settings,
+                storage=services.storage,
+                task=task,
+                session=session,
+                image_publisher=image_publisher if sweep.publish_images else None,
+                image_liveness=image_liveness,
+                gateway=gateway,
+            )
+        except ImagePublishPending as exc:
+            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
+        return kwargs, {}
+
+    if not may_run_task(
+        Principal(user_id=sweep.pressed_by, role=Role.CONTRIBUTOR), task
+    ):
+        raise HarborChecksRefused(
+            "only the task's author or an admin may run Harbor checks"
+        )
+    result = await enqueue_harbor_checks(
+        session,
+        _subject(task),
+        submitted_by=sweep.submitted_by,
+        pressed_by=sweep.pressed_by,
+        meter=services.meter,
+        environment=sweep.environment,
+        admit=admit,
+        pick=PluginPick(
+            sweep.agent,
+            sweep.model,
+            sweep.credential_id,
+            dict(sweep.agent_options or {}),
+            sweep.picked_model,
+        ),
+        estimated_usd=sweep.estimated_usd,
+        gateway_lifecycle=services.gateway_route_lifecycle,
+        catalogs=catalogs,
+        judged=await _judged(session, services, task),
+        job_id=job_id,
+    )
+    if not result.created and result.job.job_id != job_id:
+        await session.execute(
+            sa.update(HarborCheckSweep)
+            .where(
+                HarborCheckSweep.sweep_id == sweep.sweep_id,
+                HarborCheckSweep.current_job_id == job_id,
+            )
+            .values(current_job_id=result.job.job_id)
+        )
+        job_id = result.job.job_id
+    sweep.job_ids = [*(sweep.job_ids or []), job_id]
+    await session.flush()
+
+
+def _subject(task: Task):
+    """The gate subject one sweep task checks."""
+    from ge_api.services.gate import _GateSubject
+
+    return _GateSubject(
+        task_id=task.task_id,
+        draft_revision_id=None,
+        digest=task.digest,
+        archive_digest=task.archive_digest or "",
+        org=task.org,
+        name=task.name,
+    )
+
+
+async def _claim(
+    session: AsyncSession, sweep_id: UUID, ended_job_id: UUID | None
+) -> tuple[UUID, int] | None:
+    """Take the next task once, while the sweep still waits on *ended_job_id*.
+    None when this call lost the race or the list is finished."""
+    new_id = uuid4()
+    claimed = await session.execute(
+        sa.update(HarborCheckSweep)
+        .where(
+            HarborCheckSweep.sweep_id == sweep_id,
+            HarborCheckSweep.current_job_id.is_not_distinct_from(ended_job_id),
+            HarborCheckSweep.status == "running",
+            sa.or_(
+                HarborCheckSweep.current_job_id.is_(None),
+                HarborCheckSweep.next_index + 1
+                < sa.func.cardinality(HarborCheckSweep.task_ids),
+            ),
+        )
+        .values(
+            current_job_id=new_id,
+            next_index=sa.case(
+                (
+                    HarborCheckSweep.current_job_id.is_(None),
+                    HarborCheckSweep.next_index,
+                ),
+                else_=HarborCheckSweep.next_index + 1,
+            ),
+        )
+        .returning(HarborCheckSweep.next_index)
+    )
+    row = claimed.first()
+    if row is not None:
+        return new_id, row.next_index
+    await session.execute(
+        sa.update(HarborCheckSweep)
+        .where(
+            HarborCheckSweep.sweep_id == sweep_id,
+            HarborCheckSweep.current_job_id.is_not_distinct_from(ended_job_id),
+            HarborCheckSweep.current_job_id.is_not(None),
+            HarborCheckSweep.status == "running",
+            HarborCheckSweep.next_index + 1
+            >= sa.func.cardinality(HarborCheckSweep.task_ids),
+        )
+        .values(status="done", current_job_id=None)
+    )
+    return None
+
+
+async def _stop(
+    session: AsyncSession, sweep_id: UUID, job_id: UUID, reason: str
+) -> None:
+    """Stop the sweep on the claim *job_id* still holds, and keep the reason."""
+    await session.execute(
+        sa.update(HarborCheckSweep)
+        .where(
+            HarborCheckSweep.sweep_id == sweep_id,
+            HarborCheckSweep.current_job_id == job_id,
+            HarborCheckSweep.status == "running",
+        )
+        .values(status="stopped", stop_reason=reason, current_job_id=None)
+    )
+    cached = await session.get(HarborCheckSweep, sweep_id)
+    if cached is not None:
+        session.expire(cached)
+
+
+async def advance_harbor_check_sweep(
+    session: AsyncSession,
+    services: Services,
+    ended_job_id: UUID | None,
+    *,
+    sweep_id: UUID | None = None,
+    catalogs: Any = None,
+    image_publisher: Any = None,
+    image_liveness: Any = None,
+) -> int:
+    """Enqueue the next task after *ended_job_id*, once."""
+    if sweep_id is None:
+        sweep_id = await session.scalar(
+            sa.select(HarborCheckSweep.sweep_id).where(
+                HarborCheckSweep.current_job_id == ended_job_id,
+                HarborCheckSweep.status == "running",
+            )
+        )
+        if sweep_id is None:
+            return 0
+    ended = ended_job_id
+    enqueued = 0
+    while True:
+        claim = await _claim(session, sweep_id, ended)
+        if claim is None:
+            return enqueued
+        job_id, index = claim
+        sweep = await session.get(HarborCheckSweep, sweep_id, populate_existing=True)
+        assert sweep is not None
+        task = await session.get(Task, sweep.task_ids[index])
+        try:
+            if task is None:
+                raise HarborChecksRefused("this version is no longer stored")
+            await _enqueue(
+                session,
+                services,
+                sweep,
+                task,
+                job_id,
+                catalogs=catalogs,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+            )
+        except SpendRefused as exc:
+            await _stop(session, sweep_id, job_id, str(exc))
+            return enqueued
+        except HarborChecksRefused:
+            ended = job_id
+            continue
+        return enqueued + 1
+
+
+async def reconcile_harbor_check_sweeps(
+    session: AsyncSession,
+    services: Services,
+    *,
+    catalogs: Any = None,
+    image_publisher: Any = None,
+    image_liveness: Any = None,
+) -> int:
+    """Continue a sweep whose job ended and whose next task was not queued."""
+    rows = (
+        await session.execute(
+            sa.select(HarborCheckSweep.sweep_id, HarborCheckSweep.current_job_id)
+            .join(
+                JobSubmission, JobSubmission.job_id == HarborCheckSweep.current_job_id
+            )
+            .where(
+                HarborCheckSweep.status == "running",
+                sa.or_(
+                    JobSubmission.status.in_(_TERMINAL),
+                    sa.exists(
+                        sa.select(HarborCheckRun.job_id).where(
+                            HarborCheckRun.job_id == HarborCheckSweep.current_job_id,
+                            HarborCheckRun.recorded_at.is_not(None),
+                        )
+                    ),
+                ),
+            )
+        )
+    ).all()
+    moved = 0
+    for sweep_id, job_id in rows:
+        moved += await advance_harbor_check_sweep(
+            session,
+            services,
+            job_id,
+            sweep_id=sweep_id,
+            catalogs=catalogs,
+            image_publisher=image_publisher,
+            image_liveness=image_liveness,
+        )
+    return moved
+
+
+async def start_harbor_check_sweep(
+    session: AsyncSession,
+    services: Services,
+    principal: Principal,
+    *,
+    source_kind: str,
+    source_id: UUID,
+    tasks: list[Task],
+    estimated_usd: float,
+    catalogs: Any = None,
+    image_publisher: Any = None,
+    image_liveness: Any = None,
+) -> HarborCheckSweep:
+    """Queue the first task of a new sweep, or return the one already running."""
+    running = await session.scalar(
+        sa.select(HarborCheckSweep).where(
+            HarborCheckSweep.source_kind == source_kind,
+            HarborCheckSweep.source_id == source_id,
+            HarborCheckSweep.status == "running",
+        )
+    )
+    if running is not None:
+        return running
+    pick, payer = await _pick(session, principal, oss=source_kind == "dataset")
+    credential_id = pick.credential_id
+    if credential_id is None:
+        raise HarborSweepRefused(NO_PICK)
+    lane = checks_lane(services)
+    if (refused := services.settings.runner.lane_refusal(lane)) is not None:
+        raise HarborSweepRefused(refused)
+    sweep = HarborCheckSweep(
+        source_kind=source_kind,
+        source_id=source_id,
+        pressed_by=principal.user_id,
+        submitted_by=payer,
+        agent=pick.agent or "",
+        model=pick.model or "",
+        picked_model=pick.picked_model,
+        agent_options=dict(pick.agent_options),
+        credential_id=credential_id,
+        environment=lane,
+        estimated_usd=estimated_usd,
+        publish_images=principal.is_admin,
+        task_ids=[task.task_id for task in tasks],
+        job_ids=[],
+    )
+    session.add(sweep)
+    await session.flush()
+    await advance_harbor_check_sweep(
+        session,
+        services,
+        None,
+        sweep_id=sweep.sweep_id,
+        catalogs=catalogs,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
+    )
+    await session.refresh(sweep)
+    return sweep
+
+
+async def latest_sweep(
+    session: AsyncSession, source_kind: str, source_id: UUID
+) -> HarborCheckSweep | None:
+    """The newest sweep of this benchmark, running or finished."""
+    return await session.scalar(
+        sa.select(HarborCheckSweep)
+        .where(
+            HarborCheckSweep.source_kind == source_kind,
+            HarborCheckSweep.source_id == source_id,
+        )
+        .order_by(HarborCheckSweep.created_at.desc())
+        .limit(1)
+    )
+
+
+async def sweep_tasks(
+    session: AsyncSession, sweep: HarborCheckSweep
+) -> list[SweepTaskView]:
+    """Each selected task with the card state the benchmark page lists."""
+    tasks = {
+        task.task_id: task
+        for task in await session.scalars(
+            sa.select(Task).where(Task.task_id.in_(sweep.task_ids))
+        )
+    }
+    by_task: dict[UUID, HarborCheckRun] = {}
+    if sweep.job_ids:
+        pairs = await session.execute(
+            sa.select(ValidityGateRun.task_id, HarborCheckRun)
+            .join(HarborCheckRun, HarborCheckRun.job_id == ValidityGateRun.job_id)
+            .where(ValidityGateRun.job_id.in_(sweep.job_ids))
+        )
+        for task_id, run in pairs:
+            if task_id is not None:
+                by_task[task_id] = run
+    views: list[SweepTaskView] = []
+    for index, task_id in enumerate(sweep.task_ids):
+        run = by_task.get(task_id)
+        task = tasks.get(task_id)
+        views.append(
+            SweepTaskView(
+                task_id,
+                task.name if task is not None else "",
+                _state(index, sweep, run),
+                None if run is None else run.job_id,
+                None if run is None else run.passed,
+            )
+        )
+    return views
+
+
+def _state(index: int, sweep: HarborCheckSweep, run: HarborCheckRun | None) -> str:
+    """The word the page shows for the task at *index*."""
+    if run is None and sweep.status == "stopped" and index == sweep.next_index:
+        return "stopped"
+    if run is None:
+        return (
+            "skipped"
+            if index < sweep.next_index or sweep.status == "done"
+            else "waiting"
+        )
+    if run.recorded_at is None:
+        return "running"
+    return "passed" if run.passed else "failed"
+
+
+async def cancel_harbor_check_sweep(
+    session: AsyncSession,
+    principal: Principal,
+    sweep: HarborCheckSweep,
+) -> HarborCheckSweep:
+    """Stop enqueueing and cancel the in-flight job the way one check cancels."""
+    from ge_api.services.jobs import request_job_cancellation
+
+    if sweep.pressed_by != principal.user_id and not principal.is_admin:
+        raise HarborSweepForbidden("only the presser or an admin can cancel this sweep")
+    job_id = await session.scalar(
+        sa.update(HarborCheckSweep)
+        .where(
+            HarborCheckSweep.sweep_id == sweep.sweep_id,
+            HarborCheckSweep.status == "running",
+        )
+        .values(status="cancelled")
+        .returning(HarborCheckSweep.current_job_id)
+    )
+    if job_id is not None:
+        job = await session.get(JobSubmission, job_id)
+        if job is not None:
+            await request_job_cancellation(session, job)
+    await session.refresh(sweep)
+    return sweep
