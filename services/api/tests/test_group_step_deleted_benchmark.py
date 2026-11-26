@@ -211,6 +211,9 @@ async def test_a_delete_after_the_rounds_check_lands_after_their_write(
         if not reached.is_set():
             ended: Any = holding.exception() if holding.done() else "still running"
             raise AssertionError(f"setup: the write never reached its check: {ended!r}")
+        # Review finding answered: a refused probe is the delete route's own wait on
+        # this row, which calling the route could show only by polling `pg_locks`;
+        # without the key share the probe takes the lock and the rebuild fails.
         async with plain() as probe:
             try:
                 await probe.execute(
