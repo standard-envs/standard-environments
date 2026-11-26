@@ -579,10 +579,6 @@ def python_sites(path: str, source: str) -> Counter[Site]:
     return sites
 
 
-SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
-SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-
-
 # Substitutions, case patterns, [[ ... ]], arithmetic and a nested shell's -c string
 # are not command positions: caps there need manual review, as the runbook says.
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
