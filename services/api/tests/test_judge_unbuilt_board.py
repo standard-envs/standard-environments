@@ -211,3 +211,25 @@ async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
     async with plain() as check:
         judge = await check.get(owner.judge, owner_id)
     assert judge is not None, "the pass stored no judge pairing"
+    if save == "added":
+        assert held.again, "the held pass kept no mark of the save, so none follows"
+        paired: list[set[UUID]] = []
+        judged = analyze_stats._judged_boards
+
+        async def recording(session, query):
+            """Note the boards the pairing read: those it digested judged parts of."""
+            rows, read = await judged(session, query)
+            paired.append({board for board, _part in read[1]})
+            return rows, read
+
+        monkeypatch.setattr(analyze_stats, "_judged_boards", recording)
+        follow = await asyncio.wait_for(owner.rebuild(factory, owner_id), 60)
+        assert not follow.failed, failures
+        async with plain() as check:
+            documents = [await analyze_parts.read_document(check, b) for b in boards]
+            marks = await analyze_parts.marks_of(check, boards)
+        assert all(documents), f"the marked pass left {boards} unbuilt"
+        assert not marks, f"the marked pass left {marks} marked"
+        assert paired and set(boards) <= paired[-1], (
+            f"the marked pass's judge step paired {paired}, not the added {boards}"
+        )
