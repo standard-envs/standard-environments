@@ -2,9 +2,9 @@
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:05:59.685481Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the whole note. Checked against code: the port name and its three methods (ports/model_gateway.py:443-468), PRICE_FRACTIONAL_DIGITS = 18, that provider_support.py, platform_gateway_providers.py and cheaperinference_catalog.py exist, and that metering has its own port (ports/meter.py). Not re-checked: the credential channel classification, the DeepSeek row and the judge-route claim. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "The port is named ModelGateway, as in ports/model_gateway.py."
+  details: "The port is named ModelGateway, as in ports/model_gateway.py.\nRetraction: This pass covered a partial read, and claims it left unchecked were wrong: DeepSeek is the third gateway row, a DeepSeek key judges, and Grok-Build reads OPENAI_API_KEY. The follow-up to #2814 fixes them."
 - note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:03.547536Z"
@@ -16,9 +16,9 @@
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:06.002675Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read decisions, amendments, alternatives, consequences and the appended sections. Checked against code: the LiteLLM pin and its history, the variables.tf image comment, cloud_unreachable_host, the retired-gateways and runtime-base-urls settings, the Cloud SQL tier and edition, and that the three linked notes exist. Not checked: live Cloud Run state, cpu_idle rollout, cost figures, and the per-task source-build sections. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "The LiteLLM pin history reaches v1.109.0 (2026-11-21); the Skill2Env section is past tense with its removal (#2571)."
+  details: "The LiteLLM pin history reaches v1.109.0 (2026-11-21); the Skill2Env section is past tense with its removal (#2571).\nRetraction: This pass covered a partial read, and it missed that the Auth/BYOK amendment still said LiteLLM backups were off and that decision 4 omitted three of the seven secrets. The follow-up to #2814 fixes both."
 - note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:09.331117Z"
@@ -30,9 +30,9 @@
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:11.705374Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read from Status through Consequences. Checked against code: compose.yaml services and which ones set GE_API_CLOUD_SQL_INSTANCE, #1632's removal of the identity-sync service, dev.standardenvs.com in variables.tf and landing/wrangler.jsonc, the 30 s release poll in ge-release.sh, beast hosting the orchestrator (via the main-vm runbook), billing_job.tf and plugin_run.tf. Not checked: live Cloudflare config (tunnel routes, redirect rules), IAM and Terraform state in decisions 3, 4 and 7. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "The compose services are api, web, worker, score-worker and finish-worker, with identity sync a worker reconcile row since #1632; only the API and workers open Cloud SQL; the hostname is dev.standardenvs.com since #1451 and the main domain is standardenvs.com."
+  details: "The compose services are api, web, worker, score-worker and finish-worker, with identity sync a worker reconcile row since #1632; only the API and workers open Cloud SQL; the hostname is dev.standardenvs.com since #1451 and the main domain is standardenvs.com.\nRetraction: This pass covered a partial read, and decisions 3 and 7 were wrong: the three workers share one Temporal client certificate, and the deployer holds image, Zero VM and alert-triage grants the note left out. The follow-up to #2814 fixes both."
 - note: "okf/agents/qualification-2026-09-10.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:13.463003Z"
@@ -54,3 +54,10 @@
   status: pass
   method: "Read the whole body (lines 39-181) after the fix. Checked codex_client_id and CODEX_TOKEN_URL in oauth_refresh.py, SUBSCRIPTION_REFRESH, SubscriptionRefresh, covers_run, refresh_grok_session, reresolve_for_retry, CredentialPreflight.cover, _capture_log_redaction_context, log_redaction_by_pattern, REFRESHABLE, and phase_seconds and trial_waves in shape.py all exist. Dated history paragraphs were not re-proved against old commits."
   details: "The Consequences bullet now says only the token endpoint is a Codex constant and the client id comes from each stored sign-in, matching Decision 1."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "codex/agent6"
+  at: "2026-11-26T22:15:16.908427Z"
+  kind: reread
+  status: pass
+  method: "Read all 104 lines of okf/adrs/adr-0003-provider-neutral-model-gateway.md. Checked current claims against the model gateway and meter ports; price bound and conversion; 58-row harness support and key/routing classifications; provider and judge rows; ModelTarget and request schema; OpenRouter/CheaperInference LiteLLM registrations; and provider usage/reconciliation fields. Confirmed current registry counts and named routes with uv run python. Dated PR history and live canary records were not re-proved."
+  details: "Re-records the full current-code reread after the prior partial pass was retracted; the present-tense contract, route, credential, catalog, and pricing claims checked against source remain accurate. Historical dated evidence remains a dated record; no historical canary was rerun."

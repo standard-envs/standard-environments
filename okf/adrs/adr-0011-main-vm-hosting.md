@@ -78,9 +78,12 @@ nightly window this ADR first set.
    static assets on its custom domain, off the VM entirely; the old names, `genenvs.ai`
    among them, each with its `www` name, redirect to it with a 301 (the
    [main VM runbook](../runbooks/main-vm.md) lists them). No port is open.
-3. **The worker uses the hosted Temporal server over VPC peering.** Each process
-   presents its own client certificate, kept as one Secret Manager version holding
-   certificate then key, so a half-finished rotation never pairs mismatched halves.
+   The runbook also lists the tunnel's other routes and the redirect from the old
+   `dev.general-environments.ai` name.
+3. **The API and workers use the hosted Temporal server over VPC peering.** The API
+   presents the `main-api` client certificate and the three workers share
+   `main-worker`; each is one Secret Manager version holding certificate then key, so
+   a half-finished rotation never pairs mismatched halves.
 4. **Credentials are in the KMS vault**, a bucket with no object versions or soft
    delete, so a revoked secret leaves no copy.
 5. **The dataset orchestrator runs natively on beast**, which builds images, from a
@@ -93,9 +96,15 @@ nightly window this ADR first set.
 7. **The VM pulls its release.** Deploy writes `release.json` (commit, digests, Alembic
    head) to a private bucket with a generation precondition. The VM polls it every 30 s
    with its own read-only identity and reports the generation it applied as a guest
-   attribute. The deployer can write that bucket, read the report and the VM's metadata, and since 2026-10-11 set the
-   in-app plugin job's image (`plugin_run.tf`). Since 2026-10-30 it also sets the `ge-billing` job's
-   image, acting as the runtime account (`billing_job.tf`), and nothing else.
+   attribute. The deployer can write that bucket, read the report and the VM's metadata, and since 2026-10-12 set the
+   in-app plugin job's image, acting as the plugin-run account (`plugin_run.tf`, #827),
+   so the image it sets runs any code as `ge-dev-plugin-run` with that account's
+   grants, as it already does for the VM's runtime account; it reads the `ge` image
+   repository to do so (#854). Since 2026-10-26 it reads the Zero VM's metadata and report, and
+   Deploy writes `zero.json` beside `release.json`. Since 2026-10-30 it also sets the
+   `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
+   2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
+   nothing else.
 
 ## Alternatives considered
 
