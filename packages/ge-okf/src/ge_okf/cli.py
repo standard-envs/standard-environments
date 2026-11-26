@@ -123,7 +123,8 @@ def impact_cmd(
         for note in report.edited_dependency_only:
             console.print(
                 f"{note}: edited here, so a dependency-only record does not apply;"
-                " drop it (the edit already counts) or stamp a reread",
+                " remove the dependency-only record (the edit already counts), then"
+                " stamp a reread if you read the note",
                 style="red",
                 markup=False,
             )
