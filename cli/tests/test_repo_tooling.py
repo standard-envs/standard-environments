@@ -765,33 +765,58 @@ def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
     assert min_width is not None and float(min_width[1]) >= float(view[1])
     labels = re.findall(r"<text\b([^>]*)>", page[view.end() : page.index("</svg>")])
     assert labels
+    # A rule reaches a label when the last part of any of its selectors is `text`, or
+    # a class list the label carries with no other element named (`.s`, `svg text.s`).
+    reach: list[tuple[set[str], str]] = []
+    for selector, body in rules:
+        for part in selector.split(","):
+            last = re.split(r"[\s>+~]+", part.strip())[-1]
+            last = re.sub(r"::?[\w-]+(\([^)]*\))?|\[[^\]]*\]", "", last)
+            shape = re.fullmatch(r"([\w*-]*)((?:\.[\w-]+)*)", last)
+            if shape and shape[1] in {"", "*", "text"} and (shape[1] or shape[2]):
+                classes = set(shape[2].split(".")) - {""}
+                reach += [
+                    (classes, size) for size in re.findall(r"font-size:([^;]+)", body)
+                ]
     for attrs in labels:
         names = re.search(r'class="([^"]+)"', attrs)
         assert names is not None and "font-size" not in attrs and "style=" not in attrs
         sizes = [
-            float(size)
-            for selector, body in rules
-            if re.fullmatch(r"(\.[\w-]+)+", selector)
-            and set(selector[1:].split(".")) <= set(names[1].split())
-            for size in re.findall(r"font-size:\s*([\d.]+)px", body)
+            size.strip() for classes, size in reach if classes <= set(names[1].split())
         ]
-        assert sizes and min(sizes) >= 12, attrs
+        assert sizes, attrs
+        for size in sizes:
+            px = re.fullmatch(r"([\d.]+)px", size)
+            assert px is not None and float(px[1]) >= 12, (attrs, size)
     # Safari leaves a scroll box out of the tab order unless it carries tabindex; it is
     # a group, since its named section is already the landmark a region would repeat.
     ids = set(re.findall(r'\bid="([^"]+)"', page))
-    scrollers = [
+    scrollers = {
         selector[1:]
         for selector, body in rules
         if re.fullmatch(r"\.[\w-]+", selector) and "overflow-x: auto" in body
-    ]
+    }
     assert scrollers
-    for name in scrollers:
-        boxes = re.findall(rf'<div class="{name}"([^>]*)>', page)
-        assert boxes, name
-        for attrs in boxes:
+    found: set[str] = set()
+    sections: list[str | None] = []
+    for tag in re.finditer(r"<(/?)(section|div)\b([^>]*)>", page):
+        closing, kind, attrs = tag.groups()
+        if kind == "section" and closing:
+            sections.pop()
+            continue
+        if kind == "section":
+            label = re.search(r'aria-labelledby="([^"]+)"', attrs)
+            sections.append(label[1] if label else None)
+            continue
+        names = re.search(r'\bclass="([^"]*)"', attrs)
+        box = set(names[1].split()) & scrollers if names and not closing else set()
+        if box:
+            found |= box
             heading = re.search(r'aria-labelledby="([^"]+)"', attrs)
-            assert 'tabindex="0"' in attrs and 'role="group"' in attrs, name
-            assert heading is not None and heading[1] in ids, name
+            assert 'tabindex="0"' in attrs and 'role="group"' in attrs, attrs
+            assert heading is not None and heading[1] in ids, attrs
+            assert sections and heading[1] == sections[-1], attrs
+    assert found == scrollers
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
