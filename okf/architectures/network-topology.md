@@ -35,7 +35,7 @@ Every machine dials out and almost nothing accepts a connection. This note is th
 place that says, for each piece, which private network it sits in, what may reach it and
 what it reaches. It was read from the live project on 2026-11-11 with `gcloud`; the
 Terraform named in `sources` declares the same things. The picture is section 6 of the
-[platform architecture diagram](../diagrams/ge-okf-architecture.png), and the short
+[platform architecture diagram](../diagrams/ge-okf-architecture.png) (refreshed 2026-11-26 from the configuration, not a live read), and the short
 version is the "What can reach what" table in the [system design page](../diagrams/system-design.html).
 
 ## The three private networks
@@ -44,7 +44,7 @@ version is the "What can reach what" table in the [system design page](../diagra
 | --- | --- | --- |
 | `ge-dev-app` | `10.123.0.0/24`, us-east1 | The main VM (`10.123.0.2`) and the Zero VM (`10.123.0.3`). Cloud SQL's private address (`10.124.0.3`) is not in this subnet: it sits on the service-peering range `10.124.0.0/20`, which Google peers to this network. Peering is not transitive, so that address is reachable from `ge-dev-app` only, not from `ge-dev-temporal` |
 | `ge-dev-temporal` | `10.122.0.0/28`, us-east1 | The Temporal VM (`10.122.0.2`). Peered with `ge-dev-app` in both directions |
-| `ge-batch-vpc` | `10.121.0.0/16`, one `/20` subnet in each of nine US regions | Batch VMs, one or two per trial, for the life of one trial phase |
+| `ge-batch-vpc` | `10.121.0.0/16`, one `/20` subnet in each of nine US regions | Batch VMs, one or two per trial, for the life of one trial phase; since 2026-11-16 also one VM per queued GitHub review job, which takes the Batch lane's network settings ([review runners](review-runners.md)) |
 
 Private Google Access is on in every subnet. It matters only for a VM with no public
 address, which is what a batch VM is when `GE_GCPBATCH__EXTERNAL_IP` is off. Every VM
@@ -59,7 +59,7 @@ SSH and RDP from anywhere. No machine is attached to it.
 
 | Piece | Address | Accepts | Reaches out to |
 | --- | --- | --- | --- |
-| Main VM `ge-dev-main` | Private, plus the reserved public address `34.74.189.73` for outbound calls | SSH from Google IAP (`35.235.240.0/20`). Web traffic arrives down the Cloudflare tunnel `ge-main`, which the VM opens outward | Cloud SQL by private address, Temporal on 7233, Zero on 4848, Google's APIs, the gateway |
+| Main VM `ge-dev-main` | Private, plus the reserved public address `34.74.189.73` for outbound calls | SSH from Google IAP (`35.235.240.0/20`). Web traffic, and GitHub's signed webhook for review runners, arrives down the Cloudflare tunnel `ge-main`, which the VM opens outward | Cloud SQL by private address, Temporal on 7233, Zero on 4848, Google's APIs, the gateway |
 | Temporal VM `ge-dev-temporal` | Private, plus a public address for outbound | Port 7233 three ways: from `10.123.0.0/24`; from Google IAP, which also carries SSH (22) and the admin page (8080) and is what `mise run temporal:tunnel` uses; and from the tailnet, where the VM is `ge-temporal`. The frontend requires a client certificate on every path (`infra/temporal/README.md`). An explicit firewall rule denies every other inbound packet | Cloud SQL |
 | Zero VM `ge-dev-zero` | Private, plus a public address for outbound | Port 4848 from machines tagged `ge-dev-main`; SSH from IAP. The tunnel sends only `/sync/*` on to it | Cloud SQL |
 | Cloud SQL `ge-dev-pg` | Private `10.124.0.3`; a public address is also on | The app dials the private address with IAM login. The public address has no authorized network, so it answers only connections made through Google's connector with a valid identity; it stays on for developer laptops, and the Temporal VM's Cloud SQL Auth Proxy sits in a network the private range does not reach | Nothing |

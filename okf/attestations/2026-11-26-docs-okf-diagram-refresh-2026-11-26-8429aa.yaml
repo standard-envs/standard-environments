@@ -1,0 +1,14 @@
+- note: "okf/README.md"
+  by: "claude/docs-okf-diagram-refresh-2026-11-26"
+  at: "2026-11-26T11:04:23.513634Z"
+  kind: reread
+  status: pass
+  method: "Re-read only section 7 (Diagrams) against the files in okf/diagrams/: the refreshed Excalidraw source and its PNG (4270x3620, reviewed as crops of every section) and system-design.html (rendered headless and read as a page). The facts drawn were read from the code and configuration at 701671e: infra/litellm/gcp (LiteLLM 1.109.0 pin, gateway.standardenvs.com, call-record bucket, catalog schedules), infra/control-plane/dev (Zero pin, monitoring, review runners), the services/gateway-runtime /k/ route, ge_core identity roles, litellm_proxy VIRTUAL_KEY_DAYS=16, the JobWorkflow Phase enum, the DatasetPublishWorkflow activity order, schedules.py rows, plugin.toml lanes, harbor_roster.native_agent_definitions() (run: 58), and review-runners.md, platform-gateway.md, task-qa.md and task-toml.md. Not read: the live project (gcloud reads were denied), so deployed state, firewall rules and scheduler run history stand as of the 2026-11-11 live read. The rest of the index was not re-read."
+  details: "Diagrams section: the platform architecture entry names the 2026-11-26 refresh (renamed Standard Environments; review runners, SE keys and call records, the classify step, the WAIT phase and admission checks, vault providers, graph counts; the features row drops Skill2Env and adds stored leaderboards, live page reads, the benchmark builder, fork updates and alert triage); the system design entry names its 2026-11-26 refresh at 701671e."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/docs-okf-diagram-refresh-2026-11-26"
+  at: "2026-11-26T11:04:24.488791Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 34-64 (the intro, the three-networks table and the main, Temporal and Zero rows of the accepts table) against okf/architectures/review-runners.md at 701671e: the review VM takes the Batch lane's project, region and network (GE_GCPBATCH__*), and the App webhook is https://dev.standardenvs.com/api/github/review-runners, which reaches the API down the tunnel. Not re-read: the firewall listing, cost and gap sections, and the live project; no gcloud read was possible, so the 2026-11-11 live read still stands for deployed rules and addresses."
+  details: "The ge-batch-vpc row adds the one review-runner VM per queued GitHub review job (since 2026-11-16); the main VM row says GitHub's signed review webhook also arrives down the tunnel; the pointer to the architecture diagram notes its 2026-11-26 refresh from configuration, not a live read."
