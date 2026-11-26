@@ -1842,6 +1842,10 @@ async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
 
 async def _lock_dataset_group(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock as a group's step does, counted as lock time."""
+    # Review finding shown invalid: the group step's deadlock needs an editor that holds
+    # the parent row FOR UPDATE and then renumbers a row the step holds. No dataset
+    # editor renumbers (`group_position` is only on benchmark group rows), so this
+    # step takes no key share before its lock.
     with pass_lap("lock"):
         await _lock_dataset(session, dataset_id)
 

@@ -207,6 +207,10 @@ async def test_a_group_step_and_a_group_save_finish_without_deadlock(
                 try:
                     await _waits_on_a_lock(observer, crossing)
                 except AssertionError:
+                    # Review finding shown invalid: before the fix the control's
+                    # save finishes first, which keeps the red leg in this one file.
+                    # Asserting its wait would test the lock, not the result, and a lost
+                    # key share turns the three crossing cases red at `a side failed`.
                     # Only the control may finish first: it matches none of S's rows.
                     if save != "rename_numbered" or not crossing.done():
                         raise AssertionError("setup: the save never waited") from None

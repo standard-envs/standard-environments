@@ -5,3 +5,10 @@
   status: pass
   method: "Read the lock-order paragraph (the judge store's key share through the benchmark deletion case) against _share_benchmark, _lock_group, _lock_judge_store, _refresh_group's store and _rebuild_step in analyze_stats.py, and the renumber UPDATEs in _renumber_groups and mark_member_boards_batch; did not reread the note's other sections."
   details: "A group step's lock now key-shares the benchmark before its group's lock, as the judge store's does; the paragraph names the deadlock it ends."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/group-step-lock"
+  at: "2026-11-26T09:24:23.991364Z"
+  kind: reread
+  status: pass
+  method: "Reread the lock-order paragraph after the review edit against _rebuild_step, _moved and _refresh_benchmark_group in analyze_stats.py; did not reread the note's other sections."
+  details: "The deleted-benchmark text is now scoped to the judge store, a group step's stop at _moved is stated, and the paragraph is rewrapped."

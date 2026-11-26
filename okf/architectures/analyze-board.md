@@ -1438,16 +1438,17 @@ same before its group's lock (`_lock_group` through `_share_benchmark`, 2026-11-
 Before that, a step held its group's placeholder row and waited on the benchmark row for
 its next partition's insert, while a group save, settings save or member edit held the
 benchmark row FOR UPDATE and its renumbering waited on the placeholder, which deadlocked.
-The key share does not stop a
-store for a benchmark deleted after the pass read its boards. It finds no row and goes on.
-`_rebuild_step` stops it after the lock, by one of two checks. The deletion cascades to the
-judge row, and the trigger that drops a deleted board's parts takes its mark with it. If the
-step saw that mark, `_moved` returns: the pass stores nothing and does not ask again.
-If it saw none, `computed.fresh` runs. The deleted benchmark's boards and saved groups
-cascade away, so `fresh` reads no boards, which differs from what the pairing read, and the
-pass stores nothing and asks again. A pass that read
-no boards has nothing to pair: `_judge_pairing` returns `None` and `_store_judge` inserts
-no judge row, so a deleted benchmark gets no insert from it.
+A group step that saw its boards' marks stops at `_moved` when the benchmark is deleted
+after the read, since the deletion cascades those boards and their marks away. The judge
+store's key share does not stop a store for a benchmark deleted after the pass read its
+boards. It finds no row and goes on. `_rebuild_step` stops it after the lock, by one of
+two checks. The deletion cascades to the judge row, and the trigger that drops a deleted
+board's parts takes its mark with it. If the step saw that mark, `_moved` returns: the
+pass stores nothing and does not ask again. If it saw none, `computed.fresh` runs. The
+deleted benchmark's boards and saved groups cascade away, so `fresh` reads no boards,
+which differs from what the pairing read, and the pass stores nothing and asks again. A
+pass that read no boards has nothing to pair: `_judge_pairing` returns `None` and
+`_store_judge` inserts no judge row, so a deleted benchmark gets no insert from it.
 A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
