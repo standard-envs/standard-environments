@@ -30,6 +30,11 @@ QUEUE_SHARED = (
 # hold: a `tasks` insert or delete of any version, private too, already queues the same
 # jobless family (20261022:61-65), and the flag names no task, owner or share.
 
+# A share that changes no access still queues its family (review 2026-11-26, accepted):
+# a visibility filter would copy `SHARE_SCOPED` (`ge_core/models/task.py`) into this SQL
+# and go stale when it gains a value, and a rebuild that finds the same numbers moves no
+# stamp (`test_analyze_board_marks.py:746`).
+
 # The two triggers also mark dataset boards: a share decides whether a custom group's
 # creator reads every member (`test_share_grant_dataset_board.py`).
 

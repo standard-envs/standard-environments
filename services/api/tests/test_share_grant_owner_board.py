@@ -31,6 +31,8 @@ SHARE_MIGRATION = run_path(
 
 async def _share(client, task, *, grant):
     """Grant the benchmark owner a share on *task*, or revoke it, as its author."""
+    # Review (2026-11-26, STRANGER is not the author) does not hold: every caller passes
+    # `successor`, which the fixture creates with `contributor_id=STRANGER`.
     path = f"/tasks/{task.task_id}/shares"
     if grant:
         response = await client.post(
