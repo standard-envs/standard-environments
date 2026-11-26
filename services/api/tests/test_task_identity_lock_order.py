@@ -8,10 +8,10 @@ from pathlib import Path
 import ge_api
 
 SOURCE = Path(ge_api.__file__).parent
-# Review finding shown invalid in part: an alias, asyncio.gather or two straight-line
-# calls stay out of reach, since telling a pair from exclusive branches (review.py's
-# draft paths) needs flow analysis, and a list of single-lock callers would state
-# each caller twice; no caller holds several identities that way.
+# Review finding shown invalid in part: aliases, asyncio.gather, straight-line pairs
+# and locks taken inside a called function go undetected, since telling them from
+# exclusive branches (review.py) needs flow analysis and an allowlist states each
+# caller twice; legacy ingest batches lock that way, in manifest order (ingest.py).
 LOOPS = (
     ast.For,
     ast.AsyncFor,
