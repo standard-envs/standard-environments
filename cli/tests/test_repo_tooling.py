@@ -763,6 +763,11 @@ def _system_design_page() -> tuple[str, list[tuple[str, str]], re.Match[str]]:
     return page, rules, view
 
 
+def _attributes(tag: str) -> dict[str, str]:
+    """Read one tag's double-quoted attributes by their full names, in any order."""
+    return dict(re.findall(r'(?<![\w:-])([\w:-]+)="([^"]*)"', tag))
+
+
 def test_okf_system_design_map_fits_its_wrapper() -> None:
     """The map never narrows below its viewBox, and the page wrapper holds it
     with the scroll box's padding and borders at every window width."""
@@ -790,12 +795,11 @@ def test_okf_system_design_map_fits_its_wrapper() -> None:
 def test_okf_system_design_map_keeps_label_floor() -> None:
     """No label on the system design map draws under 12px."""
     page, rules, view = _system_design_page()
-    labels = re.findall(r"<text\b([^>]*)>", page[view.end() : page.index("</svg>")])
+    map_svg = page[view.end() : page.index("</svg>")]
+    labels = [_attributes(tag) for tag in re.findall(r"<text\b([^>]*)>", map_svg)]
     assert labels
     # A rule reaches a label when a selector ends in `text`, or in classes and an id the
-    # label carries with no other element named (`.s`, `svg text.s`, `#key`). Each size
-    # such a rule sets must clear 12px even where a more specific rule overrides it,
-    # since a label that loses the override falls back to that size.
+    # label carries with no other element named (`.s`, `svg text.s`, `#key`).
     reach: list[tuple[set[str], str]] = []
     for selector, body in rules:
         for part in selector.split(","):
@@ -808,14 +812,13 @@ def test_okf_system_design_map_keeps_label_floor() -> None:
                     (names, size) for size in re.findall(r"font-size:([^;]+)", body)
                 ]
     for attrs in labels:
-        classes = re.search(r'class="([^"]+)"', attrs)
-        assert (
-            classes is not None and "font-size" not in attrs and "style=" not in attrs
-        )
-        own = {f".{name}" for name in classes[1].split()}
-        own |= {f"#{name}" for name in re.findall(r'\bid="([^"]+)"', attrs)}
+        assert attrs.get("class") and not {"font-size", "style"} & attrs.keys(), attrs
+        own = {f".{name}" for name in attrs["class"].split()}
+        own |= {f"#{attrs['id']}"} if "id" in attrs else set()
         sizes = [size.strip() for names, size in reach if names <= own]
         assert sizes, attrs
+        # Even a size a more specific rule overrides must clear 12px: a label that
+        # loses the override (a renamed class, a dropped rule) falls back to it.
         for size in sizes:
             px = re.fullmatch(r"([\d.]+)px", size)
             assert px is not None and float(px[1]) >= 12, (attrs, size)
@@ -827,7 +830,11 @@ def test_okf_system_design_scroll_boxes_take_keyboard_focus() -> None:
     page, rules, _view = _system_design_page()
     # Safari leaves a scroll box out of the tab order unless it carries tabindex; it is
     # a group, since its named section is already the landmark a region would repeat.
-    where = {found[1]: found.start() for found in re.finditer(r'\bid="([^"]+)"', page)}
+    where: dict[str, int] = {}
+    for tag in re.finditer(r"<\w+\b([^>]*)>", page):
+        ident = _attributes(tag[1]).get("id")
+        if ident:
+            where[ident] = tag.start()
     scrollers = {
         part.strip()[1:]
         for selector, body in rules
@@ -839,23 +846,22 @@ def test_okf_system_design_scroll_boxes_take_keyboard_focus() -> None:
     found: set[str] = set()
     sections: list[tuple[str | None, int]] = []
     for tag in re.finditer(r"<(/?)(section|div)\b([^>]*)>", page):
-        closing, kind, attrs = tag.groups()
+        closing, kind = tag[1], tag[2]
+        attrs = _attributes(tag[3])
         if kind == "section" and closing:
             named, start = sections.pop()
             assert named is None or start < where.get(named, -1) < tag.start(), named
             continue
         if kind == "section":
-            label = re.search(r'aria-labelledby="([^"]+)"', attrs)
-            sections.append((label[1] if label else None, tag.start()))
+            sections.append((attrs.get("aria-labelledby"), tag.start()))
             continue
-        listed = re.search(r'\bclass="([^"]*)"', attrs)
-        box = set(listed[1].split()) & scrollers if listed and not closing else set()
+        box = set(attrs.get("class", "").split()) & scrollers if not closing else set()
         if box:
             found |= box
-            heading = re.search(r'aria-labelledby="([^"]+)"', attrs)
-            assert 'tabindex="0"' in attrs and 'role="group"' in attrs, attrs
-            assert heading is not None and heading[1] in where, attrs
-            assert sections and heading[1] == sections[-1][0], attrs
+            heading = attrs.get("aria-labelledby")
+            assert attrs.get("tabindex") == "0" and attrs.get("role") == "group", attrs
+            assert heading is not None and heading in where, attrs
+            assert sections and heading == sections[-1][0], attrs
     assert found == scrollers
 
 
@@ -878,28 +884,27 @@ def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
 
     edges: list[tuple[float, list[tuple[float, float, float, float]]]] = []
     marks: list[tuple[str, float, tuple[float, float, float, float], int]] = []
-    shapes = (
-        r'<path class="(edge[^"]*)" d="([^"]+)"'
-        r'|<text class="((?:h|lbl)\b[^"]*)"([^>]*)>([^<]*)<'
-    )
-    for shape in re.finditer(shapes, svg):
-        if shape[1]:
-            assert set(re.findall(r"[A-Za-z]", shape[2])) <= {"M", "H", "V"}, shape[2]
+    for shape in re.finditer(r"<(path|text)\b([^>]*)>([^<]*)", svg):
+        attrs = _attributes(shape[2])
+        classes = attrs.get("class", "").split()
+        if shape[1] == "path" and classes[:1] == ["edge"]:
+            path = attrs["d"]
+            assert set(re.findall(r"[A-Za-z]", path)) <= {"M", "H", "V"}, path
             x = y = 0.0
             segments = []
-            for move, value in re.findall(
-                r"([MHV])\s*([\d.]+(?:\s+[\d.]+)?)", shape[2]
-            ):
-                to = [float(v) for v in value.split()]
+            for move, value in re.findall(r"([MHV])([^MHV]*)", path):
+                to = [float(v) for v in re.findall(r"-?[\d.]+", value)]
                 if move == "M":
                     x, y = to
                     continue
                 nx, ny = (to[0], y) if move == "H" else (x, to[0])
                 segments.append((min(x, nx), min(y, ny), max(x, nx), max(y, ny)))
                 x, y = nx, ny
-            edges.append((number(shape[1].split(), "stroke-width") / 2, segments))
+            edges.append((number(classes, "stroke-width") / 2, segments))
             continue
-        classes, attrs, text = shape[3].split(), shape[4], html.unescape(shape[5])
+        if shape[1] != "text" or classes[:1] not in (["h"], ["lbl"]):
+            continue
+        text = html.unescape(shape[3])
         size = number(classes, "font-size")
         # Widths of 0.38em (narrow), 0.78em (capitals, digits, m, w) and 0.58em bound
         # Chromium's measure of every label here, overestimating by at most 21%.
@@ -910,13 +915,10 @@ def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
         )
         em = 0.38 * narrow + 0.78 * wide + 0.58 * (len(text) - narrow - wide)
         width = (em + len(text) * number(classes, "letter-spacing")) * size
-        spot = re.search(r'\bx="([\d.]+)"[^>]*\by="([\d.]+)"', attrs)
-        assert spot is not None, attrs
-        anchor = re.search(r'text-anchor="(\w+)"', attrs)
         shift = {"middle": width / 2, "end": width}.get(
-            anchor[1] if anchor else "", 0.0
+            attrs.get("text-anchor", ""), 0.0
         )
-        left, base = float(spot[1]) - shift, float(spot[2])
+        left, base = float(attrs["x"]) - shift, float(attrs["y"])
         box = (left, base - size, left + width, base + size / 4)
         halo = number(classes, "stroke-width") / 2 if classes[0] == "lbl" else 0.0
         marks.append((text, halo, box, len(edges) - 1 if classes[0] == "lbl" else -1))
