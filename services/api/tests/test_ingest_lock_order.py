@@ -20,7 +20,7 @@ from test_benchmark_delete_push_lock_order import (
 )
 from test_campaign_follow_asks import _committed
 from test_corpus_ingest import write_dataset
-from test_custom_benchmark_rounds_api import OWNER, _group, _trial
+from test_custom_benchmark_rounds_api import ADMIN, OWNER, _group, _trial
 from test_transaction_lock_order import _deadlocks
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, JobSubmission, Task
@@ -33,6 +33,7 @@ from ge_core.ports.identity import Principal, Role
 _ACTOR: ContextVar[str | None] = ContextVar("ingest_delete_actor", default=None)
 ORG = "apex-agents"
 PRINCIPAL = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+ADMIN_PRINCIPAL = Principal(user_id=ADMIN, role=Role.ADMIN)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +110,9 @@ async def _scene(http, factory, bundle_storage, tmp_path) -> Scene:
     )
 
 
-async def _ingest(factory, bundle_storage, dataset: Path) -> DatasetIngestReport:
+async def _ingest(
+    factory, bundle_storage, dataset: Path, principal: Principal = PRINCIPAL
+) -> DatasetIngestReport:
     """Import the dataset as `ge-api dataset` does, batched and then committed."""
     token = _ACTOR.set("ingest")
     try:
@@ -117,7 +120,7 @@ async def _ingest(factory, bundle_storage, dataset: Path) -> DatasetIngestReport
             report = await ingest_dataset(
                 session,
                 bundle_storage,
-                PRINCIPAL,
+                principal,
                 dataset,
                 commit_every=25,
                 record_images=False,
@@ -283,13 +286,14 @@ async def _upload_scene(factory, bundle_storage, tmp_path) -> UploadScene:
 
 
 async def _upload(http, scene: UploadScene) -> httpx.Response:
-    """Upload B's new version through the real bundle route as the org's owner."""
+    """Upload B's new version through the real bundle route as an admin, the only
+    publisher of a version after the import's canonical one."""
     token = _ACTOR.set("upload")
     try:
         return await http.post(
             "/bundles",
             files={"bundle": ("task.tar.gz", scene.payload, "application/gzip")},
-            headers=as_user(OWNER),
+            headers=as_user(ADMIN),
         )
     finally:
         _ACTOR.reset(token)
@@ -336,7 +340,7 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
         alone = await _upload_consequence(
             factory,
             twin,
-            await _ingest(factory, bundle_storage, twin.dataset),
+            await _ingest(factory, bundle_storage, twin.dataset, ADMIN_PRINCIPAL),
             await _upload(http, twin),
         )
         if alone != UPLOAD_EXPECTED:
@@ -352,7 +356,9 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                 except TimeoutError as exc:
                     raise SetupStop("the upload never reached its pause") from exc
                 tasks.append(
-                    asyncio.create_task(_ingest(factory, bundle_storage, scene.dataset))
+                    asyncio.create_task(
+                        _ingest(factory, bundle_storage, scene.dataset, ADMIN_PRINCIPAL)
+                    )
                 )
                 async with factory() as observer:
                     await _some_lock_waits(observer, tasks[1], holder[0])
