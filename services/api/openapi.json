@@ -1031,6 +1031,11 @@
             ],
             "title": "Reason"
           },
+          "release_pinnable": {
+            "default": true,
+            "title": "Release Pinnable",
+            "type": "boolean"
+          },
           "routing": {
             "$ref": "#/components/schemas/HarnessRoutingRead"
           },

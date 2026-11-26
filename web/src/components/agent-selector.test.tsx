@@ -2315,6 +2315,30 @@ describe("AgentSelector", () => {
     expect(enabledHarnessOptions()).toEqual(["aider"]);
   });
 
+  it("greys a harness with no release row only where a campaign must lock one", () => {
+    const view = (requireHarnessVersion: boolean) => (
+      <AgentSelector
+        {...selectorRoster([
+          runtimeDefaultAgent("codex"),
+          { ...runtimeDefaultAgent("muse-code"), releasePinnable: false },
+        ])}
+        targets={[]}
+        onTargetsChange={vi.fn()}
+        pickHarnessVersions
+        requireHarnessVersion={requireHarnessVersion}
+      />
+    );
+    const { rerender } = render(view(false));
+    expect(enabledHarnessOptions()).toEqual(["codex", "muse-code"]);
+
+    rerender(view(true));
+
+    expect(enabledHarnessOptions()).toEqual(["codex"]);
+    expect(
+      screen.getByRole("option", { name: "muse-code — no pinnable CLI release" }),
+    ).toBeDisabled();
+  });
+
   it("replaces the selection when the pick cannot join an ordered run", async () => {
     // A static-catalog default used to grey out every other agent with no
     // path forward but the remove link (principal hit this live, 2026-08-26).

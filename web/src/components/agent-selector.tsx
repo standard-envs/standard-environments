@@ -234,6 +234,7 @@ function harnessReason(
   targetRows: readonly AgentRosterEntry[],
   credentials?: readonly Credential[],
   pickHarnessVersions = false,
+  requireHarnessVersion = false,
 ): string | undefined {
   if (agent.name === "nop" || agent.name === "oracle") {
     // Gate probes run through the task's gate button, never as a chosen
@@ -250,6 +251,9 @@ function harnessReason(
       ).join("; ");
     }
     return agent.reason;
+  }
+  if (requireHarnessVersion && agent.releasePinnable === false) {
+    return "no pinnable CLI release";
   }
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
@@ -922,9 +926,10 @@ export function AgentSelector({
           targetRows,
           credentials,
           pickHarnessVersions,
+          requireHarnessVersion,
         ),
       })),
-    [agents, rows, peers, targetRows, credentials, pickHarnessVersions],
+    [agents, rows, peers, targetRows, credentials, pickHarnessVersions, requireHarnessVersion],
   );
 
   // What a pick resolves against once its models arrive: the latest targets,
@@ -1124,6 +1129,7 @@ export function AgentSelector({
       roster,
       credentials,
       pickHarnessVersions,
+      requireHarnessVersion,
     );
     if (reason) {
       setPendingHarness("");

@@ -40,6 +40,7 @@ from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.harness_releases import HARNESS_RELEASES
 from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.models.credential import (
     CredentialHealth,
@@ -4942,6 +4943,24 @@ async def test_a_harness_without_a_release_row_offers_no_versions(
 
     # aider's pinned installer never reads a version, so it has no release row.
     assert items["aider"]["harness_versions"] is None
+
+
+@pytest.mark.parametrize("query", ["", "?defer_models=true&compact_models=true"])
+async def test_the_roster_flags_exactly_the_harnesses_with_a_release_row(
+    client: httpx.AsyncClient, users: dict[str, str], query: str
+) -> None:
+    """A campaign locks a release, so every row says whether one can be locked: on
+    the picker's deferred list read as on a full one, with version picking off."""
+    response = await client.get(
+        f"/agents{query}", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200, response.text
+    items = {row["name"]: row for row in response.json()["items"]}
+
+    pinnable = {name for name, row in items.items() if row["release_pinnable"]}
+    assert pinnable == set(HARNESS_RELEASES) & set(items)
+    assert items["antigravity-cli"]["release_pinnable"] is True
+    assert items["aider"]["release_pinnable"] is False
 
 
 async def test_roster_release_suggestions_select_only_version_strings(

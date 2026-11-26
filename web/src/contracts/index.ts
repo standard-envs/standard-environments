@@ -674,6 +674,8 @@ export interface AgentVerdict {
   /** The context lengths that setting lands on; outside them nothing is sent. */
   readonly compactionLeastContext?: number;
   readonly compactionMostContext?: number | null;
+  /** False when the harness has no release row, so a campaign cannot lock a release for it. */
+  readonly releasePinnable?: boolean;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;
