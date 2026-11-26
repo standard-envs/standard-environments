@@ -96,7 +96,7 @@ async def _statements(session, families, jobs) -> tuple[int, set]:
 
 
 async def _marked_owners(session) -> set:
-    """Every benchmark or dataset owning a board that carries a written mark."""
+    """Each benchmark or dataset whose group or judge board carries a written mark."""
     marked = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part == MARK)
     owners = [
         sa.select(table.benchmark_id).where(table.board_id.in_(marked))
