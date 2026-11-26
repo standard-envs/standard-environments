@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import errno
 import logging
 import os
 import select
@@ -67,6 +69,24 @@ class LocalRunnerHost(Protocol):
         ...
 
 
+def _open_linux_pidfd(pid: int) -> int:
+    """Open a Linux pidfd. uv's CPython has no `os.pidfd_open`, so libc is next."""
+    opener = getattr(os, "pidfd_open", None)
+    if opener is not None:
+        return opener(pid, 0)
+    library = ctypes.CDLL(None, use_errno=True)
+    native = library.pidfd_open
+    native.argtypes = (ctypes.c_int, ctypes.c_uint)
+    native.restype = ctypes.c_int
+    descriptor = native(pid, 0)
+    if descriptor >= 0:
+        return descriptor
+    error = ctypes.get_errno()
+    if error == errno.ESRCH:
+        raise ProcessLookupError(error, os.strerror(error))
+    raise OSError(error, os.strerror(error))
+
+
 def arm_pid_exit_wait(
     pid: int,
 ) -> tuple[Callable[[], None], Callable[[], None]] | None:
@@ -76,7 +96,7 @@ def arm_pid_exit_wait(
         return None
     if sys.platform == "linux":
         try:
-            fd = os.pidfd_open(pid, 0)
+            fd = _open_linux_pidfd(pid)
         except ProcessLookupError:
             return None
         selector: selectors.BaseSelector | None = None

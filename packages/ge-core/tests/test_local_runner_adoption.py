@@ -22,6 +22,20 @@ from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.pytest_isolation import read_fifo_line
 
 
+def test_linux_pidfd_uses_libc_when_os_has_no_pidfd_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """uv's CPython has no `os.pidfd_open`. The waiter still opens a pidfd."""
+    from ge_core.adapters import local_runner_waiters
+    from ge_core.adapters.local_runner_waiters import arm_pid_exit_wait
+
+    monkeypatch.delattr(local_runner_waiters.os, "pidfd_open", raising=False)
+    armed = arm_pid_exit_wait(os.getpid())
+    assert armed is not None
+    _wait, close = armed
+    close()
+
+
 def test_linux_pidfd_closes_descriptor_when_selector_creation_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

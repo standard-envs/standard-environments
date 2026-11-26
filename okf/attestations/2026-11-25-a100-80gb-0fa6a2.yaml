@@ -124,3 +124,17 @@
   status: pass
   method: "Re-read the stall sentence against the seller binding in _group_eligible_from. The name is not the later optional found. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
   details: "No capacity client still walks declared order forward and skips a region that does not sell the shape."
+- note: "okf/architectures/live-events.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T01:32:40.901221Z"
+  kind: reread
+  status: pass
+  method: "Read the pidfd sentence against _open_linux_pidfd, which uses os.pidfd_open when present and libc otherwise. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "Linux pidfd open uses libc when os.pidfd_open is absent."
+- note: "okf/architectures/in-app-docs.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T01:33:06.467406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for pidfd and local runner. The only hit is the live-events resource link. The note body was not re-read. The 2026-11-25T18:10Z grant sentence was not re-read."
+  details: "Named because live-events.md changed. No pidfd sentence in this note."
