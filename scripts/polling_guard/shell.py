@@ -101,7 +101,9 @@ def mask_parameter(
     return None
 
 
-def mask_shell(source: str, *, words: bool = False) -> str:
+def mask_shell(
+    source: str, *, words: bool = False, quoted_newlines: bool = False
+) -> str:
     """Mask quoted data and comments, keeping substitutions and optional word slots."""
     # Backtick substitutions execute, but their grammar requires manual review.
     masked = ["\n" if char == "\n" else " " for char in source]
@@ -111,7 +113,7 @@ def mask_shell(source: str, *, words: bool = False) -> str:
     offset = 0
     while offset < len(source):
         char = source[offset]
-        if words and quote and char == "\n":
+        if (words or quoted_newlines) and quote and char == "\n":
             masked[offset] = " "
         if quote == "'":
             if char == quote:
@@ -155,9 +157,13 @@ def mask_shell(source: str, *, words: bool = False) -> str:
         elif (
             not quote
             and source.startswith("$'", offset)
-            and not (offset and source[offset - 1] == "$")
+            and not (
+                offset >= 1
+                and source[offset - 1] == "$"
+                and (offset < 2 or source[offset - 2] != "$")
+            )
         ):
-            masked[offset] = "$"
+            masked[offset] = "$" if words else " "
             if words:
                 masked[offset + 1] = "_"
             end = offset + 2
@@ -168,9 +174,10 @@ def mask_shell(source: str, *, words: bool = False) -> str:
                 if source[end] == "'":
                     break
                 end += 1
-            for position in range(offset + 1, min(end, len(source))):
-                if source[position] == "\n":
-                    masked[position] = " "
+            if words or quoted_newlines:
+                for position in range(offset + 1, min(end, len(source))):
+                    if source[position] == "\n":
+                        masked[position] = " "
             offset = end + 1
             continue
         elif quote:
@@ -236,7 +243,7 @@ def _ansi_c(word: str) -> str | None:
             if not digits:
                 return None
             value = int(digits[0], 16)
-            if value in {0, *range(0x80, 0x100)}:
+            if value == 0 or value > 0x7F:
                 return None
             out.append(chr(value))
             index += 2 + len(digits[0])
@@ -647,7 +654,7 @@ def shell_commands(source: str) -> list[list[str]]:
             SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS for word in words
         )
 
-    masked = mask_shell(mask_heredocs(source))
+    masked = mask_shell(mask_heredocs(source), quoted_newlines=True)
     commands: list[list[str]] = [[]]
     word: list[str] = []
     conditional = False

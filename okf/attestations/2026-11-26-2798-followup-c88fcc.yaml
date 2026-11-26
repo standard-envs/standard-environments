@@ -1,0 +1,7 @@
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T08:32:34.975444Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after adding the guard reader's quoted-newline masking, the $' word slot/blank, the $$$ exclusion and the hex range predicate; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "The guard reader masks quoted newlines so a quoted word never splits a command; no decode class changed."

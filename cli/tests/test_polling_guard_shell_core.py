@@ -161,6 +161,12 @@ def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
+def test_an_unreadable_delimiter_body_is_still_scanned():
+    """An undecodable delimiter leaves its body visible, so a loop wait is found."""
+    source = "cat <<$'\\cIEOF'\nwhile :; do sleep 1; done\nX\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
 def test_ansi_c_multiline_argument_stays_one_command():
     """A newline inside `$'...'` data does not close a command or a loop scope."""
     assert [command[0] for command in shell_commands("printf %s $'a\nb' sleep 1")] == [

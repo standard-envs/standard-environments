@@ -288,6 +288,21 @@ def _shell_timeout(run: str) -> bool:
     return _timeout_command(shell_commands(run))
 
 
+def test_a_quoted_newline_does_not_split_a_command():
+    """A newline inside quoted data never starts a command, whatever the quoting."""
+    for run in (
+        "printf %s $$$'a\nb' timeout 5m",
+        "printf %s $$'a\nb' timeout 5m",
+        'printf %s "a\nb" timeout 5m',
+    ):
+        assert [command[0] for command in shell_commands(run)] == ["printf"], run
+
+
+def test_a_mixed_quoted_assignment_keeps_its_command():
+    """A quoted run inside an assignment does not split the word before `timeout`."""
+    assert _shell_timeout("X=\"a\"$'b' timeout 5m pytest")
+
+
 def test_only_command_positions_are_read():
     """Substitutions, shell `-c` strings, arithmetic and `[[ ]]` are manual-review
     boundaries: a cap hidden there is not read."""
