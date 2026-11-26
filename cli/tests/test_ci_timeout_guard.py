@@ -450,8 +450,9 @@ def test_a_redirect_filename_and_env_option_keep_their_meaning():
     assert _shell_timeout(">\\1>out timeout 5m pytest")
     assert _shell_timeout("command >-v timeout 5m pytest")
     assert not _shell_timeout("env X=1 -u Y timeout 5m pytest")
-    # A backslash newline joins the descriptor to its redirect.
+    # A backslash newline joins the descriptor to its redirect, and joins operators.
     assert _shell_timeout("2\\\n>/dev/null timeout 5m pytest")
+    assert _shell_timeout(">\\\n>log timeout 5m pytest")
     # Repeated quoted defaults with substitutions stay linear to mask.
     assert not _shell_timeout('echo "${VAR:-$(pwd)}" ' * 20 + "timeout 5m pytest")
 
