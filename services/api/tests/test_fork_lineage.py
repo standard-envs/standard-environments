@@ -6,6 +6,7 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from test_benchmark_builder_tools import (
     OWNER,
     REWORDED,
@@ -17,7 +18,7 @@ from test_benchmark_builder_tools import (
     _republished,
 )
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import CustomBenchmarkTask, Task
 from ge_api.services import fork_lineage
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.benchmark_builder_tools import BuilderTools, lock_built_benchmark
@@ -257,6 +258,12 @@ async def test_a_build_reads_a_lost_version_members_files_once(
     head = first
     if edited:
         head = await _pushed_edit(session, bundle_storage, tmp_path, first)
+        await session.execute(
+            sa.delete(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.task_id == first.task_id
+            )
+        )
+        await _added(session, chat, head)
     newer = await _republished(session, bundle_storage, tmp_path, parents[1])
     updated = await apply_update(
         session,
@@ -267,6 +274,12 @@ async def test_a_build_reads_a_lost_version_members_files_once(
         keep_fork=["instruction.md"] if edited else [],
     )
     await _removed(session, head)
+    live = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == chat.built_benchmark_id
+        )
+    )
+    assert set(live) == {members[0], updated.task_id}
     verdict = set() if edited else {updated.task_id}
     assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == verdict
     picks = [parents[0], newer]
