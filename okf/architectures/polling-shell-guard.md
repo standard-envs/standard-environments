@@ -64,9 +64,11 @@ expansion is one opaque word even inside double quotes (its nested quotes are tr
 `X="${x:-"a b"}"` keeps its assignment), the `$` of a `$'...'` word is kept in every
 masking mode, and a quoted wrapper option is read as the option it is (`command "-v"
 timeout` is a lookup). A redirect operator is its own word: `>|` and a descriptor
-duplication glued to a redirect keep their operands, `env`'s quoted assignment operands
-are read as assignments, and a wrapper's options are read across a redirect placed among
-them. A quoted command
+duplication glued to a redirect keep their operands, an escaped `<`, `>` or `&` is a
+filename rather than an operator, `env`'s quoted assignment operands (including ones whose
+value is only an expansion or a backtick substitution) are read as assignments, a `#`
+comment inside a command substitution hides its `)`, and a wrapper's options are read
+across a redirect placed among them. A quoted command
 word with an expansion (`"$CMD"`) and a quote nested inside a `$(...)` keep main's
 masking and stay manual-review boundaries (#2284). Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.

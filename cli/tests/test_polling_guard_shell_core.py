@@ -312,6 +312,12 @@ def test_embedded_shell_keeps_the_callers_site_identity():
     )
 
 
+def test_a_comment_parenthesis_does_not_close_a_substitution():
+    """A `)` in a `#` comment stays inside the substitution that holds it."""
+    source = "while :; do echo ${x:-$(echo hi # )\nsleep 1)}; done"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
 def test_heredoc_operator_in_multiline_quoted_text_does_not_hide_loop():
     """Quoted redirection-like text must not consume following shell commands."""
     source = 'printf "%s\\n" "help\n<<EOF\n"\nwhile :; do sleep 1; done\n'
