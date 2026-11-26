@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -233,6 +233,31 @@ it("rereads the update after a refusal, keeping only the copies it still offers"
   await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
   expect(update).toHaveBeenLastCalledWith(FORK, 3, []);
   expect(plans).toHaveBeenCalledTimes(2);
+});
+
+it("sends the copies shown kept at the click, before the mutation's options catch up", async () => {
+  const newer: ForkUpdatePlan = { fromVersion: 1, toVersion: 3, files: [{ path: "tests/test.sh", source: "origin" }] };
+  let reread: (plan: ForkUpdatePlan) => void = () => undefined;
+  vi.spyOn(forkApi, "fetchForkUpdatePlan")
+    .mockResolvedValueOnce(PLAN)
+    .mockReturnValueOnce(new Promise(/** Hold the reread until the test releases it. */ (resolve) => { reread = resolve; }));
+  const update = vi
+    .spyOn(forkApi, "updateFork")
+    .mockRejectedValueOnce(new Error("the origin's newest accepted version is now 3, not 2; review the update again"))
+    .mockResolvedValueOnce({ id: UPDATED, version: 4, state: "accepted" });
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy of instruction.md" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+  await within(dialog).findByRole("alert");
+  // useMutation applies each render's options in an effect, so hold them back to click in that gap.
+  const options = vi.spyOn(MutationObserver.prototype, "setOptions").mockImplementation(/** Skip the update. */ () => undefined);
+  await act(async () => reread(newer));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v3" }));
+  options.mockRestore();
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
+  expect(update).toHaveBeenLastCalledWith(FORK, 3, []);
 });
 
 it("shows why the plan could not load", async () => {
