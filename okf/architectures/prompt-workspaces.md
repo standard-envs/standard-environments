@@ -460,7 +460,7 @@ retaining the selected runs and baseline. The workspace reads that authorized re
 manual. The URL retains the context when the new groups open in Analyze, and each
 subsequent analysis launch records `previous_analysis_id` and stages those suggestions.
 The button shows for every ready report, but a run-analysis 0.21.0 report writes no suggestions,
-and 0.21.0 does not read the staged file, so only a 0.20.x or older report has suggestions to use.
+and 0.21.0 does not read the staged file, so only a report from before 0.21.0 has suggestions to use.
 A launch from the tab sends that report and any issue the applied refinement named
 (`origin_issue_id` on the overlays read) as the comparison's `origin`, which
 `comparison_origins` keeps, so its measured verdict reaches the report and the issue.
