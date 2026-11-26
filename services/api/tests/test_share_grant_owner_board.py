@@ -81,7 +81,7 @@ async def test_a_regranted_share_reaches_the_owners_stored_legacy_board(
     await _share(client, successor, grant=False)
     stored, live = await reads()
     assert _body(stored) == _body(live) and _means(stored) == []
-    await build_benchmark_boards(session, benchmark)
+    await drain_score_queue(session)
     stored, live = await reads()
     assert stored.json()["computed_at"] is not None and _means(stored) == []
     await _share(client, successor, grant=True)
