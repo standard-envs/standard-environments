@@ -9,6 +9,13 @@
   by: "claude/docs-okf-diagram-refresh-2026-11-26"
   at: "2026-11-26T11:04:24.488791Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read lines 34-64 (the intro, the three-networks table and the main, Temporal and Zero rows of the accepts table) against okf/architectures/review-runners.md at 701671e: the review VM takes the Batch lane's project, region and network (GE_GCPBATCH__*), and the App webhook is https://dev.standardenvs.com/api/github/review-runners, which reaches the API down the tunnel. Not re-read: the firewall listing, cost and gap sections, and the live project; no gcloud read was possible, so the 2026-11-11 live read still stands for deployed rules and addresses."
-  details: "The ge-batch-vpc row adds the one review-runner VM per queued GitHub review job (since 2026-11-16); the main VM row says GitHub's signed review webhook also arrives down the tunnel; the pointer to the architecture diagram notes its 2026-11-26 refresh from configuration, not a live read."
+  details: "The ge-batch-vpc row adds the one review-runner VM per queued GitHub review job (since 2026-11-16); the main VM row says GitHub's signed review webhook also arrives down the tunnel; the pointer to the architecture diagram notes its 2026-11-26 refresh from configuration, not a live read.\nRetraction: Retracted: that reread checked the note against okf/architectures/review-runners.md, another note, not the code; superseded by the reread below."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/docs-okf-diagram-refresh-2026-11-26"
+  at: "2026-11-26T11:12:53.106573Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 34-64 (the intro, the three-networks table and the main, Temporal and Zero rows of the accepts table) against the code at 701671e: services/api/src/ge_api/services/review_runners.py (the runner's Batch job takes the Batch lane's network, subnetwork and external-IP settings at lines 607-626, STANDARD provisioning, MAX_RUN_SECONDS 65 minutes); web/src/proxy.ts (the matcher exempts api/workos/webhook, api/slack/interactions, api/github/review-runners and api/internal/gateway/saved-keys from the session gate); web/src/app/api/github/review-runners/route.ts (relays GitHub's signed delivery to the API); infra/litellm/callbacks/ge_callbacks.py with infra/litellm/gcp/poc.auto.tfvars (the saved-key hook posts to https://dev.standardenvs.com/api, so it arrives down the tunnel). Not re-read: the firewall listing, cost and gap sections; the live project was not read (gcloud reads were denied), so deployed rules and addresses stand as of the 2026-11-11 live read."
+  details: "The ge-batch-vpc row adds the one review-runner VM per queued GitHub review job (since 2026-11-16); the main VM row names the machine callers that arrive down the tunnel (WorkOS, Slack and GitHub signed webhooks, the gateway's saved-key hook); the pointer to the architecture diagram notes its 2026-11-26 refresh from configuration, not a live read."
