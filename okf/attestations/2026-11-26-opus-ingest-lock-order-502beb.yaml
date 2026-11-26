@@ -23,3 +23,94 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (the run-delete Locks bullet's sentence on how the legacy directory import takes task identities). Searched this note for ingest_dataset, ingest.py, ge-api dataset, commit_every, manifest order, lock_task_identit, (org, name) order, legacy import, org_refusal, _lock_org and bundle upload; the one hit is :141, the builder's own lock_built_benchmark taking fork names through bundles.lock_task_identities, which this change does not touch. The rest of the note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:03:24.331352Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-delete Locks bullet (custom-benchmarks.md:974) against this head: ingest_dataset now calls lock_batch(0), bundles.lock_task_identities over the first commit_every batch's manifest names, before _ingest_build_context and the ImageCache interns of extra_images; later batches lock at their first task as before; --commit-every parses with _non_negative_int, so a negative count exits 2 before any import (test_a_negative_commit_every_is_refused_before_any_import). Not yet run: run 7's witnesses on this head."
+  details: "The Locks bullet now says the first batch locks before the build context and the --extra-image images are recorded, and that --commit-every refuses a negative count."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:24.555186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed (the Locks bullet: the legacy import's first batch locks before its build context and --extra-image images; --commit-every refuses a negative count). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: analyze-board and the randombench README have no match; benchmark-builder.md:141 names lock_task_identities for the builder's fork names, which this change does not touch. The notes were not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:24.555186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed (the Locks bullet: the legacy import's first batch locks before its build context and --extra-image images; --commit-every refuses a negative count). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: analyze-board and the randombench README have no match; benchmark-builder.md:141 names lock_task_identities for the builder's fork names, which this change does not touch. The notes were not read in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:24.555186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed (the Locks bullet: the legacy import's first batch locks before its build context and --extra-image images; --commit-every refuses a negative count). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: analyze-board and the randombench README have no match; benchmark-builder.md:141 names lock_task_identities for the builder's fork names, which this change does not touch. The notes were not read in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/architectures/live-events.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/opus-ingest-lock-order"
+  at: "2026-11-26T14:04:26.312508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/cli.py changed (--commit-every parses with _non_negative_int, so a negative count exits 2). Searched each note for commit.every, commit_every, _non_negative_int, extra.image, lock_task_identit, ingest_dataset and build context: the only matches are build contexts of task images (dataset-loading-pipeline.md:793, run-submission.md:2412, dataset-image-readiness.md:497), unrelated to --commit-every; no note states the flag's accepted values. The notes were not read in full."

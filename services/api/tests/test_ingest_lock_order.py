@@ -23,6 +23,7 @@ from test_corpus_ingest import fake_resolver, write_dataset
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, _group, _trial
 from test_transaction_lock_order import _deadlocks
 
+from ge_api import cli
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -273,7 +274,7 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
                 await asyncio.gather(*tasks, return_exceptions=True)
     ingested, deleted = done if order == "ingest_first" else done[::-1]
     found = await _consequence(factory, scene, ingested, deleted)
-    assert found == EXPECTED, f"order={order} 40P01={len(deadlocks)}"
+    assert {**found, "40P01": len(deadlocks)} == {**EXPECTED, "40P01": 0}, order
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,7 +390,7 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
     found = await _upload_consequence(factory, scene, ingested, uploaded)
-    assert found == UPLOAD_EXPECTED, f"40P01={len(deadlocks)}"
+    assert {**found, "40P01": len(deadlocks)} == {**UPLOAD_EXPECTED, "40P01": 0}
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,4 +542,23 @@ async def test_an_extra_image_import_and_a_rerun_both_commit(
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
     found = await _image_consequence(factory, scene, *done)
-    assert found == IMAGE_EXPECTED, f"40P01={len(deadlocks)}"
+    assert {**found, "40P01": len(deadlocks)} == {**IMAGE_EXPECTED, "40P01": 0}
+
+
+def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):
+    """`dataset --commit-every -2` exits 2 before any import starts, because a
+    negative batch size would lock the wrong slice of task identities."""
+    imports: list[object] = []
+
+    async def record(args):
+        """Stand in for the dataset import, recording that it started."""
+        imports.append(args)
+        return 0
+
+    monkeypatch.setattr(cli, "_run_dataset", record)
+    monkeypatch.setattr(cli, "set_rebuild_starter", lambda _starter: None)
+    try:
+        code = cli.main(["dataset", str(tmp_path), "--commit-every", "-2"])
+    except SystemExit as exc:
+        code = exc.code
+    assert {"exit": code, "imports": len(imports)} == {"exit": 2, "imports": 0}

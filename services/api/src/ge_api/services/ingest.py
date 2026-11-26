@@ -610,6 +610,23 @@ async def ingest_dataset(
     # name only takes its own lock out of order, and no data is corrupted.
     batch = commit_every or len(selected)
 
+    async def lock_batch(start: int) -> None:
+        """Lock the task identities of the batch that begins at *start*."""
+        await lock_task_identities(
+            session,
+            (
+                (org, name)
+                for org, _, name in (
+                    e.qualified_name.partition("/")
+                    for e in selected[start : start + batch]
+                )
+            ),
+        )
+
+    # Lock the first batch before recording the build context and extra images.
+    if not dry_run and selected:
+        await lock_batch(0)
+
     # The build context first, so every image row can point at the source that
     # produces it rather than being backfilled afterwards.
     images: ImageCache | None = None
@@ -651,17 +668,8 @@ async def ingest_dataset(
 
     try:
         for index, entry in enumerate(selected, start=1):
-            if not dry_run and (index - 1) % batch == 0:
-                await lock_task_identities(
-                    session,
-                    (
-                        (org, name)
-                        for org, _, name in (
-                            e.qualified_name.partition("/")
-                            for e in selected[index - 1 : index - 1 + batch]
-                        )
-                    ),
-                )
+            if not dry_run and index > 1 and (index - 1) % batch == 0:
+                await lock_batch(index - 1)
             outcome = await _ingest_one_task(
                 session,
                 storage,

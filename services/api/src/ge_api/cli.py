@@ -432,7 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     common.add_argument(
         "--commit-every",
-        type=int,
+        type=_non_negative_int,
         default=25,
         help=(
             "Commit every N tasks so an interrupted run resumes rather than "
