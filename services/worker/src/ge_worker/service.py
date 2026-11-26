@@ -1230,6 +1230,14 @@ class JobService:
                         f"{name} price expired before gateway launch"
                     ) from exc
                 approved_quote = pledge_quote
+            if (
+                row.token_id is None
+                and row.request_cost is None
+                and approved_quote is None
+            ):
+                raise CredentialUnusable(
+                    f"{name} request fee is unknown on the pre-deploy quote; resubmit"
+                )
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")

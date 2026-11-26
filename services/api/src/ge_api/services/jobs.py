@@ -655,10 +655,10 @@ def own_key_budget(config: Mapping[str, Any]) -> OwnKeyBudget | None:
     )
 
 
-def own_key_request_cost(price: ModelPrice | None) -> float | None:
-    """The catalog's per-request fee as the float a gateway route stores."""
+def own_key_request_cost(price: ModelPrice | None) -> float:
+    """The fee in an admitted quote; zero records that no fee was quoted."""
     if price is None or price.request_usd is None:
-        return None
+        return 0.0
     return float(price.request_usd)
 
 
@@ -686,6 +686,7 @@ def own_key_quote_bounds(
 
 def _quote_model_price(price: PlatformGatewayIntent | OwnKeyPrice) -> ModelPrice:
     """The stored rates the shared attempt budget multiplies, fee included."""
+    request: float | None
     if isinstance(price, OwnKeyPrice):
         request = own_key_request_cost(price.model.price)
         observed = price.catalog_observed_at
@@ -1117,6 +1118,7 @@ def _can_reuse_own_key_quote(
         and route.model == model
         and route.input_cost_per_token is not None
         and route.output_cost_per_token is not None
+        and route.request_cost is not None
         and route.catalog_endpoint is not None
         and route.catalog_observed_at is not None
         and cheaperinference_price_is_fresh(route.catalog_observed_at)

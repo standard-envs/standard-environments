@@ -8613,6 +8613,7 @@ async def test_duplicate_cheaperinference_submission_reuses_active_gateway_inten
     assert len(catalog_calls) == 1
     route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
     assert route is not None
+    assert route.request_cost == 0
     assert route.cache_read_input_token_cost == 0.00000001
     assert route.cache_creation_input_token_cost == 0.00000002
     assert (
@@ -8675,6 +8676,41 @@ async def test_cheaperinference_replay_rehydrates_after_the_active_job_terminali
     assert not rerun_route.model.startswith("ge-")
     assert rerun_route.catalog_observed_at is not None
     assert len(catalog_calls) == 2
+
+
+async def test_a_pre_deploy_own_key_quote_does_not_replay_a_missing_request_fee(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A fresh legacy quote must re-read the fee before accepting a replay."""
+    catalog_calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app, session, tmp_path, catalog_calls=catalog_calls, request_usd="0.01"
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "cheaperinference/gpt-4.1-nano"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = UUID(first.json()["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    route = await session.get(JobGatewayRoute, job_id)
+    assert job is not None and route is not None and job.estimated_usd is not None
+    job.estimated_usd -= 0.01
+    route.request_cost = None
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 409, replay.text
+    assert len(catalog_calls) == 2
+    assert route.token_id is None
 
 
 async def test_cheaperinference_active_replay_refreshes_an_expired_price_snapshot(

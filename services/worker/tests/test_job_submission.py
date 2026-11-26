@@ -2262,6 +2262,7 @@ async def test_a_gateway_key_replaced_after_admission_refuses_the_launch(
             deployment_alias=alias,
             input_cost_per_token=0.000000085,
             output_cost_per_token=0.00000034,
+            request_cost=0,
             catalog_endpoint="https://api.cheaperinference.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -2334,6 +2335,7 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
             output_cost_per_token=0.00000034,
             cache_read_input_token_cost=0.00000001,
             cache_creation_input_token_cost=0.00000002,
+            request_cost=0,
             catalog_endpoint="https://api.cheaperinference.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -2446,6 +2448,7 @@ async def test_a_claude_login_entry_carries_cache_markers_and_old_entries_get_th
                 deployment_alias=alias,
                 input_cost_per_token=0.000000065,
                 output_cost_per_token=0.000000325,
+                request_cost=0,
                 catalog_endpoint="https://api.cheaperinference.com/v1/models",
                 catalog_observed_at=datetime.now(UTC),
             ),
@@ -2552,6 +2555,7 @@ async def test_an_own_key_route_registers_on_its_providers_upstream(
             ),
             input_cost_per_token=0.0000001,
             output_cost_per_token=0.0000005,
+            request_cost=0,
             catalog_endpoint=f"{api_base}/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -2727,6 +2731,7 @@ async def test_a_deepseek_entry_saved_before_the_field_drop_is_rewritten(
             deployment_alias=alias,
             input_cost_per_token=0.0000003,
             output_cost_per_token=0.0000012,
+            request_cost=0,
             catalog_endpoint="https://api.deepseek.com/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -2940,6 +2945,7 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
             deployment_alias=alias,
             input_cost_per_token=0.000000085,
             output_cost_per_token=0.00000034,
+            request_cost=0,
             catalog_endpoint="https://api.cheaperinference.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -8261,6 +8267,7 @@ def _own_key_job(lifecycle, credential, *, input_cost: float = 0.000000085):
             ),
             input_cost_per_token=input_cost,
             output_cost_per_token=0.00000034,
+            request_cost=0,
             catalog_endpoint="https://api.cheaperinference.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -9017,6 +9024,10 @@ async def test_a_request_fee_that_went_away_recreates_the_login_entry(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """An omitted fee must not leave the previous fee on the shared entry."""
+    from pydantic import SecretStr
+
+    from ge_api.services.gateway_login_models import ensure_login_model
+
     lifecycle, service, credential = await _own_key_service(
         session, bundle_storage, tmp_path, "ci-request-fee"
     )
@@ -9025,12 +9036,38 @@ async def test_a_request_fee_that_went_away_recreates_the_login_entry(
     session.add_all([priced, unpriced])
     await session.flush()
     await service._gateway_runtime(session, priced)
-    await service._gateway_runtime(session, unpriced)
+    unpriced.gateway_route.request_cost = None
+    await ensure_login_model(
+        session,
+        lifecycle,
+        route=unpriced.gateway_route,
+        api_base=lifecycle.registered[0].api_base,
+        api_key=SecretStr("key"),
+    )
     alias = lifecycle.registered[0].alias
     assert lifecycle.forgotten == [alias]
     assert lifecycle.registered[1].input_cost_per_request is None
     row = await session.get(GatewayLoginModel, alias)
     assert row is not None and row.request_cost is None
+
+
+async def test_a_fee_free_quote_sends_zero_to_the_login_entry(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A fee-free admission explicitly clears an earlier fee on the entry."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-zero-request-fee"
+    )
+    priced, unpriced = (_own_key_job(lifecycle, credential) for _ in range(2))
+    priced.gateway_route.request_cost = 0.01
+    session.add_all([priced, unpriced])
+    await session.flush()
+    await service._gateway_runtime(session, priced)
+    await service._gateway_runtime(session, unpriced)
+    alias = lifecycle.registered[0].alias
+    assert lifecycle.registered[1].input_cost_per_request == 0
+    row = await session.get(GatewayLoginModel, alias)
+    assert row is not None and row.request_cost == 0
 
 
 async def test_job_and_plugin_share_a_login_entry_with_the_same_request_fee(
@@ -9074,6 +9111,24 @@ async def test_job_and_plugin_share_a_login_entry_with_the_same_request_fee(
     assert not changed
     assert len(lifecycle.registered) == 1
     assert lifecycle.forgotten == []
+
+
+async def test_an_unminted_pre_deploy_quote_with_unknown_fee_cannot_launch(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A fresh legacy price cannot establish that its missing fee was admitted."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-unknown-request-fee"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.gateway_route.request_cost = None
+    session.add(job)
+    await session.flush()
+
+    with pytest.raises(CredentialUnusable, match="request fee.*unknown"):
+        await service._gateway_runtime(session, job)
+
+    assert lifecycle.prepared == []
 
 
 @pytest.mark.parametrize("score", [0.0, 0.5])

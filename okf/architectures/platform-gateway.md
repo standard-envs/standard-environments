@@ -668,11 +668,14 @@ cache-creation token rate. Admission budgets each trial with the direct
 OpenRouter attempt helper: the token allowance at the highest of the normal,
 cache-read and cache-write input rates, plus the output rate, plus one request
 fee. Cache prices remain optional because not every provider model publishes
-them. The fee is `job_gateway_routes.request_cost`, so a resubmit rebuilds the
-quote from the stored route. Plugin and judge routes freeze and refresh the same
-fee, so their shared login entry cannot erase a job route's price. When a fee
-disappears the entry is deleted before re-registration. A plugin or judge route
-created before fees were recorded refreshes before its next registration. The login entry sends that fee as LiteLLM's
+them. The fee is `job_gateway_routes.request_cost`: zero means a fee-free quote,
+and NULL on a pre-deploy job means the fee is unknown. An unminted job with an
+unknown fee is refused unless an eligible held pledge is safely repriced. Plugin
+and judge routes freeze and refresh the fee too. They share the login entry with
+jobs on that model, so a later route with a different fee can still change the
+entry under an active key; fee isolation is a follow-up. An admitted zero is sent
+explicitly to clear a previous fee. A plugin or judge route created before fees
+were recorded refreshes before its next registration. The login entry sends that fee as LiteLLM's
 `input_cost_per_request` and stores it on `gateway_login_models.request_cost`,
 so a changed fee rewrites the entry. A platform row's `input_cost_per_request`
 is read back into `ModelPrice.request_usd`. CheaperInference's catalog pricing

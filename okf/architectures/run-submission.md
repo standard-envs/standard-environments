@@ -3488,6 +3488,10 @@ provider key nor a provider-specific environment variable, and the job names the
 canonical model throughout, so ingest replaces no alias.
 If a queued job reaches activation after its retained price timestamp expires,
 the worker refuses it before resolving the provider key or registering the route.
+An unminted pre-deploy route with an unknown request fee is also refused before
+minting unless an eligible held pledge is safely repriced; its error asks for a
+resubmission. A zero fee records an admitted fee-free quote, distinct from the
+unknown `NULL` on a pre-deploy route.
 
 The server switch `GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. Disabled
 servers omit the BYOK route and refuse new credential custody, admission, and

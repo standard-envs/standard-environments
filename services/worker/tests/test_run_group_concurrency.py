@@ -605,6 +605,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             deployment_alias=login_deployment_alias(credential.credential_id, upstream),
             input_cost_per_token=original_model_rates[0],
             output_cost_per_token=original_model_rates[1],
+            request_cost=None if legacy else 0,
             cache_read_input_token_cost=original_cache_rates[0],
             cache_creation_input_token_cost=original_cache_rates[1],
             catalog_endpoint=endpoint,
