@@ -58,7 +58,8 @@ while `shell_sites` keeps the boundaries described above. A command word whose q
 characters (no expansion, escape, newline or operator) contributes those characters
 literally - `time"stamp"` reads as `timestamp`, and a `2>"build.log"` target stays its
 filename - while a masked word never gains whitespace inside it: a parameter expansion,
-a quoted escape and a quoted newline each stay part of their word. A quoted command
+a quoted escape, a quoted newline and a quoted space each stay part of their word,
+and the `$` of a `$'...'` word is kept in every masking mode. A quoted command
 word with an expansion (`"$CMD"`) and a quote nested inside a `$(...)` keep main's
 masking and stay manual-review boundaries (#2284). Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.

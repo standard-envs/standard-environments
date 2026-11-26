@@ -223,7 +223,7 @@ def mask_shell(
             and source.startswith("$'", offset)
             and not _odd_dollars(source, offset)
         ):
-            masked[offset] = "$" if words or quoted_newlines else " "
+            masked[offset] = "$"
             if words:
                 masked[offset + 1] = "_"
             end = offset + 2
@@ -256,7 +256,9 @@ def mask_shell(
                 if close is not None:
                     masked[offset] = QUOTED
                     masked[close] = QUOTED
-                    masked[offset + 1 : close] = source[offset + 1 : close]
+                    for position in range(offset + 1, close):
+                        char = source[position]
+                        masked[position] = QUOTED if char.isspace() else char
                     offset = close + 1
                     continue
                 masked[offset] = QUOTED

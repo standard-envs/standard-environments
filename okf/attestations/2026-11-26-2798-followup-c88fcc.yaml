@@ -54,3 +54,10 @@
   status: pass
   method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the plain-quoted-part decode and the masked-word invariant; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
   details: "Names the expansion word and nested substitution quote as boundaries."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:27:01.179549Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after keeping a quoted space inside its word, keeping the $ of a $'...' word in every mode, and stripping the filler in wrapper option scans; ran the guard and polling tests and the convergence table; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "A quoted space stays inside its word and the ANSI-C dollar is kept in every mode."

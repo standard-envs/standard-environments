@@ -10,6 +10,7 @@ import pytest
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.shell import (
     docker_shell_sites,
+    mask_shell,
     shell_commands,
     shell_sites,
 )
@@ -159,6 +160,11 @@ def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     """A partially matched delimiter cannot hide the rest of the file."""
     source = "cat <<EOF$SUFFIX\ntext\nEOF$SUFFIX\nwhile :; do sleep 1; done\n"
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_default_masking_keeps_an_ansi_c_dollar_marker():
+    """The default mask retains the `$` of an ANSI-C word for the other scanners."""
+    assert mask_shell("$'x'")[0] == "$"
 
 
 def test_an_executable_newline_in_a_heredoc_substitution_stays_a_boundary():

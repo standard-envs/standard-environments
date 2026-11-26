@@ -230,8 +230,12 @@ _REDIRECT_TARGET = re.compile(r"^\d*(?:[<>]|&>|>&)")
 
 def _skip_options(words: list[str], index: int, values: set[str]) -> int:
     """The index of the first word after the options that start at `index`."""
-    while index < len(words) and words[index].startswith("-") and words[index] != "-":
-        index += 2 if words[index] in values else 1
+    while (
+        index < len(words)
+        and words[index].replace(QUOTED, "").startswith("-")
+        and words[index] != "-"
+    ):
+        index += 2 if words[index].replace(QUOTED, "") in values else 1
     return index
 
 
@@ -387,6 +391,9 @@ jobs:
         "env timeout 5m pytest",
         "FOO=1 BAR=2 timeout 5m pytest",
         "sudo -u root timeout 5m pytest",
+        'env "-i" timeout 5m pytest',
+        'X="a b" timeout 5m pytest',
+        'exec -a "a b" timeout 5m pytest',
         '"timeout" 5m pytest',
         '"time"out 5m pytest',
         'sudo -u "root" timeout 5m pytest',
@@ -447,6 +454,8 @@ jobs:
         "command -v timeout",
         "command -p -v timeout",
         "echo @(a|b) timeout",
+        'time"stamp" timeout 5m pytest',
+        '"ti"me"stamp" timeout 5m pytest',
         'printf %s "${x:-a\nb}" timeout 5m',
         "printf %s $(( $(printf %s 'a\nb') )) timeout 5m",
         'echo "a\nb" timeout 5m',
