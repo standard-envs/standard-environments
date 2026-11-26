@@ -860,7 +860,7 @@
       "x": 70,
       "y": 572,
       "width": 0,
-      "height": 153,
+      "height": 193,
       "points": [
         [
           0,
@@ -868,7 +868,7 @@
         ],
         [
           0,
-          153
+          193
         ]
       ],
       "strokeColor": "#64748b",
@@ -908,7 +908,7 @@
       "id": "tools_b2",
       "type": "line",
       "x": 70,
-      "y": 620,
+      "y": 615,
       "width": 20,
       "height": 0,
       "points": [
@@ -933,7 +933,7 @@
       "id": "tools_b3",
       "type": "line",
       "x": 70,
-      "y": 655,
+      "y": 645,
       "width": 20,
       "height": 0,
       "points": [
@@ -958,7 +958,7 @@
       "id": "tools_b4",
       "type": "line",
       "x": 70,
-      "y": 690,
+      "y": 675,
       "width": 20,
       "height": 0,
       "points": [
@@ -983,7 +983,7 @@
       "id": "tools_b5",
       "type": "line",
       "x": 70,
-      "y": 725,
+      "y": 705,
       "width": 20,
       "height": 0,
       "points": [
@@ -1009,7 +1009,7 @@
       "type": "text",
       "x": 98,
       "y": 576,
-      "width": 245,
+      "width": 229.6875,
       "height": 18,
       "text": "Cloud Monitoring and Logging",
       "originalText": "Cloud Monitoring and Logging",
@@ -1030,11 +1030,11 @@
       "id": "tools_t2",
       "type": "text",
       "x": 98,
-      "y": 611,
-      "width": 245,
+      "y": 606,
+      "width": 270.703125,
       "height": 18,
-      "text": "OSV advisories",
-      "originalText": "OSV advisories",
+      "text": "Error Reporting: the linked group",
+      "originalText": "Error Reporting: the linked group",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "left",
@@ -1052,11 +1052,11 @@
       "id": "tools_t3",
       "type": "text",
       "x": 98,
-      "y": 646,
-      "width": 245,
+      "y": 636,
+      "width": 82.03125,
       "height": 18,
-      "text": "locked_copies: every lockfile",
-      "originalText": "locked_copies: every lockfile",
+      "text": "IAM policy",
+      "originalText": "IAM policy",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "left",
@@ -1074,11 +1074,11 @@
       "id": "tools_t4",
       "type": "text",
       "x": 98,
-      "y": 681,
-      "width": 245,
+      "y": 666,
+      "width": 254.296875,
       "height": 18,
-      "text": "GitHub PR search",
-      "originalText": "GitHub PR search",
+      "text": "locked_copies: lockfiles vs OSV",
+      "originalText": "locked_copies: lockfiles vs OSV",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "left",
@@ -1096,11 +1096,11 @@
       "id": "tools_t5",
       "type": "text",
       "x": 98,
-      "y": 716,
-      "width": 245,
+      "y": 696,
+      "width": 246.09375,
       "height": 18,
-      "text": "the repo clone",
-      "originalText": "the repo clone",
+      "text": "url_status: the source's sites",
+      "originalText": "url_status: the source's sites",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "left",
@@ -1118,7 +1118,7 @@
       "id": "a_tools_triage",
       "type": "arrow",
       "x": 360,
-      "y": 655,
+      "y": 645,
       "width": 118,
       "height": 0,
       "points": [
@@ -2136,6 +2136,100 @@
       "opacity": 100,
       "seed": 240100,
       "lineHeight": 1.25
+    },
+    {
+      "id": "tools_t6",
+      "type": "text",
+      "x": 98,
+      "y": 726,
+      "width": 229.6875,
+      "height": 18,
+      "text": "git_history: commit messages",
+      "originalText": "git_history: commit messages",
+      "fontSize": 14,
+      "fontFamily": 3,
+      "textAlign": "left",
+      "verticalAlign": "top",
+      "strokeColor": "#64748b",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "roughness": 0,
+      "opacity": 100,
+      "seed": 200106,
+      "lineHeight": 1.25
+    },
+    {
+      "id": "tools_b6",
+      "type": "line",
+      "x": 70,
+      "y": 735,
+      "width": 20,
+      "height": 0,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          20,
+          0
+        ]
+      ],
+      "strokeColor": "#64748b",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "roughness": 0,
+      "opacity": 100,
+      "seed": 200206
+    },
+    {
+      "id": "tools_t7",
+      "type": "text",
+      "x": 98,
+      "y": 756,
+      "width": 114.84375,
+      "height": 18,
+      "text": "the repo clone",
+      "originalText": "the repo clone",
+      "fontSize": 14,
+      "fontFamily": 3,
+      "textAlign": "left",
+      "verticalAlign": "top",
+      "strokeColor": "#64748b",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "roughness": 0,
+      "opacity": 100,
+      "seed": 200107,
+      "lineHeight": 1.25
+    },
+    {
+      "id": "tools_b7",
+      "type": "line",
+      "x": 70,
+      "y": 765,
+      "width": 20,
+      "height": 0,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          20,
+          0
+        ]
+      ],
+      "strokeColor": "#64748b",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "roughness": 0,
+      "opacity": 100,
+      "seed": 200207
     }
   ],
   "appState": {
