@@ -892,13 +892,28 @@ async def test_an_8_gpu_a100_takes_8_of_its_region_row_and_the_project_cap() -> 
 
 
 async def test_a_16_gpu_a100_places_only_where_a2_megagpu_16g_sells() -> None:
-    """us-east1-b sells a2-highgpu but not `a2-megagpu-16g`, so 16 A100s go to
-    us-central1 and take 16 of its region row and of the project row."""
+    """16 A100s skip us-east1-b (a2-highgpu only) and a listed us-central1-d that
+    sells neither, then take 16 of the us-central1 region row and the project row."""
     gpus = {"agent": {"count": 16, "types": ["A100"]}}
-    settings, _ = phase_placement(_wide_settings(), {"gpus": gpus})
+    wide = _wide_settings()
+    listed = [
+        c.model_copy(update={"zones": [*c.zones, "us-central1-d"]})
+        if c.region == "us-central1"
+        else c
+        for c in wide.placements
+    ]
+    settings, _ = phase_placement(
+        wide.model_copy(update={"placements": listed}), {"gpus": gpus}
+    )
     shape = "a2-megagpu-16g"
     chosen = declared_fallback(settings, None, 1)
     assert (chosen.region, chosen.machine_type) == ("us-central1", shape)
+    assert chosen.zones == [
+        "us-central1-a",
+        "us-central1-b",
+        "us-central1-c",
+        "us-central1-f",
+    ]
     capacity = _GpuCapacity(global_gpus=32.0)
     capacity.region["NVIDIA_A100_GPUS"] = (16.0, 0.0)
     fits = await eligible_candidates(settings, capacity, machine_type=shape, vm_count=2)
