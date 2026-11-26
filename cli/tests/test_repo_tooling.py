@@ -763,6 +763,20 @@ def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
     (fit,) = [body for selector, body in rules if selector == ".scroll svg"]
     min_width = re.search(r"min-width:\s*([\d.]+)px", fit)
     assert min_width is not None and float(min_width[1]) >= float(view[1])
+    # `.wrap` must hold that width plus the scroll box's side padding and borders, or
+    # the map scrolls sideways at every window width (section and figure add no margin).
+    (wrap,) = [body for selector, body in rules if selector == ".wrap"]
+    (box,) = [body for selector, body in rules if selector == ".scroll"]
+    max_width = re.search(r"max-width:\s*([\d.]+)px", wrap)
+    padding = re.search(r"padding:([^;]+)", box)
+    border = re.search(r"border:\s*([\d.]+)px", box)
+    assert max_width is not None and padding is not None and border is not None
+    sides = [float(px) for px in re.findall(r"([\d.]+)px", padding[1])]
+    assert len(sides) == len(padding[1].split()), padding[1]
+    right = sides[1] if len(sides) > 1 else sides[0]
+    left = sides[3] if len(sides) == 4 else right
+    needed = float(view[1]) + right + left + 2 * float(border[1])
+    assert float(max_width[1]) >= needed, (max_width[1], needed)
     labels = re.findall(r"<text\b([^>]*)>", page[view.end() : page.index("</svg>")])
     assert labels
     # A rule reaches a label when the last part of any of its selectors is `text`, or
