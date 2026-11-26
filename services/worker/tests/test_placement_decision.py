@@ -1769,6 +1769,49 @@ async def test_a_solo_regrade_does_not_require_the_agent_gpu(session, users) -> 
     assert "machine_type" not in placed.environment_kwargs
 
 
+async def test_a_capacity_less_a100_group_skips_a_non_seller(session, users) -> None:
+    """us-south1 does not sell A100-80GB. The pick after us-central1 is us-east5."""
+    job = await _solo(session, ["A100-80GB"])
+    settings = GcpBatchSettings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b", "us-east1-c", "us-east1-d"],
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east4",
+                zones=["us-east4-a", "us-east4-b", "us-east4-c"],
+                subnetwork="ge-batch-subnet-us-east4",
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-central1",
+                zones=["us-central1-a", "us-central1-b", "us-central1-c"],
+                subnetwork="ge-batch-subnet-us-central1",
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-south1",
+                zones=["us-south1-a", "us-south1-b", "us-south1-c"],
+                subnetwork="ge-batch-subnet-us-south1",
+                machine_types=["e2-standard-4"],
+            ),
+            PlacementCandidate(
+                region="us-east5",
+                zones=["us-east5-a", "us-east5-b", "us-east5-c"],
+                subnetwork="ge-batch-subnet-us-east5",
+                machine_types=["e2-standard-4"],
+            ),
+        ]
+    )
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, settings)
+    fitted, metric, *_rest = await service._group_eligible_from(job, runner)(3, 1)
+    assert metric is None
+    assert fitted is not None and fitted.index == 4 and fitted.region == "us-east5"
+
+
 async def test_a_solo_a100_uses_a_later_seller(session, users) -> None:
     """us-east1 does not sell A100-80GB. The solo index is the later seller."""
     job = await _solo(session, ["A100-80GB"])

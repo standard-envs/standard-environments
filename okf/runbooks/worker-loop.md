@@ -728,7 +728,8 @@ re-ranks away from that candidate. A stale report, naming a candidate the
 decision has already left, moves nothing. A hold already held, or a queued job
 with capacity in hand, is never released to follow a backward move. Without a
 capacity client the observer keeps the older declared-order rule: forward only,
-following the runner's own start (R4). The non-reserving path (reserve_first off,
+following the runner's own start (R4). A stall's forward step skips a region that
+does not sell the shape. The non-reserving path (reserve_first off,
 or SPOT) records no marks, and `_next_target` still walks declared order forward.
 
 The GCP Batch stall-mover (`GcpBatchRunner._request_advance`) consults the

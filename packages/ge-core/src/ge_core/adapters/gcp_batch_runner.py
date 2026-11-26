@@ -90,6 +90,8 @@ from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementCandidate,
     PlacementConfigError,
+    # Review asked to export the two helpers below. Invalid. Same package.
+    # phase_placement is the public entry. The runner applies that zone filter.
     _limit_zones,
     _region_sells,
     as_eligible,

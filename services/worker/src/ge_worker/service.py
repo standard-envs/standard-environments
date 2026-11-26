@@ -253,13 +253,11 @@ from ge_core.gcp_batch.manifest import GRADER_PEAK
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     PlacementConfigError,
-    as_eligible,
     binding_metric,
     declared_fallback,
     group_eligible_candidates,
     phase_placement,
     quota_paced_payload,
-    try_list,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.attempt_outcome import (
@@ -1727,11 +1725,16 @@ class JobService:
             if capacity is None:
                 if not 0 <= start < len(settings.placements):
                     return None, None, 0.0, 0.0
-                candidate = settings.placements[start]
+                later = settings.model_copy(
+                    update={"placements": list(settings.placements[start:])}
+                )
+                try:
+                    found = declared_fallback(later, requested, vm_count)
+                except PlacementConfigError:
+                    return None, None, 0.0, 0.0
+                # The fallback's index is into this tail. Restore the declared one.
                 return (
-                    as_eligible(
-                        start, candidate, try_list(candidate, requested)[0], vm_count
-                    ),
+                    found.model_copy(update={"index": found.index + start}),
                     None,
                     0.0,
                     0.0,

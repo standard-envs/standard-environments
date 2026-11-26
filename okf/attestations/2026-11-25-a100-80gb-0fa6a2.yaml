@@ -103,3 +103,17 @@
   status: pass
   method: "Read the no-capacity _eligible sentence against gcp_batch_runner._eligible, which skips a candidate when _region_sells is false. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
   details: "No capacity client still skips a candidate that does not sell the shape."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T00:13:32.406937Z"
+  kind: reread
+  status: pass
+  method: "Read the no-capacity forward sentence against JobService._group_eligible_from, which calls declared_fallback on the placements from the stall start. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "No capacity client still walks declared order forward and skips a region that does not sell the shape."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "grok/a100-80gb"
+  at: "2026-11-26T00:14:26.578438Z"
+  kind: reread
+  status: pass
+  method: "Read the no-capacity _eligible sentence and the new private-helper sentence against gcp_batch_runner imports of _limit_zones and _region_sells. The 2026-11-25T18:10Z grant sentence was not re-read. The rest of the note was not re-read."
+  details: "Runner keeps _limit_zones and _region_sells. phase_placement stays the public entry."
