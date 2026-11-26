@@ -143,7 +143,7 @@ order a version push, `task_deletion.lock_versions` and a page fork keep; lockin
 fork name before its parent when the user sorts first. One helper (`_missing`) says which picks are still to fork, for the lock and the build alike:
 neither settled in `result.picks` nor stood in for by an unedited or kept member, so a list over a built benchmark locks the picks it adds,
 and a long list never holds more than one chunk's identities. The lock hands the build its file verdicts for members whose line lost a version
-(`BuildLock.files`, both ways), so one call reads such a member's files once (`test_a_build_reads_a_lost_version_members_files_once`). It then reads `built_benchmark_id` again before locking the benchmark: two builds in one message run in parallel,
+(`BuildLock.files`, true or false), so one call reads such a member's files once (`test_a_build_reads_a_lost_version_members_files_once`). It then reads `built_benchmark_id` again before locking the benchmark: two builds in one message run in parallel,
 and one that waited on the other's identities would otherwise take the session row before the benchmark the other made. The lock reads members
 without a lock, so a page edit, a parallel build or a page fork taking a planned name before the benchmark lock can leave the build's chunk outside
 the locked set; `fork_for_user(within=)` then fails the whole call with `ForkSetChanged` (422 saying "changed; build again", nothing written),

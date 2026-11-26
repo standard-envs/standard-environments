@@ -108,7 +108,7 @@ def _refused(reason: str, **details: Any) -> dict[str, Any]:
 @dataclass(frozen=True, slots=True)
 class BuildLock:
     """What a build's lock took: the identities its forks may use, and the file verdicts
-    it read for members whose line lost a version, which the build reads again."""
+    it read for members whose line lost a version, which the build reuses."""
 
     identities: frozenset[tuple[str, str]]
     files: dict[UUID, bool]
@@ -186,9 +186,9 @@ async def _lock_build_parents(
     built = conversation.built_benchmark_id
     live = await _member_rows(db, built) if built is not None else {}
     # Review finding shown invalid (PR 2801): the build reruns `_missing` and the fork
-    # names under these locks on purpose, the reread that ends a race in the 422. Files
-    # are carried (`BuildLock.files`); batching the serial name queries is a performance
-    # change that waits on a measured baseline.
+    # names under these locks on purpose: that reread ends a race in the build-again
+    # 422. Files are carried (`BuildLock.files`); batching the serial name queries is a
+    # performance change that waits on a measured baseline.
     _, missing = await _missing(db, principal, storage, listing, live, files)
     pending = missing[:FORK_BATCH_LIMIT]
     rows = (
@@ -885,8 +885,8 @@ class BuilderTools:
             return edited
         # Review (PR 2801): the lock already judged members that lost a version by their
         # files; those files and the lineage they name never change (`unedited_forks`),
-        # so the build reuses that verdict, both ways, for this one request. Access is
-        # read once per request, as the route's check is not repeated after its wait.
+        # so the build reuses that verdict, true or false, for this one request. Access
+        # is read once per request, as the route's check is not repeated after its wait.
         files = None if self.lock is None else self.lock.files
         statuses, missing = await _missing(
             self.db, self.principal, self.storage, listing, live, files
