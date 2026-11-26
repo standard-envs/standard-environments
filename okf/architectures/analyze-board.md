@@ -1450,9 +1450,10 @@ and an end locks its rows `FOR UPDATE` last, after the same projection. A repoin
 (`follow_queued_jobs`, `ending`), since a weaker lock upgraded later deadlocks with a sweep's key share. A repoint runs its comparison step, the only one that locks an issue, after
 its campaign locks.
 Only `testing.py` and tests clear the record (`forget_for_harness`), where a test stands in
-for a request's commit: the API harness's request session, `drain_queued`, the publish
-scope `session_scope_for` and the public-analysis `_pass` (since 2026-11-26). A seed that
-saves a setup after queuing scores commits first, as production's separate requests do.
+for a request's commit: the API harness's request session, `drain_queued`, and since
+2026-11-26 the publish scope `session_scope_for` and the public-analysis `_pass`. The
+catalog test's seed (`test_leaderboard_model_catalog.py`) commits its queued scores before
+it saves a setup, as production's separate requests do.
 
 ## The pass's timing line
 

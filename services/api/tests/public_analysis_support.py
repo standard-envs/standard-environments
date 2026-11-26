@@ -228,7 +228,7 @@ async def _pass(session, listing, benchmark) -> None:
     # The test never commits, so the pass's first commit would project its scores, and
     # that commit builds the setups, which then miss the marks those scores make.
     await project_pending(session)
-    # That commit ends the transaction's lock stages, as the next request starts anew.
+    # That commit would drop the lock-stage records, so the next pass begins with none.
     forget_for_harness(session)
     await rebuild_owner(_sessions(session), "benchmark", benchmark.benchmark_id)
     await refresh_listed(_sessions(session), benchmark.benchmark_id)
