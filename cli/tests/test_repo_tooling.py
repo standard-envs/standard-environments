@@ -966,8 +966,8 @@ def test_okf_system_design_scroll_boxes_take_keyboard_focus() -> None:
 
 
 def _edge_segments(path: str) -> list[tuple[float, float, float, float]]:
-    """Boxes of an edge path's straight runs; only M, H and V may appear, each with
-    exactly the numbers it takes, so a run this reader would skip fails instead."""
+    """Boxes of an edge path's runs: only M, H and V, each with exactly its numbers,
+    and at least one run, so a run this reader would skip fails instead."""
     assert set(re.findall(r"[A-Za-z]", path)) <= {"M", "H", "V"}, path
     x = y = 0.0
     segments = []
@@ -980,14 +980,15 @@ def _edge_segments(path: str) -> list[tuple[float, float, float, float]]:
         nx, ny = (to[0], y) if move == "H" else (x, to[0])
         segments.append((min(x, nx), min(y, ny), max(x, nx), max(y, ny)))
         x, y = nx, ny
+    assert segments, path
     return segments
 
 
 def test_okf_edge_segments_refuse_a_run_they_would_skip() -> None:
-    """H and V take one number and M two, so a repeated or missing number fails
-    instead of dropping a run the clearance check would never see."""
+    """H and V take one number, M two, and a path needs a run, so a repeated or
+    missing number or an empty edge fails instead of hiding a run from the check."""
     assert _edge_segments("M0 0 H100 V50") == [(0, 0, 100, 0), (100, 0, 100, 50)]
-    for path in ("M0 0 H100 200 V50", "M0 0 V", "M0 H100"):
+    for path in ("M0 0 H100 200 V50", "M0 0 V", "M0 H100", "", "M0 0"):
         with pytest.raises(AssertionError):
             _edge_segments(path)
 
