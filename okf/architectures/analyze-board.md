@@ -208,9 +208,11 @@ the commit (see "Marks and the rebuild"). The writers:
   families each owner holds (`change.on`), so a builder's keys, its listing's and each
   saved group's, go in as rows of one family-scoped arm; no drain asks a view of every
   family. Compiled with list parameters expanded as asyncpg receives them (2026-11-26),
-  that arm costs a contributor or lab builder 42 binds, matching the 42,043 a drain of
-  1,001 builders (each a listing plus a saved group) sent, so about 780 contributor
-  builders in one change reach the parameter limit. The select is sent whole, and only
+  that arm costs a contributor or lab builder 42 binds, whether it holds a listing
+  alone or a listing and saved groups. That matches the 42,043 a drain of 1,001
+  builders sent (1,000 with a listing and a saved group, and the benchmark's owner with
+  its listing alone), so about 780 contributor builders in one change reach the
+  parameter limit. The select is sent whole, and only
   when asyncpg refuses it for that limit (`_answered` in `analyze_parts.py`) are its
   arms asked in halves, so the change projects on the same connection and transaction.
   Counting binds before every send added 64 to 135 ms per drain at 30 builders. Below

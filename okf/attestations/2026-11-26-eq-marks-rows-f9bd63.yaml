@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the bind-figure sentences against every CountedBy.read_all and view call in services/api/src: the only CountedBy is built in mark_family_boards (analyze_stats.py:3382) and every view asked is narrowed there (change.on(h), :3404) or further (:3008, :3120, leaderboard_model_refresh.py:242); mark_model_group_settings' one caller (:1937) passes no counted. _read_change puts each narrowed key in its builder's one family-scoped arm (analyze_parts.py:451). Figures from arm_binds5.py (render_postcompile). The rest of the note was not re-read."
   details: "No drain asks a view of every family, so a builder's listing and saved-group keys share one family-scoped arm of 42 binds (compiled expanded, matching the 42,043-bind drain of 1,001 builders); limit about 780 contributor builders; the listing-only and both-shape figures were removed (orchestrator review of Devin's #2811 finding)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:51:24.101445Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Devin r4: the 42,043 drain is 1,000 holders (listing + saved group, _holder test:128-139) plus the benchmark owner's listing alone (_benchmark, test_custom_benchmark_rounds_api.py:79, OWNER dev-contributor); 42,042/1,001 = 42, so listing-only and listing+groups builders cost the same 42-bind arm. Reread the 'When a board is marked' paragraph against those fixtures."
