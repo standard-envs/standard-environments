@@ -776,7 +776,8 @@ def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
             for size in re.findall(r"font-size:\s*([\d.]+)px", body)
         ]
         assert sizes and min(sizes) >= 12, attrs
-    # Safari leaves a scroll box out of the tab order unless it carries tabindex.
+    # Safari leaves a scroll box out of the tab order unless it carries tabindex; it is
+    # a group, since its named section is already the landmark a region would repeat.
     ids = set(re.findall(r'\bid="([^"]+)"', page))
     scrollers = [
         selector[1:]
@@ -789,7 +790,7 @@ def test_okf_system_design_map_keeps_label_floor_and_keyboard_reach() -> None:
         assert boxes, name
         for attrs in boxes:
             heading = re.search(r'aria-labelledby="([^"]+)"', attrs)
-            assert 'tabindex="0"' in attrs and 'role="region"' in attrs, name
+            assert 'tabindex="0"' in attrs and 'role="group"' in attrs, name
             assert heading is not None and heading[1] in ids, name
 
 
