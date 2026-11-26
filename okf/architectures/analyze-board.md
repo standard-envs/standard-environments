@@ -1424,7 +1424,21 @@ attempt locks every owner found, sorted, so nothing waits for a lower owner whil
 holds a higher one. An owner committed after the last read, while the projection runs,
 can still ask for a new owner after the marks began and raise `LockOrderError`. A path
 that plans owners (`PLAN_OWNERS`, a task removal's) has them locked even when no board
-holds its families. A repoint, a task-version delete
+holds its families. The judge pairing's store inserts a row that references the benchmark,
+so its lock step key-shares the benchmark's row first and then takes the owner's lock
+(`_lock_judge_store`, 2026-11-26). An editor that holds the row FOR UPDATE while it waits
+for the owner lock, as every member write does, can no longer deadlock with a step that
+holds the lock and waits for the row's foreign-key check. The key share does not stop a
+store for a benchmark deleted after the pass read its boards. It finds no row and goes on.
+`_rebuild_step` stops it after the lock, by one of two checks. The deletion cascades to the
+judge row, and the trigger that drops a deleted board's parts takes its mark with it. If the
+step saw that mark, `_moved` returns: the pass stores nothing and does not ask again.
+If it saw none, `computed.fresh` runs. The deleted benchmark's boards and saved groups
+cascade away, so `fresh` reads no boards, which differs from what the pairing read, and the
+pass stores nothing and asks again. A pass that read
+no boards has nothing to pair: `_judge_pairing` returns `None` and `_store_judge` inserts
+no judge row, so a deleted benchmark gets no insert from it.
+A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
 their first mark, so those marks land there and not at commit. Every member mark

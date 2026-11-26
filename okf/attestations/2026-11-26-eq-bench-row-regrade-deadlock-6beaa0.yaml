@@ -1,0 +1,27 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T05:50:25.946580Z"
+  kind: reread
+  status: unknown
+  method: "Reread the paragraph added to the lock-order section ('The judge pairing's store inserts a row that references the benchmark' to 'asks again') against analyze_stats.py: _lock_judge_store (select on the row with read=True, key_share=True, then _lock_judge) and _refresh_judge's Computed lock; _rebuild_step (the lock, then _moved, then computed.fresh, then store); _saved_order and GroupOwner.definitions (read from leaderboard_groups); the ondelete CASCADE on analyze_group_stats, analyze_judge_stats and leaderboard_groups for the benchmark id; the slot run of 2026-11-26 05:39-05:45Z (witness red 40P01 at :313 on the base source, green with the fix). Not done: a run of a deleted-benchmark case; the fresh claim is from reading, not a test."
+  details: "Adds the judge store's key share before its owner lock to the lock-order section, why an editor holding the row FOR UPDATE no longer deadlocks with it, and that computed.fresh, not the key share, stops a store for a benchmark deleted after the pass read its boards.\nRetraction: Retracted: the paragraph it stamped said computed.fresh alone stops a store for a benchmark deleted after the pass read its boards, and asks again. _rebuild_step runs _moved before computed.fresh, so for a judge mark the step saw the pass returns at _moved and asks nothing. Replaced by the reread recorded after this one."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T05:50:27.000242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for judge pairing, _lock_judge, analyze-judge, _refresh_judge and analyze_judge_stats: no hits. Its key share, owner lock and lock order sentences (lines 59, 60, 72, 124, 128, 132) are about locks on campaign rows and family owners, not the judge store. Not read: the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T05:57:21.353025Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence added after 'asks again' ('A pass that read no boards has nothing to pair' to 'gets no insert from it') against analyze_stats.py: _refresh_judge (passes the pairing and whether a judge row is stored to _store_judge), _judge_pairing (returns None when _judge_values yields no values), _judge_values (yields none for an empty document list), _store_judge (given None, deletes a stored row and inserts none). Not done: a run of the no-boards deleted-benchmark case, so the claim is from reading, not a test; _judged_now was not read."
+  details: "Adds that a pass which read no boards pairs nothing, so a benchmark deleted meanwhile gets no judge insert from it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/bench-row-regrade-deadlock"
+  at: "2026-11-26T06:07:43.629500Z"
+  kind: reread
+  status: pass
+  method: "Reread the lock-order paragraph from 'The judge pairing's store inserts a row' to 'gets no insert from it', in its revised form, against analyze_stats.py: _lock_judge_store; _rebuild_marked (the judge step holds the stored judge row's board_id and its marks); _rebuild_step (the lock, then _moved, then computed.fresh, then store); _moved (cleared when a held board's mark seen at the step's start is gone); marks_of (a mark is an analyze_board_parts row with part == MARK); _refresh_judge's fresh and _judged_now (the saved boards' rows and part digests); migration 20261028_analyze_board_parts.py (analyze_judge_stats is in BOARDS, and the AFTER DELETE statement trigger analyze_board_parts_drop deletes a deleted board's parts, mark included); this note's lines 845-847 (the same trigger, stated for benchmark cascades). Not done: a run of a deleted-benchmark case, so both exits are from reading, not a test; _saved_boards and read_digests were not read."
+  details: "States both exits that stop a store for a benchmark deleted after the pass read its boards: _moved when the step saw the judge mark (no store, no further pass), and computed.fresh otherwise (no store, asks again)."

@@ -1126,6 +1126,17 @@ async def _lock_judge(session: AsyncSession, benchmark_id: UUID) -> None:
     await _take(session, f"analyze-judge:{benchmark_id}")
 
 
+async def _lock_judge_store(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Key-share the benchmark's row, then take its judge lock, as an editor does, so
+    the judge insert never waits on the row while holding the lock."""
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(CustomBenchmark.benchmark_id == benchmark_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    await _lock_judge(session, benchmark_id)
+
+
 async def _nothing(_session: AsyncSession) -> None:
     """Store nothing, for a step whose owner is gone."""
 
@@ -1301,6 +1312,9 @@ async def _refresh_group(
             await writer.delete(stored_row)
         await writer.flush()
 
+    # Review finding shown invalid: the judge store's cycle needs an editor waiting on
+    # a lock this step holds. No editor asks `analyze:{benchmark}/{group}`; only the
+    # group steps take it, and they take no owner lock.
     return Computed(
         partial(
             _lock_group, benchmark_id=benchmark.benchmark_id, group_id=group.group_id
@@ -1508,7 +1522,7 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> C
             paired,
         )
 
-    lock = partial(_lock_judge, benchmark_id=benchmark.benchmark_id)
+    lock = partial(_lock_judge_store, benchmark_id=benchmark.benchmark_id)
     return Computed(lock, store, fresh)
 
 
@@ -1803,6 +1817,10 @@ async def build_model_setup(
 
 async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock, so two rebuilds or a save take turns."""
+    # Review finding shown invalid: `mark_dataset_boards` does take this key, but these
+    # steps only insert rows that reference the publication, and no editor holds it FOR
+    # UPDATE while waiting here. Publish inserts it new, and the one FOR UPDATE on it,
+    # in the licence refresh, never takes this key.
     await _take(session, f"analyze-dataset:{dataset_id}")
 
 
