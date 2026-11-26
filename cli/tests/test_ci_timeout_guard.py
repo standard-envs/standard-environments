@@ -226,8 +226,7 @@ _UV_OPTIONS = {
     "--with",
     "-p",
 }
-_REDIRECT_OPERATOR = re.compile(r"^\d*(?:[<>]|&>|>&)+$")
-_REDIRECT_TARGET = re.compile(r"^\d*(?:[<>]|&>|>&)")
+_REDIRECT_TOKEN = re.compile(r"\d*(?:[<>]+&?|&[<>]+)")
 
 
 def _skip_options(words: list[str], index: int, values: set[str]) -> int:
@@ -253,12 +252,8 @@ def _timeout_command(commands: list[list[str]]) -> bool:
             while word.endswith(PARAM):
                 word = word[: -len(PARAM)]
             word = word.replace(PARAM, " ")
-            if _REDIRECT_OPERATOR.match(word) or _REDIRECT_TARGET.match(word):
-                index += 1
-                if word.endswith(("<", ">")) or (
-                    word.endswith("&") and word[-2:-1] in "<>"
-                ):
-                    index += 1
+            if _REDIRECT_TOKEN.fullmatch(word):
+                index += 2
                 continue
             if SHELL_ASSIGNMENT.match(raw) or word in SHELL_KEYWORDS:
                 index += 1

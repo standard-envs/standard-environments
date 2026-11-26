@@ -817,6 +817,32 @@ def shell_commands(source: str) -> list[list[str]]:
             tail = ""
             index += 1
             continue
+        if char in "<>" and masked.startswith(char + "(", index):
+            word.append(char + "(")
+            tail = "("
+            index += 2
+            continue
+        if char in "<>":
+            prefix = ""
+            if word == ["&"]:
+                prefix, word = "&", []
+            elif word and all(part.isdigit() for part in word):
+                prefix, word = "".join(word), []
+            elif word:
+                text = "".join(word)
+                word = []
+                if text == "[[" and first_word(commands[-1]):
+                    conditional = True
+                    continue
+                commands[-1].append(text)
+            operator = [prefix, char]
+            index += 1
+            while index < len(masked) and masked[index] in "<>&":
+                operator.append(masked[index])
+                index += 1
+            commands[-1].append("".join(operator))
+            tail = ""
+            continue
         word.append(char)
         tail = char
         index += 1
