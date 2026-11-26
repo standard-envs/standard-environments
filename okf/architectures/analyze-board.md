@@ -1450,8 +1450,8 @@ deleted benchmark's boards and saved groups cascade away, so `fresh` reads no bo
 which differs from what the pairing read, and the pass stores nothing and asks again. A
 pass that read no boards has nothing to pair: `_judge_pairing` returns `None` and
 `_store_judge` inserts no judge row, so a deleted benchmark gets no insert from it.
-A group saved after the pass read its boards has no marked row for `_moved` to read, and
-the stored rounds write takes no mark at all. Both stores call `_share_benchmark` first
+A group saved after the pass read its marks has a mark the pass never saw, so `_moved`
+cannot read its clearing as a change, and the stored rounds write takes no mark at all. Both stores call `_share_benchmark` first
 and store nothing when the benchmark row is gone (2026-11-26). Before that, their insert
 failed the benchmark's foreign key, and the pass failed a step and waited out a backoff.
 A repoint, a task-version delete

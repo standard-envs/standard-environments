@@ -94,8 +94,8 @@ async def _crossed(
 async def test_a_group_saved_mid_pass_and_deleted_before_its_store_fails_no_step(
     client, api_app, isolated_engine, monkeypatch
 ):
-    """A save landing after the pass read its boards gives the new group no held row; a
-    delete before its store leaves nothing to write, so no step fails."""
+    """A save landing after the pass read its marks gives the new group a mark the pass
+    never saw; a delete before its store leaves nothing to write, so no step fails."""
     factory, plain, benchmark_id, _, _ = await _ready(
         client, api_app, isolated_engine, monkeypatch
     )
@@ -110,6 +110,7 @@ async def test_a_group_saved_mid_pass_and_deleted_before_its_store_fails_no_step
     reached, release = _pause_group(monkeypatch, UUID(late["group_id"]))
     real = analyze_stats._owner_marks
     reads = 0
+    seen: set[UUID] = set()
 
     async def then_save(session, boards, owed: bool = False):
         """Read the marks; right after the pass's judge read, the owner saves Late."""
@@ -118,14 +119,21 @@ async def test_a_group_saved_mid_pass_and_deleted_before_its_store_fails_no_step
         if owed:
             return found
         reads += 1
+        seen.update(row.board_id for row in found[0])
+        seen.update(found[1])
         if reads == 2:
             saved = await _put(
                 client, benchmark_id, settings["version"], [*settings["groups"], late]
             )
             assert saved.status_code == 200, f"setup: {saved.text}"
-            assert not await _group_rows(plain, benchmark_id, UUID(late["group_id"])), (
-                "setup: Late has a held row before its store"
-            )
+            held = {
+                row.board_id
+                for row in await _group_rows(
+                    plain, benchmark_id, UUID(late["group_id"])
+                )
+            }
+            assert held, "setup: the save gave Late no row"
+            assert not held & seen, "setup: the pass saw Late's mark"
         return found
 
     monkeypatch.setattr(analyze_stats, "_owner_marks", then_save)
