@@ -138,10 +138,11 @@ is refused again.
 
 A builder write locks the benchmark before the session row, because a deletion holds the benchmark
 while that foreign key writes the session row. Before the benchmark, `build_benchmark` locks the task identities of its list's
-next chunk, the first `FORK_BATCH_LIMIT` (50) picks not yet in `result.picks` in list order (`_next_chunk`), and the fork names `forks.fork_names` gives them, in one (org, name) order (`lock_built_benchmark`), the identity-then-benchmark
+next chunk, the first `FORK_BATCH_LIMIT` (50) picks still to fork in list order, and the fork names `forks.fork_names` gives them, in one (org, name) order (`lock_built_benchmark`), the identity-then-benchmark
 order a version push, `task_deletion.lock_versions` and a page fork keep; locking the parents alone would cross a page fork, which takes a
-fork name before its parent when the user sorts first. The call forks only the picks it still lacks among that chunk, so a long list never holds
-more than one chunk's identities. It then reads `built_benchmark_id` again before locking the benchmark: two builds in one message run in parallel,
+fork name before its parent when the user sorts first. One helper (`_missing`) says which picks are still to fork, for the lock and the build alike:
+neither settled in `result.picks` nor stood in for by an unedited or kept member, so a list over a built benchmark locks the picks it adds,
+and a long list never holds more than one chunk's identities. It then reads `built_benchmark_id` again before locking the benchmark: two builds in one message run in parallel,
 and one that waited on the other's identities would otherwise take the session row before the benchmark the other made. A chunk's names are the
 lowest free ones of fewer tasks; `fork_for_user(within=)` fails the whole call with `ForkSetChanged` (422 saying
 "changed; build again", nothing written) on a parent or fork name outside the locked set, and a retry locks again from the list as it stands. A

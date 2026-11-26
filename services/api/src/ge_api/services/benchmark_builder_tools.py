@@ -107,6 +107,8 @@ def _refused(reason: str, **details: Any) -> dict[str, Any]:
 
 async def lock_built_benchmark(
     db: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
     conversation: TaskQaSession,
     name: str,
     args: Mapping[str, Any],
@@ -114,7 +116,11 @@ async def lock_built_benchmark(
     """Take what a build may fork, then the chat's benchmark before its session row:
     a push or deletion takes identities before benchmarks, and the session row last."""
     builds = name == "build_benchmark"
-    held = await _lock_build_parents(db, conversation, args) if builds else None
+    held = (
+        await _lock_build_parents(db, principal, storage, conversation, args)
+        if builds
+        else None
+    )
     # Read again: a parallel build may have made the benchmark while this waited.
     benchmark_id = await db.scalar(
         sa.select(TaskQaSession.built_benchmark_id).where(
@@ -131,17 +137,25 @@ async def lock_built_benchmark(
 
 
 async def _lock_build_parents(
-    db: AsyncSession, conversation: TaskQaSession, args: Mapping[str, Any]
+    db: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    conversation: TaskQaSession,
+    args: Mapping[str, Any],
 ) -> frozenset[tuple[str, str]]:
-    """Lock the identities of the list's next chunk of unsettled picks and their fork
-    names in (org, name) order; the build forks only from that chunk."""
+    """Lock the identities of the picks the build's next chunk forks and their fork
+    names in (org, name) order; `fork_for_user(within=)` refuses a fork outside them."""
     try:
         list_id = UUID(args["list_id"])
     except ValueError as exc:
         raise HTTPException(422, "Invalid tool arguments") from exc
     listing = (
         await db.execute(
-            sa.select(TaskQaProposal.changes, TaskQaProposal.result).where(
+            sa.select(
+                TaskQaProposal.changes,
+                TaskQaProposal.result,
+                TaskQaProposal.experiment,
+            ).where(
                 TaskQaProposal.proposal_id == list_id,
                 TaskQaProposal.session_id == conversation.session_id,
                 TaskQaProposal.kind == BENCHMARK_PICKS,
@@ -150,7 +164,10 @@ async def _lock_build_parents(
     ).one_or_none()
     if listing is None:
         return frozenset()
-    pending = _next_chunk(listing.changes, listing.result)
+    built = conversation.built_benchmark_id
+    live = await _member_rows(db, built) if built is not None else {}
+    _, missing = await _missing(db, principal, storage, listing, live)
+    pending = missing[:FORK_BATCH_LIMIT]
     rows = (
         await db.execute(
             sa.select(Task.task_id, Task.org, Task.name).where(
@@ -167,13 +184,50 @@ async def _lock_build_parents(
     return held
 
 
-def _next_chunk(changes: list[dict[str, Any]], result: Mapping[str, Any]) -> list[UUID]:
-    """The first FORK_BATCH_LIMIT picks the list has not settled, in list order."""
-    settled = result.get("picks", {})
-    pending = [
-        UUID(pick["task_id"]) for pick in changes if pick["task_id"] not in settled
-    ]
-    return pending[:FORK_BATCH_LIMIT]
+async def _member_rows(db: AsyncSession, benchmark_id: UUID) -> dict[UUID, sa.Row[Any]]:
+    """The live members in order, each with the origin digest it follows, so a kept
+    member that caught up stands for that version as an updated one does."""
+    rows = await db.execute(
+        sa.select(
+            Task.task_id,
+            Task.qualified_name.label("name"),
+            followed_origin().label("origin_digest"),
+            Task.version,
+        )
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        .order_by(CustomBenchmarkTask.ordinal)
+    )
+    return {row.task_id: row for row in rows}
+
+
+async def _missing(
+    db: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    listing: Any,
+    live: dict[UUID, sa.Row[Any]],
+) -> tuple[dict[str, Any], list[UUID]]:
+    """Each pick's status so far and, in list order, the picks still to fork: neither
+    settled nor stood in for by an unedited or kept member."""
+    statuses = dict(listing.result.get("picks", {}))
+    # An edited fork is no longer the task a pick names, so a pick forks that task
+    # again, unless the list keeps the edit and it stands in for the task.
+    kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
+    unedited = await unedited_forks(db, principal, storage, live)
+    made = {
+        row.origin_digest: task_id
+        for task_id, row in live.items()
+        if task_id in unedited or task_id in kept
+    }
+    missing = []
+    for pick in listing.changes:
+        fork_id = made.get(pick["digest"])
+        if fork_id is not None:
+            statuses[pick["task_id"]] = {"status": "added", "fork_id": fork_id}
+        elif pick["task_id"] not in statuses:
+            missing.append(UUID(pick["task_id"]))
+    return statuses, missing
 
 
 def _member_digest(task_ids: Iterable[UUID | str]) -> str:
@@ -559,18 +613,7 @@ class BuilderTools:
     async def _members(self, benchmark_id: UUID) -> dict[UUID, sa.Row[Any]]:
         """The live members in order, each with the origin digest it follows, so a kept
         member that caught up stands for that version as an updated one does."""
-        rows = await self.db.execute(
-            sa.select(
-                Task.task_id,
-                Task.qualified_name.label("name"),
-                followed_origin().label("origin_digest"),
-                Task.version,
-            )
-            .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-            .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
-            .order_by(CustomBenchmarkTask.ordinal)
-        )
-        return {row.task_id: row for row in rows}
+        return await _member_rows(self.db, benchmark_id)
 
     async def _names(self, task_ids: Iterable[str]) -> dict[str, str]:
         """Display names for tasks a refusal mentions."""
@@ -816,29 +859,13 @@ class BuilderTools:
         edited = await self._page_edit(lists, listing, benchmark_id, live)
         if edited is not None:
             return edited
-        statuses = dict(listing.result.get("picks", {}))
-        # An edited fork is no longer the task a pick names, so a pick forks that task
-        # again, unless the list keeps the edit and it stands in for the task.
-        kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
-        unedited = await unedited_forks(self.db, self.principal, self.storage, live)
-        made = {
-            row.origin_digest: task_id
-            for task_id, row in live.items()
-            if task_id in unedited or task_id in kept
-        }
-        missing = []
-        for pick in listing.changes:
-            fork_id = made.get(pick["digest"])
-            if fork_id is not None:
-                statuses[pick["task_id"]] = {"status": "added", "fork_id": fork_id}
-            elif pick["task_id"] not in statuses:
-                missing.append(UUID(pick["task_id"]))
+        statuses, missing = await _missing(
+            self.db, self.principal, self.storage, listing, live
+        )
         # Review (Codex, PR 1331): forks append before removals, so a benchmark at
         # CUSTOM_BENCHMARK_MEMBER_LIMIT refuses a swap. That limit is 100,000 and the
         # largest custom benchmark holds 258 (production, 2026-10-31), so it stays.
-        # Only the picks whose identities this call locked first, in list order.
-        locked = set(_next_chunk(listing.changes, listing.result))
-        chunk = [task_id for task_id in missing if task_id in locked]
+        chunk = missing[:FORK_BATCH_LIMIT]
         found = await catalog_tasks(self.db, chunk)
         stale = await self._stale([item for item in chunk if item not in found])
         try:

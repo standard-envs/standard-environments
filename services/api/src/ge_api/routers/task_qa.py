@@ -300,7 +300,9 @@ async def runtime_tool(
         # only a message or Stop queues behind the chunk, for one chunk at most.
         # Review (PR 1331): access is not rechecked after this wait. It lasts one chunk,
         # the next call runs the full check, and the owner can delete the private forks.
-        held = await lock_built_benchmark(db, row, body.name, body.arguments)
+        held = await lock_built_benchmark(
+            db, principal, services.storage, row, body.name, body.arguments
+        )
         row = await broker_session(db, session_id, generation, x_qa_capability)
         turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
         _active_tool_turn(turn, session_id)

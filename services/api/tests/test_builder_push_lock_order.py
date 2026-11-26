@@ -283,6 +283,10 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
     assert pushed.status_code == 201, pushed.text
 
 
+# Review (PR 2801) invalid: a write count here survives moving the check after the first
+# fork, because fork_for_user forks inside a begin_nested savepoint that rolls back on
+# the raise. The route's no-write outcome is held by
+# test_a_list_changed_before_its_fork_says_build_again_and_writes_nothing.
 async def test_a_fork_outside_the_held_identities_fails_the_whole_call(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
@@ -438,7 +442,11 @@ async def test_a_list_past_the_driver_bind_limit_still_locks_its_parents(
     async with factory() as session:
         chat = await session.get(TaskQaSession, session_id)
         held = await benchmark_builder_tools._lock_build_parents(
-            session, chat, {"list_id": list_id}
+            session,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            bundle_storage,
+            chat,
+            {"list_id": list_id},
         )
         await session.rollback()
     assert (parent.org, parent.name) in held
@@ -651,31 +659,6 @@ async def test_a_build_locks_only_the_identities_of_the_chunk_it_forks(
         pytest.fail(f"RED-WITNESS builder-chunk-locks pick {FORK_BATCH_LIMIT + 1} held")
     assert built.status_code == 200, built.text
     assert built.json()["status"] == "building", built.text
-
-
-async def test_a_mixed_batch_with_one_parent_outside_the_held_identities_forks_none(
-    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
-):
-    """One parent locked first and one not: the call fails before either is forked."""
-    factory = await _committed(api_app, isolated_engine, monkeypatch)
-    inside, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
-    outside, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
-    owned = sa.select(sa.func.count()).select_from(Task).where(Task.org == OWNER)
-    async with factory() as session:
-        names = await forks.fork_names(session, OWNER, [(inside.task_id, inside.name)])
-        within = frozenset({(inside.org, inside.name), (OWNER, names[inside.task_id])})
-        before = await session.scalar(owned)
-        with pytest.raises(forks.ForkSetChanged, match="changed; build again"):
-            await forks.fork_for_user(
-                session,
-                bundle_storage,
-                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
-                [inside.task_id, outside.task_id],
-                within=within,
-            )
-        after = await session.scalar(owned)
-        await session.rollback()
-    assert after == before, "a fork was written before the refusal"
 
 
 async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
