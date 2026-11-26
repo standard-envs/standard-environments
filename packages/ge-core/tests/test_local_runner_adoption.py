@@ -89,6 +89,14 @@ def test_darwin_kqueue_closes_descriptor_when_kevent_creation_fails(
     monkeypatch.setattr(
         local_runner_waiters.select, "kevent", fail_kevent, raising=False
     )
+    for name in (
+        "KQ_FILTER_PROC",
+        "KQ_EV_ADD",
+        "KQ_EV_ENABLE",
+        "KQ_EV_ONESHOT",
+        "KQ_NOTE_EXIT",
+    ):
+        monkeypatch.setattr(local_runner_waiters.select, name, 1, raising=False)
 
     with pytest.raises(OverflowError, match="greater than maximum"):
         local_runner_waiters.arm_pid_exit_wait(12345)
