@@ -19,6 +19,7 @@ covers:
   - "services/api/migrations/versions/20261027_public_analyze_boards.py"
   - "services/api/migrations/versions/20261028_dataset_group_boards.py"
   - "services/api/migrations/versions/20261106_dataset_stored_pages.py"
+  - "services/api/migrations/versions/20261126_heal_holed_group_boards.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
@@ -1562,8 +1563,9 @@ the owner lock, and that insert key-shares the benchmark row. A member edit hold
 `FOR UPDATE` and then asks for the owner lock, so a drain that inserts would wait on an edit
 that waits on the drain. A rebuild therefore never deletes a still-saved group's row. It
 empties the row in place (`_blank_board`) and a later build reuses it, so the drain finds a
-row and inserts none. A group whose row an older rebuild already deleted gets a placeholder
-row from the first drain that reaches it, under the owner lock, and keeps it after that. A dataset group's rebuild still deletes its row, because no dataset
+row and inserts none. Migration `20261126_heal_holed_group_boards` gave every saved benchmark
+group that still had no row the row `_held_boards` writes, unmarked, so the drain inserts none. A
+reader sees no change, because a blank row with no mark reads as no row. A dataset group's rebuild still deletes its row, because no dataset
 editor holds the publication `FOR UPDATE` while it waits on the dataset lock (`_lock_dataset`).
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share

@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/b1-heal-holed-groups"
+  at: "2026-11-26T18:04:28.782618Z"
+  kind: reread
+  status: pass
+  method: "Read the drain-placeholder paragraph (from 'The drain inserts a placeholder row' to the dataset-group sentence) against analyze_stats._held_boards (its built test and insert), _partition_rows, stored_leaderboard_page and the heal migration's statement; the rest of the note was not read."
+  details: "The paragraph now says migration 20261126_heal_holed_group_boards gave every saved benchmark group with no row an unmarked one, so the drain inserts none and readers see no change."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/b1-heal-holed-groups"
+  at: "2026-11-26T18:04:30.167116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for placeholder, _held_boards, analyze_group_stats, blank row, _blank_board, holed and first drain: no sentence on them (the 'hole' hits were the word whole). The change adds a migration and tests and touches no campaign behavior. The note was not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/b1-heal-holed-groups"
+  at: "2026-11-26T18:05:12.439007Z"
+  kind: reread
+  status: pass
+  method: "Reread the same drain-placeholder paragraph after the wording change, against analyze_stats._partition_rows (a blank row with no mark raises 'no statistics stored for this group yet', as no row does) and stored_leaderboard._build_pending (only a marked row reads Building); the rest of the note was not read."
+  details: "The reader sentence now says a blank row with no mark, since a built row with no mark is a stored board."
