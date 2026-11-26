@@ -124,3 +124,45 @@
   status: pass
   method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
   details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:19:50.050648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for /agents, version-specific model reads, release refusals and transport status. The roster response body and documented routing behavior stay the same. Other sections were not re-read."
+  details: "The web roster client now preserves the HTTP status of a refusal so the Version field stays editable."

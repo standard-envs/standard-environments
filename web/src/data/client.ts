@@ -1155,7 +1155,7 @@ async function fetchAgentRosterRows(
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  if (!response.ok) throw new ApiRequestError(jobErrorDetail(payload, response.status), response.status);
   const wire = agentRosterPageWireSchema.parse(payload);
   const names = new Set<string>();
   const addNames = (rows: readonly unknown[], duplicate: string) => {
@@ -1178,7 +1178,7 @@ async function fetchAgentRosterRows(
     );
     const nextPayload: unknown = await nextResponse.json().catch(() => null);
     if (!nextResponse.ok)
-      throw new Error(jobErrorDetail(nextPayload, nextResponse.status));
+      throw new ApiRequestError(jobErrorDetail(nextPayload, nextResponse.status), nextResponse.status);
     const next = agentRosterPageWireSchema.parse(nextPayload);
     if (
       next.offset !== offset ||
