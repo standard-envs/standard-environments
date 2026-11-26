@@ -324,12 +324,12 @@ async def test_a_trial_landing_before_the_benchmark_row_lock_refuses_the_delete(
         deletable = benchmark_deletion._deletable
         calls: list[object] = []
 
-        async def late_trial(session, principal, benchmark_id):
+        async def late_trial(session, principal, benchmark_id, **named):
             """The trial lands just before the confirm's first benchmark row lock."""
             if not calls:
                 await land()
             calls.append(benchmark_id)
-            return await deletable(session, principal, benchmark_id)
+            return await deletable(session, principal, benchmark_id, **named)
 
         monkeypatch.setattr(benchmark_deletion, "_deletable", late_trial)
         deleted = await _confirm(http, scene)
