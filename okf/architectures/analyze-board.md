@@ -218,7 +218,9 @@ the commit (see "Marks and the rebuild"). The writers:
   Counting binds before every send added 64 to 135 ms per drain at 30 builders. Below
   that limit a drain's statements grow with neither the holders nor how many users own
   them; past it each refusal adds a statement per half, and a half still past the limit
-  splits again. Before this, each of 30 owners added four statements.
+  splits again. Any other driver error leaves from the first send without a split, and
+  one builder's arm never needs one, as its keys bind as three arrays however many
+  families its groups list. Before this, each of 30 owners added four statements.
   The pause-only /rounds check still issues reads per eligible idle benchmark
   (`_rounds_owners` with `held_only` reads its owner's account and stored page).
   `db_ms` measures elapsed time within the driver's cursor calls during

@@ -2,11 +2,15 @@
 each owner's boards exactly as its own builder may count the change (issue 1830)."""
 
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
+from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_analyze_board_public import _dataset, _group, _round
 from test_board_marks_privacy import _private, _public
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
@@ -430,6 +434,35 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     await session.commit()
     found = sa.select(Trial.trial_id).where(Trial.trial_id == trial.trial_id)
     assert await session.scalar(found) == trial.trial_id
+
+
+async def test_a_driver_error_other_than_the_bind_limit_is_sent_once():
+    """asyncpg's "another operation is in progress" under the adapter's InterfaceError
+    leaves after one send; widening the check (always, or by type) sends it again."""
+    cause = asyncpg.exceptions.InterfaceError(
+        "cannot perform operation: another operation is in progress"
+    )
+    # Review finding answered: this is the chain SQLAlchemy's `_handle_exception` raises
+    # (`raise translated from error`), and the 1,000-builder test above sends a real
+    # refused union through that path, so a change to the wrapping turns that test red.
+    orig = AsyncAdapt_asyncpg_dbapi.InterfaceError(f"{type(cause)}: {cause}")
+    orig.__cause__ = cause
+    refused = sa.exc.InterfaceError("SELECT", None, orig)
+    sent: list[sa.CompoundSelect] = []
+
+    class Failing:
+        """A session whose connection fails every statement sent on it."""
+
+        async def scalars(self, statement: sa.CompoundSelect) -> None:
+            """Record *statement*, then fail it as SQLAlchemy's asyncpg adapter does."""
+            sent.append(statement)
+            raise refused
+
+    arms = [sa.select(sa.literal(1)), sa.select(sa.literal(2))]
+    with pytest.raises(sa.exc.InterfaceError) as caught:
+        await analyze_parts._answered(cast(AsyncSession, Failing()), arms)
+    assert caught.value is refused
+    assert len(sent) == 1
 
 
 def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):
