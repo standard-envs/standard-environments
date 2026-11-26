@@ -26,3 +26,10 @@
   status: pass
   method: "Read the delimiter note against scripts/polling_guard/shell.py after dropping the sh-only $EOF terminator (workflow steps run bash) and adding the quoted-body negative samples; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
   details: "A dollar-quoted delimiter names its word in bash only; a $EOF line stays body data."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2763-followup"
+  at: "2026-11-26T05:04:49.084267Z"
+  kind: reread
+  status: pass
+  method: "Read the delimiter note against scripts/polling_guard/shell.py after decoding each $'...' segment at its closing quote rather than the joined word; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "Only a $'...' segment's own escapes decode; literal text outside it stays literal."

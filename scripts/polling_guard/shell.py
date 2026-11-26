@@ -230,11 +230,11 @@ def _ansi_c(word: str) -> str:
 
 
 def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
-    """The delimiter word a line opens at `text` and whether it was quoted; a
-    dollar-quoted form names the word, with ANSI-C escapes decoded."""
+    """The delimiter word a line opens at `text` and whether it was quoted; each
+    `$'...'` segment's ANSI-C escapes are decoded when its quote closes."""
     word: list[str] = []
     quoted = False
-    ansi = False
+    ansi_start: int | None = None
     quote = ""
     offset = 0
     while offset < len(text) and text[offset] in " \t":
@@ -251,13 +251,19 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
                 continue
             if char == quote:
                 quote = ""
+                if ansi_start is not None:
+                    word[ansi_start:] = list(_ansi_c("".join(word[ansi_start:])))
+                    ansi_start = None
             else:
                 word.append(char)
             offset += 1
             continue
         if char == "$" and text[offset + 1 : offset + 2] in {"'", '"'}:
-            ansi = text[offset + 1] == "'"
-            offset += 1
+            quoted = True
+            quote = text[offset + 1]
+            if quote == "'":
+                ansi_start = len(word)
+            offset += 2
             continue
         if char in "'\"":
             quote = char
@@ -277,10 +283,7 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
         offset += 1
     if not word and not quoted:
         return None
-    value = "".join(word)
-    if ansi:
-        value = _ansi_c(value)
-    return (value, quoted)
+    return ("".join(word), quoted)
 
 
 def heredoc_expansions(source: str) -> str:
