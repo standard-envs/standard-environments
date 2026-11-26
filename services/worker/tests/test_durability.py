@@ -1365,6 +1365,8 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
         assert started.done(), "runner.submit was not reached"
         async with factory() as cancel_session:
             # The worker holds no row lock across submit, so NOWAIT answers at once.
+            # NullPool gives this session its own connection and no DDL runs, so
+            # nothing else can block it; no guard, like the DB calls beside it.
             cancelling = await cancel_session.scalar(
                 sa.select(JobSubmission)
                 .where(JobSubmission.job_id == job_id)
