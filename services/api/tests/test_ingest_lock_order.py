@@ -4,6 +4,7 @@ can cross."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -575,7 +576,7 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
     """A dry run locks no task identity, so it verifies [A, B] while an upload's
-    transaction holds A, instead of blocking that writer until it ends."""
+    transaction holds A, instead of waiting on that writer until it commits."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     tag = uuid4().hex[:12]
     names = [f"dry-a-{tag}", f"dry-b-{tag}"]
@@ -592,6 +593,11 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
             verified: object = report.verified_only
         except TimeoutError:
             verified = "still waiting on A's identity lock"
+            # Free A, then drop the connection whose lock wait was cancelled, so its
+            # teardown cannot raise over the assert below.
+            await holder.rollback()
+            with contextlib.suppress(Exception):
+                await session.invalidate()
         await holder.rollback()
     assert verified == 2
 
