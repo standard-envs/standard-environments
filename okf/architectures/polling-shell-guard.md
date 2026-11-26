@@ -59,9 +59,14 @@ characters (no expansion, escape, newline or operator) contributes those charact
 literally - `time"stamp"` reads as `timestamp`, and a `2>"build.log"` target stays its
 filename - while a masked word never gains whitespace inside it: a parameter expansion,
 a quoted escape, a quoted newline and a quoted space each stay part of their word (the
-space with its own marker, so `"time out"` is not read as `timeout`), the `$` of a
-`$'...'` word is kept in every masking mode, and a quoted wrapper option is read as the
-option it is (`command "-v" timeout` is a lookup). A quoted command
+space with its own marker, so `"time out"` is not read as `timeout`), a parameter
+expansion is one opaque word even inside double quotes (its nested quotes are tracked, so
+`X="${x:-"a b"}"` keeps its assignment), the `$` of a `$'...'` word is kept in every
+masking mode, and a quoted wrapper option is read as the option it is (`command "-v"
+timeout` is a lookup). A redirect operator is its own word: `>|` and a descriptor
+duplication glued to a redirect keep their operands, `env`'s quoted assignment operands
+are read as assignments, and a wrapper's options are read across a redirect placed among
+them. A quoted command
 word with an expansion (`"$CMD"`) and a quote nested inside a `$(...)` keep main's
 masking and stay manual-review boundaries (#2284). Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.

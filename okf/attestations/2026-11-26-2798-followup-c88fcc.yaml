@@ -68,3 +68,10 @@
   status: pass
   method: "Read the note against scripts/polling_guard/shell.py after the quoted-space marker, the closing ANSI-C quote fix and the quoted option lookup; ran the convergence table (172 samples, no real cap lost) and the guard/polling tests; did not re-read the Docker, JavaScript or Terraform sections."
   details: "A quoted space keeps its own marker, the ANSI-C closing quote belongs to the word, and a quoted wrapper option is a lookup."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T12:45:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after tokenizing redirect operators, reading a descriptor duplication's target, `>|`, env's assignment operands, wrapper options across redirects, and a parameter expansion inside double quotes as one masked word; ran the guard and polling tests and the widened grid; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States that a redirect operator is its own word, that a parameter expansion is opaque even inside double quotes, and that the new forms keep command position."
