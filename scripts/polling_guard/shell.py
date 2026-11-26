@@ -9,6 +9,9 @@ from pathlib import Path
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.python import scan_python
 
+#: Marks a quoted character in the guard reader's masked text.
+QUOTED = "\x01"
+
 
 def escaped(source: str, offset: int) -> bool:
     """Return whether a character has an odd number of preceding backslashes."""
@@ -67,7 +70,7 @@ def mask_parameter(
     while offset < len(source):
         char = source[offset]
         if quoted_newlines and (quote or outer_double) and char == "\n":
-            masked[offset] = "_" if not words else " "
+            masked[offset] = QUOTED if not words else " "
         if char == "\\":
             if (
                 quoted_newlines
@@ -122,6 +125,20 @@ def mask_parameter(
     return None
 
 
+def _plain_span(source: str, offset: int) -> int | None:
+    """The quote closing the span at `offset` if its text is plain, else None."""
+    quote = source[offset]
+    index = offset + 1
+    while index < len(source):
+        char = source[index]
+        if char in "\\$`\n \t;&|(){}<>":
+            return None
+        if char == quote:
+            return index
+        index += 1
+    return None
+
+
 def _odd_dollars(source: str, offset: int) -> bool:
     """Whether an odd number of unescaped `$` directly precede `offset`."""
     run = 0
@@ -141,18 +158,21 @@ def mask_shell(
     quote = ""
     parentheses = 0
     contexts: list[tuple[str, int]] = []
+    word = False
     offset = 0
     while offset < len(source):
         char = source[offset]
+        if not quote and (char.isspace() or char in ";&|"):
+            word = False
         if (words or quoted_newlines) and quote and char == "\n":
             masked[offset] = " "
         if quote == "'":
             if char == quote:
                 quote = ""
                 if quoted_newlines and not words:
-                    masked[offset] = "_"
+                    masked[offset] = char if char in "$`" else QUOTED
             elif quoted_newlines and not words:
-                masked[offset] = "_"
+                masked[offset] = char if char in "$`" else QUOTED
         elif char == "\\":
             if not quote and offset + 1 < len(source):
                 masked[offset : offset + 2] = source[offset : offset + 2]
@@ -160,7 +180,7 @@ def mask_shell(
                 masked[offset + 1] = " "
             offset += 2
             continue
-        elif source.startswith("${", offset):
+        elif source.startswith("${", offset) and not (quoted_newlines and quote == '"'):
             parameter = mask_parameter(
                 source[offset:],
                 words=words,
@@ -172,7 +192,9 @@ def mask_shell(
                 masked[offset : offset + length] = text
                 offset += length
                 continue
-        elif source.startswith("$((", offset):
+        elif source.startswith("$((", offset) and not (
+            quoted_newlines and quote == '"'
+        ):
             end, depth = offset + 3, 2
             while end < len(source) and depth:
                 if source.startswith("$(", end) and not source.startswith("$((", end):
@@ -188,7 +210,7 @@ def mask_shell(
                 end += 1
             offset = end
             continue
-        elif source.startswith("$(", offset):
+        elif source.startswith("$(", offset) and not (quoted_newlines and quote == '"'):
             masked[offset : offset + 2] = "$("
             contexts.append((quote, parentheses))
             quote, parentheses = "", 1
@@ -212,7 +234,9 @@ def mask_shell(
                 end += 1
             for position in range(offset + 1, min(end, len(source))):
                 if quoted_newlines and not words:
-                    masked[position] = "_"
+                    masked[position] = (
+                        source[position] if source[position] in "$`" else QUOTED
+                    )
                 elif source[position] == "\n":
                     masked[position] = " "
             offset = end + 1
@@ -221,12 +245,19 @@ def mask_shell(
             if char == quote:
                 quote = ""
                 if quoted_newlines and not words:
-                    masked[offset] = "_"
+                    masked[offset] = char if char in "$`" else QUOTED
             elif quoted_newlines and not words:
-                masked[offset] = "_"
+                masked[offset] = char if char in "$`" else QUOTED
         elif char in {"'", '"'}:
             if quoted_newlines and not words:
-                masked[offset] = "_"
+                close = _plain_span(source, offset) if not word else None
+                if close is not None:
+                    masked[offset] = QUOTED
+                    masked[close] = QUOTED
+                    masked[offset + 1 : close] = source[offset + 1 : close]
+                    offset = close + 1
+                    continue
+                masked[offset] = QUOTED
             literal = re.match(r"(['\"])((?:/[^\s'\"]*/)?sleep)\1", source[offset:])
             if literal:
                 start = offset + 1
@@ -241,6 +272,8 @@ def mask_shell(
             continue
         else:
             masked[offset] = char
+            if not quote:
+                word = True
             if contexts and char in {"(", ")"}:
                 parentheses += 1 if char == "(" else -1
                 if not parentheses:

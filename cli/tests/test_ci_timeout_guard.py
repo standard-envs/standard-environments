@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from scripts.polling_guard.shell import (
+    QUOTED,
     SHELL_ASSIGNMENT,
     SHELL_KEYWORDS,
     shell_commands,
@@ -239,7 +240,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
     for words in commands:
         index = 0
         while index < len(words):
-            word = words[index]
+            word = words[index].replace(QUOTED, "")
             if _REDIRECT_OPERATOR.match(word):
                 index += 2
                 continue
@@ -251,6 +252,19 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 continue
             if word == "for":
                 index += 2
+                continue
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?=\(", word):
+                close = next(
+                    (
+                        position
+                        for position, later in enumerate(words[index:], index)
+                        if later.endswith(")")
+                    ),
+                    None,
+                )
+                if close is None:
+                    break
+                index = close + 1
                 continue
             if word in _WRAPPER_LOOKUPS:
                 end = _skip_options(words, index + 1, set())
@@ -319,8 +333,8 @@ def test_only_command_positions_are_read():
         "(( timeout + 1 ))",
         "[[ x == x && timeout == timeout ]]",
         "echo { timeout 5m pytest }",
-        '"timeout" 5m pytest',
         '"echo" timeout',
+        '"$GITHUB_WORKSPACE/x.sh" timeout 5m',
     ):
         assert not _shell_timeout(run), run
 
@@ -369,6 +383,8 @@ jobs:
         "env timeout 5m pytest",
         "FOO=1 BAR=2 timeout 5m pytest",
         "sudo -u root timeout 5m pytest",
+        '"timeout" 5m pytest',
+        '"time"out 5m pytest',
         'sudo -u "root" timeout 5m pytest',
         "exec -a $'ci' timeout 5m pytest",
         "> $'build.log' timeout 5m pytest",
