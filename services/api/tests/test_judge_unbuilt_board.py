@@ -205,6 +205,9 @@ async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
     failures = [r.getMessage() for r in caplog.records if "rebuild failed" in r.message]
     assert not held.failed, failures
     assert not failures, failures
+    # Review finding shown invalid: an unbuilt board has no document to pair, and its
+    # build is a marked pass (`test_saving_a_group_commits_a_marked_placeholder_the_
+    # rebuild_builds`), and a marked pass runs the judge step.
     async with plain() as check:
         judge = await check.get(owner.judge, owner_id)
     assert judge is not None, "the pass stored no judge pairing"

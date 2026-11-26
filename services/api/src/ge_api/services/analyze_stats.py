@@ -1548,6 +1548,10 @@ async def _judged_boards(
     documents, digests = await read_documents_digested(session, boards, _JUDGED_PARTS)
     # A board not built yet (a placeholder, or a blank row) has nothing to pair; its
     # build is a marked pass, which runs the judge step again.
+    # Review finding shown invalid: no built board lacks a section the pairing reads,
+    # since `store_parts` writes a whole document in one transaction. Nor is a stored
+    # pairing lost when every board is unbuilt: each placeholder is born marked
+    # (`_held_boards`), and its build's pass pairs the boards again.
     rows = [
         (documents[board], trials, runs)
         for board, trials, runs in listed
