@@ -86,7 +86,7 @@ filed after the deploy must still raise its issues. Its `findings.json` keeps `m
 | --- | --- | --- |
 | `analysis_attempts` | Attempt the report read | Later coverage reads; nothing shows it yet |
 | `analysis_misses` | Miss, with cause and habit | Later reads; nothing shows it yet |
-| `improvement_issues` | Suggestion, kept on its benchmark or dataset | The Analyze panel, Task QA, the next analysis |
+| `improvement_issues` | Suggestion, kept on its benchmark or dataset | The Analyze panel, Task QA; staged for the next analysis, which 0.21.0 does not read |
 | `issue_verdicts` | Analyst verdict on an issue from one analysis | The panel's trail, Task QA |
 
 `keep_findings` runs after a run is filed (`plugin_run_finish`). An uploaded report has no execution
@@ -118,6 +118,8 @@ jobs from `analysis_attempts`, so a jobs target over a group's jobs counts as th
 group that gained a job or a round revised to new members does not. A private overlay's run stages
 nothing. Run-analysis 0.13.0 made issues memory. Cause: 0.12.0 staged every issue as a suggestion
 owed a verdict, so after the 2026-11-01 backfill one analysis of the largest benchmark could owe 476.
+Run-analysis 0.21.0 reads no `previous-recommendations.json`: the API still stages these lists, but
+only a 0.13.0 to 0.20.x analysis read them.
 
 | Analyst verdict | Issue state |
 | --- | --- |
@@ -146,8 +148,9 @@ The panel sits on the SE Analyze workspace of `BenchmarkAnalyze` for custom benc
 datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
 and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
 list. A report reads `ready` before the worker keeps its findings; keeping them notifies the report's
-`analysis:` live subject, which the panel subscribes to, so the list re-reads once they are written. The next analysis reads every open and resolved issue on its tasks and owes none a verdict; no
-cap is set, since none has been measured as a problem.
+`analysis:` live subject, which the panel subscribes to, so the list re-reads once they are written. The API stages a launch's issues for the next analysis as "Findings and issues" above says (known issues,
+with dismissed and same-run issues under `do_not_raise`); that analysis owes none a verdict and, from
+run-analysis 0.21.0, reads none. No cap is set, since none has been measured as a problem.
 
 ## Measured verdicts (2026-11-01)
 
@@ -217,7 +220,7 @@ and the panel reads the list again whenever a live state differs from the listed
 rows included, which brings `measured` with it. A verdict
 that moves no state files no report and sends the page nothing, so its rows wait for the next read.
 
-Each analysis reads them too. `issue_context` stages what a contributor may read, the rule it already
+The API stages them for each analysis too, though run-analysis 0.21.0 reads no staged file. `issue_context` stages what a contributor may read, the rule it already
 applies to issues. A known issue carries `measured`, a picked issue carries it on its `suggestions` entry,
 and comparisons launched from `previous_analysis` with no issue land in a top-level `measured`.
 Run-analysis 0.14.0 prints "Measured by the app: ..." beside each one and in `run_prior`, and its master
