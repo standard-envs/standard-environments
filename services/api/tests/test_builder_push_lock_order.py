@@ -129,7 +129,7 @@ async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_i
         raise SetupStop(f"plugin settings refused: {saved.text}")
     await _own_pick(http, OWNER, PLUGIN)
     started = await _start(http, OWNER, PLUGIN)
-    if started.status_code != 200:
+    if started.status_code != 201:
         raise SetupStop(f"chat refused: {started.text}")
     session_id = started.json()["session_id"]
     async with factory() as seed:
