@@ -1724,12 +1724,12 @@ async def test_controlled_backfill_reports_cost_when_assignment_arrives_concurre
         tmp_path,
         dataset_name=f"example/concurrent-assignment-{uuid4().hex}",
     )
-    original_lock = controlled_backfill_module.lock_task_identity
+    original_lock = controlled_backfill_module.lock_task_identities
     assigned = False
 
-    async def assign_during_lock(current_session, org, name):
+    async def assign_during_lock(current_session, identities):
         nonlocal assigned
-        await original_lock(current_session, org, name)
+        await original_lock(current_session, identities)
         if assigned:
             return
         assigned = True
@@ -1764,7 +1764,7 @@ async def test_controlled_backfill_reports_cost_when_assignment_arrives_concurre
 
     monkeypatch.setattr(
         controlled_backfill_module,
-        "lock_task_identity",
+        "lock_task_identities",
         assign_during_lock,
     )
     report = await backfill_controlled_taxonomy(

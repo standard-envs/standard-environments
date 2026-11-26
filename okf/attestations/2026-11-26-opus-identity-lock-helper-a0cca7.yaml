@@ -1,0 +1,69 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:07.535726Z"
+  kind: reread
+  status: pass
+  method: "Read each note's identity-lock-order sentence (custom-benchmarks \u00a7 Deleting a benchmark Locks line, benchmark-builder lock_built_benchmark paragraph, skill2env-authoring owned-deletion confirmation) against bundles.lock_task_identities and its callers owned_run_deletion.lock_job_identities, benchmark_builder_tools build lock, task_deletion.lock_versions, harbor_dataset_publish._lock_publication_identities; the rest of each note was not reread."
+  details: "Each order statement now names bundles.lock_task_identities as the one helper callers locking several identities use."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:07.535726Z"
+  kind: reread
+  status: pass
+  method: "Read each note's identity-lock-order sentence (custom-benchmarks \u00a7 Deleting a benchmark Locks line, benchmark-builder lock_built_benchmark paragraph, skill2env-authoring owned-deletion confirmation) against bundles.lock_task_identities and its callers owned_run_deletion.lock_job_identities, benchmark_builder_tools build lock, task_deletion.lock_versions, harbor_dataset_publish._lock_publication_identities; the rest of each note was not reread."
+  details: "Each order statement now names bundles.lock_task_identities as the one helper callers locking several identities use."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:07.535726Z"
+  kind: reread
+  status: pass
+  method: "Read each note's identity-lock-order sentence (custom-benchmarks \u00a7 Deleting a benchmark Locks line, benchmark-builder lock_built_benchmark paragraph, skill2env-authoring owned-deletion confirmation) against bundles.lock_task_identities and its callers owned_run_deletion.lock_job_identities, benchmark_builder_tools build lock, task_deletion.lock_versions, harbor_dataset_publish._lock_publication_identities; the rest of each note was not reread."
+  details: "Each order statement now names bundles.lock_task_identities as the one helper callers locking several identities use."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:08.776581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because bundles, authoring, forks, harbor_dataset_publish or controlled_taxonomy_backfill changed. Searched each note for identity lock, lock_task_identit, advisory lock and lock order: none states the order between several task identities, and the lock sentences found (security-threat-model TM-28 and :548, dataset-taxonomy-publication :325) stay true. The notes were not otherwise reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:08.776581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because bundles, authoring, forks, harbor_dataset_publish or controlled_taxonomy_backfill changed. Searched each note for identity lock, lock_task_identit, advisory lock and lock order: none states the order between several task identities, and the lock sentences found (security-threat-model TM-28 and :548, dataset-taxonomy-publication :325) stay true. The notes were not otherwise reread."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:08.776581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because bundles, authoring, forks, harbor_dataset_publish or controlled_taxonomy_backfill changed. Searched each note for identity lock, lock_task_identit, advisory lock and lock order: none states the order between several task identities, and the lock sentences found (security-threat-model TM-28 and :548, dataset-taxonomy-publication :325) stay true. The notes were not otherwise reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:08.776581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because bundles, authoring, forks, harbor_dataset_publish or controlled_taxonomy_backfill changed. Searched each note for identity lock, lock_task_identit, advisory lock and lock order: none states the order between several task identities, and the lock sentences found (security-threat-model TM-28 and :548, dataset-taxonomy-publication :325) stay true. The notes were not otherwise reread."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:39:08.776581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because bundles, authoring, forks, harbor_dataset_publish or controlled_taxonomy_backfill changed. Searched each note for identity lock, lock_task_identit, advisory lock and lock order: none states the order between several task identities, and the lock sentences found (security-threat-model TM-28 and :548, dataset-taxonomy-publication :325) stay true. The notes were not otherwise reread."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:40:30.086883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed (one clause naming bundles.lock_task_identities). Searched each for identity lock, lock_task_identit, lock order and lock_built_benchmark with no match; not otherwise reread."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:40:30.086883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed (one clause naming bundles.lock_task_identities). Searched each for identity lock, lock_task_identit, lock order and lock_built_benchmark with no match; not otherwise reread."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/opus-identity-lock-helper"
+  at: "2026-11-26T11:40:30.086883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmark-builder.md changed (one clause naming bundles.lock_task_identities). Searched each for identity lock, lock_task_identit, lock order and lock_built_benchmark with no match; not otherwise reread."

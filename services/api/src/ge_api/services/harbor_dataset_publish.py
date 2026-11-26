@@ -106,7 +106,7 @@ from ge_api.services.bundles import (
     PreparedBundle,
     TaskIdentityInAuthoring,
     index_prepared_bundle,
-    lock_task_identity,
+    lock_task_identities,
     prepare_bundle,
 )
 from ge_api.services.controlled_taxonomy import (
@@ -338,15 +338,13 @@ async def _lock_publication_identities(
         f"ge:legacy-dataset:{dataset.name}:{dataset.version}"
         f":{_legacy_content_hash(validated)}",
     )
-    # (org, name) order, as every other identity locker takes them: `acme-east/a`
-    # sorts before `acme/b` as one string but after it by org.
-    for task in sorted(
-        validated.tasks, key=lambda value: value.record.harbor_name.partition("/")[::2]
-    ):
+    identities = []
+    for task in validated.tasks:
         org, separator, name = task.record.harbor_name.partition("/")
         if separator != "/" or not org or not name:
             raise PublicationRefused("task_identity_conflict", kind="task")
-        await lock_task_identity(session, org, name)
+        identities.append((org, name))
+    await lock_task_identities(session, identities)
     for entry in sorted(validated.components, key=lambda value: value.record.identity):
         await _advisory_lock(session, f"ge:component:{entry.record.identity}")
 

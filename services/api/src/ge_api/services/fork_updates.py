@@ -31,7 +31,7 @@ from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
-    lock_task_identity,
+    lock_task_identities,
     parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
@@ -308,8 +308,9 @@ async def _sources(
         )
     base = await _followed(session, principal, fork)
     if lock:
-        for org, name in sorted({(fork.org, fork.name), (base.org, base.name)}):
-            await lock_task_identity(session, org, name)
+        await lock_task_identities(
+            session, {(fork.org, fork.name), (base.org, base.name)}
+        )
         fork = await session.scalar(
             sa.select(Task)
             .where(Task.task_id == fork_task_id)

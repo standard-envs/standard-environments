@@ -43,6 +43,7 @@ from ge_api.services.bundles import (
     harbor_content_digest,
     harbor_content_digest_from_entries,
     is_harbor_ignored_path,
+    lock_task_identities,
     lock_task_identity,
     parse_bundle_off_loop,
 )
@@ -914,10 +915,9 @@ async def create_or_resume_fork_draft(
     )
     existing = await session.scalar(existing_query)
     if existing is not None:
-        for identity in sorted(
-            {(parent.org, parent.name), (resolved_org, resolved_name)}
-        ):
-            await lock_task_identity(session, *identity)
+        await lock_task_identities(
+            session, {(parent.org, parent.name), (resolved_org, resolved_name)}
+        )
         parent = await _runnable_fork_parent(
             session, principal, parent_task_id, for_update=True
         )
@@ -947,8 +947,9 @@ async def create_or_resume_fork_draft(
             "parent bundle is unavailable for fork authoring"
         ) from exc
 
-    for identity in sorted({(parent.org, parent.name), (resolved_org, resolved_name)}):
-        await lock_task_identity(session, *identity)
+    await lock_task_identities(
+        session, {(parent.org, parent.name), (resolved_org, resolved_name)}
+    )
     parent = await _runnable_fork_parent(
         session, principal, parent_task_id, for_update=True
     )

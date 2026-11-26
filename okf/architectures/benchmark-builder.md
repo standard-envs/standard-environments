@@ -138,7 +138,7 @@ is refused again.
 
 A builder write locks the benchmark before the session row, because a deletion holds the benchmark
 while that foreign key writes the session row. Before the benchmark, `build_benchmark` locks the task identities of its list's
-next chunk, the first `FORK_BATCH_LIMIT` (50) picks still to fork in list order, and the fork names `forks.fork_names` gives them, in one (org, name) order (`lock_built_benchmark`), the identity-then-benchmark
+next chunk, the first `FORK_BATCH_LIMIT` (50) picks still to fork in list order, and the fork names `forks.fork_names` gives them, in one (org, name) order (`lock_built_benchmark`, through `bundles.lock_task_identities`), the identity-then-benchmark
 order a version push, `task_deletion.lock_versions` and a page fork keep; locking the parents alone would cross a page fork, which takes a
 fork name before its parent when the user sorts first. One helper (`_missing`) says which picks are still to fork, for the lock and the build alike:
 neither settled in `result.picks` nor stood in for by an unedited or kept member, so a list over a built benchmark locks the picks it adds,

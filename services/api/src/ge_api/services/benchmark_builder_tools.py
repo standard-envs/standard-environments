@@ -34,7 +34,7 @@ from ge_api.db.tables.task_qa import (
 )
 from ge_api.schemas import CustomBenchmarkWrite
 from ge_api.services.analyze_stats import mark_member_boards
-from ge_api.services.bundles import lock_task_identity
+from ge_api.services.bundles import lock_task_identities
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -205,8 +205,7 @@ async def _lock_build_parents(
     names = await fork_names(db, user, [(row.task_id, row.name) for row in rows])
     parents = {(row.org, row.name) for row in rows}
     held = frozenset(parents | {(user, name) for name in names.values()})
-    for org, name in sorted(held):
-        await lock_task_identity(db, org, name)
+    await lock_task_identities(db, held)
     return BuildLock(held, files)
 
 

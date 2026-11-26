@@ -872,7 +872,11 @@ async def test_a_fork_batch_takes_identity_locks_in_name_order(
         await session.rollback()
 
     forks = [name for name in taken if name.endswith("-fork")]
-    assert forks == sorted(forks), forks
+    # Only a name's first lock acquires it: indexing each fork re-takes a lock the
+    # session already holds, which PostgreSQL grants without waiting.
+    acquired = list(dict.fromkeys(forks))
+    assert acquired == sorted(acquired), acquired
+    assert acquired == [f"alpha-{attempt}-fork", f"beta-{attempt}-fork"], acquired
 
 
 async def test_a_fork_batch_projects_once_deferred_by_its_member_marks(

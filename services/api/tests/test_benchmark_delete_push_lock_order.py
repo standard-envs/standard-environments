@@ -162,6 +162,10 @@ def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event, list[
     reached, release = asyncio.Event(), asyncio.Event()
     holder: list[int] = []
     if order == "push_first":
+        # Review finding shown invalid: helper callers reach this patch too, but only
+        # the push actor pauses, and its first identity lock is still the ingest one
+        # (`bundles.index_prepared_bundle`); the delete's run locks fail the _ACTOR
+        # check and never pause, so both orders still race the same two locks.
         lock_identity = bundles.lock_task_identity
 
         async def after_identity(session, org, name):
@@ -455,7 +459,7 @@ async def test_run_identities_lock_in_the_org_then_name_order_lock_versions_uses
                 type("Row", (), {"org": "acme", "name": "b"}),
             ]
 
-    monkeypatch.setattr(owned_run_deletion, "lock_task_identity", record)
+    monkeypatch.setattr(bundles, "lock_task_identity", record)
     await owned_run_deletion.lock_job_identities(Rows(), [uuid4()])  # type: ignore[arg-type]
     assert locked == [("acme", "b"), ("acme-east", "a")]
 
@@ -491,7 +495,7 @@ async def test_dataset_publication_locks_identities_in_the_order_run_deletes_use
             "components": [],
         },
     )
-    monkeypatch.setattr(harbor_dataset_publish, "lock_task_identity", record)
+    monkeypatch.setattr(bundles, "lock_task_identity", record)
     monkeypatch.setattr(harbor_dataset_publish, "lock_publication_identity", other_lock)
     monkeypatch.setattr(harbor_dataset_publish, "_advisory_lock", other_lock)
     monkeypatch.setattr(harbor_dataset_publish, "_legacy_content_hash", lambda _v: "h")
