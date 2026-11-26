@@ -18,7 +18,7 @@ from test_replacement_failure_messages_migration import _seed_user
 from test_task_share_queue_migration import _task
 
 from ge_api.schemas import LeaderboardComparisonGroup
-from ge_api.services.leaderboard_groups import saved_groups
+from ge_api.services.leaderboard_groups import saved_groups, stored_definition
 from ge_api.testing import temporary_migrated_database
 
 BEFORE = "4562dbcff2e7"
@@ -38,9 +38,8 @@ BOARDS = (
 
 def _definition(group: UUID, position: int) -> dict:
     """The definition production stores for the saved group *group* at *position*."""
-    return LeaderboardComparisonGroup(
-        group_id=group, name=f"Group {position + 1}"
-    ).model_dump(mode="json")
+    model = LeaderboardComparisonGroup(group_id=group, name=f"Group {position + 1}")
+    return stored_definition(model, [])
 
 
 def _group(session: Session, benchmark: UUID, position: int) -> UUID:
@@ -188,7 +187,9 @@ def test_the_upgrade_inserts_the_missing_row_of_each_saved_group_and_nothing_els
                     ),
                     {"b": ids["saved"]},
                 ).all()
-            assert ids["holed"] in {g.group_id for g in saved_groups(list(stored))}
+            groups = saved_groups(list(stored))
+            assert ids["holed"] in {g.group_id for g in groups}
+            assert list(stored) == [stored_definition(g, []) for g in groups]
             assert set(after) - set(before) == {
                 (ids["saved"], ids["holed"], ""),
                 (ids["legacy_holed"], LEGACY, ""),
