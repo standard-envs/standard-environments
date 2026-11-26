@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     Task,
+    TaskRunReturn,
     Trial,
 )
 from ge_api.services import campaign_cells, score_projection
@@ -315,12 +316,14 @@ async def test_a_carried_tile_reopens_when_its_owner_deletes_the_run(
     assert await _finished(session, campaign_id) == finished - 1
 
 
-@pytest.mark.parametrize("drain", ["commit", "worker"])
+@pytest.mark.parametrize(
+    "drain", ["commit", "worker", "published", "published_worker", "sweep"]
+)
 async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
     drain, client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:
     """Undoing a fork's return reopens the parent's tile carried on the fork's run, by
-    the undo's own commit or the worker's drain, though the parent has no run."""
+    its commit, the worker or the sweep, though the parent has no run of its own."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     started = await _start_library(client, dataset_id, run)
     parent = await session.scalar(
@@ -339,6 +342,9 @@ async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
         client, session, {"custom_benchmark_id": fork_benchmark}, run, [UUID(fork_id)]
     )
     scored = (await _land(session, job, reward=0.5)).trial_id
+    if drain in ("published", "published_worker", "sweep"):
+        # On Community the fork's run stays readable, so only its lineage is lost.
+        await _publish(client, str(fork_benchmark))
     returned = await client.post(
         f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
     )
@@ -349,12 +355,26 @@ async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
     assert not await session.scalar(
         sa.select(sa.exists().where(Trial.task_id == parent_id))
     )
+    # While the return stands, the sweep leaves the carry alone; a reopen there would
+    # be re-adopted in the same pass, so its write time is what shows it.
+    kept = tile.updated_at
+    await reconcile_campaigns(session)
+    tile = await _carried(session, started["campaign_id"], parent_id)
+    assert (tile.state, tile.trial_id, tile.updated_at) == ("finished", scored, kept)
 
-    if drain == "commit":
+    if drain in ("commit", "published"):
         undone = await client.delete(
             f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
         )
         assert undone.status_code == 204, undone.text
+    elif drain == "sweep":
+        # A return undone before this rule shipped left its tile finished with its row
+        # drained, so only the reconcile's carry read is left to reopen it.
+        await session.execute(
+            sa.delete(TaskRunReturn).where(TaskRunReturn.fork_task_id == UUID(fork_id))
+        )
+        await session.commit()
+        await reconcile_campaigns(session)
     else:
         # Left uncommitted, the row waits for the worker, as a bulk commit's rows do.
         await undo_return(session, UUID(fork_id))
@@ -363,3 +383,25 @@ async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
 
     tile = await _carried(session, started["campaign_id"], parent_id)
     assert (tile.state, tile.trial_id) == ("open", None)
+
+
+async def test_a_tile_carried_on_its_tasks_older_version_survives_the_sweep(
+    client, session, users, fake_catalogs
+) -> None:
+    """A tile carried on an earlier version of its own task keeps that run when the
+    reconcile weighs every carry, as the leaderboard still counts it there."""
+    campaign_id, older, newer, _ = await _convert_older_version(
+        client, session, fake_catalogs
+    )
+    ran = await session.scalar(sa.select(Task.version).where(Task.task_id == older))
+    pinned = await session.scalar(sa.select(Task.version).where(Task.task_id == newer))
+    assert ran < pinned
+    tile = await _carried(session, campaign_id, newer)
+    # A reopen would be re-adopted in the same pass, so its write time is what shows it.
+    held = (tile.state, tile.trial_id, tile.updated_at)
+    assert held[0] == "finished"
+
+    await reconcile_campaigns(session)
+
+    tile = await _carried(session, campaign_id, newer)
+    assert (tile.state, tile.trial_id, tile.updated_at) == held

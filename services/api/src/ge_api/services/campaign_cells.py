@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     Task,
+    TaskRunReturn,
     Trial,
     TrialOutcome,
     User,
@@ -50,10 +51,46 @@ PINNED_STATUSES = ("starting", *LIVE_STATUSES)
 #: is not on the leaderboard yet, which holds the campaign's publish.
 NOT_COMPARABLE = "not_comparable"
 
+
+def carried_lineage() -> sa.ColumnElement[bool]:
+    """On a Library campaign, the graded `Trial` ran the tile's own task at its version
+    or earlier, or a fork run that a standing return files under that task."""
+    # A Community conversion carries what its model group counts, newer versions too.
+    # Review finding shown invalid (2026-11-24): no explicit `.correlate`, since both
+    # reads of this clause join `Campaign`, `CampaignTask` and the graded `Trial`.
+    # Review finding shown invalid (2026-11-24): adoption's own arm checks the run's
+    # digest against its task row and this check's own arm does not, so at worst it
+    # leaves a tile carried, never reopens one carried before adoption checked digests.
+    # Review finding shown invalid (2026-11-24, share `adopt_scored`'s arms): the rules
+    # differ on purpose. Adoption caps Community versions too and digest-checks its own
+    # arm; this exempts Community and checks only the returned arm's fork digest.
+    tile, ran = aliased(Task, name="lineage_tile"), aliased(Task, name="lineage_ran")
+    own = sa.exists().where(
+        tile.task_id == CampaignTask.task_id,
+        ran.task_id == Trial.task_id,
+        ran.org == tile.org,
+        ran.name == tile.name,
+        ran.version <= tile.version,
+    )
+    returned = sa.exists().where(
+        tile.task_id == CampaignTask.task_id,
+        TaskRunReturn.fork_task_id == Trial.task_id,
+        TaskRunReturn.fork_digest == Trial.task_digest,
+        TaskRunReturn.parent_org == tile.org,
+        TaskRunReturn.parent_name == tile.name,
+        # Review finding shown invalid (2026-11-26, asks for a test): no writer reaches
+        # this bound. A return's parent_version is fixed at insert, and adoption and the
+        # Library conversion apply it before carrying; only a hand-edited row fails it.
+        TaskRunReturn.parent_version <= tile.version,
+    )
+    return sa.or_(Campaign.custom_benchmark_id.is_not(None), own, returned)
+
+
 #: Whether a carried tile may rest on the graded `Trial`, and the judges to compare,
 #: for `follow_carried`; the query joins `Campaign` and that trial.
 CARRIED_GRADE_COLUMNS = (
     carried_trial_clause(Campaign.custom_benchmark_id).label("graded_readable"),
+    carried_lineage().label("graded_lineage"),
     Trial.evaluation_config["judge"].label("graded_judge"),
     Campaign.setup["judge"].label("locked_judge"),
 )
@@ -872,6 +909,7 @@ async def follow_carried(
             and row.graded_reward is not None
             and row.graded_digest == row.held_digest
             and row.graded_readable
+            and row.graded_lineage
             and same_judge(row.locked_judge or {}, row.graded_judge)
         )
         await session.execute(
@@ -901,8 +939,11 @@ async def follow_carried(
 
 
 def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
-    """Carried tiles (narrowed by *where*) whose trial stops counting or passing
-    `carried_trial_clause`, each with the lineage grade `follow_carried` weighs."""
+    """Carried tiles (narrowed by *where*) whose trial stops counting, passing
+    `carried_trial_clause` or following `carried_lineage`, with the grade weighed."""
+    # Review finding shown invalid (2026-11-24): an undone return reopens a tile on a
+    # fork run that stays readable on Community, since the parent's Library board
+    # counts a fork's run only through a standing return.
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     counted = sa.exists().where(
         TrialOutcome.trial_id == CampaignTask.trial_id,
@@ -934,7 +975,11 @@ def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
         .where(
             carried_tile(),
             CampaignTask.trial_id.is_not(None),
-            ~sa.and_(counted, carried_trial_clause(Campaign.custom_benchmark_id)),
+            ~sa.and_(
+                counted,
+                carried_trial_clause(Campaign.custom_benchmark_id),
+                carried_lineage(),
+            ),
             *where,
         )
     )

@@ -1321,6 +1321,7 @@ async def adopt_scored(
         )
 
     # Whatever version it ran, up to the tile's: the leaderboard counts those.
+    # `carried_lineage` in `campaign_cells.py` keeps a carry on these same two arms.
     own = (
         scored(TrialOutcome.task_version)
         .join(

@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/agent1"
+  at: "2026-11-24T19:18:31.237842Z"
+  kind: reread
+  status: pass
+  method: "Read the carried-tile, regrade and undone-return sentences against carried_lineage, CARRIED_GRADE_COLUMNS, follow_carried and lost_carries in campaign_cells.py, and against adopt_scored's own and returned arms."
+  details: "A carried tile also reopens when its trial leaves the lineage adoption put it on (carried_lineage), including an undone return whose fork stays on Community."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent1"
+  at: "2026-11-24T19:18:32.197689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the Campaigns guide and its rules table; it names only the pledge-quote rule and the import paths. Other sections were not reread."
+  details: "The Campaigns guide's Scored elsewhere row now says a carried task reopens when a fork's returned runs are taken back. Guide import and publishing are unchanged."
