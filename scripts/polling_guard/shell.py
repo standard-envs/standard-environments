@@ -11,6 +11,8 @@ from scripts.polling_guard.python import scan_python
 
 #: Marks a quoted character in the guard reader's masked text.
 QUOTED = "\x01"
+#: Marks a quoted space, which is text rather than a word boundary.
+QUOTED_SPACE = "\x02"
 
 
 def escaped(source: str, offset: int) -> bool:
@@ -234,7 +236,7 @@ def mask_shell(
                 if source[end] == "'":
                     break
                 end += 1
-            for position in range(offset + 1, min(end, len(source))):
+            for position in range(offset + 1, min(end + 1, len(source))):
                 if quoted_newlines and not words:
                     masked[position] = (
                         source[position] if source[position] in "$`" else QUOTED
@@ -258,7 +260,7 @@ def mask_shell(
                     masked[close] = QUOTED
                     for position in range(offset + 1, close):
                         char = source[position]
-                        masked[position] = QUOTED if char.isspace() else char
+                        masked[position] = QUOTED_SPACE if char.isspace() else char
                     offset = close + 1
                     continue
                 masked[offset] = QUOTED

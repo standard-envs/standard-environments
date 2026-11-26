@@ -8,6 +8,7 @@ import yaml
 
 from scripts.polling_guard.shell import (
     QUOTED,
+    QUOTED_SPACE,
     SHELL_ASSIGNMENT,
     SHELL_KEYWORDS,
     shell_commands,
@@ -244,7 +245,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
     for words in commands:
         index = 0
         while index < len(words):
-            word = words[index].replace(QUOTED, "")
+            word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ")
             if _REDIRECT_OPERATOR.match(word):
                 index += 2
                 continue
@@ -273,9 +274,9 @@ def _timeout_command(commands: list[list[str]]) -> bool:
             if word in _WRAPPER_LOOKUPS:
                 end = _skip_options(words, index + 1, set())
                 if any(
-                    option.startswith("-")
+                    option.replace(QUOTED, "").startswith("-")
                     and not option.startswith("--")
-                    and set(option[1:]) & _WRAPPER_LOOKUPS[word]
+                    and set(option.replace(QUOTED, "")[1:]) & _WRAPPER_LOOKUPS[word]
                     for option in words[index + 1 : end]
                 ):
                     break
@@ -398,6 +399,7 @@ jobs:
         '"time"out 5m pytest',
         'sudo -u "root" timeout 5m pytest',
         "exec -a $'ci' timeout 5m pytest",
+        "X=$'a'\"b\" timeout 5m pytest",
         "> $'build.log' timeout 5m pytest",
         "X=\"a\"$'b' timeout 5m pytest",
         "printf %s $$$$'a\\'; timeout 5m pytest",
@@ -454,6 +456,8 @@ jobs:
         "command -v timeout",
         "command -p -v timeout",
         "echo @(a|b) timeout",
+        'command "-v" timeout',
+        '"time out" 5m pytest',
         'time"stamp" timeout 5m pytest',
         '"ti"me"stamp" timeout 5m pytest',
         'printf %s "${x:-a\nb}" timeout 5m',

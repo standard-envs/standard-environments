@@ -61,3 +61,10 @@
   status: pass
   method: "Read the note against scripts/polling_guard/shell.py after keeping a quoted space inside its word, keeping the $ of a $'...' word in every mode, and stripping the filler in wrapper option scans; ran the guard and polling tests and the convergence table; did not re-read the Docker, JavaScript or Terraform sections."
   details: "A quoted space stays inside its word and the ANSI-C dollar is kept in every mode."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:45:50.850958Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the quoted-space marker, the closing ANSI-C quote fix and the quoted option lookup; ran the convergence table (172 samples, no real cap lost) and the guard/polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "A quoted space keeps its own marker, the ANSI-C closing quote belongs to the word, and a quoted wrapper option is a lookup."
