@@ -326,6 +326,17 @@ the commit (see "Marks and the rebuild"). The writers:
   group's Analyze board has no such gate (see the dataset-group sentence below). The
   migration queues every member family of every share already stored, one queue row per
   family, a one-time load that was not measured and has no cap.
+- **A benchmark is published or unpublished.** An update of `custom_benchmarks` that
+  changes `visibility` queues the family of every member (all jobs). `public_member()`
+  lets every signed-in account read a published benchmark's members, so a publish adds
+  to what another owner's or creator's stored board may count, such as a regrade on a
+  version only the publish makes readable. Any other update queues nothing. An archive or
+  delete only closes a publication, and nothing reopens one. A stored page covering a
+  trial its reader can no longer open fails `viewer_may_read_stored_page`
+  (`stored_leaderboard.py`) and the read answers live, so no queue row is needed there.
+  The migration queues every member family of each benchmark public at the time, a
+  one-time repair for boards a past publish left stale. Adding or removing a member of a
+  published or shared benchmark has no trigger yet.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
