@@ -9,6 +9,7 @@ from scripts.polling_guard.shell import (
     SHELL_ASSIGNMENT,
     SHELL_KEYWORDS,
     shell_commands,
+    unreadable_heredocs,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -368,6 +369,8 @@ jobs:
         "cat <<$'E\\x4fF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<$'café'\ntext\ncafé\ntimeout 5m pytest",
         "cat <<$'\\x45OF'\nEOF\ntimeout 5m pytest",
+        "cat <<$'E\\'OF'\ntext\nE'OF\ntimeout 5m pytest",
+        "cat <<$'\\105OF'\ntext\nEOF\ntimeout 5m pytest",
         "cat <<'\\n'$''\n\\n\ntimeout 5m pytest",
         'cat <<$"EOF"\ntext\nEOF\ntimeout 5m pytest',
         "cat <<'E.O.F'\ntimeout 5m pytest\nE.O.F\ntimeout 5m pytest",
@@ -556,12 +559,36 @@ jobs:
     assert _undocumented_caps(document) == []
 
 
+def test_a_here_document_escape_the_guard_cannot_read_is_refused():
+    """Only fully decoded escapes are read; any other escape refuses the step."""
+    for run in (
+        "cat <<$'\\cIEOF'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\u0045OF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'\\U00000045OF'\ntext\nEOF\ntimeout 5m pytest\n",
+        "cat <<$'E\\c'\ntext\nX\ntimeout 5m pytest\n",
+        "cat <<$'\\zEOF'\ntext\nEOF\ntimeout 5m pytest\n",
+    ):
+        assert unreadable_heredocs(run) == [1], run
+    for run in (
+        "cat <<$'E\\'OF'\ntext\nE'OF\ntimeout 5m pytest\n",
+        "cat <<$'\\105OF'\ntext\nEOF\ntimeout 5m pytest\n",
+    ):
+        assert unreadable_heredocs(run) == [], run
+
+
 def test_every_workflow_timeout_has_a_dated_incident():
     """Code rule 12: a job or step timeout needs a dated comment beside it; the
     per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
     for path in _workflow_files():
         undocumented = _undocumented_caps(path.read_text())
         assert not undocumented, (path.name, undocumented)
+        unreadable = unreadable_heredocs(path.read_text())
+        assert not unreadable, (
+            path.name,
+            unreadable,
+            "a here-document delimiter uses an escape the guard does not decode; "
+            "use a plain delimiter",
+        )
     runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
     bound = re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)
     assert bound, "review_runners.py names the runner's bound"

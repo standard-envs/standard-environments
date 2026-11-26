@@ -152,6 +152,17 @@ def mask_shell(source: str, *, words: bool = False) -> str:
             quote, parentheses = "", 1
             offset += 2
             continue
+        elif not quote and source.startswith("$'", offset):
+            end = offset + 2
+            while end < len(source):
+                if source[end] == "\\":
+                    end += 2
+                    continue
+                if source[end] == "'":
+                    break
+                end += 1
+            offset = end + 1
+            continue
         elif quote:
             if char == quote:
                 quote = ""
@@ -194,46 +205,46 @@ _ANSI_ESCAPES = {
 }
 
 
-def _ansi_c(word: str) -> str:
-    """Decode a `$'...'` word's ANSI-C escapes, leaving literal characters alone."""
+def _ansi_c(word: str) -> str | None:
+    """Decode a `$'...'` word's supported ANSI-C escapes, or None for one this
+    reader cannot decode."""
     out: list[str] = []
     index = 0
     while index < len(word):
         char = word[index]
-        if char != "\\" or index + 1 >= len(word):
+        if char != "\\":
             out.append(char)
             index += 1
             continue
-        escape = word[index + 1]
+        escape = word[index + 1] if index + 1 < len(word) else ""
         if escape in _ANSI_ESCAPES:
             out.append(_ANSI_ESCAPES[escape])
             index += 2
             continue
         if escape == "x":
             digits = re.match(r"[0-9A-Fa-f]{1,2}", word[index + 2 :])
-            if digits:
-                out.append(chr(int(digits[0], 16)))
-                index += 2 + len(digits[0])
-                continue
+            if not digits:
+                return None
+            out.append(chr(int(digits[0], 16)))
+            index += 2 + len(digits[0])
+            continue
         if escape in "01234567":
             digits = re.match(r"[0-7]{1,3}", word[index + 1 :])
-            if digits:
-                out.append(chr(int(digits[0], 8)))
-                index += 1 + len(digits[0])
-                continue
-        if escape == "c":
-            index += 3
+            if not digits:
+                return None
+            out.append(chr(int(digits[0], 8) & 0xFF))
+            index += 1 + len(digits[0])
             continue
-        out.append(word[index : index + 2])
-        index += 2
+        return None
     return "".join(out)
 
 
-def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
-    """The delimiter word a line opens at `text` and whether it was quoted; each
-    `$'...'` segment's ANSI-C escapes are decoded when its quote closes."""
+def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
+    """The delimiter word a line opens at `text`, whether it was quoted, and whether
+    every `$'...'` segment's escapes decoded when its quote closed."""
     word: list[str] = []
     quoted = False
+    readable = True
     ansi_start: int | None = None
     quote = ""
     offset = 0
@@ -249,10 +260,19 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
                     word.append(text[offset : offset + 2])
                 offset += 2
                 continue
+            if ansi_start is not None and char == "\\" and offset + 1 < len(text):
+                word.append(char)
+                word.append(text[offset + 1])
+                offset += 2
+                continue
             if char == quote:
                 quote = ""
                 if ansi_start is not None:
-                    word[ansi_start:] = list(_ansi_c("".join(word[ansi_start:])))
+                    decoded = _ansi_c("".join(word[ansi_start:]))
+                    if decoded is None:
+                        readable = False
+                    else:
+                        word[ansi_start:] = list(decoded)
                     ansi_start = None
             else:
                 word.append(char)
@@ -283,7 +303,20 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool] | None:
         offset += 1
     if not word and not quoted:
         return None
-    return ("".join(word), quoted)
+    return ("".join(word), quoted, readable)
+
+
+def unreadable_heredocs(source: str) -> list[int]:
+    """The 1-based lines whose here-document delimiter uses an escape this reader
+    cannot decode; such a step needs a plain delimiter or manual review."""
+    lines: list[int] = []
+    for number, raw in enumerate(source.splitlines(), 1):
+        for match in re.finditer(r"(?<!<)<<-?(?!<)", mask_shell(raw)):
+            word = _heredoc_delimiter(raw[match.end() :])
+            if word is not None and not word[2]:
+                lines.append(number)
+                break
+    return lines
 
 
 def heredoc_expansions(source: str) -> str:
@@ -353,7 +386,7 @@ def mask_heredocs(source: str) -> str:
             if any(start <= match.start() < end for start, end in arithmetic):
                 continue
             word = _heredoc_delimiter(line[match.end() - line_start :])
-            if word:
+            if word and word[2]:
                 prefix = visible[line_start : match.start()]
                 start = max(prefix.rfind(char) for char in ";&|") + 1
                 executable = bool(
