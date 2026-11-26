@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-admin-publish-owner-boards"
+  at: "2026-11-26T15:41:53.711877Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'A benchmark is published or unpublished' bullet (lines 325-335) against 20261126_benchmark_publish_marks_boards.py (an AFTER UPDATE statement trigger on custom_benchmarks, columns benchmark_id and visibility, and QUEUE_PUBLIC over public, unarchived, undeleted benchmarks), benchmark_publishing.set_published (the only writer of visibility, lines 50 and 56), custom_benchmarks.py:588 (archive sets archived_at; nothing in services/api/src sets archived_at or deletion_started_at back to NULL), and stored_leaderboard.viewer_may_read_stored_page (:184, which refuses a page covering a trial or task the viewer cannot read). Run 2 legs R, MA, MC and MD checked the bullet's claims at the stored-vs-live compare. Not read: the rest of the note, which this change leaves as it was."
+  details: "Adds the benchmark publish/unpublish bullet: a visibility update queues each member family, an archive or delete is covered by the stored page's read check, and the migration backfills each public benchmark."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-admin-publish-owner-boards"
+  at: "2026-11-26T15:41:54.835207Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for publish, public_benchmark, public_member, visibility, follow_queued_jobs, follow_jobs, score refresh, score queue, queue_score_refresh and archiv. Lines 60 and 76-78 cover end_benchmark_campaigns on unpublish, archive or delete, and the ordinary drain's lock rule; this change adds only queue rows that the ordinary drain takes, which leaves both as written. Did not read the rest of the note."
+  details: "No change to campaigns.md."
