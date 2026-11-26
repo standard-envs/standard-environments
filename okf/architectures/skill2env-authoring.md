@@ -409,7 +409,10 @@ Until the tables are dropped, these stay:
   benchmark-sharing checks read it. No application code writes `security_approved_at`, so an
   unapproved task stays private.
 - The receipt gate (`_require_generated_validation` in `services/sandbox.py`, on every lane).
-  A launch of a generated version needs its origin row to hold the version's exact digest and
+  A launch that resolves a sandbox (a new job, run group or comparison, a Harbor check, a
+  grading retry) checks it; an agent or run-group retry copies its source job's sandbox
+  settings and is not checked again. Such a launch of a generated version needs its origin
+  row to hold the version's exact digest and
   either a validation receipt or creation evidence that names the same job, task digest and
   archive digest (`generated_task_receipts.py`); creation evidence admits runs without
   claiming validation. Anything else is refused with "generated task version has no valid
