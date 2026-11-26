@@ -8,7 +8,19 @@ from pathlib import Path
 import ge_api
 
 SOURCE = Path(ge_api.__file__).parent
-LOOPS = (ast.For, ast.AsyncFor, ast.ListComp, ast.SetComp, ast.GeneratorExp)
+# Review finding shown invalid in part: an alias, asyncio.gather or two straight-line
+# calls stay out of reach, since telling a pair from exclusive branches (review.py's
+# draft paths) needs flow analysis, and a list of single-lock callers would state
+# each caller twice; no caller holds several identities that way.
+LOOPS = (
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+)
 
 
 def _looped_identity_locks(path: Path) -> list[str]:
