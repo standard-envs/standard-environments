@@ -678,7 +678,7 @@ async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
             http, api_app, factory, monkeypatch, parent, benchmark_id
         )
         planned, release = asyncio.Event(), asyncio.Event()
-        lock = benchmark_builder_tools.lock_task_identity
+        lock = benchmark_builder_tools.lock_task_identities
 
         async def paused(*args, **named):
             """The build has named its forks and locked nothing yet."""
@@ -687,7 +687,7 @@ async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
                 await release.wait()
             return await lock(*args, **named)
 
-        monkeypatch.setattr(benchmark_builder_tools, "lock_task_identity", paused)
+        monkeypatch.setattr(benchmark_builder_tools, "lock_task_identities", paused)
         forks_owned = (
             sa.select(sa.func.count()).select_from(Task).where(Task.org == OWNER)
         )

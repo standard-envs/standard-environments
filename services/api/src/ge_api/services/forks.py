@@ -55,7 +55,7 @@ from ge_api.services.bundles import (
     TaskOrgRefused,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
-    lock_task_identity,
+    lock_task_identities,
     parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
@@ -447,8 +447,7 @@ async def fork_for_user(
             raise ForkSetChanged(f"tasks {ids} changed; build again")
     identities = {(task.org, task.name) for task in sources}
     identities.update((principal.user_id, name) for name in names.values())
-    for org, name in sorted(identities):
-        await lock_task_identity(session, org, name)
+    await lock_task_identities(session, identities)
     # Identity precedes task rows, matching deletion and authoring lock order.
     parents = {
         task.task_id: task

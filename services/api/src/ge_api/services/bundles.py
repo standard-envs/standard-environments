@@ -51,7 +51,7 @@ import asyncio
 import hashlib
 import re
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -288,6 +288,15 @@ async def lock_task_identity(session: AsyncSession, org: str, name: str) -> None
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:task_identity, 0))"),
         {"task_identity": f"ge:task:{org}/{name}"},
     )
+
+
+async def lock_task_identities(
+    session: AsyncSession, identities: Iterable[tuple[str, str]]
+) -> None:
+    """Lock several Harbor identities in (org, name) order, the one order every caller
+    holding more than one uses, so no two of them can wait on each other."""
+    for org, name in sorted(set(identities)):
+        await lock_task_identity(session, org, name)
 
 
 @dataclass(slots=True)

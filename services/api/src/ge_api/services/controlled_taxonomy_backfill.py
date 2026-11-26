@@ -24,7 +24,7 @@ from ge_api.db.tables import (
     TaskTaxonomyClassificationRun,
 )
 from ge_api.services.application_taxonomy_budget import TaxonomyBudgetExhausted
-from ge_api.services.bundles import lock_task_identity
+from ge_api.services.bundles import lock_task_identities
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillAssignmentReport,
@@ -1051,10 +1051,9 @@ async def backfill_controlled_taxonomy(
     ]
     assigned_task_ids: set[UUID] = set()
     if apply:
-        for candidate in sorted(
-            candidates, key=lambda item: (item.task.org, item.task.name)
-        ):
-            await lock_task_identity(session, candidate.task.org, candidate.task.name)
+        await lock_task_identities(
+            session, ((item.task.org, item.task.name) for item in candidates)
+        )
         if task_ids is None:
             assigned_task_ids = set(
                 await session.scalars(

@@ -29,7 +29,7 @@ from ge_api.db.tables import (
     TrialTranscriptProjection,
 )
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
-from ge_api.services.bundles import lock_task_identity
+from ge_api.services.bundles import lock_task_identities
 from ge_api.services.display_purge import delete_job_displays
 from ge_api.services.run_group_retries import _recoverable_result_clause
 from ge_api.services.run_outputs import LiveRelayStore
@@ -120,8 +120,8 @@ async def lock_job_identities(
     *,
     within: set[tuple[str, str]] | None = None,
 ) -> set[tuple[str, str]]:
-    """Lock the runs' task identities in sorted order, as `lock_versions` does, and
-    return them; one outside `within`, locked earlier, refuses before any lock."""
+    """Lock the runs' task identities (`lock_task_identities`) and return them; one
+    outside `within`, locked earlier, refuses before any lock."""
     rows = await session.execute(
         sa.select(Task.org, Task.name)
         .join(Trial, Trial.task_id == Task.task_id)
@@ -131,8 +131,7 @@ async def lock_job_identities(
     identities = {(row.org, row.name) for row in rows}
     if within is not None and not identities <= within:
         raise ValueError("selected runs changed; preview again")
-    for org, name in sorted(identities):
-        await lock_task_identity(session, org, name)
+    await lock_task_identities(session, identities)
     return identities
 
 

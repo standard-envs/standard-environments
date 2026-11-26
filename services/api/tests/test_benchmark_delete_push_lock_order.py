@@ -455,7 +455,7 @@ async def test_run_identities_lock_in_the_org_then_name_order_lock_versions_uses
                 type("Row", (), {"org": "acme", "name": "b"}),
             ]
 
-    monkeypatch.setattr(owned_run_deletion, "lock_task_identity", record)
+    monkeypatch.setattr(bundles, "lock_task_identity", record)
     await owned_run_deletion.lock_job_identities(Rows(), [uuid4()])  # type: ignore[arg-type]
     assert locked == [("acme", "b"), ("acme-east", "a")]
 
@@ -491,7 +491,7 @@ async def test_dataset_publication_locks_identities_in_the_order_run_deletes_use
             "components": [],
         },
     )
-    monkeypatch.setattr(harbor_dataset_publish, "lock_task_identity", record)
+    monkeypatch.setattr(bundles, "lock_task_identity", record)
     monkeypatch.setattr(harbor_dataset_publish, "lock_publication_identity", other_lock)
     monkeypatch.setattr(harbor_dataset_publish, "_advisory_lock", other_lock)
     monkeypatch.setattr(harbor_dataset_publish, "_legacy_content_hash", lambda _v: "h")
