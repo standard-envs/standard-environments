@@ -64,12 +64,11 @@ class GpuOffering(NamedTuple):
 
 
 _N1 = tuple(f"n1-standard-{n}" for n in (1, 2, 4, 8, 16, 32))
-#: Types whose name counts GPUs, not vCPUs: name -> (vCPUs, MiB), as
+#: A2 types, whose name counts GPUs, not vCPUs: name -> (GPUs, vCPUs, MiB), as
 #: `gcloud compute machine-types describe` reported them on 2026-11-25.
-_NAMED_SIZES: dict[str, tuple[int, int]] = {
-    **{f"a2-highgpu-{n}g": (12 * n, 85 * 1024 * n) for n in (1, 2, 4, 8)},
-    **{f"a2-ultragpu-{n}g": (12 * n, 170 * 1024 * n) for n in (1, 2, 4, 8)},
-}
+_A2_HIGH = {f"a2-highgpu-{n}g": (n, 12 * n, 85 * 1024 * n) for n in (1, 2, 4, 8)}
+_A2_ULTRA = {f"a2-ultragpu-{n}g": (n, 12 * n, 170 * 1024 * n) for n in (1, 2, 4, 8)}
+_NAMED_SIZES: dict[str, tuple[int, int, int]] = {**_A2_HIGH, **_A2_ULTRA}
 #: US zones selling `a2-highgpu` (`gcloud compute machine-types list`, 2026-11-25).
 _A2_HIGH_ZONES = (
     "us-central1-a",
@@ -88,6 +87,15 @@ _A2_ULTRA_ZONES = (
     "us-east5-a",
     "us-east5-b",
 )
+
+
+def _by_gpus(sizes: Mapping[str, tuple[int, int, int]]) -> dict[int, tuple[str, ...]]:
+    """`GpuOffering.machine_types` for the types in `sizes`, so each is named once."""
+    found: dict[int, tuple[str, ...]] = {}
+    for name, (gpus, _, _) in sizes.items():
+        found[gpus] = (*found.get(gpus, ()), name)
+    return found
+
 
 #: GPU type -> offering, cheapest first.
 GPU_OFFERINGS: dict[str, GpuOffering] = {
@@ -116,7 +124,7 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         accelerator="nvidia-tesla-a100",
         quota_metric="NVIDIA_A100_GPUS",
         preemptible_metric="PREEMPTIBLE_NVIDIA_A100_GPUS",
-        machine_types={n: (f"a2-highgpu-{n}g",) for n in (1, 2, 4, 8)},
+        machine_types=_by_gpus(_A2_HIGH),
         attached=False,
         zones=_A2_HIGH_ZONES,
     ),
@@ -124,12 +132,7 @@ GPU_OFFERINGS: dict[str, GpuOffering] = {
         accelerator="nvidia-a100-80gb",
         quota_metric="NVIDIA_A100_80GB_GPUS",
         preemptible_metric="PREEMPTIBLE_NVIDIA_A100_80GB_GPUS",
-        machine_types={
-            1: ("a2-ultragpu-1g",),
-            2: ("a2-ultragpu-2g",),
-            4: ("a2-ultragpu-4g",),
-            8: ("a2-ultragpu-8g",),
-        },
+        machine_types=_by_gpus(_A2_ULTRA),
         attached=False,
         zones=_A2_ULTRA_ZONES,
     ),
@@ -188,13 +191,13 @@ def gpu_of(shape: str) -> ShapeGpu | None:
 def builtin_vcpus(machine_type: str) -> int | None:
     """vCPUs of a `_NAMED_SIZES` type (an A2), else None."""
     size = _NAMED_SIZES.get(machine_of(machine_type))
-    return None if size is None else size[0]
+    return None if size is None else size[1]
 
 
 def builtin_memory_mib(machine_type: str) -> int | None:
     """Host MiB of a `_NAMED_SIZES` type (an A2), else None."""
     size = _NAMED_SIZES.get(machine_of(machine_type))
-    return None if size is None else size[1]
+    return None if size is None else size[2]
 
 
 def _vcpus(machine_type: str) -> int:

@@ -17,7 +17,12 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
-from ge_core.gcp_batch.gpus import DEFAULT_GPU_TYPES, GPU_OFFERINGS
+from ge_core.gcp_batch.gpus import (
+    DEFAULT_GPU_TYPES,
+    GPU_OFFERINGS,
+    builtin_memory_mib,
+    builtin_vcpus,
+)
 from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
@@ -126,8 +131,23 @@ def test_task_format_gpu_row_sizes_the_vm_from_the_run_machine_type():
         "[environment] gpus, gpu_types"
     ]
     assert "as many vCPUs as the run's CPU machine type" in row
-    assert "the task's cpus does not size it" in row
+    assert "the task's cpus and memory_mb do not size it" in row
     assert "task's vCPUs" not in row
+
+
+def test_task_format_resource_row_exempts_a_gpu_phase_and_names_a100_sizes():
+    """CodeRabbit and Devin on #2790: a GPU phase gets an empty launch need, so the
+    resource row names that exception and the GPU row states each A2 size per GPU."""
+    table = _table("task-format", "task-format-task-toml-table")
+    resources = table["[environment] cpus, memory_mb, storage_mb"]
+    assert "cpus and memory_mb do not size the VM of a phase with GPUs" in resources
+    row = table["[environment] gpus, gpu_types"]
+    for name in ("A100", "A100-80GB"):
+        machine = GPU_OFFERINGS[name].machine_types[1][0]
+        vcpus, mib = builtin_vcpus(machine), builtin_memory_mib(machine)
+        assert vcpus is not None and mib is not None
+        stated = f"{vcpus} vCPUs and {mib // 1024} GiB"
+        assert f"an {name} VM comes with {stated}" in row
 
 
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
