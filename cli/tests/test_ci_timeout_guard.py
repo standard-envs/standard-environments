@@ -246,7 +246,10 @@ def _timeout_command(commands: list[list[str]]) -> bool:
     for words in commands:
         index = 0
         while index < len(words):
-            word = words[index].replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+            raw = words[index]
+            word = raw.replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+            while word.startswith(PARAM):
+                word = word[len(PARAM) :]
             while word.endswith(PARAM):
                 word = word[: -len(PARAM)]
             word = word.replace(PARAM, " ")
@@ -257,7 +260,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 ):
                     index += 1
                 continue
-            if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
+            if SHELL_ASSIGNMENT.match(raw) or word in SHELL_KEYWORDS:
                 index += 1
                 continue
             if word == "for":
