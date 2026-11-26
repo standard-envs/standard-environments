@@ -177,6 +177,16 @@
       ]
     },
     {
+      "table": "run_list_parts",
+      "columns": [
+        "has_preference",
+        "job_id",
+        "key",
+        "part",
+        "preference"
+      ]
+    },
+    {
       "table": "run_list_rows",
       "columns": [
         "best_reward",

@@ -37,7 +37,7 @@ from ge_api.services.run_list_rows import (
 from ge_api.services.run_visibility import (
     run_family,
     task_graded_counts,
-    viewer_run_extras,
+    viewer_run_grants,
     viewer_run_keys,
     withheld_runs,
 )
@@ -87,7 +87,8 @@ class Viewer(NamedTuple):
 async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
     """The keys *principal* holds and the live-checked runs it reads beyond them."""
     keys = await viewer_run_keys(session, principal)
-    return Viewer(principal, keys, await viewer_run_extras(session, principal))
+    extras, preference_keys = await viewer_run_grants(session, principal)
+    return Viewer(principal, [*keys, *preference_keys], extras)
 
 
 def _has_key(keys: Sequence[str]) -> sa.ColumnElement[bool]:

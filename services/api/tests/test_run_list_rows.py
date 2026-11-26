@@ -450,6 +450,57 @@ async def test_the_parity_corpus_stores_each_kind_of_part(session, users) -> Non
     assert held("retry of legacy parent")[f"share_part live:{live}"]["trial_rewards"]
 
 
+async def test_publishable_preference_tracks_the_part_without_exposing_other_fields(
+    session, users
+) -> None:
+    """The projection exists on old and new parts, including an explicit null."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    await _grant_state(session, benchmark, successor, "successor readable")
+    _, parts = await _stored(session)
+    job_id = jobs["regrade of a hidden trial"].job_id
+    part = next(p for p in parts[job_id] if p.key == f"user:{OWNER}")
+    expected = part.body["human_preference"]
+    assert expected is not None
+    read = sa.text(
+        "SELECT preference FROM run_list_parts "
+        "WHERE job_id = :job AND part = :part AND key = :key"
+    )
+    parameters = {"job": job_id, "part": part.part, "key": part.key}
+    assert await session.scalar(read, parameters) == {"human_preference": expected}
+    has_preference = sa.text(
+        "SELECT has_preference FROM run_list_parts "
+        "WHERE job_id = :job AND part = :part AND key = :key"
+    )
+    assert await session.scalar(has_preference, parameters) is True
+    await session.execute(
+        sa.update(RunListPart)
+        .where(
+            RunListPart.job_id == job_id,
+            RunListPart.part == part.part,
+            RunListPart.key == part.key,
+        )
+        .values(
+            body={
+                **part.body,
+                "human_preference": None,
+                "trial_rewards": {"private": 0.5},
+            }
+        )
+    )
+    assert await session.scalar(read, parameters) == {"human_preference": None}
+    await session.execute(
+        sa.update(RunListPart)
+        .where(
+            RunListPart.job_id == job_id,
+            RunListPart.part == part.part,
+            RunListPart.key == part.key,
+        )
+        .values(body={"trial_rewards": {"private": 0.5}})
+    )
+    assert await session.scalar(has_preference, parameters) is False
+    assert await session.scalar(read, parameters) is None
+
+
 async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
     session, users
 ) -> None:

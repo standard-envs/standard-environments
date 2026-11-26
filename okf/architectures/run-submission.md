@@ -3762,27 +3762,28 @@ holds each run's keys: its audiences, its submitter (none when the submitter is 
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
 `agent:`). REST reads them (below, "REST reads"), and Zero's runs queries read
 `run_list_rows` and `run_list_keys` (the replica publishes them,
-`okf/architectures/zero-display-sync.md`). The replica publishes neither `run_list_parts` nor
-`run_list_asks`; the table's Publishable column below is the `PARTS` `published` flag (a part a
-filtering reader may publish per key), not what the replica holds.
+`okf/architectures/zero-display-sync.md`). It also publishes the preference-only projection
+of `run_list_parts`, but neither the part bodies nor `run_list_asks`.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
 - key `(job_id, part, key)`, cascading from the run's row, indexed on `(key, job_id)`;
 - `part` names a `PARTS` entry, and `key` is the one key whose holder reads the part;
 - `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, and any
-  other field replaces the row's (`assemble_run`).
+  other field replaces the row's (`assemble_run`);
+- generated columns `has_preference` and `preference` expose only the presence and value of
+  `human_preference`, preserving an explicit null; the migration fills existing rows.
 
 Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
 from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
 
-| Part | Key rule | Publishable |
-|---|---|---|
-| `row` | none; every reader | yes |
-| `share_part` | `bench:`, `bench_owner:`, or `live:<job>` | yes |
-| `submitter_part` | `user:<trial submitter>` | never, for now |
-| `owner_part` | `owner`, which no viewer holds; laid over when `viewer_owns` holds | never, for now |
-| `evidence_part` | `audience:evidence` | yes |
+| Part | Key rule |
+|---|---|
+| `row` | none; every reader |
+| `share_part` | `bench:`, `bench_owner:`, or `live:<job>` |
+| `submitter_part` | `user:<trial submitter>` |
+| `owner_part` | `owner`, which no viewer holds; laid over when `viewer_owns` holds |
+| `evidence_part` | `audience:evidence` |
 
 Which part a trial's reward lands in follows `trial_visible_to` for the run (`_readers`). A
 public trial of an unpurged run goes in `row`. Otherwise its readers are: `audience:evidence`
@@ -3885,8 +3886,9 @@ parent, not from the asked runs.
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(none for a visitor, two statements for a signed-in account, none for an operator) and its
-live shares from `viewer_run_extras` (one statement for a signed-in account); the page is the
+(none for a visitor, two statements for a signed-in account, none for an operator). One
+`viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
+including sources without a stored run row; the page is the
 runs that hold a key or are a live share, filtered and sorted on the stored columns and
 `run_list_keys`, and one statement lays each run's unlocked parts over its row
 (`assemble_run`). The owner part is laid over the reader's own runs and, for an operator,
@@ -4074,7 +4076,10 @@ of until the pass rewrites it and deletes the ask. A run is named when:
   everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`).
   The row takes its source run's preference while that trial is everyone's, and `withheld_runs`
   cannot tell that preference from the regrade's own, so a regrade holding its own is held too
-  until the pass: the rule errs toward withholding and never toward showing.
+  until the pass: the rule errs toward withholding and never toward showing;
+- a preference part the reader's key opens still points to a source trial the reader can no
+  longer read (`test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_closes`).
+  After the pass, a floor keeps the old replica row closed until its rewrite arrives.
 
 The rule is read once per asked run, in a one-row lateral inside `withheld_runs`, so what
 a call reads of `trials` follows the asked runs and not the table, for Zero's authorize

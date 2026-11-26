@@ -648,10 +648,35 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
     expect(view.result.current.data).toBe(before);
     expect(view.result.current.data!.items).toBe(before.items);
   });
+
+  it("shows a viewer's keyed preference and follows its next vote without a REST read", async () => {
+    const read = vi.spyOn(api, "fetchRuns");
+    /** A stored run whose authorized part carries the viewer's vote count. */
+    const row = (votes: number) => ({ ...stored(1), preferenceParts: [{ preference: { human_preference: wirePreference(votes) } }] });
+    replica.list = [row(2)];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await settle();
+    expect(view.result.current.data!.items[0]!.humanPreference).toEqual(readPreference(2));
+    replica.list = [row(3)];
+    view.rerender();
+    expect(view.result.current.data!.items[0]!.humanPreference).toEqual(readPreference(3));
+    expect(read).not.toHaveBeenCalled();
+  });
 });
 
 describe("a search the replica keeps live", () => {
   const listed = [{ jobId: rowId(1), status: "running", canRetryAgent: false }, { jobId: rowId(2), status: "running" }];
+
+  it("updates a search row's viewer preference from the authorized live part", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ ...listed[0], humanPreference: readPreference(1) }]));
+    replica.connected = true;
+    replica.byIds = [{ ...stored(1, "running"), preferenceParts: [{ preference: { human_preference: wirePreference(2) } }] }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    expect(view.result.current.data!.items[0]!.humanPreference).toEqual(readPreference(2));
+  });
 
   it("reads its page from REST and lays the replica's rows over it, keeping REST's retry permission and waiting on the viewer's runs alone", async () => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));

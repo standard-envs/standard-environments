@@ -27,8 +27,8 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.services import run_list_reads, sync_reads
 from ge_api.services import run_list_rows as stored
-from ge_api.services import sync_reads
 from ge_api.services.run_visibility import (
     job_visible_to,
     run_floors,
@@ -443,6 +443,43 @@ async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_pre
     assert str(regrade) in await _floors(session, NON_OWNER)
 
 
+async def test_a_regrade_with_a_shared_preference_is_withheld_when_its_source_closes(
+    client, session, users, monkeypatch, bundle_storage, api_app
+) -> None:
+    """A stale shared part must not outlive the reader's source-trial access."""
+    job_ids = await _reviewed_regrade(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    regrade, source_id = (
+        await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.retry_of_trial_id).where(
+                JobSubmission.job_id.in_(job_ids),
+                JobSubmission.retry_of_trial_id.is_not(None),
+            )
+        )
+    ).one()
+    await _answer_asks(session)
+    reader = VIEWERS["published-benchmark reader"]
+    row = await session.get(RunListRow, regrade)
+    assert row.row["human_preference"] is None
+    held = set(await viewer_run_keys(session, reader))
+    parts = list(
+        await session.scalars(
+            sa.select(RunListPart).where(RunListPart.job_id == regrade)
+        )
+    )
+    assert any(p.key in held and "human_preference" in p.body for p in parts)
+    assert regrade not in await _withheld(session, reader)
+    source = await session.get(Trial, source_id)
+    source.owner_only = True
+    await session.flush()
+    assert regrade in await _asked(session)
+    assert regrade in await _withheld(session, reader)
+    await _answer_asks(session)
+    assert regrade not in await _withheld(session, reader)
+    assert str(regrade) in await _floors(session, reader)
+
+
 async def test_a_runs_selection_answers_each_withheld_run_as_its_own_kind(
     session, users
 ) -> None:
@@ -481,6 +518,65 @@ async def test_a_live_share_whose_row_shows_a_hidden_reward_is_withheld_from_its
     assert shared.job_id in await _withheld(session, GRANTEE)
     _keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
     assert shared.job_id in {r.id for r in resources if r.kind == "run_withheld"}
+
+
+async def test_a_preference_live_key_does_not_require_the_sources_list_row(
+    session, users
+) -> None:
+    """A shared source can authorize a regrade's part before its own row exists."""
+    jobs, benchmark, successor = await _corpus(session)
+    successor.visibility = TaskVisibility.LISTED
+    successor.state = ReviewState.ACCEPTED
+    await session.flush()
+    await _answer_asks(session)
+    source = jobs["changed version"]
+    regrade = jobs["launched"]
+    key = f"live:{source.job_id}"
+    assert source.job_id in await viewer_run_extras(session, GRANTEE)
+    session.add(
+        RunListPart(
+            job_id=regrade.job_id,
+            part="share_part",
+            key=key,
+            body={
+                "human_preference": {
+                    "machine_result_role": "execution_integrity",
+                    "review_enabled": True,
+                    "preferred_count": 1,
+                    "decided_count": 1,
+                    "leading": True,
+                }
+            },
+        )
+    )
+    await session.execute(
+        sa.delete(RunListRow).where(RunListRow.job_id == source.job_id)
+    )
+    await session.flush()
+    assert source.job_id not in await viewer_run_extras(session, GRANTEE)
+    keys, _resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
+    assert key in keys
+    viewer = await run_list_reads._viewer(session, GRANTEE)
+    selected = (
+        sa.select(RunListRow.job_id)
+        .where(RunListRow.job_id == regrade.job_id)
+        .subquery()
+    )
+    bodies = await session.scalar(
+        sa.select(run_list_reads._unlocked(selected, viewer)).select_from(selected)
+    )
+    assert any(
+        body.get("human_preference", {}).get("preferred_count") == 1
+        for body in bodies or []
+    )
+    await session.execute(
+        sa.delete(CustomBenchmarkShare).where(
+            CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkShare.user_id == GRANTEE.user_id,
+        )
+    )
+    keys, _resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
+    assert key not in keys
 
 
 async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_wait(
@@ -808,9 +904,9 @@ async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_shar
 
     async def shared(_session, principal):
         """The run as *principal*'s one live share, as `live_shared_runs` lends it."""
-        return [job.job_id] if principal.user_id == NON_OWNER.user_id else []
+        return ([job.job_id] if principal.user_id == NON_OWNER.user_id else []), []
 
-    monkeypatch.setattr(sync_reads, "viewer_run_extras", shared)
+    monkeypatch.setattr(sync_reads, "viewer_run_grants", shared)
 
     assert (await _floors(session, NON_OWNER))[str(job.job_id)] == latest
 

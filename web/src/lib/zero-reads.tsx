@@ -476,7 +476,7 @@ const openRunActive = (zero: Zero<Schema>, key: string) => zero.materialize(quer
 /** The replica view of the runs a search named, keyed by their joined ids. */
 const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.byIds({ jobIds: key.split(",") }), { ttl: 60 }) as FileView;
 /** A stored run row copied off the live row. */
-const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null });
+const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward, preferenceParts }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null, preferenceParts: preferenceParts?.map(({ preference }) => ({ preference })) });
 
 /** Whether two serialised run-read args name the same submitter; Only mine switches between the viewer's runs and everyone's. */
 const sameSubmitter = (from: string, to: string) => (JSON.parse(from) as { submittedBy?: string }).submittedBy === (JSON.parse(to) as { submittedBy?: string }).submittedBy;

@@ -112,6 +112,19 @@ class RunListPart(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: The `RunRead` fields this key changes, laid over `row`.
     body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: Only the preference is published; the body may hold restricted rewards.
+    has_preference: Mapped[bool] = mapped_column(
+        sa.Boolean, sa.Computed("body ? 'human_preference'", persisted=True)
+    )
+    preference: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        sa.Computed(
+            "CASE WHEN body ? 'human_preference' THEN "
+            "jsonb_set('{}'::jsonb, '{human_preference}', "
+            "body -> 'human_preference') END",
+            persisted=True,
+        ),
+    )
 
 
 class RunListState(Base):
