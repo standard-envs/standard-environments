@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T01:46:49.052684Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order section (the paragraphs from 'One lock order holds' to the forget_for_harness sentence) against lock_order.py (reach, forget_for_harness), score_projection.py (skip_unscored, _unlocked_unscored, _isolated, _drain) and the three test stand-ins the sentence now names; the rest of the note was not read."
+  details: "The forget_for_harness sentence names the stand-ins that clear lock records (API request session, drain_queued, session_scope_for, the public-analysis _pass) and the catalog seed that commits before a setup save."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/t57-drain-lock-order"
+  at: "2026-11-26T01:46:50.684027Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for forget_for_harness, session_scope_for, _pass, test stand-ins, LockOrderError and lock stage: no sentence on them. The change is test-only and touches no campaign behavior. The note was not read in full."
