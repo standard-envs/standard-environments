@@ -152,7 +152,14 @@ def mask_shell(source: str, *, words: bool = False) -> str:
             quote, parentheses = "", 1
             offset += 2
             continue
-        elif not quote and source.startswith("$'", offset):
+        elif (
+            not quote
+            and source.startswith("$'", offset)
+            and not (offset and source[offset - 1] == "$")
+        ):
+            masked[offset] = "$"
+            if words:
+                masked[offset + 1] = "_"
             end = offset + 2
             while end < len(source):
                 if source[end] == "\\":
@@ -225,14 +232,20 @@ def _ansi_c(word: str) -> str | None:
             digits = re.match(r"[0-9A-Fa-f]{1,2}", word[index + 2 :])
             if not digits:
                 return None
-            out.append(chr(int(digits[0], 16)))
+            value = int(digits[0], 16)
+            if value in {0, *range(0x80, 0x100)}:
+                return None
+            out.append(chr(value))
             index += 2 + len(digits[0])
             continue
         if escape in "01234567":
             digits = re.match(r"[0-7]{1,3}", word[index + 1 :])
             if not digits:
                 return None
-            out.append(chr(int(digits[0], 8) & 0xFF))
+            value = int(digits[0], 8) & 0xFF
+            if value == 0 or value > 0x7F:
+                return None
+            out.append(chr(value))
             index += 1 + len(digits[0])
             continue
         return None
@@ -309,14 +322,9 @@ def _heredoc_delimiter(text: str) -> tuple[str, bool, bool] | None:
 def unreadable_heredocs(source: str) -> list[int]:
     """The 1-based lines whose here-document delimiter uses an escape this reader
     cannot decode; such a step needs a plain delimiter or manual review."""
-    lines: list[int] = []
-    for number, raw in enumerate(source.splitlines(), 1):
-        for match in re.finditer(r"(?<!<)<<-?(?!<)", mask_shell(raw)):
-            word = _heredoc_delimiter(raw[match.end() :])
-            if word is not None and not word[2]:
-                lines.append(number)
-                break
-    return lines
+    refusals: list[int] = []
+    mask_heredocs(source, refusals)
+    return sorted(set(refusals))
 
 
 def heredoc_expansions(source: str) -> str:
@@ -338,8 +346,9 @@ def heredoc_expansions(source: str) -> str:
     return "".join(result)
 
 
-def mask_heredocs(source: str) -> str:
-    """Mask here-document data while retaining unquoted command substitutions."""
+def mask_heredocs(source: str, refusals: list[int] | None = None) -> str:
+    """Mask here-document data while retaining unquoted command substitutions; an
+    unreadable delimiter is appended to `refusals` (1-based) and left unmasked."""
     lines = source.splitlines(keepends=True)
     result: list[str] = []
     pending: list[tuple[str, bool, bool, bool]] = []
@@ -386,6 +395,8 @@ def mask_heredocs(source: str) -> str:
             if any(start <= match.start() < end for start, end in arithmetic):
                 continue
             word = _heredoc_delimiter(line[match.end() - line_start :])
+            if word and not word[2] and refusals is not None:
+                refusals.append(index + 1)
             if word and word[2]:
                 prefix = visible[line_start : match.start()]
                 start = max(prefix.rfind(char) for char in ";&|") + 1

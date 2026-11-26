@@ -12,3 +12,17 @@
   status: pass
   method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after adding the unreadable-delimiter refusal; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
   details: "Names the refused delimiter escape next to the other fail-closed forms."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2789-followup"
+  at: "2026-11-26T05:52:08.680560Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the headless review's fixes: bytes above 0x7f and NUL refused, unreadable delimiters reported from the one mask_heredocs pass, and the refused escapes named; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "Names the refused escapes and attributes the refusal to the workflow timeout guard."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2789-followup"
+  at: "2026-11-26T05:53:00.601476Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the headless review's fixes: bytes above 0x7f and NUL refused, unreadable delimiters reported from the one mask_heredocs pass, and the refused escapes named; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "Names the refused escapes and attributes the refusal to the workflow timeout guard."
