@@ -22,10 +22,10 @@ from test_custom_benchmark_rounds_api import (
 from test_share_grant_owner_board import _means, _reads
 from test_stored_leaderboard_page import _body
 
-from ge_api.db.tables import CustomBenchmarkTask, Task, User
+from ge_api.db.tables import CustomBenchmarkTask, ScoreRefreshQueue, Task, User
 from ge_api.services.analyze_rebuild import rebuild_all_marked
-from ge_api.services.lock_order import _family_key, forget_for_harness, lock_families
-from ge_api.services.score_projection import project_pending, project_queued
+from ge_api.services.lock_order import forget_for_harness
+from ge_api.services.score_projection import project_queued
 from ge_api.testing import (
     as_user,
     build_benchmark_boards,
@@ -177,36 +177,52 @@ async def test_an_append_to_a_published_benchmark_reaches_every_stored_board(
     await _after_add(client, session, monkeypatch, benchmark, "public add")
 
 
+_HELD_KEY = "contended-add-held"
+
+
+async def _ask_held(session):
+    """Ask the advisory key `_HELD_KEY` names, which waits while another holds it."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))").bindparams(
+            key=_HELD_KEY
+        )
+    )
+
+
+async def _wait_lost(session, families):
+    """The family wait, asked on a key another connection holds, past its timeout."""
+    await session.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+    await _ask_held(session)
+
+
 async def test_a_contended_append_still_reaches_the_stored_board(
     client, session, users, engine, monkeypatch
 ):
-    """A family held past the lock timeout leaves the append's rows to the start pass,
-    after which the rebuilt stored board equals live."""
+    """After an append's projection loses its family wait, the start pass retakes its
+    rows and the stored board equals live; the real wait is the guard's."""
     benchmark, [successor] = await _scene(session, STRANGER)
     lender = await _holder(session, STRANGER)
     await _share_with_owner(client, session, lender)
     await _built(client, session, monkeypatch, benchmark)
-    family = (successor.org, successor.name)
+    # This session holds the family's own key, so the wait is lost on another key.
     async with async_sessionmaker(engine)() as holding:
-        await lock_families(holding, [family])
-        held = await session.scalar(
-            sa.text("SELECT NOT pg_try_advisory_xact_lock(hashtext(:key))").bindparams(
-                key=_family_key(family)
-            )
+        await _ask_held(holding)
+        with monkeypatch.context() as lost:
+            lost.setattr("ge_api.services.score_projection.lock_families", _wait_lost)
+            await _append(client, lender, STRANGER, [successor])
+    stamped = await session.scalar(
+        sa.select(sa.func.count()).where(
+            ScoreRefreshQueue.task_org == successor.org,
+            ScoreRefreshQueue.task_name == successor.name,
+            ScoreRefreshQueue.failed_at.is_not(None),
         )
-        if not held:
-            raise SetupStop("the family key is not held against the append's session")
-        # A one-shot deadline in place of watching for the wait.
-        await session.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
-        await _append(client, lender, STRANGER, [successor])
-        forget_for_harness(session)  # stands in for the route's commit
-        await project_pending(session)  # the commit's projection, losing its wait
-        await holding.rollback()
-    forget_for_harness(session)
+    )
+    forget_for_harness(session)  # stands in for the route's commit
     await project_queued(worker_sessions(session))  # the start pass
     await session.flush()
     await rebuild_all_marked(worker_sessions(session))
     await _stored_is_live(client, monkeypatch, benchmark, "contended add")
+    assert stamped, "FAILURE-PATH contended add: no row was stamped before the retake"
 
 
 async def test_removing_a_member_from_a_shared_benchmark_leaves_the_stored_board_live(
