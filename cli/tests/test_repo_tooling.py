@@ -872,6 +872,9 @@ def test_okf_system_design_scroll_boxes_take_keyboard_focus() -> None:
     # Safari leaves a scroll box out of the tab order unless it carries tabindex; it is
     # a group, since its named section is already the landmark a region would repeat.
     tags = _page_tags(page)
+    # A browser names a box after the first element with its id, so ids must be unique.
+    ids = [attrs["id"] for _n, attrs, _t in tags if attrs.get("id")]
+    assert len(ids) == len(set(ids)), sorted({i for i in ids if ids.count(i) > 1})
     where = {
         attrs["id"]: at for at, (_n, attrs, _t) in enumerate(tags) if attrs.get("id")
     }
