@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.polling_guard.shell import (
@@ -570,6 +571,21 @@ def _workflow_refusals(document: dict) -> list[tuple[str, str, list[int]]]:
     return refused
 
 
+def _refuse_unreadable_heredocs(path: Path, document: dict) -> None:
+    """Fail on a step whose run uses a here-document escape the guard cannot decode."""
+    for job, step, unreadable in _workflow_refusals(document):
+        raise AssertionError(
+            (
+                path.name,
+                job,
+                step,
+                unreadable,
+                "a here-document delimiter uses an escape the guard does not "
+                "decode; use a plain delimiter",
+            )
+        )
+
+
 def test_a_yaml_apostrophe_cannot_hide_a_refused_delimiter():
     """The refusal reads decoded run values, so YAML metadata cannot quote it away."""
     document = yaml.safe_load(
@@ -585,6 +601,24 @@ jobs:
 """
     )
     assert _workflow_refusals(document) == [("build", "Run's tests", [1])]
+
+
+def test_the_guard_refuses_an_unreadable_workflow_delimiter():
+    """The workflow check itself rejects a step with an undecoded delimiter."""
+    document = yaml.safe_load(
+        """
+jobs:
+  build:
+    steps:
+      - name: demo
+        run: |
+          cat <<$'\\u0045OF'
+          text
+          EOF
+"""
+    )
+    with pytest.raises(AssertionError, match="use a plain delimiter"):
+        _refuse_unreadable_heredocs(Path("demo.yml"), document)
 
 
 def test_a_here_document_escape_the_guard_cannot_read_is_refused():
@@ -617,19 +651,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
     for path in _workflow_files():
         undocumented = _undocumented_caps(path.read_text())
         assert not undocumented, (path.name, undocumented)
-        for job, step, unreadable in _workflow_refusals(
-            yaml.safe_load(path.read_text())
-        ):
-            raise AssertionError(
-                (
-                    path.name,
-                    job,
-                    step,
-                    unreadable,
-                    "a here-document delimiter uses an escape the guard does "
-                    "not decode; use a plain delimiter",
-                )
-            )
+        _refuse_unreadable_heredocs(path, yaml.safe_load(path.read_text()))
     runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
     bound = re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)
     assert bound, "review_runners.py names the runner's bound"

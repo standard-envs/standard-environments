@@ -168,10 +168,9 @@ def mask_shell(source: str, *, words: bool = False) -> str:
                 if source[end] == "'":
                     break
                 end += 1
-            if words:
-                for position in range(offset + 1, min(end, len(source))):
-                    if source[position] == "\n":
-                        masked[position] = " "
+            for position in range(offset + 1, min(end, len(source))):
+                if source[position] == "\n":
+                    masked[position] = " "
             offset = end + 1
             continue
         elif quote:
