@@ -413,11 +413,12 @@ async def fork_for_user(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
     )
     if within is not None:
-        for task in sorted(sources, key=lambda task: task.task_id):
-            if (task.org, task.name) not in within:
-                refused = ForkRefused(f"task {task.task_id} changed; build again")
-                refused.task_id = task.task_id
-                raise refused
+        outside = [task for task in sources if (task.org, task.name) not in within]
+        if outside:
+            # The caller's lock set, not these tasks, is wrong, so the whole call fails
+            # and a retry locks again from what it reads then.
+            ids = ", ".join(sorted(str(task.task_id) for task in outside))
+            raise ValueError(f"tasks {ids} changed; build again")
     names: dict[UUID, str] = {}
     reserved: set[str] = set()
     for task in sorted(sources, key=lambda task: (_fork_stem(task.name), task.task_id)):

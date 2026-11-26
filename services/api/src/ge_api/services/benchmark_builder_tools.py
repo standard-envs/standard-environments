@@ -129,17 +129,20 @@ async def _lock_build_parents(
 ) -> frozenset[tuple[str, str]]:
     """Lock the identities of the list's picks not yet settled, in (org, name) order;
     any chunk's parents are among them, since a list's settled picks only grow."""
-    try:
-        list_id = UUID(args["list_id"])
-    except (KeyError, TypeError, ValueError):
-        return frozenset()
-    listing = await db.scalar(
-        sa.select(TaskQaProposal).where(
-            TaskQaProposal.proposal_id == list_id,
-            TaskQaProposal.session_id == conversation.session_id,
-            TaskQaProposal.kind == BENCHMARK_PICKS,
+    # Review (Sonnet, builder PR) invalid: `argument_problem` has already refused a
+    # `list_id` that is missing or not a UUID string, so this parse cannot fail.
+    list_id = UUID(args["list_id"])
+    # Columns, not the row: a row read here, before the session lock, would be the
+    # stale object `build_benchmark` gets back from the session after that lock.
+    listing = (
+        await db.execute(
+            sa.select(TaskQaProposal.changes, TaskQaProposal.result).where(
+                TaskQaProposal.proposal_id == list_id,
+                TaskQaProposal.session_id == conversation.session_id,
+                TaskQaProposal.kind == BENCHMARK_PICKS,
+            )
         )
-    )
+    ).one_or_none()
     if listing is None:
         return frozenset()
     settled = listing.result.get("picks", {})

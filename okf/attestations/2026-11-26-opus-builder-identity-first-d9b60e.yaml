@@ -54,3 +54,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for routers/task_qa.py, services/forks.py or benchmark-builder.md. Searched each for fork_for_user, lock_built_benchmark, builder write, identity lock and lock order; hits are task-qa.md:410 (identity mapping, not task identity), threat-model TM-28 and :548/:926 (account identity locks, benchmark-derived authoring) and skill2env-authoring.md:897 (run deletion), none about the builder's or fork's lock order. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-builder-identity-first"
+  at: "2026-11-26T07:04:17.315218Z"
+  kind: reread
+  status: pass
+  method: "Reread benchmark-builder.md lines 139-146 (builder lock paragraph) against _lock_build_parents (column read), lock_built_benchmark and forks.fork_for_user's within guard after the headless review fixes; other lines not reread since the earlier record"
+  details: "A parent outside within now fails the whole build call with 422 and nothing written, and a retry locks again; the earlier text said the pick showed as refused."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-builder-identity-first"
+  at: "2026-11-26T07:04:18.628441Z"
+  kind: reread
+  status: pass
+  method: "Reread the fork paragraph at custom-benchmarks.md:683-695 against forks.fork_for_user's within guard after the review fixes; other sections not reread"
+  details: "A parent outside within fails the call with ValueError before any lock (was: refused)."

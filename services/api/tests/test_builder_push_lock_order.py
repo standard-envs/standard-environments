@@ -22,8 +22,8 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
 )
-from ge_api.db.tables.task_qa import TaskQaSession
-from ge_api.services import benchmark_builder_tools, plugin_runs
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.services import benchmark_builder_tools, forks, plugin_runs
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -177,6 +177,10 @@ async def _builder_chat(http, api_app, factory, monkeypatch, parent, benchmark_i
     return path, headers, turn["turn_id"], shown.json()["list_id"]
 
 
+# Review (Sonnet, builder PR) invalid: `_wait_locked` needs the waiter's pid, which a
+# request through the ASGI app does not expose, and reads one transaction's cached
+# `pg_stat_activity`; this one rolls back per read. Tests are outside the polling rule
+# (`scripts/polling_guard/common.py`), as `_wait_locked`'s own note records.
 async def _lock_waits(observer, pending: asyncio.Task) -> None:
     """Require a real PostgreSQL lock wait in this database, as `_wait_locked` does."""
     for _ in range(200):
@@ -261,3 +265,63 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
     assert built.status_code == 200, built.text
     assert built.json()["status"] in ("built", "building"), built.text
     assert pushed.status_code == 201, pushed.text
+
+
+async def test_a_build_reads_its_list_as_it_stands_after_the_session_lock(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """The parents' lock reads the list before the session lock; the build, after it,
+    still sees a pick another call settled in between."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        parent, benchmark_id, _ = await _parent_in_benchmark(
+            factory, bundle_storage, tmp_path
+        )
+        _, _, turn_id, list_id = await _builder_chat(
+            http, api_app, factory, monkeypatch, parent, benchmark_id
+        )
+    pick = str(parent.task_id)
+    async with factory() as build, factory() as other:
+        session_id = (await other.get(TaskQaProposal, UUID(list_id))).session_id
+        conversation = await build.get(TaskQaSession, session_id)
+        turn = await build.get(TaskQaTurn, UUID(turn_id))
+        held = await benchmark_builder_tools.lock_built_benchmark(
+            build, conversation, "build_benchmark", {"list_id": list_id}
+        )
+        assert held == {(parent.org, parent.name)}
+        settled = await other.get(TaskQaProposal, UUID(list_id))
+        settled.result = {**settled.result, "picks": {pick: {"status": "refused"}}}
+        await other.commit()
+        tools = benchmark_builder_tools.BuilderTools(
+            build,
+            bundle_storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            conversation,
+            turn,
+            held,
+        )
+        (listing,) = await tools._lists()
+        assert pick in listing.result.get("picks", {}), "RED-STALE list read early"
+        await build.rollback()
+
+
+async def test_a_fork_outside_the_held_identities_fails_the_whole_call(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A parent whose identity the caller did not lock first fails the call, so no
+    pick is settled as refused and a retry locks again."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    parent, _, _ = await _parent_in_benchmark(factory, bundle_storage, tmp_path)
+    async with factory() as session:
+        with pytest.raises(ValueError, match="changed; build again"):
+            await forks.fork_for_user(
+                session,
+                bundle_storage,
+                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+                [parent.task_id],
+                within=frozenset(),
+            )
+        await session.rollback()
