@@ -204,9 +204,11 @@ the commit (see "Marks and the rebuild"). The writers:
   and one select carries every holder's groups. Only a drain that passes the change's
   jobs (the scored and run-end branches of `_project_and_mark` in `score_projection.py`)
   asks each builder; a family-wide row marks without asking any. Every arm shares one
-  jobs bind, and each distinct builder adds its own arm's binds, 40 for a contributor
-  or lab account and 11 for an admin or dev one (2026-11-26), so about 820 contributor
-  builders in one change reach the parameter limit. The select is sent whole, and only
+  jobs bind, and a builder's arms share its visibility binds. Compiled (2026-11-26), a
+  contributor or lab builder adds 40 binds holding saved groups, 38 holding only the
+  listing and 41 holding both, and an admin or dev one 11; a drain of 1,001 builders
+  holding both sent 42,043. So 780 to 860 contributor builders in one change reach the
+  parameter limit, depending on what they hold. The select is sent whole, and only
   when asyncpg refuses it for that limit (`_answered` in `analyze_parts.py`) are its
   arms asked in halves, so the change projects on the same connection and transaction.
   Counting binds before every send added 64 to 135 ms per drain at 30 builders. Below

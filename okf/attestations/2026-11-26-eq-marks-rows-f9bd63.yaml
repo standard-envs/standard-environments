@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the per-builder union paragraph's statement-count sentence against analyze_parts.py _answered (sends the arms whole, and on a bind refusal recurses on each half, which can refuse and split again). The rest of the note was not re-read."
   details: "Statement count now holds below the bind limit only: past it each refusal adds a statement per half and a half still past the limit splits again (Devin review on #2811)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T13:13:57.105721Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph's bind-figure sentences against analyze_parts.py _read_change (an every arm, a some arm, or both per builder, sharing one counted clause) and _counted_families; figures compiled by arm_binds4.py for 10 and 20 contributor builders per shape (40 some-only, 38 listing-only, 41 both); the 42,043-bind 1,001-builder drain is the earlier measurement. The admin or dev figure was not recompiled; the rest of the note was not re-read."
+  details: "Bind figures now per shape: 40 holding saved groups, 38 only the listing, 41 both, 11 admin or dev; a builder's arms share its visibility binds; 780 to 860 contributor builders reach the limit (CodeRabbit on #2811). The _answered comment now points here instead of repeating the figures (Codex CI on #2811)."
