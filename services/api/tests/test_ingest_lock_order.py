@@ -127,9 +127,10 @@ async def _ingest(
     *,
     actor: str = "ingest",
     extra_images: tuple[str, ...] | None = None,
+    commit_every: int = 25,
 ) -> DatasetIngestReport:
-    """Import the dataset as `ge-api dataset` does, batched and then committed;
-    *extra_images* records images, with those extra ones first."""
+    """Import the dataset as `ge-api dataset` does, in *commit_every* batches, then
+    commit; *extra_images* records images, with those extra ones first."""
     token = _ACTOR.set(actor)
     try:
         async with factory() as session:
@@ -138,7 +139,7 @@ async def _ingest(
                 bundle_storage,
                 principal,
                 dataset,
-                commit_every=25,
+                commit_every=commit_every,
                 record_images=extra_images is not None,
                 extra_images=extra_images or (),
             )
@@ -345,11 +346,12 @@ async def _upload_consequence(
 UPLOAD_EXPECTED = {"ingest": ["ingested", "ingested"], "upload": 201, "new_versions": 3}
 
 
+@pytest.mark.parametrize("commit_every", [25, 1], ids=["one-batch", "two-batches"])
 async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
-    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, commit_every
 ):
     """An upload holding B before its org lock never meets an import holding the
-    org while it waits for B; both commit."""
+    org while it waits for B, in the first batch or a later one; both commit."""
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
     async with httpx.AsyncClient(
@@ -377,7 +379,13 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                     raise SetupStop("the upload never reached its pause") from exc
                 tasks.append(
                     asyncio.create_task(
-                        _ingest(factory, bundle_storage, scene.dataset, ADMIN_PRINCIPAL)
+                        _ingest(
+                            factory,
+                            bundle_storage,
+                            scene.dataset,
+                            ADMIN_PRINCIPAL,
+                            commit_every=commit_every,
+                        )
                     )
                 )
                 async with factory() as observer:
@@ -393,7 +401,9 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
     found = await _upload_consequence(factory, scene, ingested, uploaded)
-    assert {**found, "40P01": len(deadlocks)} == {**UPLOAD_EXPECTED, "40P01": 0}
+    assert {**found, "40P01": len(deadlocks)} == {**UPLOAD_EXPECTED, "40P01": 0}, (
+        commit_every
+    )
 
 
 @dataclass(frozen=True, slots=True)
