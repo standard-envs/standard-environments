@@ -48,9 +48,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 supersedes: []
-covers:
-  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
-  - "docs/harbor-harness-provider-matrix.md"
+covers: []
 ---
 
 # Schema: Agent Roster and Harness Interface Contract
@@ -61,7 +59,7 @@ covers:
 direct policies against the caller's credential metadata and the retained
 harness registry. It returns availability, an actionable refusal reason, a
 model catalog, and source-backed routing facts. The default page size is 100,
-which includes all 57 current roster rows; explicit `limit` and `offset` remain
+which includes all 58 current roster rows; explicit `limit` and `offset` remain
 bounded pagination controls.
 
 Direct policies use the OpenRouter API-key credential path. Their binding,

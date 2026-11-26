@@ -55,6 +55,7 @@ description: "One-sentence summary." # Recommended
 # OPTIONAL METADATA & TAXONOMY
 # ==============================================================================
 resource: "packages/core/...py"  # Optional: Canonical source code or schema file
+timestamp: "2026-08-30T12:00:00Z" # Optional: creation or primary modification time (VAL-S05)
 tags:                            # Optional list of domain and indexing keywords
   - tag1
   - tag2
@@ -125,6 +126,8 @@ profile and the impact gate require it to be a list of non-empty strings.
 
 Malformed optional families remain consumable and are surfaced as guidance:
 
+- **`VAL-S05`**: The `timestamp` field (creation or primary modification time) must parse as an
+  ISO 8601 date or datetime.
 - **`VAL-S06`**: Offset-aware ISO 8601 timestamp-valued fields.
 - **`VAL-S07`**: Canonical lifecycle state.
 - **`VAL-S08`**: Structured provenance and list shapes.

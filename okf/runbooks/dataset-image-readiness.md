@@ -295,7 +295,7 @@ runtime index, so a row that exists still maps one.
 `tasks.runtime_index_revision` records the inspector revision (`RUNTIME_INDEX_REVISION`) a
 task was indexed under. Import stamps it, and no worker sweep re-inspects rows stamped with another
 value (the `task-runtime-index` sweep was retired with the reconcile): a revision bump runs
-`ge-ingest task-runtime-backfill` (`services/api/src/ge_api/cli.py:4113`, which calls `backfill_task_runtime`).
+`ge-ingest task-runtime-backfill` (`_run_task_runtime_backfill` in `services/api/src/ge_api/cli.py`, which calls `backfill_task_runtime`).
 
 ### Declared limits (revision 2, 2026-10-30)
 

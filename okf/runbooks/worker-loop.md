@@ -149,7 +149,6 @@ implements:
 supersedes:
   - ".notes/runbooks/worker-loop.md"
 covers:
-  - "scripts/prune_batch_run_trees.py"
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
@@ -1077,11 +1076,6 @@ before any checkout; a wheel that does not match its manifest digest is refused.
 A worker with neither fails the phase `runner_code_unavailable`, non-retryable,
 before any Batch job exists.
 
-Skill2Env phase wheels also use the shared CAS. Its controls, phase archives and
-receipts retain the plugin prefix in the Batch bucket and are excluded from the
-Harbor run purge. See the storage map before planning conversion cleanup; no
-conversion purge is implemented by this adapter.
-
 The worker and VM therefore always agree on the manifest. The image contract
 (`ge_core.runner_contract`) covers the toolchain: Harbor commit, exported
 requirements, bootstrap bytes and the batch-runner Dockerfile recipe. The image
@@ -1407,15 +1401,9 @@ judge's grading of the run (`grading_purpose = "additional"`) is added to the pr
 with it, whoever added it. A purged imported snapshot cannot supply
 agent evidence for a later retry. See [run deletion](../architectures/run-submission.md).
 
-## Skill2Env integration (2026-10-01)
+## Skill2Env (removed 2026-11-21)
 
-The worker kind registry dispatches `skill2env_generate` through the configured creation backend. Prepare binds the frozen source request; poll records phase progress and reconciles native login rotation after generation stops; terminalization imports exact validator receipts. Durable handle recovery now accepts either synchronous local or asynchronous remote readers. Migrate to the current Alembic head before restarting the worker. Phase admission and image preparation are integrated. Hosted acceptance still needs a live GCP conversion using the existing infrastructure managed by the principal.
-
-For hosted Skill2Env, the worker binds readiness to its phase-admission port and checks each launch against the claimed job, shared VM ceiling and selected phase image. A repeated `Skill2Env unavailable: shared Batch phase admission` warning means the worker lacks this binding; it occurs before task generation. The generated Harbor task uses ordinary task execution. Factory-backed SQL admission and generation-to-validation restart controls pass; a live hosted conversion remains pending.
-
-Creation readiness is checked only for waiting, admission-eligible jobs on the registered backend in this deployment. A tool with no such job is skipped; its unavailable runner emits no idle warning. Active conversion status observation and the operator enablement switch are unchanged.
-
-An inactive creation phase with SQL cancellation intent is cancelled before status observation, so observing a stopped creator cannot launch validation. Workflow reads compare each queued conversion with its selected phase image policy and preserve a matching capacity wait. Disabled tools and tools with neither a phase override nor an ordinary lane image contribute no publication policy. Enabled Skill2Env phases default to `GE_GCPBATCH__RUNNER_IMAGE`; their separate phase policies share its GCP Batch publication authority. Only an explicit phase image override requires a conversion-specific publication.
+Skill2Env was removed on 2026-11-21 (#2571). The worker registers no `skill2env_generate` kind, creation backend or conversion phase admission, and migration `20261121_skill2env_retire_live_jobs.py` fails any conversion still pending or running.
 
 ## Studio settings reservation (2026-10-07)
 
@@ -1444,8 +1432,6 @@ it gets a retryable load failure when a load fails.
 The worker briefly checks due rows with a nonblocking lock and releases it before
 probing; a separate publication lock skips busy or changed endpoints. It records a
 reached attempt but rejects facts if the version changed.
-
-A conversion with a supplied project fetches its exact public GitHub commits inside the trusted authoring container before planning. Both creation backends use the same engine. The original checkout is retained with the task provenance through the existing object-storage CAS; the worker does not run repository setup on its host. Acquisition failure terminates creation without substituting a synthetic project.
 
 ## Reading the launch form
 
@@ -1557,7 +1543,7 @@ An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_
 
 ## Compute usage metering (2026-10-18)
 
-Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, the `usage-close` sweep runs every 6 hours and closes the open attempts of jobs that finished without the ack; the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
+Every Batch and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, the `usage-close` sweep runs every 6 hours and closes the open attempts of jobs that finished without the ack; the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
 
 ## Prepared display queue (2026-10-18)
 
@@ -1710,8 +1696,8 @@ Migrate and Deploy, and a commit it makes for a seeded family projects that fami
 its own code and deletes the seeded row, so after a Deploy whose migration seeds the queue,
 run `score-projection-check` and `--requeue --family` each family it names. The runs table, every leaderboard and the
 `round-registry` sweep read these tables; the sweep stays a sweep because round
-membership also turns on visibility inputs (task publicity, `owner_only`, drafts,
-skill2env approval) that queue no family. The projection reads each retry root job's
+membership also turns on visibility inputs (task publicity, `owner_only`, drafts)
+that queue no family. The projection reads each retry root job's
 first finish once per job instead of once per trial: a 5,000-trial job's projection test
 went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600 joined rows to
 40. A whole-family read turns off nested loops for its one statement

@@ -61,8 +61,6 @@ covers:
   - "services/api/src/ge_api/deps.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/settings.py"
-  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
-  - "docs/harbor-harness-provider-matrix.md"
 ---
 
 # Harbor Harness and Provider Matrix Architecture
@@ -201,8 +199,8 @@ that identity from model discovery through every compatible harness; Harbor
 receives only the job-scoped LiteLLM key.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
-selects runnable credentials by provider. The three CLI rows (`codex`,
-`claude-code`, `agy`, `CatalogSource.USER_LISTED`) are never listed in the API: it
+selects runnable credentials by provider. The five CLI rows (`codex`,
+`claude-code`, `agy`, `grok`, `cursor`; `CatalogSource.USER_LISTED`) are never listed in the API: it
 reads the caller's stored list for the picked sign-in (`user_listed_catalog`). After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
 A caller that serves a row from elsewhere passes it in `exclude`, and that row is

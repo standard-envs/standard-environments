@@ -1,0 +1,6 @@
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/docs/okf-tooling-notes-drift"
+  at: "2026-11-26T14:11:31.894556Z"
+  kind: reread
+  status: pass
+  method: "Whole note (70 lines) read. Checked against ge_worker/testing.py (batch_handle_json, launch_ref, move_to_lane, launch_next's job_ids filter, the driver's submitted_at order), tests/conftest.py (_decode_gcpbatch_ref decodes with _parse_handle only), the corrupt_gcpbatch_ref users (test_batch_sweep.py, test_gcpbatch_ref_guard.py) and test_durability.py (the rollback regression; the capacity-lock test waits on started with 60s guards). The Skill2Env ConversionHandle reader is gone, so that sentence was removed."
