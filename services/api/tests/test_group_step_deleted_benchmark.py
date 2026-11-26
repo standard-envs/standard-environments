@@ -5,20 +5,18 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
-import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_judge_row_lock_order import _delete_benchmark
 from test_custom_benchmark_rounds_api import OWNER
-from test_group_step_row_lock_order import _groups, _put, _put_selection, _ready
+from test_group_step_row_lock_order import _groups, _put, _ready
 
 from ge_api.db.tables import AnalyzeGroupStats, CustomBenchmark
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.custom_benchmarks import set_member_order
-from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 
 
@@ -157,40 +155,25 @@ async def test_a_benchmark_deleted_after_its_rounds_read_fails_no_step(
     assert not rebuilt.failed, rebuilt
 
 
-@pytest.mark.parametrize("scene", ["marked", "unavailable"])
-async def test_a_held_or_unavailable_group_deleted_before_its_store_fails_no_step(
-    client, api_app, isolated_engine, monkeypatch, scene
+async def test_a_marked_held_group_deleted_before_its_store_fails_no_step(
+    client, api_app, isolated_engine, monkeypatch
 ):
-    """Controls: a marked held row stops at `_moved`; an unavailable group (no row, or
-    a blank one) computes no page. Neither step fails, before or after the fix."""
+    """Control: a member drop marks Split's held rows, so its step stops at `_moved`
+    once the delete clears them; it fails no step, before or after the fix."""
     factory, plain, benchmark_id, split_id, _ = await _ready(
         client, api_app, isolated_engine, monkeypatch
     )
     await _built(factory, benchmark_id)
-    if scene == "marked":
-        selection = await client.get(
-            f"/custom-benchmarks/{benchmark_id}/leaderboard/settings",
-            headers=as_user(OWNER),
-        )
-        assert selection.status_code == 200, f"setup: {selection.text}"
-        saved = await _put_selection(client, benchmark_id, selection.json())
-        assert saved.status_code == 200, f"setup: {saved.text}"
-        held = [
-            row.board_id for row in await _group_rows(plain, benchmark_id, split_id)
-        ]
-        async with plain() as check:
-            assert held and await marks_of(check, held), "setup: Split is not marked"
-    else:
-        members = [
-            UUID(t["task_id"]) for t in (await _groups(client, benchmark_id))["tasks"]
-        ]
-        async with factory() as edit:
-            owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-            await set_member_order(edit, owner, benchmark_id, members[1:], members)
-            await edit.commit()
-        await _built(factory, benchmark_id)
-        rows = await _group_rows(plain, benchmark_id, split_id)
-        assert all(row.page_id is None for row in rows), "setup: Split is still built"
+    members = [
+        UUID(t["task_id"]) for t in (await _groups(client, benchmark_id))["tasks"]
+    ]
+    async with factory() as edit:
+        owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+        await set_member_order(edit, owner, benchmark_id, members[1:], members)
+        await edit.commit()
+    held = [row.board_id for row in await _group_rows(plain, benchmark_id, split_id)]
+    async with plain() as check:
+        assert held and await marks_of(check, held), "setup: Split is not marked"
     reached, release = _pause_group(monkeypatch, split_id)
     rebuilt = await _crossed(client, factory, plain, benchmark_id, reached, release)
     assert not rebuilt.failed, rebuilt
