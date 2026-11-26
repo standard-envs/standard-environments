@@ -12,6 +12,7 @@ from scripts.polling_guard.shell import (
     QUOTED_SPACE,
     SHELL_ASSIGNMENT,
     SHELL_KEYWORDS,
+    SHELL_OPERATOR,
     shell_commands,
     unreadable_heredocs,
 )
@@ -226,12 +227,13 @@ _UV_OPTIONS = {
     "--with",
     "-p",
 }
-_REDIRECT_TOKEN = re.compile(r"\d*(?:[<>]+&?\|?|&[<>]+)")
 
 
 def _word_text(raw: str) -> str:
     """A word's text: the markers read as what they stand for."""
-    word = raw.replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+    word = (
+        raw.removeprefix(SHELL_OPERATOR).replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+    )
     while word.startswith(PARAM):
         word = word[len(PARAM) :]
     while word.endswith(PARAM):
@@ -243,10 +245,10 @@ def _skip_wrapper(words: list[str], index: int, values: set[str]) -> int:
     """The first word after a wrapper's options and the redirects among them."""
     while index < len(words):
         word = _word_text(words[index])
-        if word.startswith("-") and word != "-":
-            index += 2 if word in values else 1
-        elif _REDIRECT_TOKEN.fullmatch(word):
+        if words[index].startswith(SHELL_OPERATOR):
             index += 2
+        elif word.startswith("-") and word != "-":
+            index += 2 if word in values else 1
         else:
             return index
     return index
@@ -259,7 +261,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
         while index < len(words):
             raw = words[index]
             word = _word_text(raw)
-            if _REDIRECT_TOKEN.fullmatch(word):
+            if raw.startswith(SHELL_OPERATOR):
                 index += 2
                 continue
             if SHELL_ASSIGNMENT.match(raw) or word in SHELL_KEYWORDS:
@@ -286,7 +288,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 lookup, position = False, index + 1
                 while position < end:
                     option = _word_text(words[position])
-                    if _REDIRECT_TOKEN.fullmatch(option):
+                    if words[position].startswith(SHELL_OPERATOR):
                         position += 2
                         continue
                     if (
@@ -306,13 +308,16 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 assigned = False
                 while index < len(words):
                     current = _word_text(words[index])
-                    if current.startswith("-") and current != "-":
+                    if words[index].startswith(SHELL_OPERATOR):
+                        index += 2
+                    elif current.startswith("-") and current != "-":
                         if assigned:
                             break
                         index += 2 if current in _WRAPPER_OPTIONS["env"] else 1
-                    elif _REDIRECT_TOKEN.fullmatch(current):
-                        index += 2
-                    elif SHELL_ASSIGNMENT.match(current):
+                    elif SHELL_ASSIGNMENT.match(current) or (
+                        words[index][:1] in {QUOTED, PARAM}
+                        and not current.replace("$", "")
+                    ):
                         assigned = True
                         index += 1
                     else:
@@ -424,12 +429,16 @@ def test_a_redirect_or_env_word_keeps_its_timeout():
     """Descriptor duplication, `>|`, env operands and nested quotes keep it."""
     for run in (
         "2>&1>>log timeout 5m pytest",
+        ">\\> >out timeout 5m pytest",
+        "2>\\&>>log timeout 5m pytest",
         ">&2>out timeout 5m pytest",
         "1>&2<in timeout 5m pytest",
         "<&0>&2 timeout 5m pytest",
         ">| 'a' timeout 5m pytest",
         '>| "a"> out timeout 5m pytest',
         'env "X=a b" timeout 5m pytest',
+        'env "X=${HOME}" timeout 5m pytest',
+        "env -u Y 'X=$HOME' timeout 5m pytest",
         "env -u Y 'X=a b' timeout 5m pytest",
         "env -- X=1 timeout 5m pytest",
         "env -i>log -- timeout 5m pytest",
@@ -442,6 +451,7 @@ def test_a_redirect_or_env_word_keeps_its_timeout():
         assert _shell_timeout(run), run
     # A leading empty expansion is the command; a quoted name is not an assignment.
     assert _shell_timeout("${PREFIX:-}timeout 5m pytest")
+    assert _shell_timeout("X=${x:-$(pwd)} timeout 5m pytest")
     assert not _shell_timeout('"X=1" timeout 5m pytest')
 
 

@@ -142,6 +142,10 @@ def _substitution_end(source: str, offset: int) -> int | None:
         if quote:
             if char == quote:
                 quote = ""
+        elif char == "#" and (index == 0 or source[index - 1] in " \t\n;&|("):
+            end = source.find("\n", index)
+            index = len(source) if end == -1 else end
+            continue
         elif char in {"'", '"'}:
             quote = char
         elif char == "(":
@@ -749,12 +753,8 @@ def python_sites(path: str, source: str) -> Counter[Site]:
 # are not command positions: caps there need manual review, as the runbook says.
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-SHELL_REDIRECT = re.compile(r"\d*(?:[<>]+&?\|?|&[<>]+)")
-
-
-def _is_redirect_word(word: str) -> bool:
-    """Whether a word is a redirect operator token."""
-    return bool(SHELL_REDIRECT.fullmatch(word))
+#: Marks a word that is a redirect operator, not a filename that spells one.
+SHELL_OPERATOR = "\x04"
 
 
 def shell_commands(source: str) -> list[list[str]]:
@@ -860,7 +860,7 @@ def shell_commands(source: str) -> list[list[str]]:
         if char in "<>":
             previous = commands[-1][-1] if commands[-1] else ""
             prefix = ""
-            if word == ["&"]:
+            if word == ["&"] and not escaped_word:
                 prefix, word = "&", []
             elif word and all(part.isdigit() for part in word) and not escaped_word:
                 if previous.endswith((">&", "<&")):
@@ -884,10 +884,10 @@ def shell_commands(source: str) -> list[list[str]]:
                 index += 1
             text = "".join(operator)
             previous = commands[-1][-1] if commands[-1] else ""
-            if not prefix and previous and _is_redirect_word(previous):
+            if not prefix and previous.startswith(SHELL_OPERATOR):
                 commands[-1][-1] = previous + text
             else:
-                commands[-1].append(text)
+                commands[-1].append(SHELL_OPERATOR + text)
             tail = text[-1]
             continue
         word.append(char)
