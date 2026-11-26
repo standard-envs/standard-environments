@@ -183,7 +183,7 @@ def mask_shell(
                 masked[offset + 1] = " "
             offset += 2
             continue
-        elif source.startswith("${", offset) and not (quoted_newlines and quote == '"'):
+        elif source.startswith("${", offset):
             parameter = mask_parameter(
                 source[offset:],
                 words=words,
@@ -823,11 +823,17 @@ def shell_commands(source: str) -> list[list[str]]:
             index += 2
             continue
         if char in "<>":
+            previous = commands[-1][-1] if commands[-1] else ""
             prefix = ""
             if word == ["&"]:
                 prefix, word = "&", []
             elif word and all(part.isdigit() for part in word):
-                prefix, word = "".join(word), []
+                if previous.endswith((">&", "<&")):
+                    text = "".join(word)
+                    word = []
+                    commands[-1].append(text)
+                else:
+                    prefix, word = "".join(word), []
             elif word:
                 text = "".join(word)
                 word = []
@@ -837,7 +843,7 @@ def shell_commands(source: str) -> list[list[str]]:
                 commands[-1].append(text)
             operator = [prefix, char]
             index += 1
-            while index < len(masked) and masked[index] in "<>&":
+            while index < len(masked) and masked[index] in "<>&|":
                 operator.append(masked[index])
                 index += 1
             commands[-1].append("".join(operator))
