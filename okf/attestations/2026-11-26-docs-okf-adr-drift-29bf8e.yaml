@@ -54,3 +54,10 @@
   status: pass
   method: "Read the whole body (lines 39-181) after the fix. Checked codex_client_id and CODEX_TOKEN_URL in oauth_refresh.py, SUBSCRIPTION_REFRESH, SubscriptionRefresh, covers_run, refresh_grok_session, reresolve_for_retry, CredentialPreflight.cover, _capture_log_redaction_context, log_redaction_by_pattern, REFRESHABLE, and phase_seconds and trial_waves in shape.py all exist. Dated history paragraphs were not re-proved against old commits."
   details: "The Consequences bullet now says only the token endpoint is a Codex constant and the client id comes from each stored sign-in, matching Decision 1."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "codex/agent6"
+  at: "2026-11-26T22:15:16.908427Z"
+  kind: reread
+  status: pass
+  method: "Read all 104 lines of okf/adrs/adr-0003-provider-neutral-model-gateway.md. Checked current claims against the model gateway and meter ports; price bound and conversion; 58-row harness support and key/routing classifications; provider and judge rows; ModelTarget and request schema; OpenRouter/CheaperInference LiteLLM registrations; and provider usage/reconciliation fields. Confirmed current registry counts and named routes with uv run python. Dated PR history and live canary records were not re-proved."
+  details: "Re-records the full current-code reread after the prior partial pass was retracted; the present-tense contract, route, credential, catalog, and pricing claims checked against source remain accurate. Historical dated evidence remains a dated record; no historical canary was rerun."
