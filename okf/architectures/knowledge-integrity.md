@@ -65,6 +65,9 @@ re-verification.
 `ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. A retraction requires `--status unknown --retract-at` to select one confirming reread in the PR's own file; missing, ambiguous or non-confirming targets are refused. It also refuses comments, extra fields, and non-CLI formatting before writing, so retraction cannot discard content the renderer does not model. A record for a note since renamed or deleted is harmless history and is not an error.
 `ge-okf impact` counts a new confirming reread or dependency-only record in the PR's
 attestation file as a note update; an unknown reread used to retract a stamp does not.
+It fails a dependency-only record the PR adds for a note the PR also edits, naming the
+note: the edit already counts, and the record would move the note's drift clock without a
+read, so the record is dropped or a reread stamped (2026-11-26, #2809).
 A record any attestation file already held at the merge base does not count, under any file name. The graph's trust tier counts a note's own `verified` entries and its
 attestation records together, only those with `pass` or `warning`, so a stable note whose
 every record is `unknown` is `unverified` and draws FRS-004. A note's drift clock is its

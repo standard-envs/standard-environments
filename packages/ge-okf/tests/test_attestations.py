@@ -482,6 +482,55 @@ def test_touching_an_old_attestation_file_does_not_satisfy_impact(
     assert added.is_current
 
 
+def test_a_dependency_only_record_for_a_note_the_pr_edits_fails_impact(
+    repository: Path,
+) -> None:
+    """An edited note needs a reread; a dependency-only stamp would move its clock."""
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    note = repository / NOTE
+    note.write_text(note.read_text() + "Edited.\n", encoding="utf-8")
+    edited = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    _attest(repository / "okf", DEPENDENCY)
+    stamped = check_impact(repository / "okf", base=base, workspace_root=repository)
+    shown = runner.invoke(
+        app,
+        [
+            "impact",
+            str(repository / "okf"),
+            "--base",
+            base,
+            "--workspace-root",
+            str(repository),
+        ],
+        catch_exceptions=False,
+        env={"COLUMNS": "200"},
+    )
+
+    assert edited.is_current
+    assert not stamped.is_current
+    assert stamped.edited_dependency_only == (NOTE,)
+    assert shown.exit_code == 1
+    assert f"{NOTE}: edited here, so a dependency-only record" in shown.stdout
+
+
+def test_a_dependency_only_record_held_at_the_base_does_not_fail_an_edit(
+    repository: Path,
+) -> None:
+    """Only a record the PR adds is judged, not an older one beside its edit."""
+    _attest(repository / "okf", DEPENDENCY)
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    note = repository / NOTE
+    note.write_text(note.read_text() + "Edited.\n", encoding="utf-8")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.edited_dependency_only == ()
+
+
 def _attest_args(note: Path, okf: Path, *extra: str) -> list[str]:
     """The CLI arguments of a plain re-read record."""
     return [
