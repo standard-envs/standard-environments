@@ -425,9 +425,10 @@ class ImageScene:
     dataset: Path
 
 
-# Review finding (Devin) invalid: the scene needs no build context. It is written
-# once per run, before any identity lock, and nothing writes it while holding one, so
-# moving the lock after it closes no cycle; a rerun writes images again under locks.
+# Review finding shown invalid (2026-11-26): the scene needs no build context. It is
+# written after the first batch's identity locks but takes no identity or org lock
+# (a RegistryComponent select and insert; catalog's create_component takes none
+# either), so it adds no edge to a lock-order cycle; a rerun writes images under locks.
 async def _image_scene(factory, bundle_storage, tmp_path) -> ImageScene:
     """Index T's only version with no image rows, so both later imports rerun it."""
     tag = uuid4().hex[:12]
