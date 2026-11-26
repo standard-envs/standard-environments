@@ -469,9 +469,15 @@ the laptop CLI under a different login. A provider refusal is logged as
 An earlier clock-driven sweep ran on every worker tick and treated a
 credential registered without `expires_at` as due, so one dead token sent a
 refresh to `auth.openai.com` every two seconds (428 refusals in an hour). That
-sweep is gone: refresh now happens only at submit and launch, which read the
-expiry out of the stored token (`SubscriptionRefresh.preflight_lead`, one hour
-for Codex, five for Grok). A dedicated login for the platform:
+sweep is gone: a sign-in is refreshed only when something is about to use it.
+A job's submit preflight (`preflight_refresh`) and launch, a plugin run's order
+and launch, and a Task QA chat's launch read the expiry out of the stored token
+and refresh within its lead (`SubscriptionRefresh.preflight_lead`, one hour for
+Codex, five for Grok). Two reads that launch nothing refresh as well: a CLI
+model listing refreshes a sign-in due within an hour (`REFRESH_LEAD` in
+`cli_model_listing.py`), and a credential usage read refreshes one only once it
+has expired (`_secret_for_read` in `credential_usage.py`). A dedicated login for
+the platform:
 
 ```
 CODEX_HOME=~/.codex-platform codex login

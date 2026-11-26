@@ -1,7 +1,7 @@
 # Local and CI gates cover Python and Vitest; expensive live suites are explicit.
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
-# PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
+# PR surfaces; it runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0.
 .PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web

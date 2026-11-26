@@ -128,7 +128,9 @@ Malformed optional families remain consumable and are surfaced as guidance:
 
 - **`VAL-S05`**: The `timestamp` field (creation or primary modification time) must parse as an
   ISO 8601 date or datetime.
-- **`VAL-S06`**: Offset-aware ISO 8601 timestamp-valued fields.
+- **`VAL-S06`**: `stale_after`, `generated.at`, `verified[].at`, `usage_window.from`/`to`,
+  `sources[].last_modified` and `sources[].usage_window.from`/`to` must be ISO 8601 datetimes
+  with an offset; the top-level `timestamp` is not among them, so a plain date passes.
 - **`VAL-S07`**: Canonical lifecycle state.
 - **`VAL-S08`**: Structured provenance and list shapes.
 - **`VAL-A01` / `VAL-A02`**: Attested Computation contract.

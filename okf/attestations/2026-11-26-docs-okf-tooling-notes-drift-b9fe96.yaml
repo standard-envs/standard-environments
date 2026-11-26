@@ -10,3 +10,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: The WorkOS identity runbook's change is one paragraph: schema head 2ea34cde8901's Skill2Env tables are history since Skill2Env's removal on 2026-11-21 (#2571). Searched this note for skill2env, 2ea34cde8901, RESTRICT and workos-identity-lifecycle: the body never mentions Skill2Env, and it cites the runbook only in TM-31, TM-32 and the WorkOS webhook entry, for MFA, session revocation and webhook behavior, which the change does not touch. The rest of the note was not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs/okf-tooling-notes-drift"
+  at: "2026-11-26T15:05:45.745038Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the Makefile change is its header comment, which said GE_PRE_PUSH_FULL=1 opts into the complete gate; it now says pre-push runs no repository-wide suite and refuses GE_PRE_PUSH_FULL set to anything but 0, as .githooks/pre-push does. Searched this runbook for GE_PRE_PUSH_FULL, full gate, complete gate, repository-wide and Makefile: it never names GE_PRE_PUSH_FULL, line 518 already says repository-wide test runs remain disabled, and its Makefile mentions (404, 466, 536-562) describe recipes, not the header. The rest of the runbook was not read."

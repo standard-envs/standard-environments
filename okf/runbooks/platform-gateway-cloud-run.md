@@ -337,8 +337,11 @@ handful of instances.
   deletion protection. An intentional teardown needs a reviewed change disabling
   both protections first. Backups and point-in-time recovery are on since gateway
   keys (2026-11-08); no restore has been rehearsed.
-- Never delete a `ge-sk-cred-*` row: a missing credential falls back to the gateway's
-  own provider key. Overwrite its value with `ge-revoked` instead.
+- A `ge-sk-cred-*` row is the gateway's copy of a saved key. A call that finds it
+  missing, or overwritten with `ge-revoked`, asks the API to copy the key in again
+  (`POST /internal/gateway/saved-keys`) and is refused when the owner has none live
+  (`_serve_from_saved_key`); it never runs on the gateway's own provider key. Deleting
+  or blanking a row therefore revokes nothing: revoke the saved key itself.
 - The facade's public name: `runtime_public_domain` maps it with a Cloud Run domain
   mapping; `terraform output runtime_public_domain_records` gives the DNS record to
   add at Cloudflare, DNS only so Google can issue the certificate.
