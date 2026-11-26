@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_benchmark_share_grant_owner_board import (
@@ -25,6 +26,7 @@ from test_stored_leaderboard_page import _body
 from ge_api.db.tables import CustomBenchmarkTask, ScoreRefreshQueue, Task, User
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.lock_order import forget_for_harness
+from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.score_projection import project_queued
 from ge_api.testing import (
     as_user,
@@ -148,16 +150,39 @@ async def test_an_append_to_a_shared_benchmark_reaches_the_grantees_stored_board
     await _after_add(client, session, monkeypatch, benchmark, "shared add")
 
 
+@pytest.fixture
+async def drain_starter():
+    """Name a drain starter, as the app does, so a bulk add leaves its rows queued."""
+
+    async def start() -> None:
+        """Start nothing; the test drains the queue itself."""
+
+    set_score_drain_starter(start)
+    yield
+    set_score_drain_starter(None)
+
+
 async def test_one_append_of_two_families_reaches_the_stored_board(
-    client, session, users, monkeypatch
+    client, session, users, monkeypatch, drain_starter
 ):
-    """The same, with two added families in one append, so each family is queued."""
+    """The same, with two added families and a drain starter named, as in the app: their
+    rows wait for the drain, which marks the board."""
     benchmark, successors = await _scene(session, STRANGER, count=2)
     lender = await _holder(session, STRANGER)
     await _share_with_owner(client, session, lender)
     await _built(client, session, monkeypatch, benchmark)
     await _append(client, lender, STRANGER, successors)
+    waiting = await session.scalar(
+        sa.select(sa.func.count()).where(
+            sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).in_(
+                [(version.org, version.name) for version in successors]
+            )
+        )
+    )
     await _after_add(client, session, monkeypatch, benchmark, "two-family add")
+    assert waiting == len(successors), (
+        f"DEFERRED two-family add: {waiting} of {len(successors)} rows queued"
+    )
 
 
 async def test_an_append_to_a_published_benchmark_reaches_every_stored_board(
