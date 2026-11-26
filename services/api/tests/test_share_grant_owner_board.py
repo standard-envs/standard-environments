@@ -3,13 +3,12 @@
 from uuid import uuid4
 
 import pytest
-from test_custom_benchmark_leaderboard import _read
+from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
     OWNER,
     STRANGER,
     _benchmark,
     _digest,
-    _group,
     _trial,
 )
 from test_stored_leaderboard_page import _body, _live
@@ -60,7 +59,7 @@ async def test_a_regranted_share_reaches_the_owners_stored_legacy_board(
     await session.flush()
     old.visibility = TaskVisibility.PRIVATE
     old.superseded_by_task_id = successor.task_id
-    group = await _group(session, benchmark, tasks)
+    group = await _launch(session, benchmark, tasks, tasks)
     source, graded = await _trial(session, group, old, reward=0.25)
     regrade, _ = await _trial(session, group, successor, member=False, reward=0.75)
     regrade.retry_of_trial_id = graded.trial_id
