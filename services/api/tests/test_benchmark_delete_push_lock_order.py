@@ -21,10 +21,12 @@ from ge_api.db.tables import (
     RunPurge,
     RunPurgePreviewToken,
     Task,
+    Trial,
 )
 from ge_api.services import bundles, owned_run_deletion
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.testing import as_user, write_bundle
+from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 
 _ACTOR: ContextVar[str | None] = ContextVar("delete_push_actor", default=None)
@@ -122,6 +124,10 @@ async def _confirm(http, scene: Scene) -> httpx.Response:
         _ACTOR.reset(token)
 
 
+# Review (headless Sonnet, this PR) invalid: no PostgreSQL event says a session
+# began to wait on a lock; this mirrors the repo's `_wait_locked` 2 s bounded check
+# (test_benchmark_sharing_authoring_locks.py), and `runtime_source` in
+# `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
 async def _some_lock_waits(observer, pending: asyncio.Task) -> None:
     """Require a real PostgreSQL lock wait in this database, as `_wait_locked` does."""
     for _ in range(200):
@@ -252,3 +258,54 @@ async def test_benchmark_delete_and_version_push_finish_without_deadlock(
         assert await check.get(Task, UUID(pushed.json()["task"]["task_id"]))
         job = await check.get(JobSubmission, scene.job_id)
         assert job is not None and job.purged_at is not None
+
+
+async def test_a_trial_landing_after_the_identity_locks_refuses_the_delete(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """A task identity the confirm did not lock before the benchmark row refuses it."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        scene = await _scene(http, factory, bundle_storage, tmp_path)
+        principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+        root = write_bundle(tmp_path / uuid4().hex, name=f"acme/late-{uuid4().hex}")
+        async with factory() as seed:
+            late = (
+                await ingest_bundle(seed, bundle_storage, principal, root, layered=True)
+            ).task
+            await seed.commit()
+        eligible = owned_run_deletion._eligible
+
+        async def late_trial(session, owner_id, ids, *, lock=False, **named):
+            """A late ingest adds a trial on another task to the previewed run."""
+            if lock:
+                async with factory() as ingest:
+                    ingest.add(
+                        Trial(
+                            trial_id=uuid4(),
+                            job_id=scene.job_id,
+                            trial_name=f"trial-{uuid4().hex[:8]}",
+                            task_id=late.task_id,
+                            task_name=late.name,
+                            task_digest=late.digest,
+                            agent_name="codex",
+                            model_name="model-a",
+                            model_provider="openai",
+                            submitted_by=OWNER,
+                            credential_source=CredentialSource.UNKNOWN,
+                            harbor_payload={},
+                        )
+                    )
+                    await ingest.commit()
+            return await eligible(session, owner_id, ids, lock=lock, **named)
+
+        monkeypatch.setattr(owned_run_deletion, "_eligible", late_trial)
+        deleted = await _confirm(http, scene)
+    assert deleted.status_code == 409, deleted.text
+    assert "preview again" in deleted.text
+    async with factory() as check:
+        benchmark = await check.get(CustomBenchmark, scene.benchmark_id)
+        assert benchmark is not None and benchmark.deletion_started_at is None

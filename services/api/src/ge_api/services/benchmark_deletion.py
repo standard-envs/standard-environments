@@ -257,8 +257,15 @@ async def delete_benchmark(
             CustomBenchmark.benchmark_id == benchmark_id
         )
     )
-    held = await lock_job_identities(
-        session, await preview_job_ids(session, preview_token, owner_id=previewer)
+    # Review (headless Sonnet, this PR) invalid: locking before `_deletable`'s check
+    # needs a token scoped to this benchmark's owner, which only that owner or an admin
+    # previewing for them can hold; any other caller's token matches no row here.
+    held = (
+        await lock_job_identities(
+            session, await preview_job_ids(session, preview_token, owner_id=previewer)
+        )
+        if previewer is not None
+        else set()
     )
     benchmark, _ = await _deletable(session, principal, benchmark_id)
     owner_id = benchmark.owner_id
