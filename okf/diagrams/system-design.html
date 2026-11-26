@@ -80,6 +80,8 @@ code { font-family: var(--mono); font-size: 0.88em; }
 section { display: grid; gap: 16px; min-width: 0; align-content: start; }
 figure { margin: 0; display: grid; gap: 12px; min-width: 0; }
 .scroll { overflow-x: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+/* Safari leaves a scroll box out of the tab order, so each one carries tabindex="0" and shows its focus. */
+.scroll:focus-visible, .tablebox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Never below the 1280-unit viewBox, so 12-unit labels draw at 12px or more; .wrap fits it at full width. */
 .scroll svg { display: block; width: 100%; min-width: 1280px; height: auto; }
 figcaption { font-size: 14px; color: var(--muted); max-width: 80ch; }
@@ -164,7 +166,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
       <p class="muted">Read left to right: who uses it, the control plane that coordinates, the machines that run each trial, and the models those trials call. Underneath, four control-plane stores each hold one kind of truth; the platform gateway keeps its own key store.</p>
     </div>
     <figure>
-      <div class="scroll">
+      <div class="scroll" tabindex="0" role="region" aria-labelledby="map-h">
         <svg viewBox="0 0 1280 520" role="img" aria-label="System map. Users reach a web app and API on Google Cloud through a Cloudflare tunnel. A Temporal workflow per job hands the run to workers, which launch trials on GCP Batch and plugin jobs on Cloud Run, or on Batch for alert triage. The agent VM ships its run folder to the content store and a fresh grader VM grades from the artifacts it recorded; a task with steps or a shared verifier is graded in place on its agent VM. A Batch or Cloud Run state change publishes a Pub/Sub message that wakes the job's workflow to read the provider's state, and a status sweep and a batched reconcile catch any change with no event. The worker ingests one outcome per trial into Cloud SQL, which Zero replicates to keep pages live. Trials call models directly or through the platform gateway, and the grader calls its judge model with the agent's gateway key when the judge is self-hosted or on platform-billed CheaperInference, with a gateway key of its own when the judge is on a saved key, else with the judge's own credential. The dataset orchestrator runs on the build box, off Google Cloud.">
           <defs>
             <marker id="arr" class="mk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
@@ -370,7 +372,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
   <div class="tables">
     <section aria-labelledby="where-h">
       <h2 id="where-h">Where it runs</h2>
-      <div class="tablebox">
+      <div class="tablebox" tabindex="0" role="region" aria-labelledby="where-h">
         <table>
           <thead><tr><th>Piece</th><th>Runs on</th></tr></thead>
           <tbody>
@@ -392,7 +394,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
     </section>
     <section aria-labelledby="own-h">
       <h2 id="own-h">Who owns what</h2>
-      <div class="tablebox">
+      <div class="tablebox" tabindex="0" role="region" aria-labelledby="own-h">
         <table>
           <thead><tr><th>Layer</th><th>Owns</th></tr></thead>
           <tbody>
@@ -410,7 +412,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
       <h2 id="net-h">What can reach what</h2>
       <p class="muted">Every machine dials out and almost nothing accepts a connection. Three private networks hold the machines; Google's own services sit outside them and check who is calling, not where the call came from. Read live on 11 November 2026; the configuration was re-read on 26 November 2026, without a live read.</p>
     </div>
-    <div class="tablebox">
+    <div class="tablebox" tabindex="0" role="region" aria-labelledby="net-h">
       <table>
         <thead><tr><th>Piece</th><th>Address</th><th>Accepts from the internet</th><th>Reaches out to</th></tr></thead>
         <tbody>
