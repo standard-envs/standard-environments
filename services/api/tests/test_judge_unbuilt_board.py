@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialMetricValue,
+    TrialOutcome,
 )
 from ge_api.deps import get_session
 from ge_api.services import analyze_parts, analyze_stats
@@ -56,12 +57,15 @@ async def _graders(session, benchmark_id: UUID) -> None:
     assert len(names) == 2, f"setup: the seed has tasks {names}, not two"
     for trial_id, task in trials:
         task.case_key = "case-1"
-        reward = await session.get(TrialMetricValue, (trial_id, "reward"))
+        outcome = await session.get(TrialOutcome, trial_id)
+        reward = outcome.score_reward if outcome is not None else None
         assert reward is not None, f"setup: trial {trial_id} has no stored reward"
         key = "reward:recall" if task.name == names[0] else "reward:review"
-        columns = [a.key for a in sa.inspect(TrialMetricValue).column_attrs]
-        fields = {c: getattr(reward, c) for c in columns}
-        session.add(TrialMetricValue(**fields | {"metric_key": key}))
+        session.add(
+            TrialMetricValue(
+                trial_id=trial_id, metric_key=key, value=reward, complete=True
+            )
+        )
     await session.flush()
 
 
