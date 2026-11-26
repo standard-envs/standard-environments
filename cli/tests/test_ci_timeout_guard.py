@@ -312,10 +312,6 @@ def test_a_quoted_newline_does_not_split_a_command():
         "printf %s ${x:-'a\nb'} timeout 5m",
         "printf %s $(echo 'a\nb') timeout 5m",
         "printf %s $$$$'a\\'b' timeout 5m",
-        'X="${HOME}" timeout 5m pytest',
-        "X=${x:-'a\\nb'} timeout 5m pytest",
-        'X="a\\"b" timeout 5m pytest',
-        'X="a\\tb" timeout 5m pytest',
     ):
         assert [command[0] for command in shell_commands(run)] == ["printf"], run
 
@@ -324,6 +320,10 @@ def test_a_mixed_quoted_assignment_keeps_its_command():
     """A quoted run inside an assignment does not split the word before `timeout`."""
     assert _shell_timeout("X=\"a\"$'b' timeout 5m pytest")
     assert _shell_timeout('X="a\nb" timeout 5m pytest')
+    assert _shell_timeout('X="${HOME}" timeout 5m pytest')
+    assert _shell_timeout("X=${x:-'a\\nb'} timeout 5m pytest")
+    assert _shell_timeout('X="a\\"b" timeout 5m pytest')
+    assert _shell_timeout('X="a\\tb" timeout 5m pytest')
 
 
 def test_only_command_positions_are_read():
