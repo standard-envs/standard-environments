@@ -1,0 +1,133 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:55.759249Z"
+  kind: reread
+  status: pass
+  method: "Read the outside score, version pinning and carry sections against the event candidate read, ordered tile writes and the score-first witness on main."
+  details: "Project outside scores in the score commit while preserving the existing version pin rule."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:56.660340Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign follow and wake sections against score_projection, finish_ask, the two-phase publication consumer and the family-only retry case."
+  details: "The same durable follow ask now replays eligible outside scores from jobs or task families."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:56.660340Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign follow and wake sections against score_projection, finish_ask, the two-phase publication consumer and the family-only retry case."
+  details: "The same durable follow ask now replays eligible outside scores from jobs or task families."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:57.558699Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain and unscored-family paragraphs against unscored_families and the fork return registration test."
+  details: "A parent with a scored returned fork stays in the drain when the return is registered."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:58.466588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Campaigns guide seed handling, the Campaigns rule summary and the live-events dependency. Other sections were not reread."
+  details: "The guide explains the existing finished-version rule. Documentation import, publishing and notification still use the existing paths."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-24T18:44:58.466588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for Campaigns guide seed handling, the Campaigns rule summary and the live-events dependency. Other sections were not reread."
+  details: "The guide explains the existing finished-version rule. Documentation import, publishing and notification still use the existing paths."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:06:05.723808Z"
+  kind: reread
+  status: pass
+  method: "Read the score-event and lock-order paragraphs against return_runs, the ordered Library tile insert and the conflict reread. Checked both return orders, the NOWAIT conflict witness and the three 50-key layouts."
+  details: "Take both score-family keys before queuing a new return. Prepare Library scores together, then insert and lock conflicts by campaign and ordinal."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:07:19.614309Z"
+  kind: reread
+  status: pass
+  method: "Read Returning a fork's runs against return_runs, revalidate_returns and both replacement-grade order tests."
+  details: "Registration takes the parent and fork score-family locks before it queues the parent. Image revalidation starts after that transaction commits."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:40:13.536815Z"
+  kind: reread
+  status: pass
+  method: "Read registration and replay lock order against finish_ask, the guarded candidate read and the existing failure retry. Verified the waiting-grade and crossed-registration tests and the replay SQL counts."
+  details: "Parent-family replay fences returned fork scores before it writes a tile. A crossed registration leaves the ask to retry."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:49:22.968730Z"
+  kind: reread
+  status: pass
+  method: "Read both unscored-family claims against score_projection.unscored_families."
+  details: "Stored trial and job outcomes count without a reward. The returned fork must have a counted score."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:49:23.906632Z"
+  kind: reread
+  status: pass
+  method: "Read outside-score follow and close against follow_jobs, follow_new_versions and the shared carry."
+  details: "Ordinary follow rechecks reopened tiles by current task ID before recount, retaining own-group precedence."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:47.965657Z"
+  kind: reread
+  status: pass
+  method: "Reread outside-score selection and withdrawal ordering against follow_jobs, the final winner check and the lock ledger."
+  details: "Withdrawal locks stay in campaign-id order. A returned Library score without a source fence defers through the existing follow ask."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:48.895400Z"
+  kind: reread
+  status: pass
+  method: "Read the follow and failure recovery sections against finish_ask, follow_queued_jobs and the worker's existing ask backoff."
+  details: "A replay locks the sorted task-family union before projection and verifies its scope in the candidate query. The ordinary drain can use the owner fence it already holds."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:48.895400Z"
+  kind: reread
+  status: pass
+  method: "Read the follow and failure recovery sections against finish_ask, follow_queued_jobs and the worker's existing ask backoff."
+  details: "A replay locks the sorted task-family union before projection and verifies its scope in the candidate query. The ordinary drain can use the owner fence it already holds."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-24T21:55:49.763998Z"
+  kind: reread
+  status: pass
+  method: "Read the documented skip rule against unscored_families and the drain failure handling on 2b03dd6d6e."
+  details: "A stored trial or job outcome still prevents a skip. Score projection keeps its main behavior and a skipped family is still followed by the campaign hook."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T22:29:39.738146Z"
+  kind: reread
+  status: pass
+  method: "Read Library score follow and withdrawal against the shared score source columns, transaction fence and retained ask."
+  details: "The same fence covers direct and returned Library winners. The close retains the member families for replay when neither source lock is held."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T22:29:39.738146Z"
+  kind: reread
+  status: pass
+  method: "Read Library score follow and withdrawal against the shared score source columns, transaction fence and retained ask."
+  details: "The same fence covers direct and returned Library winners. The close retains the member families for replay when neither source lock is held."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-25T18:31:02.830557Z"
+  kind: reread
+  status: pass
+  method: "Read the carried-regrade, score-follow and version-pinning sections against follow_carried, follow_new_versions and the outside picker. Verified the two mutation runs and the SQL counts on the terminal follow."
+  details: "The follow refuses the same wrong-round grade in both paths. A cancelled campaign-owned attempt can take a counted outside score on the tile's current version."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-25T23:26:21.134304Z"
+  kind: reread
+  status: pass
+  method: "Reread the campaign close, score ordering, version pinning and follow rules against set_published, follow_closed, the owner lock ledger, follow_score_candidates and the final tile guard. Checked the frozen rebased race and lock-order logs."
+  details: "Close admission keeps launch exclusion and permits Analyze FK key share. Acquire the owner lock even with an empty queue. A Community follow resolves the current tile by ordinal. Fresh replacement is live-only. Scores tie-break by finish time and then trial ID."

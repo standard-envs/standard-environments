@@ -196,6 +196,9 @@ async def load_owned(
     benchmark_id: UUID,
     *,
     for_update: bool = False,
+    # Callers pass at most one lock flag as true; publishing passes these two as
+    # complements, so the branch order below never picks between two asked modes.
+    for_no_key_update: bool = False,
     for_share: bool = False,
     edit: bool | None = None,
     launch: bool = False,
@@ -212,11 +215,11 @@ async def load_owned(
     elif not principal.is_admin:
         # Fork targets use this owner-only default; Edit grants require explicit opt-in.
         query = query.where(CustomBenchmark.owner_id == principal.user_id)
-    if for_update:
-        query = query.with_for_update()
+    if for_update or for_no_key_update:
+        query = query.with_for_update(key_share=for_no_key_update)
     elif for_share:
         query = query.with_for_update(read=True)
-    if for_update or for_share:
+    if for_update or for_no_key_update or for_share:
         query = query.execution_options(populate_existing=True)
     benchmark = await session.scalar(query)
     if benchmark is None:
@@ -578,7 +581,7 @@ async def archive_custom_benchmark(
 ) -> CustomBenchmark:
     """Stamps a live benchmark archived; its members and runs are kept."""
     benchmark = await load_owned(
-        session, principal, benchmark_id, for_update=True, edit=True
+        session, principal, benchmark_id, for_no_key_update=True, edit=True
     )
     require_live(benchmark)
     require_unpublished(benchmark, principal)
@@ -679,19 +682,22 @@ async def set_member_order(
 
 async def _follow_dropped(
     session: AsyncSession,
+    benchmark_id: UUID,
     dropped: Collection[UUID],
     extra: Collection[UUID] = (),
-    *,
-    deferred: tuple[set[UUID], set[tuple[str, str]]] | None = None,
 ) -> None:
     """Follow the carries a dropped member's publication kept counting, as a task change
     does; no score row is queued, because the projection reads no member list."""
     # Local: the campaign and projection modules import this one.
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.lock_order import lock_owners
     from ge_api.services.score_projection import project_before_locks
 
-    projected, changed = deferred or await project_before_locks(session, defer=True)
+    projected, changed = await project_before_locks(session, [benchmark_id], defer=True)
+    # A close with no queued scores still needs the owner's lock before its outside
+    # score read. The benchmark row allows the regrade's board FK key share.
+    await lock_owners(session, [benchmark_id])
     families = changed | set((await _member_families(session, dropped)).values())
     await follow_queued_jobs(
         session, projected, extra, families=families, withdrawing=True
@@ -703,8 +709,6 @@ async def follow_closed(
     session: AsyncSession,
     benchmark_id: UUID,
     extra: Collection[UUID] = (),
-    *,
-    deferred: tuple[set[UUID], set[tuple[str, str]]] | None = None,
 ) -> None:
     """Follow the carries a closing benchmark's members held; its own live campaigns
     (*extra*) lock FOR UPDATE with the touched ones in one id-sorted pass."""
@@ -714,7 +718,7 @@ async def follow_closed(
             CustomBenchmarkTask.benchmark_id == benchmark_id
         )
     )
-    await _follow_dropped(session, set(members), extra, deferred=deferred)
+    await _follow_dropped(session, benchmark_id, set(members), extra)
 
 
 async def append_forks(

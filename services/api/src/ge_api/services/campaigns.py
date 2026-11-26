@@ -54,6 +54,7 @@ from ge_api.services.campaign_cells import (
     PINNED_STATUSES,
     adopt_returned_locked,
     adopt_returned_tiles_locked,
+    carried_grade_counts,
     carried_tile,
     contributor_ref,
     follow_new_versions,
@@ -76,7 +77,11 @@ from ge_api.services.evaluation_config import (
     same_options,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
-from ge_api.services.lock_order import lock_campaigns, note_key_shares
+from ge_api.services.lock_order import (
+    library_score_is_fenced,
+    lock_campaigns,
+    note_key_shares,
+)
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
     RunGroupForbidden,
@@ -1053,7 +1058,7 @@ async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Jo
     return replace(join, task_total=total)
 
 
-async def _carry(
+async def _carry_rows(
     session: AsyncSession,
     campaign_id: UUID,
     source: CampaignSource,
@@ -1062,14 +1067,11 @@ async def _carry(
     version: str,
     options: Mapping[str, Any],
     judge: Mapping[str, str],
-    *,
-    skip_locked: bool = False,
-) -> int:
-    """Write each scored task as a finished tile on a trial of this campaign's setup
-    and `judge`, credited to its submitter; fills open tiles only and counts them."""
+) -> dict[UUID, dict[str, Any]]:
+    """Prepare the finished tile values for scores matching the campaign's setup."""
     trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
     if not trial_tasks:
-        return 0
+        return {}
     # Review finding shown invalid: a regrade landing between a caller's read and this
     # write leaves a tile the next sweep reopens or follows (`_refollow_carried`), and
     # a published campaign reads live trials, so no stale score outlasts a pass.
@@ -1141,6 +1143,25 @@ async def _carry(
             "reward": reward,
             "finished_at": finished_at,
         }
+    return tiles
+
+
+async def _carry(
+    session: AsyncSession,
+    campaign_id: UUID,
+    source: CampaignSource,
+    covered: Sequence[tuple[UUID, UUID]],
+    harness: str,
+    version: str,
+    options: Mapping[str, Any],
+    judge: Mapping[str, str],
+    *,
+    skip_locked: bool = False,
+) -> int:
+    """Write matching scores onto open tiles, credited to each trial's submitter."""
+    tiles = await _carry_rows(
+        session, campaign_id, source, covered, harness, version, options, judge
+    )
     # A restore gives a tile its own group finished back to it; no carry fills one.
     own = await returned_finished_tiles(session, [(campaign_id, t) for t in tiles])
     # Upserted by ordinal, the order every tile lock takes, not in score order.
@@ -1241,46 +1262,138 @@ def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
     return options
 
 
-async def adopt_scored(
-    session: AsyncSession,
-    campaign_ids: Collection[UUID] | None = None,
-    *,
-    starting: _Locked | None = None,
-    skip_locked: bool = False,
-    ordinals: Collection[int] | None = None,
-) -> set[UUID]:
-    """Carry counted scores matching the campaign setup and benchmark onto open tasks.
-    With *ordinals*, consider only those existing open tiles."""
-    # A task fix moves open tiles under the campaign's row lock, so each campaign is
-    # held before the tiles `_carry` writes are read.
-    scope = await hold_campaigns(session, campaign_ids)
-    open_tiles = (
-        sa.select(Campaign.campaign_id, CampaignTask.task_id)
-        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
-        .where(scope, CampaignTask.state == "open")
+def _followable_open(tile: Any) -> sa.ColumnElement[bool]:
+    """An open tile or unbound claim whose release may have its row locked."""
+    return sa.or_(
+        tile.state == "open",
+        sa.and_(tile.state == "claimed", tile.group_id.is_(None)),
     )
-    if ordinals is None:
-        # Library stores only held tasks, while Community has a row for each task.
-        held = aliased(CampaignTask, name="held_tile")
-        unmaterialized = (
-            sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
-            .join(
-                CanonicalDatasetTask,
-                CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
-            )
-            .where(
-                scope,
-                ~sa.exists().where(
-                    held.campaign_id == Campaign.campaign_id,
-                    held.task_id == CanonicalDatasetTask.task_id,
-                ),
+
+
+def _event_score_tiles(jobs: Any, families: Collection[tuple[str, str]]) -> sa.Subquery:
+    """Find open tiles through the jobs and families that made scores newly visible."""
+    scored = sa.select(
+        TrialOutcome.task_id,
+        TrialOutcome.task_digest,
+        TrialOutcome.task_org,
+        TrialOutcome.task_name,
+        TrialOutcome.task_version,
+        sa.func.coalesce(TrialOutcome.root_agent_job_id, TrialOutcome.job_id).label(
+            "agent_job_id"
+        ),
+    ).where(
+        TrialOutcome.authoritative,
+        TrialOutcome.eligible,
+        TrialOutcome.score_reward.is_not(None),
+    )
+    probes = [scored.where(TrialOutcome.job_id == sa.any_(jobs))]
+    if families:
+        orgs, names = zip(*sorted(families), strict=True)
+        texts = sa.ARRAY(sa.Text)
+        family_orgs = sa.literal(list(orgs), texts)
+        family_names = sa.literal(list(names), texts)
+        probes.append(
+            scored.where(
+                in_arrays(
+                    (TrialOutcome.task_org, TrialOutcome.task_name),
+                    family_orgs,
+                    family_names,
+                )
             )
         )
-        open_tasks = sa.union_all(open_tiles, unmaterialized).subquery("open_tasks")
-    else:
-        open_tasks = open_tiles.where(CampaignTask.ordinal.in_(ordinals)).subquery(
-            "open_tasks"
+    outcomes = sa.union_all(*probes).cte("event_outcomes").prefix_with("MATERIALIZED")
+    run_family = sa.select(
+        outcomes.c.task_org.label("org"),
+        outcomes.c.task_name.label("name"),
+        outcomes.c.task_version.label("version"),
+    )
+    returned = sa.select(
+        TaskRunReturn.parent_org,
+        TaskRunReturn.parent_name,
+        TaskRunReturn.parent_version,
+    ).join(
+        outcomes,
+        sa.and_(
+            outcomes.c.task_id == TaskRunReturn.fork_task_id,
+            outcomes.c.task_digest == TaskRunReturn.fork_digest,
+        ),
+    )
+    library_families = [run_family, returned]
+    if families:
+        library_families.append(
+            sa.select(
+                TaskRunReturn.parent_org,
+                TaskRunReturn.parent_name,
+                TaskRunReturn.parent_version,
+            ).where(
+                in_arrays(
+                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
+                    family_orgs,
+                    family_names,
+                )
+            )
         )
+    library = sa.union(*library_families).subquery("event_library_families")
+    member = aliased(Task)
+    materialized = aliased(CampaignTask)
+    library_tiles = (
+        sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+        .select_from(library)
+        .join(
+            member,
+            sa.and_(
+                member.org == library.c.org,
+                member.name == library.c.name,
+                member.version >= library.c.version,
+            ),
+        )
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == member.task_id)
+        .join(Campaign, Campaign.dataset_id == CanonicalDatasetTask.dataset_id)
+        .outerjoin(
+            materialized,
+            sa.and_(
+                materialized.campaign_id == Campaign.campaign_id,
+                materialized.task_id == CanonicalDatasetTask.task_id,
+            ),
+        )
+        .where(
+            Campaign.status.in_(LIVE_STATUSES),
+            sa.or_(materialized.task_id.is_(None), _followable_open(materialized)),
+        )
+    )
+    community_tiles = (
+        sa.select(Campaign.campaign_id, CampaignTask.task_id)
+        .select_from(outcomes)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == outcomes.c.agent_job_id,
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
+        .join(Campaign, Campaign.custom_benchmark_id == RunGroup.custom_benchmark_id)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .join(
+            member,
+            sa.and_(
+                member.task_id == CampaignTask.task_id,
+                member.org == outcomes.c.task_org,
+                member.name == outcomes.c.task_name,
+                member.version >= outcomes.c.task_version,
+            ),
+        )
+        .where(
+            Campaign.status.in_(LIVE_STATUSES),
+            _followable_open(CampaignTask),
+            ~private_group(),
+            ~unapproved_group(),
+        )
+    )
+    return sa.union(library_tiles, community_tiles).subquery("event_open_tiles")
+
+
+def _outside_score_reads(
+    open_tasks: sa.Subquery,
+) -> tuple[sa.Select[Any], sa.Select[Any]]:
+    """Read the eligible direct and returned-fork scores for these exact tiles."""
     config = Trial.evaluation_config
     # Aliased, since the public-pool rule below reads `Task` as the trial's own task.
     tile, ran = aliased(Task, name="tile_task"), aliased(Task, name="ran_task")
@@ -1304,17 +1417,19 @@ async def adopt_scored(
 
     def scored(version: Any) -> sa.Select[Any]:
         """Each open task with a column for the score read beside it, counted at
-        `version` of the task's family."""
+        `version` of its family, with the score's own family for its lock."""
         return (
             sa.select(
                 Campaign,
-                open_tasks.c.task_id,
+                open_tasks.c.task_id.label("tile_id"),
                 TrialOutcome.trial_id,
-                version,
-                TrialOutcome.finished_at,
-                config["model_name"].astext,
-                config["agent_options"],
-                config["judge"],
+                version.label("scored_version"),
+                TrialOutcome.finished_at.label("scored_at"),
+                config["model_name"].astext.label("scored_model"),
+                config["agent_options"].label("scored_options"),
+                config["judge"].label("scored_judge"),
+                TrialOutcome.task_org.label("source_org"),
+                TrialOutcome.task_name.label("source_name"),
             )
             .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
             .join(tile, tile.task_id == open_tasks.c.task_id)
@@ -1379,11 +1494,17 @@ async def adopt_scored(
             else_=public_task_trial_clause(),
         ),
     )
-    rows = [
-        row
-        for statement in (own, returned)
-        for row in await session.execute(statement.where(*kept))
-    ]
+    return own.where(*kept), returned.where(*kept)
+
+
+def _pick_outside_scores(
+    rows: list[Any],
+    starting: _Locked | None = None,
+    *,
+    follow_session: AsyncSession | None = None,
+    refused_grades: Mapping[tuple[UUID, UUID, UUID], Any] | None = None,
+) -> dict[UUID, tuple[Campaign, dict[UUID, UUID]]]:
+    """Keep the newest version's first score that fits each exact campaign setup."""
     # A fix's own score comes before an earlier version's, then the earliest.
     unfinished = datetime.max.replace(tzinfo=UTC)
     rows.sort(
@@ -1396,7 +1517,18 @@ async def adopt_scored(
         )
     )
     found: dict[UUID, tuple[Campaign, dict[UUID, UUID]]] = {}
-    for campaign, task_id, trial_id, _, _, model_name, recorded, graded_by in rows:
+    for (
+        campaign,
+        task_id,
+        trial_id,
+        _,
+        _,
+        model_name,
+        recorded,
+        graded_by,
+        source_org,
+        source_name,
+    ) in rows:
         options, judge, attempts = starting or _locked(campaign.setup)
         _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
         if (
@@ -1407,9 +1539,304 @@ async def adopt_scored(
             and same_judge(judge, graded_by)
             and _fits(campaign.harness, options, recorded)
         ):
+            if refused_grades:
+                refused = refused_grades.get((campaign.campaign_id, task_id, trial_id))
+                if refused is not None and not carried_grade_counts(refused):
+                    continue
+            if (
+                follow_session is not None
+                and campaign.dataset_id is not None
+                and not library_score_is_fenced(
+                    follow_session, (source_org, source_name), campaign.dataset_id
+                )
+            ):
+                # A close without queued scores leaves the source locks to replay.
+                # In the reviewed Community case, the still-published source group
+                # grants trial access even after the task leaves its member list.
+                raise RuntimeError("Library score needs a fenced follow")
             picked[task_id] = trial_id
+    return found
+
+
+async def follow_score_candidates(
+    session: AsyncSession,
+    touched: sa.Subquery,
+    setup_carries: sa.Select[Any],
+    jobs: Any,
+    families: Collection[tuple[str, str]],
+    *,
+    unfenced_return: sa.ColumnElement[bool] | None = None,
+) -> tuple[set[tuple[UUID, UUID]], dict[tuple[UUID, UUID], int | None], set[UUID]]:
+    """Read follow keys and the stable ordinals of Community outside-score tiles."""
+    score_rows = sa.union_all(
+        *_outside_score_reads(_event_score_tiles(jobs, families))
+    ).subquery()
+    detail = (
+        score_rows.c.trial_id,
+        score_rows.c.scored_version,
+        score_rows.c.scored_at,
+        score_rows.c.scored_model,
+        score_rows.c.scored_options,
+        score_rows.c.scored_judge,
+        score_rows.c.source_org,
+        score_rows.c.source_name,
+    )
+    no_score = tuple(sa.cast(sa.null(), column.type) for column in detail)
+    merged = sa.union_all(
+        sa.select(
+            score_rows.c.campaign_id,
+            score_rows.c.tile_id,
+            *detail,
+            sa.literal("outside").label("kind"),
+        ),
+        sa.select(
+            touched.c.campaign_id,
+            touched.c.task_id,
+            *no_score,
+            sa.literal("ordinary"),
+        ),
+        setup_carries.add_columns(*no_score, sa.literal("setup")),
+    ).subquery()
+    fields: tuple[sa.ColumnElement[Any] | type[Campaign], ...] = (
+        Campaign,
+        merged.c.tile_id,
+        *(merged.c[column.key] for column in detail),
+        merged.c.kind,
+        CampaignTask.ordinal.label("tile_ordinal"),
+    )
+    candidates = merged.join(
+        Campaign, merged.c.campaign_id == Campaign.campaign_id
+    ).outerjoin(
+        CampaignTask,
+        sa.and_(
+            merged.c.kind == "outside",
+            Campaign.custom_benchmark_id.is_not(None),
+            CampaignTask.campaign_id == merged.c.campaign_id,
+            CampaignTask.task_id == merged.c.tile_id,
+        ),
+    )
+    if unfenced_return is None:
+        query = sa.select(*fields).select_from(candidates)
+    else:
+        # The check shares the candidates' snapshot and survives an empty candidate set.
+        checked = sa.select(unfenced_return.label("unfenced_return")).subquery()
+        query = sa.select(*fields, checked.c.unfenced_return).select_from(
+            checked.outerjoin(candidates, sa.true())
+        )
+    rows = (await session.execute(query)).all()
+    if unfenced_return is not None and rows[0].unfenced_return:
+        raise RuntimeError(
+            "a fork returned while the campaign follow planned its locks"
+        )
+    ordinary = {
+        (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
+    }
+    setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
+    scores = [row for row in rows if row.kind == "outside"]
+    ordinals = {(row[0].campaign_id, row.tile_id): row.tile_ordinal for row in scores}
+    winners = _pick_outside_scores([row[: 2 + len(detail)] for row in scores])
+    outside = {
+        (campaign_id, tile_id): ordinals[(campaign_id, tile_id)]
+        for campaign_id, (_, picked) in winners.items()
+        for tile_id in picked
+    }
+    return ordinary, outside, setup_campaigns
+
+
+def _follow_open_tiles(pairs: Collection[tuple[UUID, UUID]]) -> sa.Subquery:
+    """Exact follow keys that an outside score can still finish."""
+    # Withdrawal can reopen a historical tile. Only live campaigns adopt fresh
+    # outside scores, as on main: see complete-campaign-reopened-tile.
+    keys = (
+        sa.func.unnest(
+            uuid_array(campaign for campaign, _ in pairs),
+            uuid_array(task for _, task in pairs),
+        )
+        .table_valued("campaign_id", "task_id")
+        .render_derived()
+    )
+    return (
+        sa.select(keys.c.campaign_id, keys.c.task_id)
+        .join(Campaign, Campaign.campaign_id == keys.c.campaign_id)
+        .outerjoin(
+            CampaignTask,
+            sa.and_(
+                CampaignTask.campaign_id == keys.c.campaign_id,
+                CampaignTask.task_id == keys.c.task_id,
+            ),
+        )
+        .where(
+            Campaign.status.in_(LIVE_STATUSES),
+            sa.or_(
+                CampaignTask.state == "open",
+                sa.and_(
+                    CampaignTask.task_id.is_(None), Campaign.dataset_id.is_not(None)
+                ),
+            ),
+        )
+        .subquery("follow_open_tiles")
+    )
+
+
+async def prepare_library_follow_tiles(
+    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], dict[str, Any]]:
+    """Prepare Library scores together before the ordered insert and row locks."""
+    scored = sa.union_all(
+        *(
+            statement.where(Campaign.dataset_id.is_not(None))
+            for statement in _outside_score_reads(_follow_open_tiles(pairs))
+        )
+    ).subquery()
+    rows = await session.execute(
+        sa.select(
+            aliased(Campaign, scored),
+            scored.c.tile_id,
+            scored.c.trial_id,
+            scored.c.scored_version,
+            scored.c.scored_at,
+            scored.c.scored_model,
+            scored.c.scored_options,
+            scored.c.scored_judge,
+            scored.c.source_org,
+            scored.c.source_name,
+        ).execution_options(populate_existing=True)
+    )
+    prepared: dict[tuple[UUID, UUID], dict[str, Any]] = {}
+    # Review: the reads follow main's per-campaign carry. The production figure
+    # of 184 in the campaigns note is scored tasks in one campaign.
+    for campaign_id, (campaign, picked) in _pick_outside_scores(
+        list(rows), follow_session=session
+    ).items():
+        if not picked:
+            continue
+        options, judge, _ = _locked(campaign.setup)
+        tiles = await _carry_rows(
+            session,
+            campaign_id,
+            CampaignSource.of(campaign),
+            list(picked.items()),
+            campaign.harness,
+            campaign.harness_version,
+            options,
+            judge,
+        )
+        prepared.update(
+            ((campaign_id, task_id), tile) for task_id, tile in tiles.items()
+        )
+    return prepared
+
+
+async def insert_follow_tiles(
+    session: AsyncSession, rows: Sequence[dict[str, Any]]
+) -> set[tuple[UUID, UUID]]:
+    """Insert prepared Library tiles by campaign and ordinal and lock conflicts."""
+    inserted: set[tuple[UUID, UUID]] = set()
+    for start in range(0, len(rows), _CARRY_BATCH):
+        batch = rows[start : start + _CARRY_BATCH]
+        names = tuple(batch[0])
+        tiles = sa.values(
+            *(sa.column(name, CampaignTask.__table__.c[name].type) for name in names),
+            name="scored_tiles",
+        ).data([tuple(row[name] for name in names) for row in batch])
+        result = await session.execute(
+            insert(CampaignTask)
+            .from_select(
+                names,
+                sa.select(*tiles.c).order_by(tiles.c.campaign_id, tiles.c.ordinal),
+            )
+            .on_conflict_do_update(
+                index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+                # Postgres locks conflicts even when the UPDATE's WHERE refuses them.
+                set_={"state": CampaignTask.state},
+                where=sa.false(),
+            )
+            .returning(CampaignTask.campaign_id, CampaignTask.task_id)
+        )
+        inserted.update(result.tuples())
+    return inserted
+
+
+async def adopt_follow_tiles(
+    session: AsyncSession,
+    pairs: Collection[tuple[UUID, UUID]],
+    *,
+    refused_grades: Mapping[tuple[UUID, UUID, UUID], Any] | None = None,
+) -> set[UUID]:
+    """Re-read fitting scores for exact pairs under the follow's campaign holds."""
+    return await _adopt_open_tasks(
+        session, _follow_open_tiles(pairs), follow=True, refused_grades=refused_grades
+    )
+
+
+async def adopt_scored(
+    session: AsyncSession,
+    campaign_ids: Collection[UUID] | None = None,
+    *,
+    starting: _Locked | None = None,
+    skip_locked: bool = False,
+    ordinals: Collection[int] | None = None,
+) -> set[UUID]:
+    """Carry counted scores matching the campaign setup and benchmark onto open tasks.
+    With *ordinals*, consider only those existing open tiles."""
+    # A task fix moves open tiles under the campaign's row lock, so each campaign is
+    # held before the tiles `_carry` writes are read.
+    scope = await hold_campaigns(session, campaign_ids)
+    open_tiles = (
+        sa.select(Campaign.campaign_id, CampaignTask.task_id)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .where(scope, CampaignTask.state == "open")
+    )
+    if ordinals is None:
+        # Library stores only held tasks, while Community has a row for each task.
+        held = aliased(CampaignTask, name="held_tile")
+        unmaterialized = (
+            sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+            )
+            .where(
+                scope,
+                ~sa.exists().where(
+                    held.campaign_id == Campaign.campaign_id,
+                    held.task_id == CanonicalDatasetTask.task_id,
+                ),
+            )
+        )
+        open_tasks = sa.union_all(open_tiles, unmaterialized).subquery("open_tasks")
+    else:
+        open_tasks = open_tiles.where(CampaignTask.ordinal.in_(ordinals)).subquery(
+            "open_tasks"
+        )
+    return await _adopt_open_tasks(
+        session, open_tasks, starting=starting, skip_locked=skip_locked
+    )
+
+
+async def _adopt_open_tasks(
+    session: AsyncSession,
+    open_tasks: sa.Subquery,
+    *,
+    starting: _Locked | None = None,
+    skip_locked: bool = False,
+    follow: bool = False,
+    refused_grades: Mapping[tuple[UUID, UUID, UUID], Any] | None = None,
+) -> set[UUID]:
+    """Pick and write the same scores for the sweep, admission and score events."""
+    rows = [
+        row
+        for statement in _outside_score_reads(open_tasks)
+        for row in await session.execute(statement)
+    ]
+    found = _pick_outside_scores(
+        rows,
+        starting,
+        follow_session=session if follow else None,
+        refused_grades=refused_grades,
+    )
     filled: set[UUID] = set()
-    for campaign, picked in found.values():
+    for _, (campaign, picked) in sorted(found.items()):
         options, judge, _ = starting or _locked(campaign.setup)
         if picked and await _carry(
             session,
@@ -1746,13 +2173,14 @@ async def _end(
     from ge_api.services.score_projection import project_before_locks
 
     # Every earlier lock stage is taken before the first campaign row.
-    deferred = await project_before_locks(session, defer=closed is not None)
     if closed is not None:
         # Local: custom_benchmarks imports this module. The follow locks these rows with
         # the touched ones in one id-sorted FOR UPDATE; the lock below finds them held.
         from ge_api.services.custom_benchmarks import follow_closed
 
-        await follow_closed(session, closed, ids, deferred=deferred)
+        await follow_closed(session, closed, ids)
+    else:
+        await project_before_locks(session)
     await lock_campaigns(session, ids, ending=True)
     live = []
     for campaign in campaigns:

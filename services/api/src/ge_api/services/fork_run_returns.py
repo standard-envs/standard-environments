@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     TaskRunReturn,
 )
 from ge_api.services.fork_lineage import unedited_forks
+from ge_api.services.lock_order import lock_families
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -108,6 +109,8 @@ async def return_runs(
         .returning(TaskRunReturn.fork_task_id)
     )
     if inserted is not None:
+        # The parent drain can carry this fork's vote before the return is visible.
+        await lock_families(session, [(parent.org, parent.name), (fork.org, fork.name)])
         _refresh_family(session, parent.org, parent.name)
     # Commit, then revalidate: whichever of this and an image re-import commits second
     # removes the other's stale return, so a row gone by the read below is refused.

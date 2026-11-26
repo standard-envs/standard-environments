@@ -496,9 +496,11 @@ The control worker also runs the campaign follow consumer (`campaign_follows`,
 `okf/architectures/campaigns.md`, added 2026-11-24) in the same `consumers` map, on the same
 `serve_asks` loop. It subscribes to `queue:campaign-follows`, which each insert into
 `campaign_follow_asks` sends, and it asks for nothing at its first pass, since every ask is
-already a stored row. It drains at startup, on reconnect and on each notice, finishing each ask
-in its own commit. It has no rest after work, and a pass with a failed ask rests one to 30
-seconds, doubling, keeping that ask. A shared worker does not start it.
+already a stored row. Before reading eligibility and locking campaign tiles, the consumer
+locks the ask's task families and the parent and fork families reached by those jobs and returns.
+It drains at startup, on reconnect and on each notice, finishing each ask in its own commit.
+It has no rest after work, and a pass with a failed ask rests one to 30 seconds, doubling,
+keeping that ask. A shared worker does not start it.
 
 It runs the comparison ask consumer (`comparison_asks`, `okf/architectures/live-events.md`,
 added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which each insert into
