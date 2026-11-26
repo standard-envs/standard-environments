@@ -438,7 +438,7 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
 
 async def test_a_driver_error_other_than_the_bind_limit_is_sent_once():
     """asyncpg's "another operation is in progress" under the adapter's InterfaceError
-    leaves after one send; a classifier widened to it (always, or by type) sends 3."""
+    leaves after one send; widening the check (always, or by type) sends it again."""
     cause = asyncpg.exceptions.InterfaceError(
         "cannot perform operation: another operation is in progress"
     )

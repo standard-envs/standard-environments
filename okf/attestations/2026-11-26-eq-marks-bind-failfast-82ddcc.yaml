@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-bind-failfast"
+  at: "2026-11-26T14:28:59.355184Z"
+  kind: reread
+  status: pass
+  method: "reread the 'When a board is marked' bind-split paragraph against analyze_parts.py _read_change arms (unnest of three array binds), _answered and _too_many_binds at 8d21238154"
+  details: "Says any other driver error leaves from the first send unsplit, and one builder's arm never needs a split since its keys bind as three arrays"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/marks-bind-failfast"
+  at: "2026-11-26T14:30:19.168811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only through its dependency on analyze-board.md; searched campaigns.md for _answered, bind, InterfaceError and 'asked in halves'; its only matches (lines 124, 128, 132) use 'bind' for binding tasks to a group, not query parameters; the rest of the note was not read"
+  details: "No change: the marks bind-split paragraph it depends on gained one sentence on fail-fast errors"
