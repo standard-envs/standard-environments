@@ -142,8 +142,9 @@ the token fresh, which is why such a launch failed once and worked on the second
 
 - Refresh and preflight share one code path and one health derivation;
   the settings page, the run path and the CLI keep giving the same answer.
-- The token endpoint and client id are Codex constants recorded from the
-  installed binary; a Codex release that changes them turns every refresh
+- The token endpoint is a Codex constant recorded from the installed binary,
+  and the client id is read from each stored sign-in (`codex_client_id`), as
+  Decision 1 says; a Codex release that moves the endpoint turns every refresh
   into a logged refusal, not a silent expiry.
 - Other subscription providers join by adding a `SUBSCRIPTION_REFRESH` row;
   `REFRESHABLE` and the preflight read the rows. Codex and Grok are

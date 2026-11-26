@@ -9,9 +9,9 @@
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:03.547536Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the whole note. Checked against code: the mise task name, job_prepare_wait in activities.py and job_workflow.py, the git history of job_prepare_once and the single-look patch, that all three covers globs match files, and that the dispatcher workflow and the temporal-server runbook exist. Not re-checked: decision 3's stage-aware retry claims and the 2026-09-25 status's ge-dev-pg hosting claim. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "Names the mise temporal task; records that job_prepare_wait superseded the prepare loop (#1300) and that #1627 deleted job_prepare, job_prepare_once and the single-look patch; the Skill2Env paragraph is past tense with its removal (#2571)."
+  details: "Names the mise temporal task; records that job_prepare_wait superseded the prepare loop (#1300) and that #1627 deleted job_prepare, job_prepare_once and the single-look patch; the Skill2Env paragraph is past tense with its removal (#2571).\nRetraction: Retraction: Devin found the superseded-wait paragraph described the wake wait as unconditional; JobWorkflow waits only when job_prepare_wait returns true."
 - note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:06.002675Z"
@@ -23,9 +23,9 @@
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:09.331117Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read from Status to the end. Checked against code: SUBSCRIPTION_REFRESH rows (codex and xai), refresh_codex_auth_json and refresh_grok_session, the token URLs, CredentialPreflight.cover, reresolve_for_retry, _capture_log_redaction_context, migration 20260929_log_redaction_by_pattern.py, and run-submission.md's account of the removal. Not checked: the exact lead and duration figures in decisions 1 and 2. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
-  details: "Adds that since 2026-09-29 new runs keep no credential copy and their logs are scrubbed on read, as ADR-0009 already says; the Skill2Env section is past tense with its removal (#2571)."
+  details: "Adds that since 2026-09-29 new runs keep no credential copy and their logs are scrubbed on read, as ADR-0009 already says; the Skill2Env section is past tense with its removal (#2571).\nRetraction: Retraction: Devin found the Consequences bullet still called the client id a Codex constant; codex_client_id reads it from each stored sign-in."
 - note: "okf/adrs/adr-0011-main-vm-hosting.md"
   by: "claude/docs/okf-adr-drift"
   at: "2026-11-26T13:06:11.705374Z"
@@ -40,3 +40,17 @@
   status: pass
   method: "Read the whole note. The only claim it makes about the current system is the roster and catalog count sentence; I computed both from code with uv run (AgentFactory._AGENT_MAP 46, CUSTOM_AGENT_BINDINGS 12, no name overlap, 58 total; list_agent_catalog() 72 = 46 harbor_native + 26 benchmark_native). Every other figure is a dated result of the 2026-09-10 runs or a dated attestation and was left alone. Frontmatter covers and sources paths all exist. A Sonnet subagent did this read against origin/main; Claude reviewed the diff and confirmed the #1451 and #1632 dates in git history."
   details: "The current roster is 58 (46 built-ins and 12 direct policies) and the catalog 72, with the figures at the time of these runs kept."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/docs/okf-adr-drift"
+  at: "2026-11-26T13:19:53.180552Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (93 lines) after the fix. Checked the PREPARE branch of JobWorkflow (wait only when job_prepare_wait returns true), the prepare_wait activity docstring, JobDispatcherWorkflow, the mise temporal task, that job_prepare and job_prepare_once are gone from the worker, and that the three linked notes exist."
+  details: "The superseded-wait paragraph now says the workflow waits for a wake only while preparation is pending, and moves on to the next phase once it is done."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/docs/okf-adr-drift"
+  at: "2026-11-26T13:19:54.335551Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body (lines 39-181) after the fix. Checked codex_client_id and CODEX_TOKEN_URL in oauth_refresh.py, SUBSCRIPTION_REFRESH, SubscriptionRefresh, covers_run, refresh_grok_session, reresolve_for_retry, CredentialPreflight.cover, _capture_log_redaction_context, log_redaction_by_pattern, REFRESHABLE, and phase_seconds and trial_waves in shape.py all exist. Dated history paragraphs were not re-proved against old commits."
+  details: "The Consequences bullet now says only the token endpoint is a Codex constant and the client id comes from each stored sign-in, matching Decision 1."
