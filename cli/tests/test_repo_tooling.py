@@ -796,7 +796,7 @@ def _view_width(view_box: str) -> float | None:
     """Width of a viewBox wherever its corner sits, or None when SVG would not draw it.
     Its ASCII numbers may take a sign, fraction or exponent."""
     # SVG 1.1's <number> needs a digit after a decimal point, so "1280." is refused;
-    # only transform's own grammar takes it (PR 2832 review round 4).
+    # only transform's own grammar takes it.
     num = r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)"
     ws = r"[ \t\r\n]"
     sep = rf"(?:{ws}+,?{ws}*|,{ws}*)"
@@ -965,6 +965,33 @@ def test_okf_system_design_scroll_boxes_take_keyboard_focus() -> None:
     assert found == scrollers
 
 
+def _edge_segments(path: str) -> list[tuple[float, float, float, float]]:
+    """Boxes of an edge path's straight runs; only M, H and V may appear, each with
+    exactly the numbers it takes, so a run this reader would skip fails instead."""
+    assert set(re.findall(r"[A-Za-z]", path)) <= {"M", "H", "V"}, path
+    x = y = 0.0
+    segments = []
+    for move, value in re.findall(r"([MHV])([^MHV]*)", path):
+        to = [float(v) for v in re.findall(r"-?[\d.]+", value)]
+        assert len(to) == (2 if move == "M" else 1), path
+        if move == "M":
+            x, y = to
+            continue
+        nx, ny = (to[0], y) if move == "H" else (x, to[0])
+        segments.append((min(x, nx), min(y, ny), max(x, nx), max(y, ny)))
+        x, y = nx, ny
+    return segments
+
+
+def test_okf_edge_segments_refuse_a_run_they_would_skip() -> None:
+    """H and V take one number and M two, so a repeated or missing number fails
+    instead of dropping a run the clearance check would never see."""
+    assert _edge_segments("M0 0 H100 V50") == [(0, 0, 100, 0), (100, 0, 100, 50)]
+    for path in ("M0 0 H100 200 V50", "M0 0 V", "M0 H100"):
+        with pytest.raises(AssertionError):
+            _edge_segments(path)
+
+
 def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
     """No arrow label or group heading on the system design map touches an arrow's
     line, except the arrow a label names (the last one drawn before it)."""
@@ -985,18 +1012,7 @@ def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
     for name, attrs, text in drawing:
         classes = attrs.get("class", "").split()
         if name == "path" and classes[:1] == ["edge"]:
-            path = attrs["d"]
-            assert set(re.findall(r"[A-Za-z]", path)) <= {"M", "H", "V"}, path
-            x = y = 0.0
-            segments = []
-            for move, value in re.findall(r"([MHV])([^MHV]*)", path):
-                to = [float(v) for v in re.findall(r"-?[\d.]+", value)]
-                if move == "M":
-                    x, y = to
-                    continue
-                nx, ny = (to[0], y) if move == "H" else (x, to[0])
-                segments.append((min(x, nx), min(y, ny), max(x, nx), max(y, ny)))
-                x, y = nx, ny
+            segments = _edge_segments(attrs["d"])
             edges.append((number(classes, "stroke-width") / 2, segments))
             continue
         if name != "text" or classes[:1] not in (["h"], ["lbl"]):
