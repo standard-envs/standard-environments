@@ -51,8 +51,8 @@ async def _lend(session, owner, task):
 
 
 async def _grant(client, lender, sharer, grantee, *, grant):
-    """Grant *grantee* a View share of *lender* through its route, or revoke it, as
-    *sharer*; a refusal is a setup stop."""
+    """Grant *grantee* (who holds EMAIL) a View share of *lender* through its route, or
+    revoke it, as *sharer*; a refusal is a setup stop."""
     path = f"/custom-benchmarks/{lender.benchmark_id}/shares"
     if grant:
         response = await client.put(

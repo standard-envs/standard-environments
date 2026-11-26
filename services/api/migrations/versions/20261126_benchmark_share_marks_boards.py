@@ -12,11 +12,16 @@ branch_labels = None
 depends_on = None
 
 #: The event and transition-table pairs, stated once in the task-share migration.
+# Review finding shown invalid (2026-11-26): run_path is the repo idiom; fourteen
+# other migrations load a sibling's names with it; a copy would state them twice.
 EVENTS = run_path(str(Path(__file__).with_name("20261126_task_share_marks_boards.py")))[
     "EVENTS"
 ]
 
 #: Every member's family with no job, so each whole family is marked.
+# Review finding shown invalid (2026-11-26): a benchmark delete may drop the members
+# first and queue nothing, but a viewer who lost a member reads live
+# (`viewer_may_read_stored_page` and `answer_from_store`, stored_leaderboard.py).
 FAMILIES = (
     "SELECT t.org, t.name, NULL::uuid FROM changed c"
     " JOIN custom_benchmark_tasks m ON m.benchmark_id = c.benchmark_id"

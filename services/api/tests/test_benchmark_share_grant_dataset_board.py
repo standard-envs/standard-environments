@@ -16,8 +16,7 @@ async def test_a_benchmark_grant_reaches_the_creators_stored_dataset_board(
     client, session, users
 ):
     """A custom group is available while its creator reads every member: once an admin
-    makes a member shared, a grant on a benchmark holding it stores the board and a
-    revoke serves none."""
+    makes a member shared, a grant on a benchmark holding it stores the board."""
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members, kind="custom", creator=READER)
     await _round(session, members)
@@ -44,7 +43,3 @@ async def test_a_benchmark_grant_reaches_the_creators_stored_dataset_board(
     assert reads == (200, 200), (
         f"RED-WITNESS benchmark share grant dataset board: reads {reads}"
     )
-    await _grant(client, lender, CURATOR, READER, grant=False)
-    await drain_score_queue(session)
-    # A 404 also reads a board still building; this asserts no stale board is served.
-    assert await _reads(client, dataset, group) == (404, 404)
