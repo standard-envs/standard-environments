@@ -1,0 +1,41 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T09:13:52.720455Z"
+  kind: reread
+  status: unknown
+  method: "Reread the two bullets added to analyze-board.md (a task share is granted or revoked, and the sentence added to the public-pool bullet in the later section) against migration 20261126_task_share_marks_boards.py (EVENTS insert and delete only, COLUMNS task_id, FAMILIES the shared version family with a null job, the no-UPDATE comment), visibility.grant_share (a repeat grant sets only can_edit and granted_by, lines 365-375), analyze_stats.BOARD_OWNERS (a benchmark row and a dataset row) and mark_family_boards (loops BOARD_OWNERS). Not done: the witness final re-grant assertion has not been run on this head, so the claim that a share change marks the boards is from reading plus the trigger tests, not a passing board test; the rest of the note was not read."
+  details: "Adds that a task share insert or delete queues the shared version family and marks the boards that count it, benchmark and dataset alike, and why an update has no trigger.\nRetraction: Retracted: the 09:13 reread named the dataset board as marked the same way as a benchmark board, which no test shows, and said the witness had not run; the 09:24 reread replaces it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T09:13:53.866332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for task_shares, task share, grant_share, score_refresh_insert, score_refresh_delete and visibility trigger: no hits for a share trigger. Not read: the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T09:24:02.811404Z"
+  kind: reread
+  status: pass
+  method: "Reread the two share passages in analyze-board.md (the 'task share is granted or revoked' bullet and the sentence in the public-pool bullet) against migration 20261126_task_share_marks_boards.py (INSERT and DELETE only, COLUMNS task_id, FAMILIES the shared version's family with a null job), visibility.grant_share (a repeat grant sets only can_edit and granted_by) and analyze_stats.mark_family_boards (the loop over BOARD_OWNERS). Ran the witness test_share_grant_owner_board.py on ec327aee31, where it passed through its final stored-equals-live check, and the same test on main's source, where it failed there; its two final assertions were tightened afterwards and have not been run. No test builds a dataset board for a share change. The rest of the note was not read."
+  details: "Says a task share insert or delete queues the shared version's family, that the drain marks every board kind holding it, that no test builds a dataset board for it, and why an update has no trigger."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T10:39:28.248809Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'task share is granted or revoked' bullet in analyze-board.md against migration 20261126_task_share_marks_boards.py (QUEUE_SHARED inserts the distinct org and name of each stored task_shares row, run in upgrade() after the two triggers) and the score_refresh_queue table (identity key and a plain family index, no unique key, so the insert cannot conflict). Not done: the new backfill witness test_the_upgrade_queues_the_family_of_each_existing_share has not been run, so that a stored share's family is queued on upgrade is from reading, not a passing test; the drain's marking of the boards that hold the queued family was not re-read in this pass; the rest of the note was not read."
+  details: "Adds that the migration queues the family of every share already stored, as a new grant does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T11:11:45.104524Z"
+  kind: reread
+  status: unknown
+  method: "Reread the sentence added to the public-pool bullet in analyze-board.md (a share cannot move a dataset group's board) against dataset_leaderboard.py community_scope (rounds: the members join plus public_task_trial_clause) and creator_scope (the same, or the creator's own run through group_job_membership), visibility.public_task_clause (benchmark, or listed and accepted) and run_group_membership.group_job_membership; none of them names task_shares. Also ran a throwaway probe, not committed, on local head eb8d9581bc (since dropped): a creator's own run of another author's shared older version counted on their custom dataset group's live and stored pages with no share, and through grant, revoke and re-grant, stored equal to live. Not done: returned_fork() was not read; public community groups, a viewer other than the creator and another person's trial were not probed; trial_visible_to's own-trial branch was not read; the rest of the note was not read."
+  details: "Replaces the sentence that no test builds a dataset board for a share change with why a share cannot move a dataset group's board.\nRetraction: Retracted after a review thread (WoFl) showed the sentence overbroad: the probe tested which trials a custom dataset group counts and never whether the group is available to its creator, so a share can still move that board.\nRetracts the 11:11 reread that said a share cannot move a dataset group's board."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/share-grant-marks-board"
+  at: "2026-11-26T11:35:06.283138Z"
+  kind: reread
+  status: pass
+  method: "Reread the rewritten dataset-group sentences in the public-pool bullet of analyze-board.md against dataset_leaderboard.py community_scope and creator_scope (no share branch); analyze_stats._refresh_dataset_group (a custom group is scored as its creator, a refused group's row is dropped) and _dataset_boards (a held dataset's header board keeps it in the rebuild); leaderboard_groups group_unavailable and dataset_groups._members (visible_to); task_access.visible_to (the share branch, and a visitor reads only benchmark); visibility.set_visibility and grant_share, and routers/tasks.py update_visibility and create_share (no guard on a dataset member); stored_leaderboard.viewer_reads_dataset_page and analyze_stats._checked_dataset (the Analyze read has no availability check). Not done: no run of the new witness test_share_grant_dataset_board.py on this head, so a grant storing the board and a revoke dropping it is from reading, not a passing test; no dataset with a share-scoped member was observed (dataset_groups.py records every member visible to visitors on 2026-10-28); the public-group sentence is from task_access.py alone and untested; the rest of the note was not read."
+  details: "Replaces the sentence that a share cannot move a dataset group's board: a share adds no trial, but decides whether a custom group is available to its creator."
