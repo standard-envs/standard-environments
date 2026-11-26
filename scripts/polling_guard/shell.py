@@ -9,6 +9,13 @@ from pathlib import Path
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.python import scan_python
 
+#: Marks a quoted character in the guard reader's masked text.
+QUOTED = "\x01"
+#: Marks a quoted space, which is text rather than a word boundary.
+QUOTED_SPACE = "\x02"
+#: Marks an opaque parameter expansion, whose value is not read.
+PARAM = "\x03"
+
 
 def escaped(source: str, offset: int) -> bool:
     """Return whether a character has an odd number of preceding backslashes."""
@@ -33,15 +40,15 @@ def shell_closing(source: str, start: int, left: str, right: str) -> int:
     return len(source)
 
 
-def arithmetic_end(source: str) -> int:
+def arithmetic_end(source: str, quoted_newlines: bool = False) -> int:
     """Find a simple arithmetic expansion's end, skipping nested commands."""
     offset, depth = 3, 2
     while offset < len(source) and depth:
         if source.startswith("$(", offset):
             if source.startswith("$((", offset):
-                length = arithmetic_end(source[offset:])
+                length = arithmetic_end(source[offset:], quoted_newlines)
             else:
-                masked = mask_shell(source[offset:])
+                masked = mask_shell(source[offset:], quoted_newlines=quoted_newlines)
                 end = shell_closing(masked, 1, "(", ")")
                 length = end + 1
             offset += length
@@ -53,7 +60,11 @@ def arithmetic_end(source: str) -> int:
 
 
 def mask_parameter(
-    source: str, *, words: bool = False, outer_double: bool = False
+    source: str,
+    *,
+    words: bool = False,
+    outer_double: bool = False,
+    quoted_newlines: bool = False,
 ) -> tuple[str, int] | None:
     """Mask a parameter expansion's data while retaining command substitutions."""
     masked = ["\n" if char == "\n" else " " for char in source]
@@ -62,7 +73,15 @@ def mask_parameter(
     offset, quote = 2, ""
     while offset < len(source):
         char = source[offset]
+        if quoted_newlines and (quote or outer_double) and char == "\n":
+            masked[offset] = QUOTED if not words else " "
         if char == "\\":
+            if (
+                quoted_newlines
+                and source[offset + 1 : offset + 2] == "\n"
+                and (quote or outer_double)
+            ):
+                masked[offset + 1] = " "
             offset += 2
             continue
         if char in {"'", '"'} and not (char == "'" and outer_double and not quote):
@@ -74,7 +93,10 @@ def mask_parameter(
             continue
         if quote != "'" and source.startswith("${", offset):
             nested = mask_parameter(
-                source[offset:], words=words, outer_double=outer_double or quote == '"'
+                source[offset:],
+                words=words,
+                outer_double=outer_double or quote == '"',
+                quoted_newlines=quoted_newlines,
             )
             if nested is None:
                 return None
@@ -84,14 +106,22 @@ def mask_parameter(
             continue
         if quote != "'" and source.startswith("$(", offset):
             if source.startswith("$((", offset):
-                length = arithmetic_end(source[offset:])
-                text = mask_shell(source[offset : offset + length], words=words)
+                length = arithmetic_end(source[offset:], quoted_newlines)
+                text = mask_shell(
+                    source[offset : offset + length],
+                    words=words,
+                    quoted_newlines=quoted_newlines,
+                )
             else:
-                text = mask_shell(source[offset:], words=words)
-                end = shell_closing(text, 1, "(", ")")
-                if end == len(text):
+                span = _substitution_end(source, offset)
+                if span is None:
                     return None
-                length = end + 1
+                length = span - offset
+                text = mask_shell(
+                    source[offset : offset + length],
+                    words=words,
+                    quoted_newlines=quoted_newlines,
+                )
             masked[offset : offset + length] = text[:length]
             offset += length
             continue
@@ -101,7 +131,60 @@ def mask_parameter(
     return None
 
 
-def mask_shell(source: str, *, words: bool = False) -> str:
+def _substitution_end(source: str, offset: int) -> int | None:
+    """The index just past the `)` closing the `$(` at `offset`, or None."""
+    depth, index, quote = 1, offset + 2, ""
+    while index < len(source):
+        char = source[index]
+        if char == "\\" and quote != "'":
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char == "#" and (index == 0 or source[index - 1] in " \t\n;&|("):
+            end = source.find("\n", index)
+            index = len(source) if end == -1 else end
+            continue
+        elif char in {"'", '"'}:
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return index + 1
+        index += 1
+    return None
+
+
+def _plain_span(source: str, offset: int) -> int | None:
+    """The quote closing the span at `offset` if its text is plain, else None."""
+    quote = source[offset]
+    index = offset + 1
+    while index < len(source):
+        char = source[index]
+        if char in "\\$`\n;&|(){}<>":
+            return None
+        if char == quote:
+            return index
+        index += 1
+    return None
+
+
+def _odd_dollars(source: str, offset: int) -> bool:
+    """Whether an odd number of unescaped `$` directly precede `offset`."""
+    run = 0
+    back = offset - 1
+    while back >= 0 and source[back] == "$" and not escaped(source, back):
+        run += 1
+        back -= 1
+    return run % 2 == 1
+
+
+def mask_shell(
+    source: str, *, words: bool = False, quoted_newlines: bool = False
+) -> str:
     """Mask quoted data and comments, keeping substitutions and optional word slots."""
     # Backtick substitutions execute, but their grammar requires manual review.
     masked = ["\n" if char == "\n" else " " for char in source]
@@ -111,32 +194,48 @@ def mask_shell(source: str, *, words: bool = False) -> str:
     offset = 0
     while offset < len(source):
         char = source[offset]
-        if words and quote and char == "\n":
+        if (words or quoted_newlines) and quote and char == "\n":
             masked[offset] = " "
         if quote == "'":
             if char == quote:
                 quote = ""
+                if quoted_newlines and not words:
+                    masked[offset] = char if char in "$`" else QUOTED
+            elif quoted_newlines and not words:
+                masked[offset] = char if char in "$`" else QUOTED
         elif char == "\\":
-            if not quote and offset + 1 < len(source):
+            if quoted_newlines and not words and quote:
+                masked[offset : offset + 2] = [QUOTED, QUOTED]
+            elif not quote and offset + 1 < len(source):
                 masked[offset : offset + 2] = source[offset : offset + 2]
-            elif words and source[offset + 1 : offset + 2] == "\n":
+            elif (words or quoted_newlines) and source[offset + 1 : offset + 2] == "\n":
                 masked[offset + 1] = " "
             offset += 2
             continue
         elif source.startswith("${", offset):
             parameter = mask_parameter(
-                source[offset:], words=words, outer_double=quote == '"'
+                source[offset:],
+                words=words,
+                outer_double=quote == '"',
+                quoted_newlines=quoted_newlines,
             )
             if parameter is not None:
                 text, length = parameter
-                masked[offset : offset + length] = text
+                if quoted_newlines and not words:
+                    masked[offset : offset + length] = [PARAM] * length
+                else:
+                    masked[offset : offset + length] = text
                 offset += length
                 continue
-        elif source.startswith("$((", offset):
+        elif source.startswith("$((", offset) and not (
+            quoted_newlines and quote == '"'
+        ):
             end, depth = offset + 3, 2
             while end < len(source) and depth:
                 if source.startswith("$(", end) and not source.startswith("$((", end):
-                    nested = mask_shell(source[end:], words=words)
+                    nested = mask_shell(
+                        source[end:], words=words, quoted_newlines=quoted_newlines
+                    )
                     stop = shell_closing(nested, 1, "(", ")")
                     length = stop + 1
                     masked[end : end + length] = nested[:length]
@@ -146,7 +245,7 @@ def mask_shell(source: str, *, words: bool = False) -> str:
                 end += 1
             offset = end
             continue
-        elif source.startswith("$(", offset):
+        elif source.startswith("$(", offset) and not (quoted_newlines and quote == '"'):
             masked[offset : offset + 2] = "$("
             contexts.append((quote, parentheses))
             quote, parentheses = "", 1
@@ -155,7 +254,7 @@ def mask_shell(source: str, *, words: bool = False) -> str:
         elif (
             not quote
             and source.startswith("$'", offset)
-            and not (offset and source[offset - 1] == "$")
+            and not _odd_dollars(source, offset)
         ):
             masked[offset] = "$"
             if words:
@@ -168,15 +267,34 @@ def mask_shell(source: str, *, words: bool = False) -> str:
                 if source[end] == "'":
                     break
                 end += 1
-            for position in range(offset + 1, min(end, len(source))):
-                if source[position] == "\n":
+            for position in range(offset + 1, min(end + 1, len(source))):
+                if quoted_newlines and not words:
+                    masked[position] = (
+                        source[position] if source[position] in "$`" else QUOTED
+                    )
+                elif source[position] == "\n":
                     masked[position] = " "
             offset = end + 1
             continue
         elif quote:
             if char == quote:
                 quote = ""
+                if quoted_newlines and not words:
+                    masked[offset] = char if char in "$`" else QUOTED
+            elif quoted_newlines and not words:
+                masked[offset] = char if char in "$`" else QUOTED
         elif char in {"'", '"'}:
+            if quoted_newlines and not words:
+                close = _plain_span(source, offset)
+                if close is not None:
+                    masked[offset] = QUOTED
+                    masked[close] = QUOTED
+                    for position in range(offset + 1, close):
+                        char = source[position]
+                        masked[position] = QUOTED_SPACE if char.isspace() else char
+                    offset = close + 1
+                    continue
+                masked[offset] = QUOTED
             literal = re.match(r"(['\"])((?:/[^\s'\"]*/)?sleep)\1", source[offset:])
             if literal:
                 start = offset + 1
@@ -236,7 +354,7 @@ def _ansi_c(word: str) -> str | None:
             if not digits:
                 return None
             value = int(digits[0], 16)
-            if value in {0, *range(0x80, 0x100)}:
+            if value == 0 or value > 0x7F:
                 return None
             out.append(chr(value))
             index += 2 + len(digits[0])
@@ -635,6 +753,8 @@ def python_sites(path: str, source: str) -> Counter[Site]:
 # are not command positions: caps there need manual review, as the runbook says.
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+#: Marks a word that is a redirect operator, not a filename that spells one.
+SHELL_OPERATOR = "\x04"
 
 
 def shell_commands(source: str) -> list[list[str]]:
@@ -647,10 +767,11 @@ def shell_commands(source: str) -> list[list[str]]:
             SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS for word in words
         )
 
-    masked = mask_shell(mask_heredocs(source))
+    masked = mask_shell(mask_heredocs(source), quoted_newlines=True)
     commands: list[list[str]] = [[]]
     word: list[str] = []
     conditional = False
+    escaped_word = False
     tail = ""
     index = 0
     while index < len(masked):
@@ -658,7 +779,8 @@ def shell_commands(source: str) -> list[list[str]]:
         if char == "\\" and index + 1 < len(masked):
             if masked[index + 1] != "\n":
                 word.append(masked[index + 1])
-            tail = ""
+                escaped_word = True
+                tail = ""
             index += 2
             continue
         if conditional:
@@ -710,6 +832,7 @@ def shell_commands(source: str) -> list[list[str]]:
                     conditional = True
                 else:
                     commands[-1].append(text)
+                escaped_word = False
             if char == "\n" and commands[-1]:
                 commands.append([])
             tail = ""
@@ -723,10 +846,49 @@ def shell_commands(source: str) -> list[list[str]]:
                     conditional = True
                 else:
                     commands[-1].append(text)
+                escaped_word = False
             if commands[-1]:
                 commands.append([])
             tail = ""
             index += 1
+            continue
+        if char in "<>" and masked.startswith(char + "(", index):
+            word.append(char + "(")
+            tail = "("
+            index += 2
+            continue
+        if char in "<>":
+            previous = commands[-1][-1] if commands[-1] else ""
+            prefix = ""
+            if word == ["&"] and not escaped_word:
+                prefix, word = "&", []
+            elif word and all(part.isdigit() for part in word) and not escaped_word:
+                if previous.endswith((">&", "<&")):
+                    text = "".join(word)
+                    word = []
+                    commands[-1].append(text)
+                else:
+                    prefix, word = "".join(word), []
+            elif word:
+                text = "".join(word)
+                word = []
+                if text == "[[" and first_word(commands[-1]):
+                    conditional = True
+                    continue
+                commands[-1].append(text)
+            escaped_word = False
+            operator = [prefix, char]
+            index += 1
+            while index < len(masked) and masked[index] in "<>&|":
+                operator.append(masked[index])
+                index += 1
+            text = "".join(operator)
+            previous = commands[-1][-1] if commands[-1] else ""
+            if not prefix and previous.startswith(SHELL_OPERATOR):
+                commands[-1][-1] = previous + text
+            else:
+                commands[-1].append(SHELL_OPERATOR + text)
+            tail = text[-1]
             continue
         word.append(char)
         tail = char

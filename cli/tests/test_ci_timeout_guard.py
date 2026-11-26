@@ -7,8 +7,12 @@ import pytest
 import yaml
 
 from scripts.polling_guard.shell import (
+    PARAM,
+    QUOTED,
+    QUOTED_SPACE,
     SHELL_ASSIGNMENT,
     SHELL_KEYWORDS,
+    SHELL_OPERATOR,
     shell_commands,
     unreadable_heredocs,
 )
@@ -223,14 +227,30 @@ _UV_OPTIONS = {
     "--with",
     "-p",
 }
-_REDIRECT_OPERATOR = re.compile(r"^\d*(?:[<>]|&>|>&)+$")
-_REDIRECT_TARGET = re.compile(r"^\d*(?:[<>]|&>|>&)")
 
 
-def _skip_options(words: list[str], index: int, values: set[str]) -> int:
-    """The index of the first word after the options that start at `index`."""
-    while index < len(words) and words[index].startswith("-") and words[index] != "-":
-        index += 2 if words[index] in values else 1
+def _word_text(raw: str) -> str:
+    """A word's text: the markers read as what they stand for."""
+    word = (
+        raw.removeprefix(SHELL_OPERATOR).replace(QUOTED, "").replace(QUOTED_SPACE, " ")
+    )
+    while word.startswith(PARAM):
+        word = word[len(PARAM) :]
+    while word.endswith(PARAM):
+        word = word[: -len(PARAM)]
+    return word.replace(PARAM, " ").strip(" ")
+
+
+def _skip_wrapper(words: list[str], index: int, values: set[str]) -> int:
+    """The first word after a wrapper's options and the redirects among them."""
+    while index < len(words):
+        word = _word_text(words[index])
+        if words[index].startswith(SHELL_OPERATOR):
+            index += 2
+        elif word.startswith("-") and word != "-":
+            index += 2 if word in values else 1
+        else:
+            return index
     return index
 
 
@@ -239,32 +259,72 @@ def _timeout_command(commands: list[list[str]]) -> bool:
     for words in commands:
         index = 0
         while index < len(words):
-            word = words[index]
-            if _REDIRECT_OPERATOR.match(word):
+            raw = words[index]
+            word = _word_text(raw)
+            if raw.startswith(SHELL_OPERATOR):
                 index += 2
                 continue
-            if _REDIRECT_TARGET.match(word):
-                index += 1
-                continue
-            if SHELL_ASSIGNMENT.match(word) or word in SHELL_KEYWORDS:
+            if SHELL_ASSIGNMENT.match(raw) or word in SHELL_KEYWORDS:
                 index += 1
                 continue
             if word == "for":
                 index += 2
                 continue
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?=\(", word):
+                close = next(
+                    (
+                        position
+                        for position, later in enumerate(words[index:], index)
+                        if later.endswith(")")
+                    ),
+                    None,
+                )
+                if close is None:
+                    break
+                index = close + 1
+                continue
             if word in _WRAPPER_LOOKUPS:
-                end = _skip_options(words, index + 1, set())
-                if any(
-                    option.startswith("-")
-                    and not option.startswith("--")
-                    and set(option[1:]) & _WRAPPER_LOOKUPS[word]
-                    for option in words[index + 1 : end]
-                ):
+                end = _skip_wrapper(words, index + 1, set())
+                lookup, position = False, index + 1
+                while position < end:
+                    option = _word_text(words[position])
+                    if words[position].startswith(SHELL_OPERATOR):
+                        position += 2
+                        continue
+                    if (
+                        option.startswith("-")
+                        and not option.startswith("--")
+                        and set(option[1:]) & _WRAPPER_LOOKUPS[word]
+                    ):
+                        lookup = True
+                        break
+                    position += 1
+                if lookup:
                     break
                 index = end
                 continue
+            if word == "env":
+                index += 1
+                assigned = False
+                while index < len(words):
+                    current = _word_text(words[index])
+                    if words[index].startswith(SHELL_OPERATOR):
+                        index += 2
+                    elif current.startswith("-") and current != "-":
+                        if assigned:
+                            break
+                        index += 2 if current in _WRAPPER_OPTIONS["env"] else 1
+                    elif SHELL_ASSIGNMENT.match(current) or (
+                        words[index][:1] in {QUOTED, PARAM}
+                        and not current.replace("$", "").replace("`", "")
+                    ):
+                        assigned = True
+                        index += 1
+                    else:
+                        break
+                continue
             if word in _WRAPPER_OPTIONS:
-                index = _skip_options(words, index + 1, _WRAPPER_OPTIONS[word])
+                index = _skip_wrapper(words, index + 1, _WRAPPER_OPTIONS[word])
                 continue
             if (
                 word == "uv"
@@ -275,7 +335,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                     "exec",
                 }
             ):
-                index = _skip_options(words, index + 2, _UV_OPTIONS)
+                index = _skip_wrapper(words, index + 2, _UV_OPTIONS)
                 continue
             if word == "timeout":
                 return True
@@ -286,6 +346,30 @@ def _timeout_command(commands: list[list[str]]) -> bool:
 def _shell_timeout(run: str) -> bool:
     """A command position whose first word is `timeout`, wherever the shell runs it."""
     return _timeout_command(shell_commands(run))
+
+
+def test_a_quoted_newline_does_not_split_a_command():
+    """A newline inside quoted data never starts a command, whatever the quoting."""
+    for run in (
+        "printf %s $$$'a\nb' timeout 5m",
+        "printf %s $$'a\nb' timeout 5m",
+        'printf %s "a\nb" timeout 5m',
+        'printf %s "a\\\nb" timeout 5m',
+        "printf %s ${x:-'a\nb'} timeout 5m",
+        "printf %s $(echo 'a\nb') timeout 5m",
+        "printf %s $$$$'a\\'b' timeout 5m",
+    ):
+        assert [command[0] for command in shell_commands(run)] == ["printf"], run
+
+
+def test_a_mixed_quoted_assignment_keeps_its_command():
+    """A quoted run inside an assignment does not split the word before `timeout`."""
+    assert _shell_timeout("X=\"a\"$'b' timeout 5m pytest")
+    assert _shell_timeout('X="a\nb" timeout 5m pytest')
+    assert _shell_timeout('X="${HOME}" timeout 5m pytest')
+    assert _shell_timeout("X=${x:-'a\\nb'} timeout 5m pytest")
+    assert _shell_timeout('X="a\\"b" timeout 5m pytest')
+    assert _shell_timeout('X="a\\tb" timeout 5m pytest')
 
 
 def test_only_command_positions_are_read():
@@ -299,8 +383,8 @@ def test_only_command_positions_are_read():
         "(( timeout + 1 ))",
         "[[ x == x && timeout == timeout ]]",
         "echo { timeout 5m pytest }",
-        'sudo -u "root" timeout 5m pytest',
-        '"timeout" 5m pytest',
+        '"echo" timeout',
+        '"$GITHUB_WORKSPACE/x.sh" timeout 5m',
     ):
         assert not _shell_timeout(run), run
 
@@ -308,11 +392,79 @@ def test_only_command_positions_are_read():
 def test_ambiguous_forms_fail_closed():
     """A form the reader cannot place behind a boundary fails closed for review."""
     for run in (
-        '"echo" timeout',
         "case $s in\n timeout | foo) echo hi ;;\nesac",
         "echo @(ok|timeout|error)",
     ):
         assert _shell_timeout(run), run
+
+
+def test_a_quoted_redirect_word_keeps_its_timeout():
+    """A quoted assignment or redirect word glued to a follower still runs `timeout`."""
+    quotes = ("$'a'", "'a'", '"a"', "a", '$"a"', '"${x}"', "${x:-'a'}")
+    glues = (
+        "",
+        "b",
+        '"b"',
+        "$'b'",
+        "2> err",
+        ">& err",
+        "> out",
+        "2>&1",
+        "<in",
+        ">>log",
+    )
+    for head in ("X=", "> ", ">", "2>", ">> ", "<"):
+        for quote in quotes:
+            for glue in glues:
+                run = f"{head}{quote}{glue} timeout 5m pytest"
+                assert _shell_timeout(run), run
+                if glue == "" or glue[0] in "<>2":
+                    spaced = f"{head}{quote} {glue} timeout 5m pytest".replace(
+                        "  ", " "
+                    )
+                    assert _shell_timeout(spaced), spaced
+
+
+def test_a_redirect_or_env_word_keeps_its_timeout():
+    """Descriptor duplication, `>|`, env operands and nested quotes keep it."""
+    for run in (
+        "2>&1>>log timeout 5m pytest",
+        ">\\> >out timeout 5m pytest",
+        "2>\\&>>log timeout 5m pytest",
+        ">&2>out timeout 5m pytest",
+        "1>&2<in timeout 5m pytest",
+        "<&0>&2 timeout 5m pytest",
+        ">| 'a' timeout 5m pytest",
+        '>| "a"> out timeout 5m pytest',
+        'env "X=a b" timeout 5m pytest',
+        'env "X=${HOME}" timeout 5m pytest',
+        "env -u Y 'X=$HOME' timeout 5m pytest",
+        "env -u Y 'X=a b' timeout 5m pytest",
+        "env -- X=1 timeout 5m pytest",
+        "env -i>log -- timeout 5m pytest",
+        "nice -n 5 >'a b' -- timeout 5m pytest",
+        "nohup >'a b' -- timeout 5m pytest",
+        "command >'a b' -- timeout 5m pytest",
+        'X="${x:-"a b"}" timeout 5m pytest',
+        '> "${x:+"a b"}"> out timeout 5m pytest',
+    ):
+        assert _shell_timeout(run), run
+    # A leading empty expansion is the command; a quoted name is not an assignment.
+    assert _shell_timeout("${PREFIX:-}timeout 5m pytest")
+    assert _shell_timeout("X=${x:-$(pwd)} timeout 5m pytest")
+    assert not _shell_timeout('"X=1" timeout 5m pytest')
+
+
+def test_a_redirect_filename_and_env_option_keep_their_meaning():
+    """An escaped digit is a filename and a redirect operand is not a lookup option."""
+    assert _shell_timeout(">\\1>out timeout 5m pytest")
+    assert _shell_timeout("command >-v timeout 5m pytest")
+    assert not _shell_timeout("env X=1 -u Y timeout 5m pytest")
+    # A backslash newline joins the descriptor to its redirect, and joins operators.
+    assert _shell_timeout("2\\\n>/dev/null timeout 5m pytest")
+    assert _shell_timeout(">\\\n>log timeout 5m pytest")
+    # Repeated quoted defaults with substitutions stay linear to mask.
+    assert not _shell_timeout('echo "${VAR:-$(pwd)}" ' * 20 + "timeout 5m pytest")
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -350,6 +502,23 @@ jobs:
         "env timeout 5m pytest",
         "FOO=1 BAR=2 timeout 5m pytest",
         "sudo -u root timeout 5m pytest",
+        'env "-i" timeout 5m pytest',
+        'X="a b" timeout 5m pytest',
+        'exec -a "a b" timeout 5m pytest',
+        '"timeout" 5m pytest',
+        '"time"out 5m pytest',
+        'sudo -u "root" timeout 5m pytest',
+        "exec -a $'ci' timeout 5m pytest",
+        "X=$'a'\"b\" timeout 5m pytest",
+        ">$'a'2> log timeout 5m pytest",
+        "2>& 1 timeout 5m pytest",
+        ">& build.log timeout 5m pytest",
+        "<& 0 timeout 5m pytest",
+        "timeout${TIMEOUT_SUFFIX:-}",
+        ">build\\& timeout 5m pytest",
+        "> $'build.log' timeout 5m pytest",
+        "X=\"a\"$'b' timeout 5m pytest",
+        "printf %s $$$$'a\\'; timeout 5m pytest",
         "time -p timeout 5m pytest",
         "xargs -n 1 timeout 5m pytest",
         "nice -n 10 timeout 5m pytest",
@@ -403,6 +572,14 @@ jobs:
         "command -v timeout",
         "command -p -v timeout",
         "echo @(a|b) timeout",
+        'command "-v" timeout',
+        '"time out" 5m pytest',
+        "time${sep:-_}out 5m pytest",
+        'time"stamp" timeout 5m pytest',
+        '"ti"me"stamp" timeout 5m pytest',
+        'printf %s "${x:-a\nb}" timeout 5m',
+        "printf %s $(( $(printf %s 'a\nb') )) timeout 5m",
+        'echo "a\nb" timeout 5m',
         "printf '%s\\n' @(timeout|foo)",
         "bash -c 'timeout 5m pytest'",
         "sh -c 'timeout 5m pytest'",

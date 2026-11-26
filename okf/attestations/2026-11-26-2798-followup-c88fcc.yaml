@@ -1,0 +1,84 @@
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T08:32:34.975444Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after adding the guard reader's quoted-newline masking, the $' word slot/blank, the $$$ exclusion and the hex range predicate; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "The guard reader masks quoted newlines so a quoted word never splits a command; no decode class changed."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T08:33:13.130783Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after adding the quoted-newline and bare-$ boundary line for shell_commands; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States that a quoted newline is data to shell_commands and a $'...' word keeps no bare $ outside words mode."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T08:46:34.663451Z"
+  kind: reread
+  status: pass
+  method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the guard reader stopped treating a quoted newline as a command boundary; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
+  details: "Names the quoted newline as data for the guard reader."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T09:14:38.119525Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after making a quoted word opaque to the guard reader (underscore filler, newlines blanked) and blanking newlines inside parameter defaults and heredoc substitutions; ran the guard and polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "A quoted word is opaque to the guard reader; its newline is data."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T09:52:45.310052Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the exact-decode change: a plain quoted command word reads as its literal text and every other quoted word is masked; ran the guard over the repo's workflows (none flagged) and the guard/polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States the plain-quoted command word decode and the masked remainder."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T09:52:50.137809Z"
+  kind: reread
+  status: pass
+  method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the plain-quoted command word decode; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
+  details: "Names the plain-quoted command word as read text."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:07:37.655335Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after making a plain-quoted part contribute its characters and masking parameters/escapes/newlines as part of their word; ran the convergence table (165 samples, no real cap lost) and the guard/polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States the literal reading, the no-whitespace-in-word invariant, and the pre-existing nested substitution/expansion boundaries."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:07:39.161865Z"
+  kind: reread
+  status: pass
+  method: "Read the guard sentence against cli/tests/test_ci_timeout_guard.py after the plain-quoted-part decode and the masked-word invariant; ran its tests and the polling guard's; did not re-read the hook, lane or budget sections."
+  details: "Names the expansion word and nested substitution quote as boundaries."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:27:01.179549Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after keeping a quoted space inside its word, keeping the $ of a $'...' word in every mode, and stripping the filler in wrapper option scans; ran the guard and polling tests and the convergence table; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "A quoted space stays inside its word and the ANSI-C dollar is kept in every mode."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T10:45:50.850958Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after the quoted-space marker, the closing ANSI-C quote fix and the quoted option lookup; ran the convergence table (172 samples, no real cap lost) and the guard/polling tests; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "A quoted space keeps its own marker, the ANSI-C closing quote belongs to the word, and a quoted wrapper option is a lookup."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T12:45:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after tokenizing redirect operators, reading a descriptor duplication's target, `>|`, env's assignment operands, wrapper options across redirects, and a parameter expansion inside double quotes as one masked word; ran the guard and polling tests and the widened grid; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States that a redirect operator is its own word, that a parameter expansion is opaque even inside double quotes, and that the new forms keep command position."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/2798-followup"
+  at: "2026-11-26T14:00:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Read the note against scripts/polling_guard/shell.py after marking operator tokens, keeping an escaped operator character a filename, reading env's opaque assignment operands and a `#` comment's `)` inside a substitution; ran the guard, sites and grid checks; did not re-read the Docker, JavaScript or Terraform sections."
+  details: "States that an operator is a marked token, an escaped operator character is a filename, and a comment's parenthesis stays inside its substitution."

@@ -54,7 +54,23 @@ of polling; dynamic syntax and unsupported shell grammar require manual review.
 `shell_commands` reads a step script's own command positions for the CI timeout guard in
 `cli/tests/test_ci_timeout_guard.py`; substitutions, inline `case` arms, `[[ ... ]]`
 conditions, nested shell strings and forms it cannot place fall to manual review there,
-while `shell_sites` keeps the boundaries described above. Backtick substitutions, concatenated quoted
+while `shell_sites` keeps the boundaries described above. A command word whose quoted parts are plain
+characters (no expansion, escape, newline or operator) contributes those characters
+literally - `time"stamp"` reads as `timestamp`, and a `2>"build.log"` target stays its
+filename - while a masked word never gains whitespace inside it: a parameter expansion,
+a quoted escape, a quoted newline and a quoted space each stay part of their word (the
+space with its own marker, so `"time out"` is not read as `timeout`), a parameter
+expansion is one opaque word even inside double quotes (its nested quotes are tracked, so
+`X="${x:-"a b"}"` keeps its assignment), the `$` of a `$'...'` word is kept in every
+masking mode, and a quoted wrapper option is read as the option it is (`command "-v"
+timeout` is a lookup). A redirect operator is its own word: `>|` and a descriptor
+duplication glued to a redirect keep their operands, an escaped `<`, `>` or `&` is a
+filename rather than an operator, `env`'s quoted assignment operands (including ones whose
+value is only an expansion or a backtick substitution) are read as assignments, a `#`
+comment inside a command substitution hides its `)`, and a wrapper's options are read
+across a redirect placed among them. A quoted command
+word with an expansion (`"$CMD"`) and a quote nested inside a `$(...)` keep main's
+masking and stay manual-review boundaries (#2284). Backtick substitutions, concatenated quoted
 command words and process substitutions remain manual review boundaries for `shell_sites`.
 Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
 operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.

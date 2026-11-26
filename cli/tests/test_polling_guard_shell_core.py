@@ -10,6 +10,7 @@ import pytest
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.shell import (
     docker_shell_sites,
+    mask_shell,
     shell_commands,
     shell_sites,
 )
@@ -161,6 +162,29 @@ def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
+def test_default_masking_keeps_an_ansi_c_dollar_marker():
+    """The default mask retains the `$` of an ANSI-C word for the other scanners."""
+    assert mask_shell("$'x'")[0] == "$"
+
+
+def test_an_executable_newline_in_a_heredoc_substitution_stays_a_boundary():
+    """A real newline in a heredoc substitution is a command boundary, not data."""
+    source = "cat <<EOF\n$(while :; do echo hi\nsleep 1; done)\nEOF"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
+def test_an_ansi_c_newline_in_a_heredoc_substitution_stays_data():
+    """A quoted newline inside a heredoc substitution is not a command boundary."""
+    source = "cat <<EOF\n$(while :; do printf %s $'a\nb' sleep 1; done)\nEOF"
+    assert not shell_sites("infra/example.sh", source)
+
+
+def test_an_unreadable_delimiter_body_is_still_scanned():
+    """An undecodable delimiter leaves its body visible, so a loop wait is found."""
+    source = "cat <<$'\\cIEOF'\nwhile :; do sleep 1; done\nX\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
+
+
 def test_ansi_c_multiline_argument_stays_one_command():
     """A newline inside `$'...'` data does not close a command or a loop scope."""
     assert [command[0] for command in shell_commands("printf %s $'a\nb' sleep 1")] == [
@@ -286,6 +310,12 @@ def test_embedded_shell_keeps_the_callers_site_identity():
     assert shell_sites(path, source, "worker.build") == Counter(
         {Site(path, "worker.build.recheck", "shell-loop-sleep"): 1}
     )
+
+
+def test_a_comment_parenthesis_does_not_close_a_substitution():
+    """A `)` in a `#` comment stays inside the substitution that holds it."""
+    source = "while :; do echo ${x:-$(echo hi # )\nsleep 1)}; done"
+    assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
 def test_heredoc_operator_in_multiline_quoted_text_does_not_hide_loop():
