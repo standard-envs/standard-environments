@@ -201,10 +201,12 @@ the commit (see "Marks and the rebuild"). The writers:
   groups of 500 families took 3,363 ms checking each pair, 45 ms joined (2026-11-24).
   No number of saved groups meets PostgreSQL's 1,664-column limit or asyncpg's 32,767
   parameters; a custom dataset group is any user's to save,
-  and one select carries every holder's groups. Each distinct builder adds its own
-  arm's binds, 43 for a contributor and 15 for a community account (2026-11-26), so
-  about 763 contributor builders or 2,185 community ones in one change reach the
-  parameter limit. The select is sent whole, and only when asyncpg refuses it for that
+  and one select carries every holder's groups. Only a drain that passes the change's
+  jobs (the scored and run-end branches of `_project_and_mark` in `score_projection.py`)
+  asks each builder; a family-wide row marks without asking any. Every arm shares one
+  jobs bind, and each distinct builder adds its own arm's binds, 40 for a contributor
+  or lab account and 11 for an admin or dev one (2026-11-26), so about 820 contributor
+  builders in one change reach the parameter limit. The select is sent whole, and only when asyncpg refuses it for that
   limit (`_answered` in `analyze_parts.py`) are its arms asked in halves, so the change
   projects on the same connection and transaction. Counting binds before every send
   added 64 to 135 ms per drain at 30 builders. A drain's statements then grow with

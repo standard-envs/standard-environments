@@ -5,3 +5,10 @@
   status: unknown
   method: "Dependency-only: Named only as a dependent of analyze-board.md; searched campaigns.md for CountedBy, read_change, builder, 32,767 and analyze-board with no passage on the per-builder union; the note was not re-read in full."
   details: "analyze-board.md's per-builder union passage changed; nothing in campaigns.md states it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/marks-rows"
+  at: "2026-11-26T12:48:57.730214Z"
+  kind: reread
+  status: pass
+  method: "Re-read the per-builder union paragraph (lines 196-216) against analyze_parts.py _read_change/_answered/_too_many_binds, analyze_stats.py mark_family_boards (views from jobs) and score_projection.py _plan/_project_and_mark (:1265, :1314, :1325, :1335); bind counts compiled offline per role and confirmed by a 1,001-builder drain (42,043 binds refused, halves 21,001/21,043). The rest of the note was not re-read."
+  details: "Bind figures corrected to 40 per contributor or lab arm and 11 per admin or dev arm with one shared jobs bind, about 820 contributor builders to the limit; the community figure removed (the public pool is one arm); added that only a drain passing jobs asks each builder and a family-wide row marks without asking."

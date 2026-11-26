@@ -496,7 +496,7 @@ async def _answered(
         return set((await session.scalars(sa.union_all(*arms))).all())
     except sa.exc.InterfaceError as error:
         # Sent whole: counting binds before each send added 64-135 ms per drain at 30
-        # builders (2026-11-26), and a refusal needs about 763 contributor builders.
+        # builders (2026-11-26), and a refusal needs about 820 contributor builders.
         if len(arms) == 1 or not _too_many_binds(error):
             raise
     half = len(arms) // 2
