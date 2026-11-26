@@ -63,8 +63,9 @@ body { background: var(--bg); color: var(--fg); font-family: var(--font); font-s
   display: grid; gap: 48px;
 }
 .prose { max-width: 68ch; }
+/* Headline style, not Label: a 37-character line reads poorly in capitals. */
 .eyebrow { font-size: 14px; font-weight: 600; color: var(--accent); margin: 0 0 10px; }
-h1 { font-size: clamp(22px, 4vw, 30px); line-height: 1.15; font-weight: 650; margin: 0 0 14px; text-wrap: balance; letter-spacing: -0.01em; }
+h1 { font-size: 30px; line-height: 1.15; font-weight: 650; margin: 0 0 14px; text-wrap: balance; letter-spacing: -0.01em; }
 h2 { font-size: 22px; line-height: 1.3; font-weight: 650; margin: 0 0 8px; text-wrap: balance; }
 p { margin: 0 0 10px; }
 .lede { font-size: 15px; font-weight: 500; color: var(--fg); }
@@ -94,6 +95,7 @@ figcaption { font-size: 14px; color: var(--muted); max-width: 80ch; }
 .node.dash { stroke-dasharray: 5 4; }
 .node.run { stroke: var(--accent); stroke-width: 1.6; }
 .node.grade { stroke: var(--grader); stroke-width: 1.6; }
+/* Group labels track 0.04em, under the Label ramp's 0.07em: wide tracking on long capital lines reads poorly. */
 .h { fill: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
 .t { fill: var(--fg); font-size: 14px; font-weight: 650; }
 .s { fill: var(--muted); font-size: 12px; }
@@ -131,7 +133,7 @@ ol.steps span { font-size: 14px; color: var(--muted); line-height: 1.45; }
 .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: 12px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+th { font-size: 12px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 td:first-child { font-weight: 600; white-space: nowrap; }
 .tablebox { overflow-x: auto; min-width: 0; }
 
@@ -170,7 +172,7 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
 
           <!-- groups -->
           <text class="h" x="16" y="36">PEOPLE AND SOURCES</text>
-          <rect class="grp" x="16" y="48" width="196" height="300" rx="14"/>
+          <rect class="grp" x="16" y="48" width="200" height="300" rx="14"/>
           <text class="h" x="248" y="36">CONTROL PLANE · GOOGLE CLOUD</text>
           <rect class="grp" x="248" y="48" width="512" height="300" rx="14"/>
           <text class="h" x="812" y="36">EXECUTION · PER TRIAL</text>
@@ -181,22 +183,22 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <rect class="grp" x="248" y="392" width="776" height="112" rx="14"/>
 
           <!-- people and sources -->
-          <rect class="node" x="24" y="72" width="180" height="56" rx="9"/>
+          <rect class="node" x="24" y="72" width="184" height="56" rx="9"/>
           <text class="t" x="36" y="96">Benchmarks and repos</text>
           <text class="s" x="36" y="114">corpora · GitHub App</text>
-          <rect class="node" x="24" y="160" width="180" height="56" rx="9"/>
+          <rect class="node" x="24" y="160" width="184" height="56" rx="9"/>
           <text class="t" x="36" y="184">Teams in the browser</text>
           <text class="s" x="36" y="202">author · run · review</text>
-          <rect class="node dash" x="24" y="264" width="180" height="56" rx="9"/>
+          <rect class="node dash" x="24" y="264" width="184" height="56" rx="9"/>
           <text class="t" x="36" y="288">Developers: se CLI</text>
           <text class="s" x="36" y="306">Harbor on their machine</text>
 
           <!-- build box, off Google Cloud -->
-          <text class="h" x="16" y="386">BUILD BOX · OFF GCP</text>
-          <rect class="grp" x="16" y="392" width="196" height="112" rx="14"/>
-          <rect class="node dash" x="24" y="418" width="180" height="60" rx="9"/>
+          <text class="h" x="16" y="386">BUILD BOX</text>
+          <rect class="grp" x="16" y="392" width="200" height="112" rx="14"/>
+          <rect class="node dash" x="24" y="418" width="184" height="60" rx="9"/>
           <text class="t" x="36" y="443">Orchestrator</text>
-          <text class="s" x="36" y="461">builds, publishes datasets</text>
+          <text class="s" x="36" y="461">converts, publishes datasets</text>
 
           <!-- control plane -->
           <rect class="node" x="264" y="88" width="136" height="58" rx="9"/>
@@ -251,23 +253,24 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <text class="t" x="840" y="445">Content store</text>
           <text class="s" x="840" y="463">GCS · files by SHA-256</text>
 
+          <!-- HTTPS, launch, judge, per-job key and "task + files in" are wider than the gap they label, so they sit on a group border. -->
           <!-- edges: coordination -->
-          <path class="edge" d="M204 92 H222 V68 H500 V86" marker-end="url(#arr)"/>
+          <path class="edge" d="M208 92 H222 V68 H500 V86" marker-end="url(#arr)"/>
           <text class="lbl" x="360" y="64" text-anchor="middle">imports</text>
-          <path class="edge" d="M204 176 H228 V117 H262" marker-end="url(#arr)"/>
+          <path class="edge" d="M208 176 H228 V117 H262" marker-end="url(#arr)"/>
           <text class="lbl" x="242" y="111" text-anchor="middle">HTTPS</text>
-          <path class="edge" d="M264 261 H240 V204 H206" marker-end="url(#arr)"/>
-          <text class="lbl" x="219" y="219" text-anchor="middle">live</text>
+          <path class="edge" d="M264 261 H240 V204 H210" marker-end="url(#arr)"/>
+          <text class="lbl" x="228" y="219" text-anchor="middle">live</text>
           <path class="edge" d="M400 117 H428" marker-end="url(#arr)"/>
           <text class="lbl" x="416" y="110" text-anchor="middle">calls</text>
           <path class="edge" d="M570 117 H608" marker-end="url(#arr)"/>
           <text class="lbl" x="590" y="110" text-anchor="middle">starts</text>
           <path class="edge" d="M678 146 V230" marker-end="url(#arr)"/>
           <text class="lbl" x="686" y="192">task queues</text>
-          <path class="edge" d="M630 146 V170 H590 V318 H230 V448 H206" marker-end="url(#arr)"/>
+          <path class="edge" d="M630 146 V170 H590 V318 H230 V448 H210" marker-end="url(#arr)"/>
           <text class="lbl" x="470" y="312" text-anchor="middle">dataset workflows</text>
           <path class="edge" d="M746 240 H772 V99 H826" marker-end="url(#arr)"/>
-          <text class="lbl" x="800" y="93" text-anchor="middle">plugins</text>
+          <text class="lbl" x="789" y="93" text-anchor="middle">plugins</text>
           <path class="edge" d="M332 420 V292" marker-end="url(#arr)"/>
           <text class="lbl" x="340" y="364">replicates</text>
 
@@ -275,8 +278,8 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <path class="edge run" d="M746 254 H790 V189 H826" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="804" y="182" text-anchor="middle">launch</text>
           <path class="edge run" d="M812 299 H778 V286 H748" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="795" y="313" text-anchor="middle">events</text>
-          <text class="lbl run" x="795" y="325" text-anchor="middle">Pub/Sub</text>
+          <text class="lbl run" x="786" y="313" text-anchor="middle">events</text>
+          <text class="lbl run" x="786" y="325" text-anchor="middle">Pub/Sub</text>
           <path class="edge run" d="M678 290 V366 H404 V418" marker-end="url(#arr-run)"/>
           <text class="lbl run" x="536" y="361" text-anchor="middle">ingest: one outcome per trial</text>
           <path class="edge run" d="M918 328 V418" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
@@ -288,12 +291,12 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
 
           <!-- edges: models -->
           <path class="edge" d="M1010 300 H1068 V206 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1025" y="294" text-anchor="middle">judge</text>
+          <text class="lbl" x="1024" y="294" text-anchor="middle">judge</text>
           <path class="edge" d="M1008 189 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1050" y="182" text-anchor="middle">per-job key</text>
+          <text class="lbl" x="1051" y="201" text-anchor="middle">per-job key</text>
           <path class="edge" d="M1008 174 H1048 V99 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1042" y="141" text-anchor="end">own key or</text>
-          <text class="lbl" x="1042" y="153" text-anchor="end">subscription</text>
+          <text class="lbl" x="1016" y="141" text-anchor="end">own key or</text>
+          <text class="lbl" x="1016" y="153" text-anchor="end">subscription</text>
           <path class="edge" d="M1176 162 V128" marker-end="url(#arr)"/>
           <text class="lbl" x="1184" y="149">routes</text>
           <path class="edge" d="M1176 216 V270" marker-end="url(#arr)"/>
