@@ -385,6 +385,9 @@ async def test_a_score_held_by_more_builders_than_one_statement_binds_projects(
     _, tasks = await _bench(session, 1)
     await _public(session, tasks)
     holders = [await _holder(session, tasks, True) for _ in range(1000)]
+    # The setup's job-less rows drain first, as their own commits would, so the score
+    # takes the branch that passes its jobs (`_project_and_mark`) and asks each builder.
+    await drain_score_queue(session, rebuild=False)
     connection = (await session.connection()).sync_connection
     before = connection.connection.dbapi_connection
     refused: list[str] = []
