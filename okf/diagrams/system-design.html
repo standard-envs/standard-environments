@@ -151,7 +151,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <div class="facts" role="list">
     <div class="fact" role="listitem"><b>58</b><span>agent harnesses pinned, from Claude Code and Codex to benchmark reference agents</span></div>
     <div class="fact" role="listitem"><b>2 VMs</b><span>per trial when the verifier runs separately: the agent works on one, a fresh machine grades; any other task is graded in place</span></div>
-    <div class="fact" role="listitem"><b>1 key</b><span>per gateway role in a job: the agent's, and the grader's own when its judge spends a saved key; the release step revokes each, and none lives past 16 days</span></div>
+    <div class="fact" role="listitem"><b>2 keys</b><span>at most per gateway job: the agent's, which a self-hosted or CheaperInference judge shares, and the grader's own when its judge spends a saved key; the release step revokes both, and none lives past 16 days</span></div>
     <div class="fact" role="listitem"><b>0 trials</b><span>run on the control-plane host: it launches and watches, rows go to Cloud SQL, files to GCS</span></div>
   </div>
 
@@ -162,7 +162,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     </div>
     <figure>
       <div class="scroll">
-        <svg viewBox="0 0 1280 520" role="img" aria-label="System map. Users reach a web app and API on Google Cloud through a Cloudflare tunnel. A Temporal workflow per job hands the run to workers, which launch trials on GCP Batch and plugin jobs on Cloud Run, or on Batch for alert triage. The agent VM ships its run folder to the content store and a fresh grader VM grades from the artifacts it recorded; a task with steps or a shared verifier is graded in place on its agent VM. A Batch or Cloud Run state change publishes a Pub/Sub message that wakes the job's workflow to read the provider's state, and a status sweep and a batched reconcile catch any change with no event. The worker ingests one outcome per trial into Cloud SQL, which Zero replicates to keep pages live. Trials call models directly or through the platform gateway, and the grader calls its judge model with a gateway key of its own when the judge is on a saved key, else with the judge's own credential. The dataset orchestrator runs on the build box, off Google Cloud.">
+        <svg viewBox="0 0 1280 520" role="img" aria-label="System map. Users reach a web app and API on Google Cloud through a Cloudflare tunnel. A Temporal workflow per job hands the run to workers, which launch trials on GCP Batch and plugin jobs on Cloud Run, or on Batch for alert triage. The agent VM ships its run folder to the content store and a fresh grader VM grades from the artifacts it recorded; a task with steps or a shared verifier is graded in place on its agent VM. A Batch or Cloud Run state change publishes a Pub/Sub message that wakes the job's workflow to read the provider's state, and a status sweep and a batched reconcile catch any change with no event. The worker ingests one outcome per trial into Cloud SQL, which Zero replicates to keep pages live. Trials call models directly or through the platform gateway, and the grader calls its judge model with the agent's gateway key when the judge is self-hosted or on CheaperInference, with a gateway key of its own when the judge is on a saved key, else with the judge's own credential. The dataset orchestrator runs on the build box, off Google Cloud.">
           <defs>
             <marker id="arr" class="mk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
             <marker id="arr-run" class="mk run" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z"/></marker>
@@ -356,7 +356,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <h3>Grader VM</h3>
         <ul>
           <li>A fresh instance for every separately graded trial</li>
-          <li>Builds the task's verifier and holds the judge's credential: a judge on a saved key gets a gateway key of its own, never the saved key</li>
+          <li>Builds the task's verifier and holds the judge's credential: a self-hosted or CheaperInference judge shares the agent's gateway key, and a judge on a saved key gets a gateway key of its own, never the saved key</li>
           <li>Grades from the artifacts the agent phase recorded</li>
         </ul>
       </div>
