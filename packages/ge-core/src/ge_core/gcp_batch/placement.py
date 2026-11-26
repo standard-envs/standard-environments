@@ -936,8 +936,8 @@ async def global_pacing_holds(
     requested_machine_type: str | None,
     group_size: int,
 ) -> bool:
-    """True while `CPUS_ALL_REGIONS` admits the whole paced group under no shape
-    the runner may place (frXXq, frd5b); a failed read stays conservative."""
+    """True while `CPUS_ALL_REGIONS` admits no CPU shape the runner may place.
+    A GPU-only family does not draw that row; a failed read stays conservative."""
     shapes = {
         t for c in settings.placements for t in try_list(c, requested_machine_type)
     }
@@ -946,8 +946,13 @@ async def global_pacing_holds(
         shapes &= offered  # frips: an unoffered fallback cannot release the hold
     if not shapes:
         return True
+    cpu_shapes = {shape for shape in shapes if quota_metric_for(shape) is not None}
+    if not cpu_shapes:
+        return False
     try:
-        fit = await _global_metric_fit(capacity, min(machine_vcpus(t) for t in shapes))
+        fit = await _global_metric_fit(
+            capacity, min(machine_vcpus(shape) for shape in cpu_shapes)
+        )
     except _CapacityReadFailed:
         return True  # conservative on a transient read
     return fit is not None and fit.fit < max(group_size, 1)

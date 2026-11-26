@@ -1382,6 +1382,23 @@ async def test_global_pacing_releases_when_any_fallback_shape_fits_the_group() -
     assert await global_pacing_holds(pinned_only, cap, "e2-standard-4", 50) is False
 
 
+async def test_an_a2_shape_does_not_draw_the_global_cpu_cap() -> None:
+    """Four free CPUs and a group of two are not paced by a 12-vCPU A2 shape.
+    A2 has no CPUS_ALL_REGIONS row."""
+    placements = [
+        PlacementCandidate(
+            region="us-central1",
+            zones=["us-central1-a"],
+            machine_types=["a2-ultragpu-1g"],
+            subnetwork="ge-batch-subnet-us-central1",
+        ),
+    ]
+    s = _settings(placements=placements)
+    cap = FakeCapacity(quotas={}, offered={"us-central1-a": {"a2-ultragpu-1g"}})
+    cap.project = {GLOBAL_CPUS_METRIC: (64.0, 60.0)}
+    assert await global_pacing_holds(s, cap, "a2-ultragpu-1g", 2) is False
+
+
 async def test_an_offered_fallback_keeps_an_unoffered_request_placeable() -> None:
     """frlNG: the request itself is unoffered but the candidate's fallback is
     offered, so the job is not refused as a config fault."""
