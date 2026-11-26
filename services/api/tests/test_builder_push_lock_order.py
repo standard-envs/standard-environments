@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
 )
-from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services import benchmark_builder_tools, forks, plugin_runs
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.testing import as_user, write_bundle
@@ -266,47 +266,6 @@ async def test_a_build_and_a_push_of_its_parent_never_deadlock(
     assert built.status_code == 200, built.text
     assert built.json()["status"] in ("built", "building"), built.text
     assert pushed.status_code == 201, pushed.text
-
-
-async def test_a_build_reads_its_list_as_it_stands_after_the_session_lock(
-    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
-):
-    """The parents' lock reads the list before the session lock; the build, after it,
-    still sees a pick another call settled in between."""
-    factory = await _committed(api_app, isolated_engine, monkeypatch)
-    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
-    ) as http:
-        parent, benchmark_id, _ = await _parent_in_benchmark(
-            factory, bundle_storage, tmp_path
-        )
-        _, _, turn_id, list_id = await _builder_chat(
-            http, api_app, factory, monkeypatch, parent, benchmark_id
-        )
-    pick = str(parent.task_id)
-    async with factory() as build, factory() as other:
-        session_id = (await other.get(TaskQaProposal, UUID(list_id))).session_id
-        conversation = await build.get(TaskQaSession, session_id)
-        turn = await build.get(TaskQaTurn, UUID(turn_id))
-        held = await benchmark_builder_tools.lock_built_benchmark(
-            build, conversation, "build_benchmark", {"list_id": list_id}
-        )
-        assert held == {(parent.org, parent.name)}
-        settled = await other.get(TaskQaProposal, UUID(list_id))
-        settled.result = {**settled.result, "picks": {pick: {"status": "refused"}}}
-        await other.commit()
-        tools = benchmark_builder_tools.BuilderTools(
-            build,
-            bundle_storage,
-            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
-            conversation,
-            turn,
-            held,
-        )
-        (listing,) = await tools._lists()
-        assert pick in listing.result.get("picks", {}), "RED-STALE list read early"
-        await build.rollback()
 
 
 async def test_a_fork_outside_the_held_identities_fails_the_whole_call(

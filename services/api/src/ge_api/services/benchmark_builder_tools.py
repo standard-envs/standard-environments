@@ -132,8 +132,6 @@ async def _lock_build_parents(
     # Review (Sonnet, builder PR) invalid: `argument_problem` has already refused a
     # `list_id` that is missing or not a UUID string, so this parse cannot fail.
     list_id = UUID(args["list_id"])
-    # Columns, not the row: a row read here, before the session lock, would be the
-    # stale object `build_benchmark` gets back from the session after that lock.
     listing = (
         await db.execute(
             sa.select(TaskQaProposal.changes, TaskQaProposal.result).where(
