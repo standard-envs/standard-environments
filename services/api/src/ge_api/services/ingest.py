@@ -180,6 +180,7 @@ from ge_api.services.bundles import (
     TaskOrgRefused,
     harbor_content_digest,
     ingest_bundle,
+    lock_task_identities,
     parse_bundle,
 )
 from ge_api.services.fork_run_returns import revalidate_returns
@@ -603,6 +604,28 @@ async def ingest_dataset(
     )
     report.verify_all = verify_all
     report.sampled = len(sample)
+    # Each batch locks its identities in (org, name) order before any org lock, as
+    # harbor_dataset_publish does, so it deadlocks no sorted caller or bundle upload.
+    # Keyed on manifest names, which Harbor writes from each task.toml; a hand-edited
+    # name only takes its own lock out of order, and no data is corrupted.
+    batch = commit_every or len(selected)
+
+    async def lock_batch(start: int) -> None:
+        """Lock the task identities of the batch that begins at *start*."""
+        await lock_task_identities(
+            session,
+            (
+                (org, name)
+                for org, _, name in (
+                    e.qualified_name.partition("/")
+                    for e in selected[start : start + batch]
+                )
+            ),
+        )
+
+    # Lock the first batch before recording the build context and extra images.
+    if not dry_run and selected:
+        await lock_batch(0)
 
     # The build context first, so every image row can point at the source that
     # produces it rather than being backfilled afterwards.
@@ -645,6 +668,8 @@ async def ingest_dataset(
 
     try:
         for index, entry in enumerate(selected, start=1):
+            if not dry_run and index > 1 and (index - 1) % batch == 0:
+                await lock_batch(index - 1)
             outcome = await _ingest_one_task(
                 session,
                 storage,

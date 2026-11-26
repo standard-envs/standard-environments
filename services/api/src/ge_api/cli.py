@@ -430,9 +430,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Verify and report without writing anything.",
     )
+    # Review finding (Devin) invalid: a negative count means nothing to any command
+    # sharing this option, `job` and `--expected-digest` included, so refusing it at
+    # parse time changes no valid invocation; no caller passes one.
     common.add_argument(
         "--commit-every",
-        type=int,
+        type=_non_negative_int,
         default=25,
         help=(
             "Commit every N tasks so an interrupted run resumes rather than "
