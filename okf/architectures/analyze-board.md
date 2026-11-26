@@ -319,9 +319,11 @@ the commit (see "Marks and the rebuild"). The writers:
   read those members (`benchmark_grant` in `task_access.py`) and so changes what a
   stored board counts, such as a regrade on a version only that grant makes readable. A
   repeat grant only sets `can_edit` and `granted_by`, so an update has no trigger. A
-  revoke has none either: a viewer who lost a covered task reads the live page
-  (`viewer_sees_every_task`), and a delete trigger would queue each member family as a
-  removal (`_removes`), so the revoke's own commit would project them all. The
+  revoke has none either: `viewer_may_read_stored_page` ends in
+  `viewer_sees_every_task`, so a viewer who lost a covered task reads a stored
+  leaderboard page live, and a delete trigger would queue each member family as a
+  removal (`_removes`), so the revoke's own commit would project them all. A dataset
+  group's Analyze board has no such gate (see the dataset-group sentence below). The
   migration queues every member family of every share already stored, one queue row per
   family, a one-time load that was not measured and has no cap.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
@@ -567,7 +569,9 @@ A dataset group's board is calculated again when:
   (`grant_share`) can give the creator read access again, so a grant stores the board
   and a revoke drops it; a grant on a benchmark holding that member (`grant_benchmark`)
   stores it too, and its revoke queues nothing, so the stored row stays until the
-  member's family is next marked. A public group is scored without a viewer, and a read
+  member's family is next marked, and `_checked_dataset` (group ownership and trial
+  access, not member access) keeps serving it to the creator meanwhile. A public group
+  is scored without a viewer, and a read
   without one sees only `benchmark` tasks, so a share does not move it; this comes from
   reading `task_access.py`, and no test covers it.
 

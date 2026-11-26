@@ -21,8 +21,8 @@ EVENTS = [
     )["EVENTS"]
     if pair[0] == "INSERT"
 ]
-#: No DELETE trigger: a viewer who lost a covered task reads the live page
-#: (`viewer_sees_every_task`), so a revoke or a benchmark delete needs no mark.
+#: No DELETE trigger: `viewer_may_read_stored_page` keeps a stored leaderboard page
+#: read-safe after a revoke; `_checked_dataset` has no such gate for Analyze boards.
 
 #: Every member's family with no job, so each whole family is marked.
 # Review finding shown invalid (2026-11-26): a grant's rows go to the background drain,

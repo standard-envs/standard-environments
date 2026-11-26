@@ -40,3 +40,10 @@
   status: pass
   method: "Read the added sentence in the grants paragraph against 20261126_benchmark_share_marks_boards.py (one AFTER INSERT statement trigger, each member family joined through custom_benchmark_tasks) and the 'A benchmark share is granted' bullet in analyze-board.md. Not run."
   details: "Adds one sentence: a grant queues each member's family for the score-refresh drain, and a revocation queues nothing."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-benchmark-share-marks"
+  at: "2026-11-26T16:34:28.076413Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revised 'A benchmark share is granted' bullet and the dataset-group sentence against viewer_may_read_stored_page and viewer_sees_every_task (stored_leaderboard.py:184-215), _checked_dataset (analyze_stats.py:3976-4008), readable_group (dataset_groups.py:504-509), the read_dataset_analyze_board route (routers/datasets.py, no gate of its own) and group_unavailable (leaderboard_groups.py:437-456). Not run: no test covers a revoke on a dataset board, so the claim that _checked_dataset keeps serving the stored board rests on this reading alone."
+  details: "Corrects the revoke clause: the stored leaderboard page is read-safe, a dataset group's Analyze board has no member gate. Replaces the 16:10 reread's broader viewer_sees_every_task claim."
