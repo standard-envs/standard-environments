@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { DocsInline } from "@/data/docs-client";
@@ -10,8 +10,8 @@ type Paste = { where: string; source: string; pasted: string[] };
 
 /** Every checked-in guide's code blocks, each with the lines its Copy button pastes. */
 function seededPastes(): Paste[] {
-  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
-  const paths = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as string[];
+  // Naming the folder as `docs_seed/` lets the pre-push hook select this test for a guide edit.
+  const seedDir = resolve(process.cwd(), "../services/api/src/ge_api/docs_seed/");
   const pastes: Paste[] = [];
   /** Collect one block's paste, then its nested blocks'. */
   const walk = (slug: string, block: SeedBlock): void => {
@@ -21,8 +21,8 @@ function seededPastes(): Paste[] {
     }
     (block.children ?? []).forEach(/** Walk one nested block. */ (child) => walk(slug, child));
   };
-  for (const entry of paths) {
-    const guide = JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as { slug: string; blocks: SeedBlock[] };
+  for (const entry of readdirSync(seedDir).filter(/** Keep guide files. */ (name) => name.endsWith(".json")).sort()) {
+    const guide = JSON.parse(readFileSync(resolve(seedDir, entry), "utf8")) as { slug: string; blocks: SeedBlock[] };
     guide.blocks.forEach(/** Walk one top-level block. */ (block) => walk(guide.slug, block));
   }
   return pastes;
@@ -34,14 +34,13 @@ const crossMachine = (line: string): boolean => /^(scp|rsync|sftp|ssh)\b/.test(l
 describe("guide code a reader copies", /** Hold every seeded guide's code blocks to what Copy actually pastes. */ () => {
   const pastes = seededPastes();
 
-  it("creates a custom CODEX_HOME earlier in the same paste", /** Codex exits when a set CODEX_HOME is missing, and Copy drops comment and output lines. */ () => {
-    const uses = pastes.flatMap(/** List each home one paste sets, with whether an earlier pasted line makes it. */ ({ where, pasted }) => pasted.flatMap(/** Read the homes one pasted line sets. */ (line, at) => [...line.matchAll(/CODEX_HOME="([^"]+)"/g)].map(/** Look for its mkdir above it. */ ([, home]) => ({
-      where,
-      home,
-      made: pasted.slice(0, at).some(/** Match a mkdir of this home. */ (earlier) => /^mkdir -p\b/.test(earlier) && earlier.includes(`"${home}"`)),
-    }))));
+  it("pastes every CODEX_HOME command a block shows, after a mkdir of that home", /** Codex exits when a set CODEX_HOME is missing, and Copy drops comment and output lines. */ () => {
+    const uses = pastes.flatMap(/** List each home a shown line sets, with where Copy pastes that line. */ ({ where, source, pasted }) => source.split("\n").flatMap(/** Read the homes one shown line sets. */ (shown) => [...shown.matchAll(/CODEX_HOME="([^"]+)"/g)].map(/** Find the line in the paste and its mkdir above it. */ ([, home]) => {
+      const at = pasted.indexOf(shown.replace(/^\$ /, ""));
+      return { where, home, pasted: at >= 0, made: pasted.slice(0, Math.max(at, 0)).some(/** Match a mkdir of this home. */ (earlier) => /^mkdir -p\b/.test(earlier) && earlier.includes(`"${home}"`)) };
+    })));
     expect(uses.length).toBeGreaterThan(0);
-    expect(uses.filter(/** Keep uses with no mkdir pasted before them. */ (use) => !use.made)).toEqual([]);
+    expect(uses.filter(/** Keep uses Copy drops or pastes before their mkdir. */ (use) => !use.pasted || !use.made)).toEqual([]);
   });
 
   it("keeps each paste on one machine", /** Copy joins a block's commands into one paste, so a cross-machine copy or a second machine label gets a block of its own. */ () => {

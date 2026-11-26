@@ -1591,6 +1591,25 @@ def test_a_rescanned_tree_sees_an_edited_web_test(
     )
 
 
+def test_a_web_test_naming_a_changed_files_folder_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A web test naming a folder as `dir/` reads every file in it, so a change to one
+    selects it, and naming another file in that folder selects nothing."""
+    web_tree(
+        tmp_path,
+        monkeypatch,
+        {
+            "web/src/lib/guides.test.ts": 'readdirSync("../services/api/seed/")\n',
+            "web/src/lib/one.test.ts": 'read("../services/api/seed/other.json")\n',
+        },
+    )
+
+    assert gate.web_readers(["services/api/seed/guide.json"]) == [
+        "web/src/lib/guides.test.ts"
+    ]
+
+
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

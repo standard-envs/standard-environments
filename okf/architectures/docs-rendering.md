@@ -56,8 +56,8 @@ Code blocks render through `docs-code.tsx`, with names and grammars from the reg
 `web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. An untitled `bash`, `sh`,
 `shell`, `zsh` or `console` block is a terminal window whose `$ ` lines are commands, and Copy
 takes those commands without their prompts. `docsCopyText` builds that paste, and
-`docs-code.test.ts` runs every seeded guide through it: a block that sets a custom `CODEX_HOME`
-creates it with `mkdir -p` earlier in the same paste, and a cross-machine command (`scp`, `rsync`,
+`docs-code.test.ts` runs every seeded guide through it: a block pastes every custom `CODEX_HOME`
+command it shows, each after a `mkdir -p` of that home, and a cross-machine command (`scp`, `rsync`,
 `sftp`, `ssh`) or a second `# on …` label gets a block of its own. Any other block is a file window that copies exactly,
 titled by an optional first line `# file: name` that stays in the DOM, hidden, so comment offsets do not move.
 Adjacent code blocks form one tabbed group, and a passage link into a hidden tab selects it.

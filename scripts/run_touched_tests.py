@@ -284,8 +284,8 @@ def _web_test_texts(tree: str) -> tuple[tuple[str, str], ...]:
 
 
 def web_readers(paths: list[str]) -> list[str]:
-    """Web tests naming a changed file outside `web/` by its path or its import path,
-    which drops a script's extension and an index's name."""
+    """Web tests naming a changed file outside `web/` by its path, its import path (no
+    script extension or index name), or its folder as `dir/`, read whole."""
     scripts = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
     names: set[str] = set()
     for path in paths:
@@ -293,6 +293,8 @@ def web_readers(paths: list[str]) -> list[str]:
             suffix = Path(path).suffix
             stem = path.removesuffix(suffix) if suffix in scripts else path
             names.update({stem, stem.removesuffix("/index")})
+            if "/" in path:
+                names.add(f"{Path(path).parent}/")
     if not names:
         return []
     # Review finding shown invalid: a dot after the stem still matches, so `queries.ts`
