@@ -310,6 +310,20 @@ async def _consume_preview(
     return _PreviewEntry(tuple(row.job_ids), filters)
 
 
+async def preview_job_ids(
+    session: AsyncSession, token: str, *, owner_id: str | None = None
+) -> list[UUID]:
+    """The runs the scope's preview names, read without consuming or locking it;
+    `_consume_preview` stays the one check of use and expiry."""
+    job_ids = await session.scalar(
+        sa.select(RunPurgePreviewToken.job_ids).where(
+            RunPurgePreviewToken.token_sha256 == _token_sha256(token),
+            RunPurgePreviewToken.owner_id == owner_id,
+        )
+    )
+    return list(job_ids or ())
+
+
 def _local_target(job: JobSubmission, data_root: Path) -> Path | None:
     """A local lane's run folder (`local_run_folder`) under `data_root`; None for
     anything else (SN-U11: a remote lane keeps no folder on any host)."""

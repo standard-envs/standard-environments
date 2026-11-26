@@ -1,0 +1,254 @@
+"""A benchmark delete and a version push take the task identity before the benchmark."""
+
+from __future__ import annotations
+
+import asyncio
+from contextvars import ContextVar
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from test_campaign_follow_asks import _committed
+from test_custom_benchmark_rounds_api import OWNER, _group, _trial
+from test_transaction_lock_order import _deadlocks
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunPurge,
+    RunPurgePreviewToken,
+    Task,
+)
+from ge_api.services import bundles, owned_run_deletion
+from ge_api.services.bundles import archive_dir, ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.ports.identity import Principal, Role
+
+_ACTOR: ContextVar[str | None] = ContextVar("delete_push_actor", default=None)
+
+
+class SetupStop(AssertionError):
+    """The scene never reached its crossing, so no lock order was tested."""
+
+
+@dataclass(frozen=True, slots=True)
+class Scene:
+    """One private benchmark on V1 with one deletable run, and V2's upload."""
+
+    benchmark_id: UUID
+    job_id: UUID
+    org: str
+    name: str
+    token: str
+    payload: bytes
+
+
+@pytest.fixture(autouse=True)
+def no_files(monkeypatch):
+    """Keep run-file cleanup hermetic; the database purge still runs."""
+
+    async def none(*_args):
+        """No bucket or local file to remove."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", none)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", none)
+
+
+async def _scene(http, factory, bundle_storage, tmp_path) -> Scene:
+    """Seed V1 in an owned benchmark with a terminal run, preview its delete."""
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    root = write_bundle(tmp_path / uuid4().hex, name=f"acme/lock-{uuid4().hex}")
+    async with factory() as seed:
+        old = (
+            await ingest_bundle(seed, bundle_storage, principal, root, layered=True)
+        ).task
+        benchmark = CustomBenchmark(
+            owner_id=OWNER,
+            name=f"delete-push-{uuid4().hex}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(benchmark)
+        await seed.flush()
+        seed.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=old.task_id,
+                task_digest=old.digest,
+            )
+        )
+        group = await _group(seed, benchmark, [old])
+        job, _ = await _trial(seed, group, old)
+        scene_ids = (benchmark.benchmark_id, job.job_id, old.org, old.name)
+        await seed.commit()
+    preview = await http.post(
+        f"/custom-benchmarks/{scene_ids[0]}/delete/preview", headers=as_user(OWNER)
+    )
+    if preview.status_code != 200 or preview.json()["deletable"] != 1:
+        raise SetupStop(f"preview did not bind the run: {preview.text}")
+    (root / "instruction.md").write_text("Run the changed task.\n")
+    return Scene(*scene_ids, preview.json()["preview_token"], archive_dir(root))
+
+
+async def _push(http, scene: Scene) -> httpx.Response:
+    """Upload V2 through the real bundle route as V1's contributor."""
+    token = _ACTOR.set("push")
+    try:
+        return await http.post(
+            "/bundles",
+            files={"bundle": ("task.tar.gz", scene.payload, "application/gzip")},
+            headers=as_user(OWNER),
+        )
+    finally:
+        _ACTOR.reset(token)
+
+
+async def _confirm(http, scene: Scene) -> httpx.Response:
+    """Confirm the real, previously bound delete preview."""
+    token = _ACTOR.set("delete")
+    try:
+        return await http.post(
+            f"/custom-benchmarks/{scene.benchmark_id}/delete",
+            json={"preview_token": scene.token},
+            headers=as_user(OWNER),
+        )
+    finally:
+        _ACTOR.reset(token)
+
+
+async def _some_lock_waits(observer, pending: asyncio.Task) -> None:
+    """Require a real PostgreSQL lock wait in this database, as `_wait_locked` does."""
+    for _ in range(200):
+        waiting = await observer.scalar(
+            sa.text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+        )
+        await observer.rollback()
+        if waiting:
+            return
+        if pending.done():
+            break
+        await asyncio.sleep(0.01)
+    raise SetupStop("the second request never waited on a PostgreSQL lock")
+
+
+def _pause(monkeypatch, order: str) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the first request where it has its first lock and not yet the other."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    if order == "push_first":
+        lock_identity = bundles.lock_task_identity
+
+        async def after_identity(session, org, name):
+            """The push holds its task identity and has not asked for a benchmark."""
+            await lock_identity(session, org, name)
+            if _ACTOR.get() == "push" and not reached.is_set():
+                reached.set()
+                await release.wait()
+
+        monkeypatch.setattr(bundles, "lock_task_identity", after_identity)
+    else:
+        eligible = owned_run_deletion._eligible
+
+        async def before_identity(session, owner_id, ids, *, lock=False, **named):
+            """The delete holds its benchmark row and is about to lock its runs."""
+            if lock and _ACTOR.get() == "delete" and not reached.is_set():
+                reached.set()
+                await release.wait()
+            return await eligible(session, owner_id, ids, lock=lock, **named)
+
+        monkeypatch.setattr(owned_run_deletion, "_eligible", before_identity)
+    return reached, release
+
+
+async def _loser_absent(check, scene: Scene, loser: str) -> bool:
+    """The deadlock victim left nothing committed: no V2, or no purge at all."""
+    if loser == "push":
+        v2 = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(Task)
+            .where(Task.org == scene.org, Task.name == scene.name, Task.version == 2)
+        )
+        return v2 == 0
+    benchmark = await check.get(CustomBenchmark, scene.benchmark_id)
+    token = await check.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunPurgePreviewToken)
+        .where(RunPurgePreviewToken.job_ids.contains([scene.job_id]))
+    )
+    purges = await check.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunPurge)
+        .where(RunPurge.job_ids.contains([scene.job_id]))
+    )
+    return (
+        benchmark is not None
+        and benchmark.deletion_started_at is None
+        and token == 1
+        and purges == 0
+    )
+
+
+@pytest.mark.parametrize("order", ["push_first", "delete_first"])
+async def test_benchmark_delete_and_version_push_finish_without_deadlock(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, order
+):
+    """Either request may take its first lock first; both commit with no 40P01."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        # Control: on a twin scene, both requests are admitted one after the other.
+        twin = await _scene(http, factory, bundle_storage, tmp_path)
+        pushed, deleted = await _push(http, twin), await _confirm(http, twin)
+        if pushed.status_code != 201 or deleted.status_code != 200:
+            raise SetupStop(f"control refused: {pushed.text} / {deleted.text}")
+        scene = await _scene(http, factory, bundle_storage, tmp_path)
+        first, second = (
+            (_push, _confirm) if order == "push_first" else (_confirm, _push)
+        )
+        reached, release = _pause(monkeypatch, order)
+        tasks: list[asyncio.Task] = []
+        with _deadlocks(isolated_engine) as deadlocks:
+            try:
+                tasks.append(asyncio.create_task(first(http, scene)))
+                try:
+                    await asyncio.wait_for(reached.wait(), 20)
+                except TimeoutError as exc:
+                    raise SetupStop(
+                        "the first request never reached its pause"
+                    ) from exc
+                tasks.append(asyncio.create_task(second(http, scene)))
+                async with factory() as observer:
+                    await _some_lock_waits(observer, tasks[1])
+                release.set()
+                done = await asyncio.wait_for(asyncio.gather(*tasks), 30)
+            finally:
+                release.set()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    by_route = dict(zip((first.__name__, second.__name__), done, strict=True))
+    pushed, deleted = by_route["_push"], by_route["_confirm"]
+    async with factory() as check:
+        if deadlocks:
+            loser = "push" if pushed.status_code == 500 else "delete"
+            absent = await _loser_absent(check, scene, loser)
+            pytest.fail(
+                f"RED-WITNESS order={order} 40P01={len(deadlocks)} "
+                f"statuses=push:{pushed.status_code},delete:{deleted.status_code} "
+                f"loser={loser} loser_absent={absent}"
+            )
+        assert pushed.status_code == 201, pushed.text
+        assert deleted.status_code == 200, deleted.text
+        assert str(scene.job_id) in deleted.json()["deleted_job_ids"]
+        assert await check.get(CustomBenchmark, scene.benchmark_id) is None
+        assert await check.get(Task, UUID(pushed.json()["task"]["task_id"]))
+        job = await check.get(JobSubmission, scene.job_id)
+        assert job is not None and job.purged_at is not None

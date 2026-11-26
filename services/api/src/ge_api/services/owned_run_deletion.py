@@ -113,6 +113,30 @@ async def _with_added_judges(session: AsyncSession, ids: list[UUID]) -> list[UUI
     return list(dict.fromkeys([*ids, *added]))
 
 
+async def job_identities(
+    session: AsyncSession, ids: list[UUID]
+) -> set[tuple[str, str]]:
+    """The task `(org, name)` of every trial of the runs *ids*."""
+    rows = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(Trial, Trial.task_id == Task.task_id)
+        .where(Trial.job_id.in_(ids))
+        .distinct()
+    )
+    return {(row.org, row.name) for row in rows}
+
+
+async def lock_job_identities(
+    session: AsyncSession, ids: list[UUID]
+) -> set[tuple[str, str]]:
+    """Lock the runs' task identities in sorted order, before any benchmark row, as
+    `task_deletion.lock_versions` does; returns them."""
+    identities = await job_identities(session, ids)
+    for org, name in sorted(identities, key=lambda pair: f"{pair[0]}/{pair[1]}"):
+        await lock_task_identity(session, org, name)
+    return identities
+
+
 async def _eligible(
     session: AsyncSession,
     owner_id: str,
@@ -219,14 +243,7 @@ async def _eligible(
         .order_by(JobSubmission.job_id)
     )
     if lock:
-        identities = await session.execute(
-            sa.select(Task.org, Task.name)
-            .join(Trial, Trial.task_id == Task.task_id)
-            .where(Trial.job_id.in_(ids))
-            .distinct()
-        )
-        for org, name in sorted(identities, key=lambda row: f"{row.org}/{row.name}"):
-            await lock_task_identity(session, org, name)
+        await lock_job_identities(session, ids)
         query = query.with_for_update(key_share=True).execution_options(
             populate_existing=True
         )
@@ -345,11 +362,13 @@ async def delete_owned_runs(
     requested_by: str | None = None,
     submitters: Collection[str] = (),
     within_job_ids: set[UUID] | None = None,
+    held_identities: set[tuple[str, str]] | None = None,
 ) -> dict:
     """Delete run-specific outputs, preserving task CAS and auditable job tombstones;
     `expected_job_ids` refuses a preview that bound any other set of runs; the audit
     names `requested_by` (default the owner) as who asked, `submitters` widens whose
-    runs may go, and `within_job_ids` refuses a preview naming any run outside it."""
+    runs may go, `within_job_ids` refuses a preview naming any run outside it, and
+    `held_identities` refuses one needing an identity the caller did not lock first."""
     try:
         entry = await _consume_preview(session, token, owner_id=owner_id)
     except PreviewExpired as exc:
@@ -359,6 +378,10 @@ async def delete_owned_runs(
         raise ValueError("the previewed runs changed; preview again")
     if within_job_ids is not None and not set(ids) <= within_job_ids:
         raise ValueError("the preview names runs from elsewhere; preview again")
+    if held_identities is not None and not (
+        await job_identities(session, ids) <= held_identities
+    ):
+        raise ValueError("selected runs changed; preview again")
     jobs = await _eligible(session, owner_id, ids, lock=True, submitters=submitters)
     fresh_jobs = await _eligible(session, owner_id, ids, submitters=submitters)
     if {job.job_id for job in fresh_jobs} != set(ids):
