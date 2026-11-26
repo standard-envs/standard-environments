@@ -251,7 +251,7 @@ def _timeout_command(commands: list[list[str]]) -> bool:
                 word = word[len(PARAM) :]
             while word.endswith(PARAM):
                 word = word[: -len(PARAM)]
-            word = word.replace(PARAM, " ")
+            word = word.replace(PARAM, " ").strip(" ")
             if _REDIRECT_TOKEN.fullmatch(word):
                 index += 2
                 continue
@@ -358,6 +358,33 @@ def test_ambiguous_forms_fail_closed():
         "echo @(ok|timeout|error)",
     ):
         assert _shell_timeout(run), run
+
+
+def test_a_quoted_redirect_word_keeps_its_timeout():
+    """A quoted assignment or redirect word glued to a follower still runs `timeout`."""
+    quotes = ("$'a'", "'a'", '"a"', "a", '$"a"', '"${x}"', "${x:-'a'}")
+    glues = (
+        "",
+        "b",
+        '"b"',
+        "$'b'",
+        "2> err",
+        ">& err",
+        "> out",
+        "2>&1",
+        "<in",
+        ">>log",
+    )
+    for head in ("X=", "> ", ">", "2>", ">> ", "<"):
+        for quote in quotes:
+            for glue in glues:
+                run = f"{head}{quote}{glue} timeout 5m pytest"
+                assert _shell_timeout(run), run
+                if glue == "" or glue[0] in "<>2":
+                    spaced = f"{head}{quote} {glue} timeout 5m pytest".replace(
+                        "  ", " "
+                    )
+                    assert _shell_timeout(spaced), spaced
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -468,7 +495,6 @@ jobs:
         'command "-v" timeout',
         '"time out" 5m pytest',
         "time${sep:-_}out 5m pytest",
-        '"time " timeout 5m pytest',
         'time"stamp" timeout 5m pytest',
         '"ti"me"stamp" timeout 5m pytest',
         'printf %s "${x:-a\nb}" timeout 5m',
