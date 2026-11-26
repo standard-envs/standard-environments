@@ -415,8 +415,9 @@ Until the tables are dropped, these stay:
   claiming validation. Anything else is refused with "generated task version has no valid
   Skill2Env receipt and cannot run; revalidation was removed". A task store outage while a
   launch reads the creation evidence answers 503 (`TaskStorageUnreachable`, mapped in
-  `main.py`). `run_admission.py` reads the same rule ahead of a launch, and `owner_trust.py`
-  refuses owner trust to a generated version.
+  `main.py`). `run_admission.py` reports readiness from the origin row alone and does not
+  read the creation evidence, so a creation-only version reads runnable and its launch can
+  still refuse it. `owner_trust.py` refuses owner trust to a generated version.
 - The `skill2env:<owner>` live topic, which row triggers on `skill2env_generations` send and
   `LIVE_KINDS` in `live_changes.py` lists as `self`. No page subscribes to it.
 - The content-store sweep's hold on every generation's receipts (`_skill2env_evidence_digests`),
