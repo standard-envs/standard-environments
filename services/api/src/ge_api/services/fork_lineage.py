@@ -160,6 +160,10 @@ async def unedited_forks(
             if held_files is None:
                 fork = await session.get_one(Task, task_id)
                 held_files = await holds_origin_files(session, principal, storage, fork)
+                # Review finding shown invalid (PR 2801): no lock orders a visibility
+                # change against a build, so a fresh read is as point-in-time as this;
+                # a reused True only labels the pick added with the caller's own member,
+                # making no fork, reading no origin file and removing no member.
                 if files is not None:
                     files[task_id] = held_files
             if not held_files:

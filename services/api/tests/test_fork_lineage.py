@@ -243,21 +243,32 @@ async def test_only_a_line_missing_a_version_has_its_files_read(
     assert counting.reads == alone_reads
 
 
+@pytest.mark.parametrize("edited", [False, True])
 async def test_a_build_reads_a_lost_version_members_files_once(
-    session, users, bundle_storage, tmp_path, monkeypatch
+    session, users, bundle_storage, tmp_path, monkeypatch, edited
 ) -> None:
     """The lock and the build both judge the members, as the route runs them in one
-    request; a member whose line lost a version has its files read once."""
+    request; a member whose line lost a version has its files read once, either way."""
     parents = await _parents(session, bundle_storage, tmp_path, 2)
     chat = await _chat(session)
     _, members = await _built(session, bundle_storage, chat, parents)
-    newer = await _republished(session, bundle_storage, tmp_path, parents[1])
     first = await session.get(Task, members[1])
     assert first is not None
+    head = first
+    if edited:
+        head = await _pushed_edit(session, bundle_storage, tmp_path, first)
+    newer = await _republished(session, bundle_storage, tmp_path, parents[1])
     updated = await apply_update(
-        session, bundle_storage, OWNER, first.task_id, to_version=2
+        session,
+        bundle_storage,
+        OWNER,
+        head.task_id,
+        to_version=2,
+        keep_fork=["instruction.md"] if edited else [],
     )
-    await _removed(session, first)
+    await _removed(session, head)
+    verdict = set() if edited else {updated.task_id}
+    assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == verdict
     picks = [parents[0], newer]
     tools, later = await _replied(session, bundle_storage, chat, picks)
     conflict = await tools.call("build_benchmark", {"list_id": later})
