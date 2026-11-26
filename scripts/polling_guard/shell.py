@@ -749,6 +749,12 @@ def python_sites(path: str, source: str) -> Counter[Site]:
 # are not command positions: caps there need manual review, as the runbook says.
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SHELL_REDIRECT = re.compile(r"\d*(?:[<>]+&?\|?|&[<>]+)")
+
+
+def _is_redirect_word(word: str) -> bool:
+    """Whether a word is a redirect operator token."""
+    return bool(SHELL_REDIRECT.fullmatch(word))
 
 
 def shell_commands(source: str) -> list[list[str]]:
@@ -774,7 +780,7 @@ def shell_commands(source: str) -> list[list[str]]:
             if masked[index + 1] != "\n":
                 word.append(masked[index + 1])
                 escaped_word = True
-            tail = ""
+                tail = ""
             index += 2
             continue
         if conditional:
@@ -876,8 +882,13 @@ def shell_commands(source: str) -> list[list[str]]:
             while index < len(masked) and masked[index] in "<>&|":
                 operator.append(masked[index])
                 index += 1
-            commands[-1].append("".join(operator))
-            tail = ""
+            text = "".join(operator)
+            previous = commands[-1][-1] if commands[-1] else ""
+            if not prefix and previous and _is_redirect_word(previous):
+                commands[-1][-1] = previous + text
+            else:
+                commands[-1].append(text)
+            tail = text[-1]
             continue
         word.append(char)
         tail = char
