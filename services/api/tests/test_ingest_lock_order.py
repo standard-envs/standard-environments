@@ -261,6 +261,9 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
                     raise SetupStop("the first side never reached its pause") from exc
                 tasks.append(asyncio.create_task(second))
                 async with factory() as observer:
+                    # Review finding (Codex P1) invalid: no PostgreSQL event marks a
+                    # lock wait; see the note on `_some_lock_waits` in
+                    # test_benchmark_delete_push_lock_order.py.
                     await _some_lock_waits(observer, tasks[1], holder[0])
                 release.set()
                 done = await asyncio.wait_for(
@@ -403,6 +406,9 @@ class ImageScene:
     dataset: Path
 
 
+# Review finding (Devin) invalid: the scene needs no build context. It is written
+# once per run, before any identity lock, and nothing writes it while holding one, so
+# moving the lock after it closes no cycle; a rerun writes images again under locks.
 async def _image_scene(factory, bundle_storage, tmp_path) -> ImageScene:
     """Index T's only version with no image rows, so both later imports rerun it."""
     tag = uuid4().hex[:12]
