@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     TrialMetricProjection,
     TrialReward,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -285,3 +286,31 @@ async def test_a_task_share_grant_and_revoke_queue_the_family_but_can_edit_does_
     assert await _queued_rows(session) == []
     await session.execute(sa.delete(TaskShare).where(mine))
     assert await _queued_rows(session) == [(task.org, task.name, None, False)]
+
+
+async def test_a_benchmark_share_queues_each_member_family_on_grant_and_revoke(
+    session, users
+):
+    """A benchmark share decides who may read every member, so its insert and delete
+    queue each member's family; `can_edit` decides nothing a viewer reads."""
+    benchmark, tasks = await _benchmark(session, 2)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    mine = CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id, user_id=STRANGER, granted_by=OWNER
+        )
+    )
+    await session.flush()
+    assert set(await _queued_rows(session)) == {
+        (task.org, task.name, None, True) for task in tasks
+    }
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(CustomBenchmarkShare).where(mine).values(can_edit=True)
+    )
+    assert await _queued_rows(session) == []
+    await session.execute(sa.delete(CustomBenchmarkShare).where(mine))
+    assert set(await _queued_rows(session)) == {
+        (task.org, task.name, None, False) for task in tasks
+    }
