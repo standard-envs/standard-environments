@@ -157,6 +157,12 @@ def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
+def test_ansi_c_multiline_argument_stays_one_command():
+    """A newline inside `$'...'` data does not close a command or a loop scope."""
+    source = "while :; do printf %s $'a\nb' sleep 1; done"
+    assert not shell_sites("infra/example.sh", source)
+
+
 def test_shell_function_body_has_independent_loop_scope():
     """A deferred function does not inherit its definition's enclosing loop."""
     source = "while read x; do later() { sleep 1; }; done"
