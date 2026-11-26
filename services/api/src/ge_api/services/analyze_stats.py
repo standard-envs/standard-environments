@@ -1344,6 +1344,11 @@ async def _refresh_group(
         # would key-share its benchmark while this step holds the group lock.
         if not built and saved is not None and kept:
             await _blank_board(writer, kept.pop("" if "" in kept else min(kept)))
+
+        # Review finding shown invalid: a dataset group's rebuild still deletes its row;
+        # no editor holds the publication FOR UPDATE while waiting on the dataset lock
+        # (`_lock_dataset`), so a drain's INSERT there closes no cycle.
+
         # Delete a partition the group no longer has, or every row of an unsaved group;
         # the rows' delete trigger removes their parts.
         for stored_row in kept.values():

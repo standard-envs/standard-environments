@@ -362,11 +362,9 @@ async def test_a_marked_blank_row_reads_building_and_settles_back_to_blank(
 ):
     """A save's mark on the blank row reads Building on the leaderboard and the status;
     the next pass clears it and keeps the same blank row; the status read 404s again."""
-    from ge_api.services.analyze_stats import mark_saved_groups
-
     benchmark, group_id, board_ids = await _unavailable(client, session)
     session.info["score_projector"] = False
-    await mark_saved_groups(session, benchmark, {UUID(group_id)})
+    await analyze_stats.mark_saved_groups(session, benchmark, {UUID(group_id)})
     [blank] = await _blank_rows(session, benchmark, group_id)
     assert blank.board_id in board_ids and await marks_of(session, [blank.board_id])
     status = f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status"

@@ -407,7 +407,7 @@ which stores nothing when a save marked the group meanwhile (a save writes its d
 its definition mark in one transaction, so the mark is how the rebuild learns of it; "Marks and
 the rebuild", below), and stores over a data mark that arrived. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
 board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
-version as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
+version as `revision`. A dataset group the scorer finds unavailable keeps no board. The judge pairing in
 `analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
 reach the pairing every reader sees. A dataset no longer published keeps no board, and both
 tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`
