@@ -8,6 +8,10 @@ down_revision = "4562dbcff2e7"
 branch_labels = None
 depends_on = None
 
+# Review finding shown invalid (2026-11-26): a never-graded benchmark still gets its
+# legacy row, since its first grade's drain would insert it, which is the deadlock this
+# closes; `_renumber_groups` (analyze_stats.py:1514) deletes it if the benchmark later
+# saves groups.
 #: The row `_held_boards` inserts for a group with no board, left unmarked, for each
 #: stored group and the all-zero legacy group of a benchmark with none, in id order.
 HEAL = (

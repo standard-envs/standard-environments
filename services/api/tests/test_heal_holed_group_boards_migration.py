@@ -59,6 +59,9 @@ def _board(session: Session, benchmark: UUID, group: UUID, partition: str) -> No
     )
 
 
+# Review finding shown invalid (2026-11-26): the sibling migration tests leave `engine`
+# untyped (test_benchmark_share_queue_migration.py:79), mypy passes on this file, and
+# tests here import each other's helpers throughout.
 def _seed(engine) -> dict[str, UUID]:
     """Store benchmarks whose groups have a board row, lack one or split theirs over
     partitions, and return the ids the test names."""
