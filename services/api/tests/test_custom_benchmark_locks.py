@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     TaskDraft,
     User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import bundles as bundles_module
 from ge_api.services import score_projection
 from ge_api.services.authoring import (
@@ -36,12 +37,13 @@ from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     _rewrite_members,
     append_forks,
+    append_owned_tasks,
     create_custom_benchmark,
     repoint_members,
     set_member_order,
 )
 from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
-from ge_api.services.lock_order import forget_for_harness
+from ge_api.services.lock_order import forget_for_harness, lock_families
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.review import _seal_draft_submission
 from ge_api.services.run_groups import _select_custom_tasks
@@ -243,6 +245,89 @@ async def test_an_add_waits_out_a_join_then_appends_its_tile(isolated_engine) ->
         (2, ids[2], "open"),
     ]
     assert total == 3
+
+
+async def _shared_benchmark(factory, prefix: str):
+    """OWNER's benchmark shared with REVIEWER, holding one fork, and a second fork of
+    OWNER's that is not a member; the benchmark id and that second fork."""
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        seed.add(User(user_id=REVIEWER.user_id, role=Role.ADMIN, display_name="R"))
+        await seed.flush()
+        forks = [
+            Task(
+                org=OWNER.user_id,
+                name=f"{prefix}-fork-{index}",
+                version=1,
+                digest="sha256:" + uuid4().hex + uuid4().hex,
+                contributor_id=OWNER.user_id,
+                title=f"Fork {index}",
+                forked_from_digest="sha256:" + "d" * 64,
+            )
+            for index in range(2)
+        ]
+        seed.add_all(forks)
+        await seed.flush()
+        await project_before_locks(seed)
+        benchmark = await create_custom_benchmark(
+            seed,
+            OWNER,
+            BenchmarkFields(
+                name=prefix,
+                description="",
+                domain_keys=("software_computing",),
+                capability_keys=("coding_software_maintenance",),
+                environment_keys=(),
+                tags=(),
+            ),
+        )
+        await append_forks(seed, benchmark, forks[:1])
+        seed.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=REVIEWER.user_id,
+                granted_by=OWNER.user_id,
+                can_edit=False,
+            )
+        )
+        await seed.commit()
+    return benchmark.benchmark_id, forks[1]
+
+
+async def test_an_append_to_a_shared_benchmark_asks_the_family_after_its_row(
+    isolated_engine,
+) -> None:
+    """An append of an existing version to a shared benchmark asks its family after the
+    benchmark's row, so it waits on a held family, then appends and commits."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    benchmark_id, spare = await _shared_benchmark(factory, "shared-add")
+    family = (spare.org, spare.name)
+
+    async def append(session) -> None:
+        """Append the spare fork as the append route does, then commit."""
+        await append_owned_tasks(
+            session, OWNER, benchmark_id, [(spare.task_id, spare.digest)]
+        )
+        await session.commit()
+
+    async with factory() as projecting, factory() as adding:
+        await lock_families(projecting, [family])
+        # A one-shot deadline in place of watching for the wait.
+        await adding.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await append(adding)
+        await adding.rollback()
+        await projecting.commit()
+    async with factory() as adding:
+        await append(adding)
+
+    async with factory() as check:
+        members = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(CustomBenchmarkTask)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        )
+    assert members == 2
 
 
 async def test_a_private_save_takes_the_task_lock_before_the_draft_lock(

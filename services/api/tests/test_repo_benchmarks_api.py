@@ -30,11 +30,14 @@ from test_repo_sources_api import (
     recorded,
 )
 
-from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, Task
+from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, Task, User
 from ge_api.services.repo_imports import (
     finish_import,
 )
 from ge_api.testing import as_user
+
+#: The address a share by email resolves to the second dev account.
+SHARE_EMAIL = "grantee@example.com"
 
 
 @pytest.fixture
@@ -436,6 +439,43 @@ async def test_the_benchmark_holds_the_newest_import_and_can_back_out(
     )
     assert back.status_code == 200, back.text
     assert back.json()["import_id"] == first["import_id"]
+    assert await _members(client, benchmark_id) == [
+        row["task_id"] for row in first["tasks"]
+    ]
+
+
+async def test_backing_out_a_shared_benchmark_keeps_the_import_transaction_whole(
+    client, session, users, repo
+) -> None:
+    """Making an earlier import current re-adds its versions to a benchmark shared with
+    another account, queueing their families, and the route still answers 200."""
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    instruction = repo.folders["evals/tasks/alpha"] / "instruction.md"
+    instruction.write_text(instruction.read_text() + "\nA changed instruction.\n")
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-reviewer").values(email=SHARE_EMAIL)
+    )
+    shared = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/shares",
+        json={"email": SHARE_EMAIL, "can_edit": False},
+        headers=as_user(OWNER),
+    )
+    assert shared.status_code == 204, shared.text
+    assert await _members(client, benchmark_id) == [
+        row["task_id"] for row in second["tasks"]
+    ]
+
+    back = await client.post(
+        f"/repo-sources/{source_id}/imports/{first['import_id']}/current",
+        headers=as_user(OWNER),
+    )
+    assert back.status_code == 200, back.text
     assert await _members(client, benchmark_id) == [
         row["task_id"] for row in first["tasks"]
     ]
