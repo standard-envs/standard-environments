@@ -766,7 +766,9 @@ def session_scope_for(session: AsyncSession) -> SessionScope:
         async with session.begin_nested():
             yield session
         await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
-        # A real commit drops the lock-stage records; the next publish begins with none.
+        # Review (keep lock-order checks across publishes) does not hold: production
+        # commits each publish in its own transaction, so no stage carries over; a real
+        # commit drops the lock-stage records, and the next publish begins with none.
         forget_for_harness(session)
 
     return scope

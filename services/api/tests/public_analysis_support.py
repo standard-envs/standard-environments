@@ -229,6 +229,8 @@ async def _pass(session, listing, benchmark) -> None:
     # that commit builds the setups, which then miss the marks those scores make.
     await project_pending(session)
     # That commit would drop the lock-stage records, so the next pass begins with none.
+    # Review (the rebuild's stages go unrecorded) does not hold: the rebuild and refresh
+    # run on their own worker sessions, which record their own stages.
     forget_for_harness(session)
     await rebuild_owner(_sessions(session), "benchmark", benchmark.benchmark_id)
     await refresh_listed(_sessions(session), benchmark.benchmark_id)
