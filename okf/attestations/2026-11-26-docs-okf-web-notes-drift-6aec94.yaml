@@ -1,0 +1,24 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/docs/okf-web-notes-drift"
+  at: "2026-11-26T15:13:40.172841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: gcp-control-plane's change is two lines: the page-read slow reason is now reported (useZeroPendingDeadline and the leaderboard page) instead of waiting on lane 09a, and skill2env_generations counts launches made before Skill2Env's removal on 2026-11-21. Searched this note for slow, 09a, skill2env, beacon, read_fallback, page-reads and ZERO_WAIT: none appear, and it names gcp-control-plane only in its frontmatter. The rest of the note was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/docs/okf-web-notes-drift"
+  at: "2026-11-26T15:13:41.070815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: gcp-control-plane's change is two lines: the page-read slow reason is now reported (useZeroPendingDeadline and the leaderboard page) instead of waiting on lane 09a, and skill2env_generations counts launches made before Skill2Env's removal on 2026-11-21. Searched this note for slow, 09a, skill2env, beacon, read_fallback, page-reads and ZERO_WAIT: slow appears only at lines 227 and 270, about usage growth and statement timing; skill2env appears at 324 and 334 (phase labels), which #2818 removes. The rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/docs/okf-web-notes-drift"
+  at: "2026-11-26T15:13:41.943101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: zero-display-sync's change is the published table count (seventeen to eighteen), line-number citations replaced by function names, and GET /runs/count and GET /runs/viewer-reads no longer existing. Searched this note, rebased on d975cffdba (#2770), for seventeen, eighteen, published tables, runs/count, viewer-reads, GET /runs, zero-reads.tsx:, runs-hooks.ts:, runs-client.ts:, deadline, ZERO_WAIT and Zero: none of the changed claims appear. Zero appears at line 151 (the one read rule), 153 and 154 (what Zero replicates for the board, and a dated load measurement) and 180 (stored run summaries through useStoredNewerVersions); none restates a table count, a line cite or a removed route. The rest of the note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/docs/okf-web-notes-drift"
+  at: "2026-11-26T15:13:42.808850Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: zero-display-sync's change is the published table count (seventeen to eighteen), line-number citations replaced by function names, and GET /runs/count and GET /runs/viewer-reads no longer existing. Searched this dated research record for the same terms (seventeen, eighteen, published tables, runs/count, viewer-reads, GET /runs, the three files' line cites, deadline, ZERO_WAIT): none appear; it lists zero-display-sync as a dependency and records dated measurements. The rest of the record was not read."
