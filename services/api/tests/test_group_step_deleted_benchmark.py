@@ -123,6 +123,9 @@ async def test_a_group_saved_mid_pass_and_deleted_before_its_store_fails_no_step
                 client, benchmark_id, settings["version"], [*settings["groups"], late]
             )
             assert saved.status_code == 200, f"setup: {saved.text}"
+            assert not await _group_rows(plain, benchmark_id, UUID(late["group_id"])), (
+                "setup: Late has a held row before its store"
+            )
         return found
 
     monkeypatch.setattr(analyze_stats, "_owner_marks", then_save)
@@ -158,8 +161,8 @@ async def test_a_benchmark_deleted_after_its_rounds_read_fails_no_step(
 async def test_a_marked_held_group_deleted_before_its_store_fails_no_step(
     client, api_app, isolated_engine, monkeypatch
 ):
-    """Control: a member drop marks Split's held rows, so its step stops at `_moved`
-    once the delete clears them; it fails no step, before or after the fix."""
+    """Control: a member drop marks Split's held rows, which only `_moved` guarded
+    before the fix; a delete before its store fails no step, before or after the fix."""
     factory, plain, benchmark_id, split_id, _ = await _ready(
         client, api_app, isolated_engine, monkeypatch
     )

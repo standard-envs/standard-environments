@@ -2709,6 +2709,8 @@ async def _write_stored_rounds(
     """Replace the benchmark's stored rounds with the ones read, unless it was deleted
     after the read; its row is key-shared first, as the board steps take it."""
     if not await _share_benchmark(session, benchmark_id):
+        # Nothing stored, nothing to wake: before this check the failed insert rolled
+        # back its notify too, and a read finding the benchmark gone skips it likewise.
         return
     await session.execute(
         sa.delete(StoredBenchmarkRounds).where(
