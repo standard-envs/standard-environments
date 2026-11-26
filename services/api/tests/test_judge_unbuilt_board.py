@@ -216,6 +216,10 @@ async def test_a_group_saved_before_the_judge_step_does_not_fail_the_pass(
         async def recording(session, query):
             """Note the boards the pairing read: those it digested judged parts of."""
             rows, read = await judged(session, query)
+            # Review finding shown invalid: the stored judge row can't show the added
+            # board, whose group covers Built's trials, as `_judge_values` takes each
+            # case from the board counting most; so this asserts the pairing read it,
+            # and what a read board adds to the pairing is for `_judge_values`'s tests.
             paired.append({board for board, _part in read[1]})
             return rows, read
 

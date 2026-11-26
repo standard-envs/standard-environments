@@ -329,8 +329,10 @@ groups, or the digest of a part it judged (tasks, cells, the board-wide rest) ha
 a group removed or rebuilt meanwhile leaves no mark on a judge row not yet built. The pairing
 leaves out a saved group's board that holds no document yet (a placeholder, or a blank row),
 which until 2026-11-26 failed the judge step with a `KeyError`; that board's build is a
-marked pass, which runs the judge step again (`_judged_boards`). Until
-2026-11-23 the lock came first and the reads, the
+marked pass, which runs the judge step again (`_judged_boards`).
+<!-- Review finding declined (PR 2802 r4): dated notes are this note's convention on main;
+the "timeless language" line is a plugin checklist, not a repo rule. -->
+Until 2026-11-23 the lock came first and the reads, the
 compute and the write shared one transaction, 90 to 175 s a step on production, so its
 ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
 migration `5e7a1c9d2b4f`) from ever getting its lock. The judge pairing, the stored rounds
