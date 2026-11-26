@@ -829,10 +829,11 @@ function BenchmarkRunLauncherIntent({
     }
   }
 
-  const refusedVersionIndex = error
+  const versionError = error?.replace(/^compared version \d+: /, "");
+  const refusedVersionIndex = versionError
     ? targets.findIndex((target) => {
         const version = resolvedHarnessVersion(roster, target);
-        return version !== undefined && error === `'${version}' is not a cataloged ${target.harness} release`;
+        return version !== undefined && versionError === `'${version}' is not a cataloged ${target.harness} release`;
       })
     : -1;
 
@@ -970,6 +971,7 @@ function BenchmarkRunLauncherIntent({
               agents={agents.verdicts}
               rows={pickerRows}
               rowErrors={agents.rowErrors}
+              versionFallbackRows={agents.versionFallbackRows}
               unreadable={agents.unreadable}
               targets={targets}
               onTargetsChange={(next, keysChosen) =>

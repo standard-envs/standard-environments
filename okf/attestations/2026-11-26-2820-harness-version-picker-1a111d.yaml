@@ -103,3 +103,24 @@
   status: unknown
   method: "Dependency-only: Searched the experiment admission and evidence-picker passages for version picker behavior. The experiment uses the shared launcher and the note names no release suggestion or input rule; other sections were not re-read."
   details: "The shared launcher now accepts typed pins. QA experiment admission and evidence filters use their existing rules."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:16:07.629073Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
+  details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:16:07.629073Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
+  details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-26T15:16:07.629073Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version and guide passages against the roster 422 recovery, the launch gate and normal and comparison refusal placement. Other sections were outside the follow-up."
+  details: "Retain the editable card on an unknown version and place comparison refusals on their version cards."

@@ -1175,7 +1175,46 @@ describe("BenchmarkRunLauncher", () => {
     },
   );
 
-  it("launches a harness version A/B as one comparison request (PR 499)", async () => {
+  it("keeps the card editable after the release-specific roster rejects a version", async () => {
+    const row = {
+      ...rosterEntry(),
+      harnessVersions: {
+        versions: ["1.5.18", "1.5.8"],
+        newestVersion: "1.5.18",
+        syncedAt: "2026-11-26T14:03:12Z",
+      },
+    };
+    const { models } = stubAgentRoster({ items: [row] });
+    const detail = "aider has no release '9.9.9'";
+    models.mockImplementation(async (_harness, _signal, version) => {
+      if (version === "9.9.9") throw new api.ApiRequestError(detail, 422);
+      return version ? { ...row, listedVersion: version } : row;
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
+    const field = () => screen.getByRole("combobox", { name: "aider version" });
+    await typeHarnessVersion(user, await screen.findByRole("combobox", { name: "aider version" }), "9.9.9");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(await screen.findByRole("combobox", { name: "aider version" })).toHaveValue("9.9.9");
+    expect(field()).toHaveAccessibleDescription(detail);
+    expect(screen.getByRole("combobox", { name: "aider model" })).toBeVisible();
+    const launch = screen.getByRole("button", { name: "Launch run group" });
+    expect(launch).toBeDisabled();
+
+    await typeHarnessVersion(user, field(), "1.5.8");
+    await waitFor(() => expect(launch).toBeEnabled());
+    await user.click(launch);
+    await waitFor(() => expect(submit.mock.calls[0]?.[0].run.harnessVersions).toEqual({ aider: "1.5.8" }));
+  });
+
+  it.each([false, true])("launches one harness-version comparison and handles refusal=%s", async (refused) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -1197,9 +1236,10 @@ describe("BenchmarkRunLauncher", () => {
       limit: 100,
       offset: 0,
     });
-    const compare = vi
-      .spyOn(runGroupsApi, "submitComparison")
-      .mockResolvedValue(comparisonOf(2));
+    const detail = "compared version 2: '0.9.0' is not a cataloged aider release";
+    const compare = vi.spyOn(runGroupsApi, "submitComparison");
+    if (refused) compare.mockRejectedValue(new api.ApiRequestError(detail, 409));
+    else compare.mockResolvedValue(comparisonOf(2));
     const single = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
     await renderLauncher();
@@ -1218,9 +1258,13 @@ describe("BenchmarkRunLauncher", () => {
     // The untouched card pins the release it showed (Codex, PR 584).
     expect(input.runs[0]?.harnessVersions).toEqual({ aider: "0.10.0" });
     expect(input.runs[1]?.harnessVersions).toEqual({ aider: "0.9.0" });
-    expect(
-      await screen.findByText(/Submitted 2 linked run groups/),
-    ).toBeVisible();
+    if (refused) {
+      const [first, second] = screen.getAllByRole("combobox", { name: "aider version" });
+      expect(await within(second!.closest("li")!).findByRole("alert")).toHaveTextContent(detail);
+      expect(first).not.toHaveAttribute("aria-invalid");
+    } else {
+      expect(await screen.findByText(/Submitted 2 linked run groups/)).toBeVisible();
+    }
   });
 
   it("refuses more than two versions when each also runs a committed and an edited prompt arm", async () => {

@@ -655,6 +655,8 @@ identity; unresolved evidence remains explicitly unresolved.
 
 `AgentRosterRead.harness_versions.versions` lists every live catalog release for the harness, newest first. `newest_version` is the release a launch with no pick freezes. `synced_at` is the last successful catalog sync. The roster returns `harness_versions: null` while `GE_HARNESS_VERSIONS_ENABLED` is off, when models are deferred, or when the harness installer ignores a version. A pickable harness with an empty catalog returns an empty list and null for the other fields. The launch card uses these releases as suggestions and sends the exact version you type or select to launch admission.
 
+When a version-specific model read returns 422, the launcher uses the harness's unversioned row to keep the fields editable and shows the refusal under Version. Launch stays disabled until the exact row loads for a corrected pick.
+
 ## Platform routes are the owner's (2026-09-25)
 
 `list_agent_roster(..., owner_keys_routes=False)` (`platform_funded_routes` until #1581) omits the `platform` model route (the owner's keys; the wire value stays `platform` this release) and does not mark a harness gateway-proven through it. The web reads a route as the caller's own key when it carries a `credential_id` (`isByokRoute`), so `funding_route` stays on the wire but no reader depends on it. A harness left with no route reads "This harness runs only on the owner's own key." (since 2026-11-14, #1581; it read "...on the platform key, which is the owner's.")

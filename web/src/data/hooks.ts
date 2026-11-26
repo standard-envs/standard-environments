@@ -890,6 +890,27 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     }),
     combine,
   });
+  const refusedVersionPicks = picks.filter((pick) => {
+    const error = picked.rowErrors.get(cardRowKey(pick));
+    return pick.harnessVersion && error instanceof api.ApiRequestError && error.status === 422;
+  });
+  const fallbackHarnesses = [...new Set(refusedVersionPicks.map((pick) => pick.harness))];
+  const unversionedPicks = refusedVersionPicks.map((pick) => ({ ...pick, harnessVersion: undefined }));
+  // Keep the card editable on a version refusal. Admission still requires its own row.
+  const fallbackResults = useQueries({
+    queries: fallbackHarnesses.map((harness) => {
+      const credentials = rowCredentials(unversionedPicks, harness);
+      return {
+        queryKey: queryKeys.agentModels(devUserId, harness, undefined, pluginPicks, credentials),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          readCardRow(queryClient, devUserId, { harness }, credentials, signal, pluginPicks),
+      };
+    }),
+  });
+  const versionFallbackRows = new Map(refusedVersionPicks.flatMap((pick) => {
+    const row = fallbackResults[fallbackHarnesses.indexOf(pick.harness)]?.data;
+    return row ? [[cardRowKey(pick), row] as const] : [];
+  }));
   const waits = [...picked.rows.values()].flatMap((row) =>
     row.listingWait && !row.listingWait.stalled ? [row.listingWait.since] : []);
   // A card waiting on a listing re-reads when the sign-in's listing is stored.
@@ -929,6 +950,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     unreadable: list.data?.unreadable ?? NO_UNREADABLE,
     rows: picked.rows,
     rowErrors: picked.rowErrors,
+    versionFallbackRows,
     error: list.error,
     isError: list.isError,
     isFetching: list.isFetching,

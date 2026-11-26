@@ -613,6 +613,7 @@ export function AgentSelector({
   onLoadAgentModels: loadAgentModels,
   rows,
   rowErrors = NO_ROW_ERRORS,
+  versionFallbackRows,
   unreadable = NO_UNREADABLE,
 }: {
   /** Every agent's verdict: the options. */
@@ -621,6 +622,8 @@ export function AgentSelector({
   rows: ReadonlyMap<string, AgentRosterEntry>;
   /** Picked agents whose full read failed. */
   rowErrors?: ReadonlyMap<string, Error>;
+  /** Unversioned display rows for cards whose exact release was refused. */
+  versionFallbackRows?: ReadonlyMap<string, AgentRosterEntry>;
   /** List rows this bundle could not read; shown disabled. */
   unreadable?: readonly UnreadableAgent[];
   targets: readonly RunTargetSelection[];
@@ -1246,9 +1249,11 @@ export function AgentSelector({
       ) : null}
       <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
-          const rosterAgent = rows.get(cardRowKey(target));
+          const key = cardRowKey(target);
+          const versionFallback = versionFallbackRows?.get(key);
+          const rosterAgent = rows.get(key) ?? versionFallback;
+          const rowError = rowErrors.get(key);
           if (!rosterAgent) {
-            const rowError = rowErrors.get(cardRowKey(target));
             return (
               <li
                 key={`${target.harness}-${index}`}
@@ -1580,7 +1585,9 @@ export function AgentSelector({
                     harness={target.harness}
                     versions={agent.harnessVersions}
                     value={target.harnessVersion}
-                    error={harnessVersionError?.index === index ? harnessVersionError.message : undefined}
+                    error={versionFallback && rowError
+                      ? rowError.message
+                      : harnessVersionError?.index === index ? harnessVersionError.message : undefined}
                     onChange={(version) =>
                       emitTargets(
                         targets.map((item, itemIndex) =>
