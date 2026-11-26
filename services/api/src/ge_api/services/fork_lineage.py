@@ -123,9 +123,10 @@ async def unedited_forks(
     principal: Principal,
     storage: ObjectStorage,
     task_ids: Iterable[UUID],
+    files: dict[UUID, bool] | None = None,
 ) -> set[UUID]:
     """Tasks among *task_ids* holding only their origin's files: every version has its
-    own lineage and none came from a draft; a deleted version is judged by the files."""
+    own lineage and none came from a draft; a deleted version, by *files* or storage."""
     line = aliased(Task)
     rows = await session.execute(
         sa.select(
@@ -151,12 +152,17 @@ async def unedited_forks(
         if drafts or lineages != held:
             continue
         if held < version:
-            # Findings shown invalid: only a member with a deleted version reads
-            # storage, its own files (approved cost); get_one is a key load. Serial
-            # reads await a measured baseline, and a bound would be a new cap. Files
-            # and lineage never change, so no other save, Update or delete alters this.
-            fork = await session.get_one(Task, task_id)
-            if not await holds_origin_files(session, principal, storage, fork):
+            # Findings shown invalid: only a member with a deleted version reads its
+            # own files (approved cost); get_one is a key load; serial reads await a
+            # measured baseline, and a bound is a new cap. Lineage never changes; an
+            # in-place Update reaches only a fork already edited, so no verdict flips.
+            held_files = None if files is None else files.get(task_id)
+            if held_files is None:
+                fork = await session.get_one(Task, task_id)
+                held_files = await holds_origin_files(session, principal, storage, fork)
+                if files is not None:
+                    files[task_id] = held_files
+            if not held_files:
                 continue
         unedited.add(task_id)
     return unedited

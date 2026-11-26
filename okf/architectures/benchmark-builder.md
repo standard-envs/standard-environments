@@ -137,7 +137,18 @@ kept member's name and the card shows it, so the user confirms everything the bu
 is refused again.
 
 A builder write locks the benchmark before the session row, because a deletion holds the benchmark
-while that foreign key writes the session row. A fork into a benchmark (`fork_for_user`) and a build each project the scores
+while that foreign key writes the session row. Before the benchmark, `build_benchmark` locks the task identities of its list's
+next chunk, the first `FORK_BATCH_LIMIT` (50) picks still to fork in list order, and the fork names `forks.fork_names` gives them, in one (org, name) order (`lock_built_benchmark`), the identity-then-benchmark
+order a version push, `task_deletion.lock_versions` and a page fork keep; locking the parents alone would cross a page fork, which takes a
+fork name before its parent when the user sorts first. One helper (`_missing`) says which picks are still to fork, for the lock and the build alike:
+neither settled in `result.picks` nor stood in for by an unedited or kept member, so a list over a built benchmark locks the picks it adds,
+and a long list never holds more than one chunk's identities. The lock hands the build its file verdicts for members whose line lost a version
+(`BuildLock.files`, true or false), so one call reads such a member's files once (`test_a_build_reads_a_lost_version_members_files_once`). It then reads `built_benchmark_id` again before locking the benchmark: two builds in one message run in parallel,
+and one that waited on the other's identities would otherwise take the session row before the benchmark the other made. The lock reads members
+without a lock, so a page edit, a parallel build or a page fork taking a planned name before the benchmark lock can leave the build's chunk outside
+the locked set; `fork_for_user(within=)` then fails the whole call with `ForkSetChanged` (422 saying "changed; build again", nothing written),
+and a retry locks again from the state as it stands. A
+malformed `list_id` is a 422, and the pending ids go as one array bind. A fork into a benchmark (`fork_for_user`) and a build each project the scores
 their forks queued (`project_before_locks`, the benchmark named as an owner) before `append_forks` and `set_member_order` mark the
 benchmark's boards, so a score-family or board-owner lock is never asked after a mark (stage order in analyze-board.md). The
 benchmark it creates is not marked at creation (`create_custom_benchmark(mark=False)`); those marks come after the forks.
