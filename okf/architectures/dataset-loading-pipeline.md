@@ -1022,9 +1022,9 @@ Owner-confirmed terminal-run deletion removes stored transcript projection rows 
 
 ## Skill2Env integration (2026-10-01)
 
-Skill2Env is a private task-authoring path, separate from dataset publication. Its worker terminalization imports only exact trusted validator receipts. Generated trial and transcript visibility uses the common trial predicate, so promoting a task later cannot implicitly expose its historical trials. Dataset catalog publication and retained evidence projection keep their existing path.
+Skill2Env was a private task-authoring path, separate from dataset publication, and was removed on 2026-11-21 (see [Skill2Env](skill2env-authoring.md)). Its worker terminalization is gone. A run of a generated task that still awaits security approval reaches neither a visitor nor every signed-in account (`run_visibility.py`). Dataset catalog publication and retained evidence projection keep their existing path.
 
-The runner port now includes optional `RunnerPhaseAdmission` for registered task-creation runners. The worker lends each phase its existing claimed job authority. Dataset trial execution and the admission receipts described above are unchanged; a generated Skill2Env task still enters the ordinary Harbor task path.
+The runner port keeps the optional `RunnerPhaseAdmission` protocol, whose `for_phase_admission` the worker binds to a job's committed VM reservation before launch (`ge_worker/service.py`). It was added for registered task-creation runners, and no runner implements it now. Dataset trial execution and the admission receipts described above are unchanged; a generated Skill2Env task still enters the ordinary Harbor task path.
 
 ## Compute usage metering (2026-10-18)
 

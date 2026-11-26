@@ -1,0 +1,12 @@
+- note: "okf/architectures/aws-batch.md"
+  by: "claude/docs/okf-skill2env-removal-drift"
+  at: "2026-11-26T13:41:20.995229Z"
+  kind: reread
+  status: pass
+  method: "Whole 74-line tombstone read against origin/main by a Sonnet subagent; Claude re-checked source_token_channel.py and task_resources.compose_demand exist, task_resources() is gone, migration 3b8d5e2f7a10 (retire_aws_batch) exists, no awsbatch code remains outside tests and migrations, and factory.py, gcp_batch_runner.py and the image builds name no skill2env. Covers keep their deleted paths by the bundle's tombstone convention."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/docs/okf-skill2env-removal-drift"
+  at: "2026-11-26T13:44:35.966258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: dataset-loading-pipeline.md changed its Skill2Env section (removed 2026-11-21, terminalization gone) and its RunnerPhaseAdmission line (bound by the worker, no runner implements it). Searched this note for Skill2Env, RunnerPhaseAdmission, for_phase_admission, task-creation, generated task, terminalize, trusted validator and security approval: its two Skill2Env passages (historical phase objects; conversion retirement with retained tables, privacy triggers and receipt guards) already agree, and it names no RunnerPhaseAdmission. The rest of the 933-line body was not read."

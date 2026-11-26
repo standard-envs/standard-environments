@@ -88,7 +88,7 @@ task requirements, and [real-run qualification](agents/qualification-2026-09-10.
 ### 1. [Architectures](architectures/)
 System blueprints, component topologies, and runtime data flows:
 - [Standard Environments Threat Model](architectures/security-threat-model.md)
-- [Skill2Env private task conversion](architectures/skill2env-authoring.md)
+- [Skill2Env private task conversion](architectures/skill2env-authoring.md) — removed 2026-11-21 (tombstone; the guards on tasks it generated stay).
 - [Conversion and Import Boundary Architecture](architectures/conversion-import-boundary.md)
 - [Two-VM GCP Batch Execution Architecture](architectures/two-vm-gcp-batch.md)
 - [AWS Batch Resilience Lane](architectures/aws-batch.md) — retired 2026-10-02 (tombstone).
