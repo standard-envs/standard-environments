@@ -6947,6 +6947,104 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                     ).all()
                 )
                 assert rows == {older_job: False, newer_job: True}
+                older_state = conn.execute(
+                    sa.text(
+                        "SELECT status, cancel_requested_at FROM job_submissions "
+                        "WHERE job_id = :older"
+                    ),
+                    {"older": older_job},
+                ).one()
+                assert older_state[0] == "cancelled"
+                assert older_state[1] is not None
+        finally:
+            engine.dispose()
+
+
+def test_harbor_check_run_active_backfill_requests_cancel_on_older_running_job(
+    database_url: str,
+) -> None:
+    """Superseded running checks get cancel_requested_at during backfill."""
+    from uuid import uuid4
+
+    with temporary_migrated_database(database_url, purpose="harbor-older-run") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            command.downgrade(config, "b4e2c8a91d07")
+            task_id = uuid4()
+            older_running = uuid4()
+            newer_pending = uuid4()
+            user_id = f"mig-run-{uuid4().hex[:8]}"
+            digest = "sha256:" + "d" * 64
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"
+                    ),
+                    {"u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, state, "
+                        "digest, archive_digest, contributor_id, title, domain, "
+                        "provenance) VALUES (:t, 'mig', :n, 1, 'draft', :d, :d, "
+                        ":u, 'T', 'd', 'contributed')"
+                    ),
+                    {
+                        "t": task_id,
+                        "n": f"t-{uuid4().hex[:6]}",
+                        "d": digest,
+                        "u": user_id,
+                    },
+                )
+                for job_id, st in (
+                    (older_running, "running"),
+                    (newer_pending, "pending"),
+                ):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                            "status, environment, harbor_job_config) VALUES "
+                            "(:j, 'validity_gate', :u, :st, 'docker', '{}')"
+                        ),
+                        {"j": job_id, "u": user_id, "st": st},
+                    )
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
+                            "VALUES (:j, :t, :d)"
+                        ),
+                        {"j": job_id, "t": task_id, "d": digest},
+                    )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version, created_at) "
+                        "VALUES (:j, 'claude-code', 'm', 'v', '2026-11-26T00:00:00Z')"
+                    ),
+                    {"j": older_running},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version, created_at) "
+                        "VALUES (:j, 'claude-code', 'm', 'v', '2026-11-26T01:00:00Z')"
+                    ),
+                    {"j": newer_pending},
+                )
+            command.upgrade(config, "head")
+            with engine.connect() as conn:
+                older_row = conn.execute(
+                    sa.text(
+                        "SELECT j.status, j.cancel_requested_at, h.active "
+                        "FROM job_submissions j JOIN harbor_check_runs h "
+                        "ON h.job_id = j.job_id WHERE j.job_id = :j"
+                    ),
+                    {"j": older_running},
+                ).one()
+                assert older_row[0] == "running"
+                assert older_row[1] is not None
+                assert older_row[2] is False
         finally:
             engine.dispose()
 

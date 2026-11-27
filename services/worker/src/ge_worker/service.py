@@ -4263,9 +4263,14 @@ class JobService:
         job: JobSubmission,
         *,
         status: RunStatus,
+        preuploaded: JobProviderPhase | None = None,
     ) -> None:
         """Retain direct analysis and Harbor checks cancellations before acknowledging
         terminal work."""
+        # Upload local gate output before taking DB locks; commit shipped+ack together.
+        shipped = preuploaded
+        if job.kind == GATE_KIND and shipped is None:
+            shipped = await self._upload_local_output(job)
         # Paths that fail a job without this ack: `close_terminal_attempts` closes them.
         await close_job_attempts(
             session,
@@ -4290,10 +4295,17 @@ class JobService:
         await self._end_judge_route(session, job.job_id)
         await self._discard_grading_retry_wrapper(job)
         if job.kind == GATE_KIND:
-            # Ship local gate output and commit the recorded checks + ack in one
-            # transaction before advancing any benchmark sweep.
-            await self._discard_run_output(session, job)
+            if shipped is not None and shipped.output_digest:
+                record_shipped(job, shipped)
             await session.commit()
+            shipped_row = next(
+                (r for r in job.provider_phases if r.phase == LOCAL_SHIP_PHASE),
+                None,
+            )
+            if shipped_row is not None and shipped_row.output_digest:
+                await self._remove_shipped_local_output(
+                    job, shipped_row, shipped_row.output_digest
+                )
             try:
                 async with self._sessionmaker() as sweep_session:
                     await self._advance_harbor_check_sweep(sweep_session, job.job_id)
@@ -4530,7 +4542,8 @@ class JobService:
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
         await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
-        await self._discard_run_output(session, job)
+        if job.kind != GATE_KIND:
+            await self._discard_run_output(session, job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _retry_cancellation_cleanup(
@@ -4555,7 +4568,8 @@ class JobService:
                 job.job_id,
             )
             await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
-            await self._discard_run_output(session, job)
+            if job.kind != GATE_KIND:
+                await self._discard_run_output(session, job)
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.CANCELLED,
@@ -5210,7 +5224,8 @@ class JobService:
 
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
-        await self._discard_run_output(session, job)
+        if job.kind != GATE_KIND:
+            await self._discard_run_output(session, job)
         if job.environment not in REMOTE_PHASE_LANES:
             await self._bound_bundle_cache(session)  # its bundle may now be evicted
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
@@ -5477,6 +5492,9 @@ class JobService:
         manual remediation; terminal acknowledgement prevents relaunch spend.
         """
         error = job.last_error or "terminal result processing failed"
+        preuploaded = (
+            await self._upload_local_output(job) if job.kind == GATE_KIND else None
+        )
         if job.kind == GATE_KIND and job.cancel_requested_at is None:
             try:
                 await record_gate_result(
@@ -5515,9 +5533,33 @@ class JobService:
             job.failure_stage = retry_failure_stage(job)
             job.failure_reason = "terminal_result_processing_failed"
             job.failure_retryable = False
-        await self._ack_terminal(session, job, status=RunStatus.FAILED)
-        await self._discard_run_output(session, job)
+        await self._ack_terminal(
+            session, job, status=RunStatus.FAILED, preuploaded=preuploaded
+        )
+        if job.kind != GATE_KIND:
+            await self._discard_run_output(session, job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
+
+    async def _upload_local_output(self, job: JobSubmission) -> JobProviderPhase | None:
+        """457: upload a local lane's run folder without holding DB row locks."""
+        if job.environment not in LOCAL_SHIP_LANES:
+            return None
+        rows = {row.phase: row for row in job.provider_phases}
+        row = rows.get(LOCAL_SHIP_PHASE)
+        if row is not None and row.output_digest:
+            return None
+        try:
+            return await asyncio.wait_for(
+                ship_run_folder(job, self._services.storage), _SHIP_DEADLINE_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 -- an unshipped tree is not a failed job
+            logger.warning(
+                "run folder upload failed for %s (%s: %s)",
+                job.job_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None
 
     async def _discard_run_output(
         self, session: AsyncSession, job: JobSubmission
@@ -5541,18 +5583,7 @@ class JobService:
             # --remove-shipped` is the retry.
             await self._remove_shipped_local_output(job, row, row.output_digest)
             return
-        try:
-            shipped = await asyncio.wait_for(
-                ship_run_folder(job, self._services.storage), _SHIP_DEADLINE_SECONDS
-            )
-        except Exception as exc:  # noqa: BLE001 -- an unshipped tree is not a failed job
-            logger.warning(
-                "run folder upload failed for %s (%s: %s)",
-                job.job_id,
-                type(exc).__name__,
-                exc,
-            )
-            return
+        shipped = await self._upload_local_output(job)
         if shipped is None:
             return
         digest = shipped.output_digest
@@ -8254,6 +8285,7 @@ class JobService:
         from ge_api.db.tables import HarborCheckSweep
         from ge_api.services.harbor_check_sweeps import advance_harbor_check_sweep
 
+        sweep_id: UUID | None = None
         if session is not None:
             sweep_id = await session.scalar(
                 sa.select(HarborCheckSweep.sweep_id).where(
@@ -8267,6 +8299,7 @@ class JobService:
             session,
             self._services,
             job_id,
+            sweep_id=sweep_id,
             runtime=await self._harbor_sweep_runtime(),
         )
 
@@ -8282,7 +8315,7 @@ class JobService:
                 runtime_factory=self._harbor_sweep_runtime,
                 deployment=deployment,
                 session_factory=self._sessionmaker,
-                cancel_page_size=RELEASE_PAGE,
+                page_size=RELEASE_PAGE,
             )
             await session.commit()
             return moved

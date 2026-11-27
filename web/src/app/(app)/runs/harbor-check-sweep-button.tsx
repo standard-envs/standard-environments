@@ -78,10 +78,7 @@ export function HarborCheckSweepControl({
     queryKey,
     queryFn: ({ signal }) => fetchHarborCheckSweep(source, signal),
   });
-  const watchedTaskSubjects = (sweep.data?.tasks ?? [])
-    .filter((task) => task.state === "running" || task.state === "running elsewhere")
-    .map((task) => liveSubject.harborChecks(task.taskId));
-  useLiveSubjects([liveSubject.harborSweep(source.id), ...watchedTaskSubjects], queryKey);
+  useLiveSubjects([liveSubject.harborSweep(source.id)], queryKey);
   const press = useMutation({
     mutationFn: () => runHarborCheckSweep(source, selection),
     onSuccess: (next) => queryClient.setQueryData(queryKey, next),

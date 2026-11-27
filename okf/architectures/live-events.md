@@ -46,6 +46,7 @@ covers:
   - "services/api/migrations/versions/20261114_live_run_group_retry.py"
   - "services/api/migrations/versions/20261115_retry_state_missed_wakes.py"
   - "services/api/migrations/versions/20261127_harbor_sweep_live_notify.py"
+  - "services/api/migrations/versions/20261127_harbor_sweep_active_check_notify.py"
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
@@ -448,7 +449,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
-| `harbor_sweep` | dataset id or custom benchmark id (`source_id`) | the REST read from `REST_READS` (`_rest_readable_harbor_sweeps`): published `canonical_dataset_publications` or `custom_benchmarks` passing `launch_access(principal)`. Migration `20261127_harbor_sweep_live_notify` triggers `live_change_harbor_check_sweeps` on `harbor_check_sweeps` insert, delete, and updates to `status`, `stop_reason`, `next_index`, `current_job_id`, or `job_ids`; `HarborCheckSweepControl` subscribes via `liveSubject.harborSweep` |
+| `harbor_sweep` | dataset id or custom benchmark id (`source_id`) | the REST read from `REST_READS` (`_rest_readable_harbor_sweeps`): published `canonical_dataset_publications` or `custom_benchmarks` passing `launch_access(principal)`. Migration `20261127_harbor_sweep_live_notify` triggers `live_change_harbor_check_sweeps` on `harbor_check_sweeps` insert, delete, and updates to `status`, `stop_reason`, `next_index`, `current_job_id`, or `job_ids`; migration `20261127_harbor_sweep_active_check_notify` also notifies `harbor_sweep:<source_id>` for `status = 'running'` sweeps whose `task_ids` include a changed `harbor_check_runs` task (`passed`, `recorded_at`, `active` or insert/delete), so `HarborCheckSweepControl` subscribes solely via `liveSubject.harborSweep` |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `credentials`, `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages; since 2026-11-21 no web page subscribes to `skill2env`, which the API still sends |

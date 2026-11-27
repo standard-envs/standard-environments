@@ -69,6 +69,7 @@ from ge_api.services.sandbox import (
     ImageLiveness,
     ImagePublishPending,
     ImagePublishStarter,
+    SweepWideAdmissionRefused,
     resolve_sandbox,
 )
 from ge_api.services.task_access import may_run_task, runnable_to, visible_to
@@ -115,6 +116,7 @@ class _SweepStop(Exception):
 
 
 SweepStatus = Literal["running", "done", "stopped", "cancelled"]
+SweepSourceKind = Literal["dataset", "custom"]
 SweepTaskState = Literal[
     "passed",
     "failed",
@@ -125,6 +127,14 @@ SweepTaskState = Literal[
     "cancelled",
     "running elsewhere",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class SweepSource:
+    """Closed benchmark identity for starting or reading a Harbor-checks sweep."""
+
+    kind: SweepSourceKind
+    source_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +301,10 @@ async def _enqueue(
 
     async def admit(gateway: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
         """Admit the task on the sweep's lane, holding a publish an admin starts."""
+        if (
+            refused := services.settings.runner.lane_refusal(sweep.environment)
+        ) is not None:
+            raise _SweepStop(refused)
         try:
             _, kwargs = await resolve_sandbox(
                 SandboxSelection(provider=sweep.environment),
@@ -306,6 +320,8 @@ async def _enqueue(
             )
         except ImagePublishPending as exc:
             return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
+        except SweepWideAdmissionRefused as exc:
+            raise _SweepStop(str(exc)) from exc
         return kwargs, {}
 
     presser = await _active_presser(session, sweep)
@@ -342,27 +358,69 @@ async def _enqueue(
 
 
 async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Principal:
-    """Rehydrate presser/payer accounts and revalidate pick ownership via `_pick`."""
+    """Rehydrate accounts and validate launch policy plus the sweep's credential."""
     presser = await DatabasePrincipalRepository.read_principal(
         session, sweep.pressed_by
     )
     if presser is None:
         raise _SweepStop("the presser's account is no longer active")
-    payer = await DatabasePrincipalRepository.read_principal(
-        session, sweep.submitted_by
-    )
-    if payer is None:
+    if (
+        await DatabasePrincipalRepository.read_principal(session, sweep.submitted_by)
+        is None
+    ):
         raise _SweepStop("the payer's account is no longer active")
     if sweep.publish_images and not presser.is_admin:
         raise _SweepStop("only an admin can publish benchmark images for Harbor checks")
-    try:
-        pick, owner_id = await _pick(
-            session, presser, oss=sweep.source_kind == "dataset"
+    launch, row = await checks_launch(session)
+    oss = sweep.source_kind == "dataset"
+    if oss and not presser.is_admin:
+        raise _SweepStop(_OSS_FORBIDDEN)
+    if (refused := launch_refusal(launch, {}, presser)) is not None and not oss:
+        raise _SweepStop(refused)
+    if launch == PluginLaunch.OFF:
+        raise _SweepStop(launch_refusal(launch, {}, presser) or "off")
+    if oss and launch != PluginLaunch.EVERYONE:
+        pick = pick_of(row)
+        shared_cred = (
+            await session.get(UserCredential, pick.credential_id)
+            if checker_of(pick) is not None and pick.credential_id is not None
+            else None
         )
-    except HarborSweepRefused as exc:
-        raise _SweepStop(str(exc)) from exc
-    if pick.credential_id != sweep.credential_id or owner_id != sweep.submitted_by:
-        raise _SweepStop("an admin withdrew the credential this sweep was queued with")
+        if (
+            shared_cred is None
+            or (
+                await pick_credential_refusal(session, PluginLaunch.ADMINS, shared_cred)
+            )
+            is not None
+        ):
+            raise _SweepStop(
+                "an admin withdrew the credential this sweep was queued with"
+            )
+        if (
+            pick.credential_id != sweep.credential_id
+            or shared_cred.user_id != sweep.submitted_by
+        ):
+            raise _SweepStop(
+                "an admin withdrew the credential this sweep was queued with"
+            )
+        return presser
+    credential = (
+        await session.get(UserCredential, sweep.credential_id)
+        if sweep.credential_id is not None
+        else None
+    )
+    if credential is None or credential.user_id != sweep.submitted_by:
+        raise _SweepStop(
+            "the credential this sweep was queued with is no longer available"
+        )
+    if credential.revoked_at is not None:
+        raise _SweepStop("the credential this sweep was queued with was revoked")
+    if (
+        refused := await pick_credential_refusal(
+            session, PluginLaunch.EVERYONE, credential
+        )
+    ) is not None:
+        raise _SweepStop(refused)
     return presser
 
 
@@ -589,9 +647,13 @@ async def reconcile_harbor_check_sweeps(
     runtime_factory: Callable[[], Awaitable[SweepRuntime]] | None = None,
     deployment: str | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
-    cancel_page_size: int = 50,
+    page_size: int = 50,
+    cancel_page_size: int | None = None,
 ) -> int:
     """Continue sweeps needing advance and finish stranded cancelled-sweep jobs."""
+    effective_page_size = (
+        cancel_page_size if cancel_page_size is not None else page_size
+    )
     deployed = (
         deployment
         if deployment is not None
@@ -626,6 +688,7 @@ async def reconcile_harbor_check_sweeps(
             )
             .where(*filters)
             .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
+            .limit(effective_page_size)
         )
     ).all()
 
@@ -651,7 +714,7 @@ async def reconcile_harbor_check_sweeps(
                 )
                 .where(*page_filters)
                 .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
-                .limit(cancel_page_size)
+                .limit(effective_page_size)
             )
         ).all()
         if not page_rows:
@@ -661,7 +724,7 @@ async def reconcile_harbor_check_sweeps(
             [row[0] for row in page_rows],
             session_factory=session_factory,
         )
-        if len(page_rows) < cancel_page_size:
+        if len(page_rows) < effective_page_size:
             break
         after = (page_rows[-1][1], page_rows[-1][2])
 
@@ -708,8 +771,7 @@ async def start_harbor_check_sweep(
     services: Services,
     principal: Principal,
     *,
-    source_kind: str,
-    source_id: UUID,
+    source: SweepSource,
     tasks: list[Task],
     estimated_usd: float,
     runtime: SweepRuntime | None = None,
@@ -721,8 +783,8 @@ async def start_harbor_check_sweep(
         raise HarborSweepRefused(f"{_MAY_NOT_RUN}: {', '.join(blocked)}")
     running = await session.scalar(
         sa.select(HarborCheckSweep).where(
-            HarborCheckSweep.source_kind == source_kind,
-            HarborCheckSweep.source_id == source_id,
+            HarborCheckSweep.source_kind == source.kind,
+            HarborCheckSweep.source_id == source.source_id,
             HarborCheckSweep.status == "running",
         )
     )
@@ -730,7 +792,7 @@ async def start_harbor_check_sweep(
         if not _same_press(running, principal, task_ids):
             raise HarborSweepRefused(_ALREADY_RUNNING)
         return running
-    pick, payer = await _pick(session, principal, oss=source_kind == "dataset")
+    pick, payer = await _pick(session, principal, oss=source.kind == "dataset")
     credential_id = pick.credential_id
     if credential_id is None:
         raise HarborSweepRefused(NO_PICK)
@@ -738,8 +800,8 @@ async def start_harbor_check_sweep(
     if (refused := services.settings.runner.lane_refusal(lane)) is not None:
         raise HarborSweepRefused(refused)
     sweep = HarborCheckSweep(
-        source_kind=source_kind,
-        source_id=source_id,
+        source_kind=source.kind,
+        source_id=source.source_id,
         pressed_by=principal.user_id,
         submitted_by=payer,
         agent=pick.agent or "",
@@ -762,8 +824,8 @@ async def start_harbor_check_sweep(
         await session.rollback()
         running = await session.scalar(
             sa.select(HarborCheckSweep).where(
-                HarborCheckSweep.source_kind == source_kind,
-                HarborCheckSweep.source_id == source_id,
+                HarborCheckSweep.source_kind == source.kind,
+                HarborCheckSweep.source_id == source.source_id,
                 HarborCheckSweep.status == "running",
             )
         )
@@ -784,14 +846,14 @@ async def start_harbor_check_sweep(
 
 
 async def latest_sweep(
-    session: AsyncSession, source_kind: str, source_id: UUID
+    session: AsyncSession, source: SweepSource
 ) -> HarborCheckSweep | None:
     """The newest sweep of this benchmark, running or finished."""
     return await session.scalar(
         sa.select(HarborCheckSweep)
         .where(
-            HarborCheckSweep.source_kind == source_kind,
-            HarborCheckSweep.source_id == source_id,
+            HarborCheckSweep.source_kind == source.kind,
+            HarborCheckSweep.source_id == source.source_id,
         )
         .order_by(HarborCheckSweep.created_at.desc())
         .limit(1)

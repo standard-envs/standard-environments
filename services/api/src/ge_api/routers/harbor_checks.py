@@ -67,6 +67,7 @@ from ge_api.services.harbor_check_sweeps import (
     HarborSweepNotFound,
     HarborSweepRefused,
     SweepRuntime,
+    SweepSource,
     SweepStatus,
     SweepTaskState,
     _custom_tasks,
@@ -653,8 +654,7 @@ async def _start_sweep(
     runtime: SweepRuntime,
     principal: CurrentUser,
     *,
-    source_kind: str,
-    source_id: UUID,
+    source: SweepSource,
     tasks: list[Task],
 ) -> HarborCheckSweepRead:
     """Queue the sweep, mapping a refusal to the status the client can act on."""
@@ -663,8 +663,7 @@ async def _start_sweep(
             session,
             services,
             principal,
-            source_kind=source_kind,
-            source_id=source_id,
+            source=source,
             tasks=tasks,
             estimated_usd=_estimate(settings),
             runtime=runtime,
@@ -709,8 +708,7 @@ async def run_dataset_harbor_checks(
         settings,
         runtime,
         principal,
-        source_kind="dataset",
-        source_id=dataset_id,
+        source=SweepSource("dataset", dataset_id),
         tasks=tasks,
     )
 
@@ -728,7 +726,7 @@ async def get_dataset_harbor_checks(
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
         )
-    sweep = await latest_sweep(session, "dataset", dataset_id)
+    sweep = await latest_sweep(session, SweepSource("dataset", dataset_id))
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
     return await _sweep_body(session, sweep, principal)
@@ -745,7 +743,7 @@ async def cancel_dataset_harbor_checks(
 ) -> HarborCheckSweepRead:
     """Stop enqueueing and cancel the in-flight job; finished cards stay."""
     published = await session.get(CanonicalDatasetPublication, dataset_id) is not None
-    sweep = await latest_sweep(session, "dataset", dataset_id)
+    sweep = await latest_sweep(session, SweepSource("dataset", dataset_id))
     if not published and not (
         sweep is not None
         and sweep.pressed_by == principal.user_id
@@ -799,8 +797,7 @@ async def run_custom_harbor_checks(
         settings,
         runtime,
         principal,
-        source_kind="custom",
-        source_id=benchmark_id,
+        source=SweepSource("custom", benchmark_id),
         tasks=tasks,
     )
 
@@ -825,7 +822,7 @@ async def get_custom_harbor_checks(
 ) -> HarborCheckSweepRead:
     """Someone who can launch the benchmark can read its sweep."""
     await _require_custom_sweep_access(session, principal, benchmark_id)
-    sweep = await latest_sweep(session, "custom", benchmark_id)
+    sweep = await latest_sweep(session, SweepSource("custom", benchmark_id))
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
     return await _sweep_body(session, sweep, principal)
@@ -845,12 +842,12 @@ async def cancel_custom_harbor_checks(
     try:
         await _require_custom_sweep_access(session, principal, benchmark_id)
     except HTTPException as access_exc:
-        sweep = await latest_sweep(session, "custom", benchmark_id)
+        sweep = await latest_sweep(session, SweepSource("custom", benchmark_id))
         if sweep is None or sweep.pressed_by != principal.user_id:
             raise access_exc
         has_access = False
     else:
-        sweep = await latest_sweep(session, "custom", benchmark_id)
+        sweep = await latest_sweep(session, SweepSource("custom", benchmark_id))
         if sweep is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep"

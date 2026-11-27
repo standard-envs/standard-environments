@@ -70,6 +70,22 @@ FROM ranked
 WHERE h.job_id = ranked.job_id
 """
     )
+    op.execute(
+        """
+UPDATE job_submissions j
+SET status = CASE WHEN j.status = 'pending' THEN 'cancelled' ELSE j.status END,
+    finished_at = CASE
+        WHEN j.status = 'pending' THEN COALESCE(j.finished_at, NOW())
+        ELSE j.finished_at
+    END,
+    cancel_requested_at = COALESCE(j.cancel_requested_at, NOW())
+FROM harbor_check_runs h
+WHERE j.job_id = h.job_id
+  AND h.active IS FALSE
+  AND h.recorded_at IS NULL
+  AND j.status IN ('pending', 'running')
+"""
+    )
     op.create_index(
         "uq_harbor_check_runs_active_task",
         "harbor_check_runs",

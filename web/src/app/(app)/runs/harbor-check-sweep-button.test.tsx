@@ -112,7 +112,7 @@ describe("Harbor checks sweep refresh", () => {
     ).toBe(true);
   });
 
-  it("subscribes to harborChecks for all tasks marked running elsewhere", async () => {
+  it("subscribes only to the benchmark harborSweep subject even when tasks are running elsewhere", async () => {
     const spy = vi.spyOn(liveEvents, "useLiveSubjects");
     vi.stubGlobal(
       "fetch",
@@ -157,7 +157,7 @@ describe("Harbor checks sweep refresh", () => {
     expect(screen.getByText("task-b · running elsewhere")).toBeInTheDocument();
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
-        ["harbor_sweep:dataset-1", "harbor_checks:task-a", "harbor_checks:task-b"],
+        ["harbor_sweep:dataset-1"],
         harborCheckSweepKey("dev-admin", source),
       ),
     );

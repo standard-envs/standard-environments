@@ -2009,6 +2009,33 @@ describe("BenchmarkRunLauncher", () => {
     expect(fetchTasks).not.toHaveBeenCalled();
   });
 
+  it("shows Run Harbor Checks on custom benchmarks for non-admin contributors", async () => {
+    const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0df";
+    stubAgentRoster({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          source={runGroupsApi.customBenchmarkSource(benchmarkId)}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "all" }}
+          selectedTaskCount={2}
+          totalTaskCount={2}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Run Harbor Checks" }),
+    ).toBeInTheDocument();
+  });
+
   it("defaults automatic retries to 1 and sends a changed budget explicitly", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

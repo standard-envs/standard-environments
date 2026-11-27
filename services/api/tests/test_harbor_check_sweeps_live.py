@@ -1,0 +1,393 @@
+"""A benchmark Harbor-checks sweep: one enqueue per ended job, and who may press."""
+
+from __future__ import annotations
+
+import asyncio
+from uuid import uuid4
+
+import sqlalchemy as sa
+from harbor_check_sweep_test_support import (
+    _custom_benchmark,
+    _patch_lane,
+    _return_async,
+)
+from run_groups_api_support import _benchmark, _digest
+from test_harbor_checks_api import _claude
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    HarborCheckSweep,
+    JobSubmission,
+    Task,
+    User,
+)
+from ge_api.services.harbor_check_sweeps import (
+    SweepSource,
+)
+from ge_api.services.harbor_checks import record_harbor_checks
+from ge_api.testing import allow_only_lanes
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Role
+from ge_core.ports.runner import RunStatus
+
+
+async def test_sweep_live_subject_follows_benchmark_read_access(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Sweeps notify `harbor_sweep:{source_id}` gated by benchmark read access."""
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.live_changes import readable_subjects
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _ = await _benchmark(session, count=1)
+    bm_id, _ = await _custom_benchmark(session, users["admin"], "live-priv", count=1)
+
+    triggers = set(
+        await session.scalars(
+            sa.text(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid = "
+                "CAST('harbor_check_sweeps' AS regclass) "
+                "AND tgname LIKE 'live_change_%'"
+            )
+        )
+    )
+    assert triggers == {"live_change_write", "live_change_update"}
+
+    ds_subject = f"harbor_sweep:{dataset_id}"
+    bm_subject = f"harbor_sweep:{bm_id}"
+    for who, expected in (
+        (users["admin"], {ds_subject, bm_subject}),
+        (users["contributor"], {ds_subject}),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        assert (
+            await readable_subjects(session, viewer, [ds_subject, bm_subject])
+            == expected
+        )
+
+
+async def test_sweep_live_notify_emits_channel_and_source_payload_on_commit(
+    api_app, isolated_engine, monkeypatch
+) -> None:
+    """Inserting and cancelling a sweep commits `harbor_sweep:<source_id>` on LISTEN."""
+    import asyncpg
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.services.harbor_check_sweeps import (
+        cancel_harbor_check_sweep,
+        start_harbor_check_sweep,
+    )
+    from ge_api.services.live_changes import LIVE_CHANNEL
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox",
+        lambda selection, **_k: _return_async(
+            (selection.provider, {"project_id": "p", "region": "r"})
+        ),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"live-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Live"))
+        await seed.flush()
+        await _claude(seed, owner)
+        task = Task(
+            task_id=uuid4(),
+            org="live-org",
+            name=f"live-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"live-{uuid4()}"),
+            archive_digest=_digest(f"live-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Live notify task",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Live Listen BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([task, bm])
+        await seed.flush()
+        bm_id = bm.benchmark_id
+
+    raw_url = isolated_engine.url.render_as_string(hide_password=False).replace(
+        "+asyncpg", ""
+    )
+    conn = await asyncpg.connect(raw_url)
+    notices: list[tuple[str, str]] = []
+    ready = asyncio.Event()
+
+    def on_notice(_conn, _pid, channel, payload) -> None:
+        """Capture every pg_notify payload emitted on ge_live_changes."""
+        notices.append((channel, payload))
+        if payload == f"harbor_sweep:{bm_id}":
+            ready.set()
+
+    await conn.add_listener(LIVE_CHANNEL, on_notice)
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    try:
+        async with factory() as start_session:
+            sweep = await start_harbor_check_sweep(
+                start_session,
+                api_app.state.services,
+                principal,
+                source=SweepSource("custom", bm_id),
+                tasks=[task],
+                estimated_usd=0.10,
+            )
+            await start_session.commit()
+        await asyncio.wait_for(ready.wait(), timeout=5.0)
+        assert (LIVE_CHANNEL, f"harbor_sweep:{bm_id}") in notices
+
+        ready.clear()
+        notices.clear()
+        async with factory() as cancel_session:
+            loaded = await cancel_session.get(HarborCheckSweep, sweep.sweep_id)
+            assert loaded is not None
+            await cancel_harbor_check_sweep(cancel_session, principal, loaded)
+            await cancel_session.commit()
+        await asyncio.wait_for(ready.wait(), timeout=5.0)
+        assert (LIVE_CHANNEL, f"harbor_sweep:{bm_id}") in notices
+    finally:
+        await conn.remove_listener(LIVE_CHANNEL, on_notice)
+        await conn.close()
+
+
+async def test_external_check_notifies_both_active_sweeps_carrying_its_task(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """An external Harbor check notifies every running sweep containing that task."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"multi-notify-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Multi"))
+        await seed.flush()
+        await _claude(seed, owner)
+        shared = Task(
+            task_id=uuid4(),
+            org="multi-org",
+            name=f"shared-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"shared-{uuid4()}"),
+            archive_digest=_digest(f"shared-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Shared task",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        lead_one = Task(
+            task_id=uuid4(),
+            org="multi-org",
+            name=f"lead1-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"lead1-{uuid4()}"),
+            archive_digest=_digest(f"lead1-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Lead 1",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        lead_two = Task(
+            task_id=uuid4(),
+            org="multi-org",
+            name=f"lead2-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"lead2-{uuid4()}"),
+            archive_digest=_digest(f"lead2-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Lead 2",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        ext_bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="External BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        bm_one = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Active One",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        bm_two = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Active Two",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([shared, lead_one, lead_two, ext_bm, bm_one, bm_two])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as s:
+        s1 = await start_harbor_check_sweep(
+            s,
+            api_app.state.services,
+            principal,
+            source=SweepSource("custom", bm_one.benchmark_id),
+            tasks=[lead_one, shared],
+            estimated_usd=0.10,
+        )
+        s2 = await start_harbor_check_sweep(
+            s,
+            api_app.state.services,
+            principal,
+            source=SweepSource("custom", bm_two.benchmark_id),
+            tasks=[lead_two, shared],
+            estimated_usd=0.10,
+        )
+        ext = await start_harbor_check_sweep(
+            s,
+            api_app.state.services,
+            principal,
+            source=SweepSource("custom", ext_bm.benchmark_id),
+            tasks=[shared],
+            estimated_usd=0.10,
+        )
+        await s.commit()
+        assert ext.current_job_id is not None
+        ext_job_id = ext.current_job_id
+
+    heard: list[str] = []
+    async with isolated_engine.connect() as listener_conn:
+        raw = (await listener_conn.get_raw_connection()).driver_connection
+        await raw.add_listener(
+            "ge_live_changes", lambda _c, _p, _ch, payload: heard.append(payload)
+        )
+        async with factory() as rec:
+            await record_harbor_checks(
+                rec, ext_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+            )
+            await rec.commit()
+        await listener_conn.execute(sa.text("SELECT 1"))
+
+    assert f"harbor_sweep:{s1.source_id}" in heard
+    assert f"harbor_sweep:{s2.source_id}" in heard
+
+
+async def test_external_check_does_not_notify_finished_sweeps(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Finished sweeps receive no harbor_sweep notifications from later task checks."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"fin-notify-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Finished"))
+        await seed.flush()
+        await _claude(seed, owner)
+        shared = Task(
+            task_id=uuid4(),
+            org="fin-org",
+            name=f"fin-shared-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"fin-shared-{uuid4()}"),
+            archive_digest=_digest(f"fin-shared-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Finished shared",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        done_bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Done BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        ext_bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="External BM 2",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([shared, done_bm, ext_bm])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as s:
+        finished = await start_harbor_check_sweep(
+            s,
+            api_app.state.services,
+            principal,
+            source=SweepSource("custom", done_bm.benchmark_id),
+            tasks=[shared],
+            estimated_usd=0.10,
+        )
+        assert finished.current_job_id is not None
+        finished_job = await s.get(JobSubmission, finished.current_job_id)
+        assert finished_job is not None
+        finished_job.status = RunStatus.FAILED
+        await record_harbor_checks(
+            s, finished.current_job_id, run_status=RunStatus.FAILED, output_dir=None
+        )
+        finished.status = "done"
+        finished.current_job_id = None
+        await s.commit()
+
+    heard: list[str] = []
+    async with isolated_engine.connect() as listener_conn:
+        raw = (await listener_conn.get_raw_connection()).driver_connection
+        await raw.add_listener(
+            "ge_live_changes", lambda _c, _p, _ch, payload: heard.append(payload)
+        )
+        async with factory() as rec:
+            ext = await start_harbor_check_sweep(
+                rec,
+                api_app.state.services,
+                principal,
+                source=SweepSource("custom", ext_bm.benchmark_id),
+                tasks=[shared],
+                estimated_usd=0.10,
+            )
+            await rec.commit()
+            assert ext.current_job_id is not None
+        await listener_conn.execute(sa.text("SELECT 1"))
+
+    assert f"harbor_sweep:{finished.source_id}" not in heard
+    assert f"harbor_sweep:{ext.source_id}" in heard

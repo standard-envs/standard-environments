@@ -518,7 +518,7 @@ async def enqueue_harbor_checks(
     # The job runs as the pick's owner, so only the owner may pick its judge (SEC-1808),
     # checked before a running job is returned so the answer never depends on timing.
     if pressed_by != submitted_by and (judge_credential_id or env):
-        raise HarborChecksRefused(OWNER_ONLY_OVERRIDES)
+        raise HarborChecksPickRefused(OWNER_ONLY_OVERRIDES)
     latest = await _latest(session, subject.task_id, subject.draft_revision_id)
     if latest is not None:
         run, _, job = latest
@@ -540,7 +540,7 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused("this version has no stored bundle to check")
 
     if (complete := checker_of(pick)) is None:
-        raise HarborChecksRefused(NO_PICK)
+        raise HarborChecksPickRefused(NO_PICK)
     agent, saved_model, credential_id = complete
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
@@ -627,7 +627,7 @@ async def enqueue_harbor_checks(
     try:
         env_rows = build_job_env(with_default_judge_effort(env))
     except JobEnvRefused as exc:
-        raise HarborChecksRefused(str(exc)) from exc
+        raise HarborChecksPickRefused(str(exc)) from exc
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
     # Admit last after all preflight refusals, inside the nested savepoint so

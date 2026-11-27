@@ -112,6 +112,10 @@ def _timed_stage(stage: str, *, context: str):
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 
 
+class SweepWideAdmissionRefused(JobSubmissionRefused):
+    """Shared lane, estate, or gateway configuration refused for every task."""
+
+
 class _GroupImageBudget(GroupImageBudget):
     """Apply sandbox's configured limits to one group ledger."""
 
@@ -502,11 +506,16 @@ async def _resolve_sandbox(
         and settings.storage.project
         else None
     )
-    reasons = preflight_reasons(
+    preflight = preflight_reasons(
         settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
     )
     if gateway == "litellm":
-        reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
+        preflight.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
+    if preflight:
+        raise SweepWideAdmissionRefused(
+            "gcpbatch refused at submit: " + "; ".join(preflight)
+        )
+    reasons: list[str] = []
     trusted_runtime = _trusted_runtime(task, trusted_ids)
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
@@ -1091,11 +1100,16 @@ async def resolve_run_group_sandboxes(
         and settings.storage.project
         else None
     )
-    reasons = preflight_reasons(
+    preflight = preflight_reasons(
         settings.gcpbatch, task_cas=task_cas, environment_kwargs=kwargs
     )
     if gateway == "litellm":
-        reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
+        preflight.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
+    if preflight:
+        raise SweepWideAdmissionRefused(
+            "gcpbatch refused at submit: " + "; ".join(preflight)
+        )
+    reasons: list[str] = []
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
