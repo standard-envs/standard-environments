@@ -1,4 +1,5 @@
-"""A workflow's timers and passes as its history recorded them, across every run."""
+"""A workflow's timers and passes as its history recorded them, across the latest
+chain's runs."""
 
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ def _steps(history: WorkflowHistory) -> list[str]:
 
 
 async def timeline(client: Client, workflow_id: str) -> list[str]:
-    """Every run's steps, oldest run first, with "continued" where a run hands over, so
+    """Steps of the latest chain's runs, oldest first, "continued" at each hand-over, so
     dispatch delay cannot move a step and overlapping timers show."""
     runs: list[list[str]] = []
     run_id: str | None = None

@@ -294,6 +294,9 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
         drain = await _ask(client)
         await _result(drain)
         steps = await timeline(client, drain.id)
+    # Review finding (the continued position depends on the history length) shown
+    # invalid: the hand-over is pinned before the doubled wait on purpose, since a later
+    # one leaves this list unchanged for a run that drops the carried count.
     assert steps == [
         *["pass", "30", "fired", "pass", "60", "fired"],
         "continued",
