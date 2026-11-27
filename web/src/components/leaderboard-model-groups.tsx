@@ -63,7 +63,7 @@ export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: str
 }
 
 /** Public dataset definitions use the owner alone; other scopes name this viewer. */
-function modelDefinitionSubject(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience) {
+export function modelDefinitionSubject(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience) {
   return liveSubject.comparisonDefinition(benchmarkId, ownerKind === "dataset" && audience === "public" ? undefined : devUserId);
 }
 

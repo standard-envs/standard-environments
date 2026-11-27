@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { liveSubject, useBuildingWake, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
-import { GroupingControl, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
+import { GroupingControl, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
@@ -539,7 +539,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
     enabled: modelRows, refetchOnWindowFocus: false,
   });
-  useBuildingWake(modelRows ? modelPage.data : undefined, source.id, modelPageKey);
+  // Completion can arrive before the definition read's Building response.
+  useLiveSubjects([
+    modelRows && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
+    modelRows && liveSubject.leaderboard(source.id),
+  ], modelPageKey);
   // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key, its saved name and `group_id`.

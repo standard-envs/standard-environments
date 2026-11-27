@@ -9,6 +9,7 @@ import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
+import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -409,6 +410,130 @@ it("lists the model groups on the SE Analyze tab under Model groups, with the gr
   expect(screen.getByText("Late window")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
+});
+
+const RECIPIENT_DEFINITION = `comparison_definition:${FIRST}:${PRESETS.contributor.userId}`;
+const PUBLIC_DEFINITION = `comparison_definition:${FIRST}`;
+const RENAMED_MODEL = "Renamed early window";
+
+/** Serve a versioned rename of two saved groups under the same setup id. */
+function modelRowsResponses(audience: "custom" | "public" = "custom") {
+  const original = modelPage();
+  const renamed = { ...original, revision: "sha256:renamed-models", items: original.items.map(
+    /** Rename only the first saved group. */ (row, i) => i ? row : { ...row, model_group_name: RENAMED_MODEL },
+  ) };
+  const originalSetup = settings();
+  const definitions = original.items.map(/** Give the summary the same saved ids as the score page. */ (row) => ({
+    ...originalSetup.groups[0]!, group_id: row.model_group_id, name: row.model_group_name,
+  }));
+  let summary = { ...originalSetup, groups: definitions };
+  let readPage: () => object | Promise<object> = /** Answer the initial stored page. */ () => original;
+  const reads = { summary: 0, pages: [] as string[] };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Route the live reader through the real client schemas. */ async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience, settings_ids: { [audience]: SETUP } };
+    if (path.includes("/model-groups/summary")) {
+      reads.summary += 1;
+      return summary;
+    }
+    if (/\/leaderboard\/model-groups\?/.test(path)) {
+      reads.pages.push(path);
+      return readPage();
+    }
+    return groupsResponse(path);
+  });
+  return {
+    reads, original,
+    /** Save the rename, optionally holding the response while its build finishes. */
+    rename(nextPage: () => object | Promise<object> = /** Serve the stored rename. */ () => renamed) {
+      summary = { ...summary, version: "v2", groups: [{ ...definitions[0]!, name: RENAMED_MODEL }, definitions[1]!] };
+      readPage = nextPage;
+    },
+  };
+}
+
+/** Switch the real reader to the named Model surface with an open live stream. */
+async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
+  installFakeEventSource();
+  onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => vi.unstubAllGlobals());
+  remember(kind, "models");
+  window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? `&leaderboard_models_audience=${subject === PUBLIC_DEFINITION ? "public" : "custom"}` : ""}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+  mount(kind, client, undefined, true);
+  if (kind === "custom") await userEvent.setup().click(await screen.findByRole("tab", { name: "SE Analyze" }));
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(/** Acknowledge the stream before delivering any future frame. */ async () => markReady());
+  return client;
+}
+
+/** Read a visible row label from the table, including while it is Building. */
+function shownModelRow(name: string) {
+  const table = screen.queryByRole("table", { name: "Model rows" });
+  return table ? within(table).queryByText(name) : null;
+}
+
+it("replaces a settled Analyze row on a saved definition for the same setup", /** A cross-tab rename must replace the visible row without a refresh or remount. */ async () => {
+  const { reads, rename } = modelRowsResponses();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await waitFor(() => expect(shownModelRow("Early window")).toBeInTheDocument());
+  expect(shownModelRow("Late window")).toBeInTheDocument();
+  const before = { summary: reads.summary, pages: reads.pages.length };
+  rename();
+
+  const unrelated = [`comparison_definition:${SETUP}:${PRESETS.contributor.userId}`, `comparison_definition:${FIRST}:another-account`];
+  for (const subject of unrelated) {
+    await act(/** Deliver a frame for another owner or recipient. */ async () => emitChange([subject]));
+    expect(shownModelRow("Early window")).toBeInTheDocument();
+    expect(shownModelRow("Late window")).toBeInTheDocument();
+    expect(shownModelRow(RENAMED_MODEL)).toBeNull();
+    expect(reads.pages).toHaveLength(before.pages);
+  }
+
+  await act(/** Deliver the same-setup definition notice. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(reads.summary).toBe(before.summary + 1));
+  await waitFor(() => expect(shownModelRow("Early window"), "ANALYZE_MODEL_ROWS_DEFINITION").toBeNull());
+  expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument();
+  expect(shownModelRow("Late window")).toBeInTheDocument();
+  expect(reads.pages).toHaveLength(before.pages + 1);
+});
+
+it("shows rebuilt Analyze rows when completion precedes the Building response", /** A completion frame must survive a pending page read. */ async () => {
+  const { reads, original, rename } = modelRowsResponses();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await waitFor(() => expect(shownModelRow("Early window")).toBeInTheDocument());
+  const before = reads.pages.length;
+  const pending = Promise.withResolvers<object>();
+  rename(/** Hold the first post-save response, which already saw the mark. */ () => pending.promise);
+  try {
+    await act(/** Start the definition read. */ async () => emitChange([RECIPIENT_DEFINITION]));
+    await waitFor(() => expect(reads.pages).toHaveLength(before + 1));
+    expect(shownModelRow("Early window")).toBeInTheDocument();
+    rename();
+    await act(/** Deliver the worker's completion before the first response resolves. */ async () => emitChange([`leaderboard:${FIRST}`]));
+  } finally {
+    await act(/** Release the real Building response shape, even on assertion failure. */ async () => pending.resolve({
+      ...original, items: [], total: 0, revision: "", building: true,
+    }));
+  }
+  await waitFor(() => expect(shownModelRow(RENAMED_MODEL), "ANALYZE_MODEL_ROWS_REBUILT").not.toBeNull());
+  expect(shownModelRow("Early window")).toBeNull();
+  expect(reads.pages).toHaveLength(before + 2);
+});
+
+it.each([
+  ["public", PUBLIC_DEFINITION, RECIPIENT_DEFINITION],
+  ["custom", RECIPIENT_DEFINITION, PUBLIC_DEFINITION],
+] as const)("follows the %s dataset definition for Metrics rows", /** The rows use the same audience subject as their summary. */ async (audience, subject, unrelated) => {
+  const { reads, rename } = modelRowsResponses(audience);
+  const client = await openLiveModelRows("dataset", subject);
+  await waitFor(() => expect(reads.pages.length).toBeGreaterThan(0));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = reads.pages.length;
+  rename();
+  await act(/** Ignore the other audience's frame. */ async () => emitChange([unrelated]));
+  expect(reads.pages).toHaveLength(before);
+  await act(/** Deliver the dataset setup's definition. */ async () => emitChange([subject]));
+  await waitFor(() => expect(reads.pages).toHaveLength(before + 1));
+  expect(reads.pages.at(-1)).toContain(`kind=${audience}`);
 });
 
 it("keeps the Standard group's rows on the SE Analyze tab under Standard", async () => {

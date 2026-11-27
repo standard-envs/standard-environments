@@ -526,6 +526,9 @@ When a completed page changes, its Standard or Model reader lets earlier metadat
 settle before reading that page's summary and any open Model editor's choices again.
 A stored page that arrives during cache restore marks just its pending summary stale,
 so enabling that read fetches once instead of restoring an older group list.
+Analyze's active Model rows query listens to the same definition subject as its summary
+and to the owner's leaderboard completion. Both can re-read the rows key, even if the
+last page was settled. A completion during the definition read is carried into its next read.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
