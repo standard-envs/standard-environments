@@ -149,3 +149,10 @@
   status: pass
   method: "Reread lane-readiness subscriptions and their draft workbench caller against the pending and running EmptyRun branch. Other sections were not reread."
   details: "A pending or running draft job hides the picker and suspends readiness-change refetches."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:49:13.250587Z"
+  kind: reread
+  status: pass
+  method: "Reread the judge picker paragraph against the workbench panel portal, DocsDock workspace inert rule and command palette layer. Other sections were not reread."
+  details: "The judge panel shares workspace stacking and documentation inert rules, below both shell dialogs."

@@ -457,13 +457,15 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
   useEffect(/** Start keyboard navigation inside the open panel. */ () => {
     panel.current?.focus({ preventScroll: true });
   }, []);
+  const workspace = document.querySelector("[data-docs-workspace]");
+  if (!workspace) return null;
   return createPortal(
     <div
       ref={panel}
       aria-label="Grading judge panel"
       role="region"
       tabIndex={-1}
-      className="fixed z-50 overflow-y-auto rounded-[var(--radius)] border border-border bg-panel shadow-lg"
+      className="fixed z-20 overflow-y-auto rounded-[var(--radius)] border border-border bg-panel shadow-lg"
       onKeyDown={/** Close on Escape without also dismissing an enclosing surface. */ (event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
@@ -472,7 +474,7 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
     >
       {children}
     </div>,
-    document.body,
+    workspace,
   );
 }
 
