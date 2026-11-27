@@ -3,6 +3,7 @@ import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
+import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "@/components/prompts-workspace.test-support";
 import { focusManager, QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -2209,6 +2210,67 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
   expect(summary).toHaveBeenCalledTimes(summaryReads + 1);
   expect(screen.getByRole("button", { name: "Leaderboard settings" })).toBeDisabled();
   expect(screen.getByText(/No configuration has completed/)).toBeVisible();
+});
+
+it.each([
+  { permission: "View", canEdit: false },
+  { permission: "Edit", canEdit: true },
+])("hides a private member after live removal of $permission access on Tasks", /** A committed recipient notice takes away the data and controls on the open page. */ async ({ canEdit }) => {
+  serve([member(1)]);
+  const recipient = identityStore.PRESETS.contributor.userId;
+  const task = { name: /task-1-fork/ };
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
+    customBenchmark({ ownerId: "another-account", taskCount: 1, canEdit, canLaunch: canEdit, canShare: false }),
+  );
+  const { client } = renderDetail("tasks");
+  expect(await screen.findByRole("link", task)).toBeVisible();
+  if (canEdit) {
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+    expect(await screen.findByRole("button", { name: "Start mocked launch" })).toBeEnabled();
+  }
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  detail.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark not found", 404));
+
+  await act(async () => { emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]); });
+
+  await waitFor(() => expect(screen.queryByRole("link", task), "REVOKED_PRIVATE_MEMBER").not.toBeInTheDocument());
+  expect(screen.getByRole("alert")).toHaveTextContent("Benchmark not found");
+  expect(screen.queryByRole("button", { name: "Start mocked launch" })).not.toBeInTheDocument();
+});
+
+it("withdraws prompt editing while keeping the published prompt readable", /** Only the matching recipient and benchmark notice makes the editor read-only. */ async () => {
+  serve([member(1)]);
+  const prompts = createPromptWorkspaceTestFixture();
+  prompts.reset();
+  prompts.state.listing = twoTasks(false);
+  prompts.remember([SKILL], BENCHMARK_ID);
+  const recipient = identityStore.PRESETS.contributor.userId;
+  const published = customBenchmark({
+    ownerId: "another-account", visibility: "public", locked: true, taskCount: 1, hasPrompts: true,
+    canEdit: true, canShare: false, canLaunch: true,
+  });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(published);
+  const { client } = renderDetail("prompts");
+  const editor = { name: `Edit ${SKILL}` };
+  expect(await screen.findByRole("textbox", editor)).not.toHaveAttribute("readonly");
+  await waitFor(() => expect(screen.getByRole("textbox", editor)).toHaveValue(prompts.state.fileText));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  detail.mockResolvedValue({ ...published, canEdit: false });
+
+  await act(async () => {
+    emitChange([
+      `comparison_definition:${BENCHMARK_ID}:different-recipient`,
+      `comparison_definition:3e75f836-bb6c-4052-9e14-5f48f87d090a:${recipient}`,
+    ]);
+  });
+  expect(screen.getByRole("textbox", editor)).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("textbox", editor)).toHaveValue(prompts.state.fileText);
+
+  await act(async () => { emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]); });
+
+  await waitFor(() => expect(screen.getByRole("textbox", editor), "REVOKED_PUBLIC_PROMPT_EDIT").toHaveAttribute("readonly"));
+  expect(screen.getByRole("textbox", editor)).toHaveValue(prompts.state.fileText);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("refreshes the Standard page on focus for a published non-owner", /** Public viewers outside the explicit grant audience keep a focus read. */ async () => {

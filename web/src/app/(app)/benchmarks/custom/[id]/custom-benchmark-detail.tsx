@@ -264,13 +264,13 @@ function CustomBenchmarkDetailView({
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
   const liveEvents = useLiveEvents();
-  const followsGrant = comparisonEnabled && !owned && !capabilities.isAdmin && data?.canEdit === true;
-  useEffect(/** Refresh the permission-bearing detail after a recipient-specific comparison change. */ () => {
+  const followsGrant = !!data && !owned && !capabilities.isAdmin;
+  useEffect(/** Refresh the shared permission-bearing detail on the recipient's own notice. */ () => {
     const subject = liveSubject.comparisonDefinition(benchmarkId, identity.userId);
     if (!liveEvents || !subject || !followsGrant) return;
     const detail = { queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId), exact: true, type: "active" } as const;
     return liveEvents.add([subject], oneAtATime(/** Keep an earlier detail response from masking the grant change. */ (covered) =>
-      afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by the active comparison controls. */ async () => {
+      afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by every tab's permission checks. */ async () => {
         covered();
         await queryClient.refetchQueries(detail, { cancelRefetch: false });
       })));

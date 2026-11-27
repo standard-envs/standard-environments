@@ -517,10 +517,12 @@ dataset setups name their creator, and custom benchmarks name the owner and curr
 explicit grantees. Repeating the same owner and recipient in one transaction sends one
 notice. A custom benchmark member add, drop or version repoint sends the same
 recipient-scoped wake even before the first Model group exists. Reordering alone sends
-none. Share deletion and Edit-to-View downgrade name the old recipient in the transaction
-that changes the grant. An open custom comparison for a shared editor also rereads its
-exact benchmark detail key. The stream delivers no definition or access data. The REST
-reads apply the current grant and refuse a removed reader. Private definition saves send
+none. Share deletion and Edit-to-View downgrade name only the old recipient in the
+transaction that changes the grant. An open custom benchmark detail follows its
+viewer's recipient subject on every tab for View and Edit access. It rereads that
+account's exact benchmark detail key. The stream delivers no definition or access
+data. REST applies the current access and refuses a viewer whose access ended.
+Private definition saves send
 no open `comparison_definition` or `leaderboard` notice from the save itself.
 When a completed page changes, its Standard or Model reader lets earlier metadata requests
 settle before reading that page's summary and any open Model editor's choices again.
@@ -684,8 +686,9 @@ one notice. `activity` names no row, so the owner check its REST read makes
 
 A recipient-scoped comparison definition subscription admits only its authenticated
 account. The save chooses recipients from the current owner and grants. The stream
-does not recheck a grant to deliver the revocation hint. Its REST reread checks access
-again, and a refusal clears retained comparison data.
+does not recheck a grant to deliver the revocation hint. The permission-bearing detail
+rereads REST and drops retained benchmark content and controls on a refusal. A viewer
+who retains public read access sees the detail with their current permissions.
 
 A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
 subscribes before its first read to two kinds of notice. Data notices arrive on

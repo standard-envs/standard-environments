@@ -1,0 +1,44 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:27:44.493116Z"
+  kind: reread
+  status: pass
+  method: "Read comparison-definition delivery, recipient admission and browser reread behavior against the share-removal writer, exact subject gate and CustomBenchmarkDetailView. The current change is a client subscription using the existing event."
+  details: "An open detail follows its existing recipient-specific key on every shared tab and applies the REST result."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:27:45.807166Z"
+  kind: reread
+  status: pass
+  method: "Read the Sharing contract against current benchmark read access, capability projection and the detail page refusal branch, including the independently published read case. This attests the affected sharing behavior."
+  details: "The open benchmark detail refreshes when the viewer loses or has a reduction in grant rights."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:48.284754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the guide note and authoring note for the Tasks and Custom benchmarks guides, shared detail, recipient and revocation. The guide edit only describes an existing grant change on the open detail; it introduces no content block type, guide routing or publication change. These notes were not reread in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:48.284754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the guide note and authoring note for the Tasks and Custom benchmarks guides, shared detail, recipient and revocation. The guide edit only describes an existing grant change on the open detail; it introduces no content block type, guide routing or publication change. These notes were not reread in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:49.539269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:49.539269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T22:29:49.539269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
