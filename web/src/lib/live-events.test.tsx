@@ -21,12 +21,23 @@ const reread = { cancelRefetch: false };
 describe("LiveEvents", () => {
   let client: QueryClient;
   let invalidate: ReturnType<typeof vi.spyOn>;
+  let unmount: (() => void)[];
   beforeEach(() => {
     installFakeEventSource();
     client = new QueryClient();
     invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    unmount = [];
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    for (const stop of unmount) stop();
+    vi.unstubAllGlobals();
+  });
+
+  /** Mount a page's observer on a key whose state is already set, so mounting reads nothing. */
+  function mounted(queryKey: QueryKey): void {
+    const observer = new QueryObserver(client, { queryKey, retryOnMount: false, staleTime: Infinity });
+    unmount.push(observer.subscribe(() => undefined));
+  }
 
   it("opens one stream per tick for every subscribed subject and re-reads only matches", async () => {
     const live = new LiveEvents(client, "/live");
@@ -97,14 +108,30 @@ describe("LiveEvents", () => {
     await client.fetchQuery({ queryKey: ["job", "e"], queryFn: fails(new ApiRequestError("down", 502)), retry: false }).catch(() => undefined);
     expect(client.getQueryState(["job", "e"])).toMatchObject({ status: "error", data: 1 });
     const live = new LiveEvents(client, "/live");
-    for (const id of ["a", "b", "c", "d", "e"]) live.add([`job:${id}`], ["job", id]);
+    for (const id of ["a", "b", "c", "d", "e"]) {
+      mounted(["job", id]);
+      live.add([`job:${id}`], ["job", id]);
+    }
     await tick();
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
   });
 
+  it("ignores a failed read nobody mounts, which a re-read would not refetch", async () => {
+    // A page the viewer left failed under the key prefix a mounted page still reads.
+    await client.prefetchQuery({ queryKey: ["board", "old"], queryFn: () => Promise.reject(new ApiRequestError("down", 503)), retry: false });
+    await client.prefetchQuery({ queryKey: ["board", "now"], queryFn: () => Promise.resolve(1) });
+    mounted(["board", "now"]);
+    const live = new LiveEvents(client, "/live");
+    live.add(["board:a"], ["board"]);
+    await tick();
+    FakeSource.instances[0].emit("heartbeat");
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it("retries a read that failed before the tab hid as soon as it is shown, not on a hidden heartbeat", async () => {
     await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: () => Promise.reject(new ApiRequestError("down", 503)), retry: false });
+    mounted(["job", "a"]);
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
     await tick();

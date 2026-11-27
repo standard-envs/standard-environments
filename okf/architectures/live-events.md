@@ -184,7 +184,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
-  heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
+  heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again. Only a
+  query a page has mounted is retried: an error left under a key the viewer paged away from
+  is skipped, so it cannot keep the page's other reads repeating.
   A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden
   wait, and showing the tab re-reads only the subscriptions whose subjects changed, once.
 - A stream carries only subject names ("this changed"), never data. Resource access is
@@ -211,6 +213,14 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   page ranks the community pool only, so a viewer's own private run is never in it. A
   contributor's display name, the completed section's analysis link and efforts recorded by
   a backfill mark no header, so they show at the dataset's next event or on a reload.
+  A public job scored while its run is still going writes a held score mark on the header
+  and asks no build. Its `score_refresh_queue` row is inserted and deleted in the scoring
+  transaction, so an ordinary score never shows the family as updating and the page does not
+  listen on `scores` for it. No event reaches the page until the run's last job builds the
+  header, so the closest incomplete round lags mid-run. Each event goes through the cache
+  wrapper, which clears the persistent benchmark cache, refetches every active cached read
+  and tells the account's other tabs to do the same; the API recomputes the leaderboard for
+  each open viewer on every re-read.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.

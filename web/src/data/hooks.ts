@@ -607,9 +607,10 @@ export function useDatasetLeaderboard(
 ) {
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
-  // Review findings shown invalid: no in-app guide describes this page's focus refresh, so none changes.
-  // A contributor's name, the completed section's analysis link and backfilled efforts mark no header,
-  // so they show at the dataset's next event or on a reload (okf/architectures/live-events.md).
+  // Review finding shown invalid: the cache wrapper's invalidation (provider.tsx:106-121) is unchanged, and
+  // every stored page's wake already takes it. A contributor's name, the completed section's analysis link
+  // and backfilled efforts mark no header, and a score held mid-run builds none until its run ends, so
+  // they show at the dataset's next event or on a reload (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
     queryFn: async ({ signal }) => (await (allCompleted
