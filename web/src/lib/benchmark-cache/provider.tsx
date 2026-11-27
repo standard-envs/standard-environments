@@ -174,29 +174,32 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         const queued = pendingInvalidation;
         pendingInvalidation = null;
         if (!queued) return;
-        // A queued whole pass already refetches every cacheable read, so replaying a
-        // scope it covers would refetch that read twice.
-        if (queued.whole) {
-          // A local scope can queue behind a whole request, or the whole can arrive last; the
-          // whole pass broadcasts when either is local, since it covers that scope anyway.
-          const local = queued.whole.local || queued.scopes.some((entry) => entry.local);
-          await invalidate(!local);
-          return;
-        }
         /** True when a narrower entry's reads are already inside a broader queued scope. */
         const covers = (broad: typeof queued.scopes[number], narrow: typeof queued.scopes[number]) =>
           broad !== narrow && broad.scope.exact !== true && narrow.scope.queryKey !== undefined &&
           broad.scope.queryKey !== undefined &&
           broad.scope.queryKey.length < narrow.scope.queryKey.length &&
           broad.scope.queryKey.every((part, index) => narrow.scope.queryKey![index] === part);
+        // A queued whole pass already refetches every cacheable read, so replaying a scope it
+        // covers would refetch that read twice.
+        if (queued.whole) {
+          const remote = !queued.whole.local;
+          await invalidate(remote);
+          // A remote pass broadcast nothing, so the local keys still have to reach the other tabs.
+          if (remote) {
+            const locals = queued.scopes.filter((entry) => entry.local);
+            for (const entry of locals) {
+              if (!locals.some((other) => covers(other, entry))) await invalidate(false, entry.scope);
+            }
+          }
+          return;
+        }
         for (const entry of queued.scopes) {
-          // A broader queued scope already refetches this one's reads, so replaying both
-          // would refetch an overlapping read twice.
-          if (queued.scopes.some((other) => covers(other, entry))) continue;
-          // The replay carries the direction of everything it covers: a local request must reach
-          // the other tabs even when a remote scope refetches its reads.
-          const local = entry.local || queued.scopes.some((other) => covers(entry, other) && other.local);
-          await invalidate(!local, entry.scope);
+          // Only a local scope may absorb a local entry; a remote entry never needs a broadcast,
+          // so a local key saved from a remote pass costs one refetch in this tab and none elsewhere.
+          const absorbed = queued.scopes.some((other) =>
+            covers(other, entry) && (other.local || !entry.local));
+          if (!absorbed) await invalidate(!entry.local, entry.scope);
         }
       };
       /** Purge a missing result or benchmark, or all displayed results when authorization fails. */

@@ -325,7 +325,8 @@ it("one key named twice during a pass refetches once", async () => {
   expect(ran("leaderboard"), "RED-WITNESS same key twice: the read refetched once").toBe(1);
 });
 
-it("a local key covered by a remote prefix still broadcasts", async () => {
+
+it("a remote prefix never re-reads the reads it covers in another tab", async () => {
   const tabA = mount();
   await settled(tabA.tab);
   const tabB = mount();
@@ -334,16 +335,34 @@ it("a local key covered by a remote prefix still broadcasts", async () => {
 
   let release = () => {};
   fake.waiter = new Promise<void>((done) => { release = done; });
-  // Tab A holds a pass and queues its own local LEADERBOARD behind it; tab B's remote prefix then
-  // arrives and covers that key, so the replay must still broadcast it.
+  // Tab A holds a pass and queues its own local LEADERBOARD; tab B's remote DETAIL prefix covers it.
   const held = tabA.client.invalidateQueries({ queryKey: DATASET, exact: true });
   const localChild = tabA.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
-  const remotePrefix = act(async () => { await tabB.client.invalidateQueries({ queryKey: DETAIL }); });
-  await remotePrefix;
+  await act(async () => { await tabB.client.invalidateQueries({ queryKey: DETAIL }); });
   await act(async () => { release(); await Promise.allSettled([held, localChild]); });
-  await waitFor(() => expect(ranIn(tabB.tab, "leaderboard")).toBeGreaterThanOrEqual(1));
+  await waitFor(() => expect(ranIn(tabB.tab, "leaderboard")).toBeGreaterThanOrEqual(2));
 
-  // Tab B read LEADERBOARD once for its own prefix pass; the queued local key must broadcast, so
-  // it reads it again.
-  expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS covered local key: the other tab refetched it again").toBe(2);
+  expect(ranIn(tabB.tab, "detail"), "RED-WITNESS prefix echo: the other tab read detail once").toBe(1);
+  expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS prefix echo: the other tab read the key twice").toBe(2);
+});
+
+it("a remote whole pass never re-reads the reads it covers in another tab", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+  const held = tabA.client.invalidateQueries({ queryKey: DATASET, exact: true });
+  const localChild = tabA.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
+  await act(async () => {
+    await tabB.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  });
+  await act(async () => { release(); await Promise.allSettled([held, localChild]); });
+  await waitFor(() => expect(ranIn(tabB.tab, "leaderboard")).toBeGreaterThanOrEqual(2));
+
+  expect(ranIn(tabB.tab, "detail"), "RED-WITNESS whole echo: the other tab read detail once").toBe(1);
+  expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS whole echo: the other tab read the key twice").toBe(2);
 });
