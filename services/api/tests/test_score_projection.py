@@ -1978,14 +1978,53 @@ async def test_unchanged_score_drain_preserves_row_versions(isolated_engine, sco
             .values(n_total_trials=2, n_completed_trials=2)
         )
         await seed.commit()
+        await seed.execute(
+            sa.update(TrialOutcome)
+            .where(TrialOutcome.trial_id == first.trial_id)
+            .values(
+                projected_at=sa.func.clock_timestamp() - sa.text("interval '2 days'")
+            )
+        )
+        await seed.execute(
+            sa.update(TrialOutcome)
+            .where(TrialOutcome.trial_id == sibling.trial_id)
+            .values(
+                projected_at=sa.func.clock_timestamp() - sa.text("interval '1 day'")
+            )
+        )
+        await seed.commit()
     job_ids = [job.job_id for job, _ in jobs_and_trials]
     trial_to_job = {trial.trial_id: job.job_id for job, trial in jobs_and_trials}
     trial_to_job[sibling.trial_id] = job_ids[0]
     trial_ids = list(trial_to_job)
+    maxima = (
+        sa.select(TrialOutcome.job_id, sa.func.max(TrialOutcome.projected_at))
+        .where(TrialOutcome.job_id.in_(job_ids))
+        .group_by(TrialOutcome.job_id)
+    )
     async with factory() as reader:
         before = await _projection_versions(reader, trial_ids, job_ids)
+        before_maxima = {
+            job_id: value for job_id, value in (await reader.execute(maxima))
+        }
+        sibling_time = await reader.scalar(
+            sa.select(TrialOutcome.projected_at).where(
+                TrialOutcome.trial_id == sibling.trial_id
+            )
+        )
+        first_time = await reader.scalar(
+            sa.select(TrialOutcome.projected_at).where(
+                TrialOutcome.trial_id == first.trial_id
+            )
+        )
         asks_before = set(await reader.scalars(sa.select(RunListAsk.ask_id)))
     assert all(before.values()), {table: len(rows) for table, rows in before.items()}
+    assert (
+        sibling_time is not None
+        and first_time is not None
+        and sibling_time > first_time
+    )
+    assert before_maxima[job_ids[0]] == sibling_time
     async with factory() as writer:
         if scope == "family":
             await score_projection.requeue_families(
@@ -1998,6 +2037,9 @@ async def test_unchanged_score_drain_preserves_row_versions(isolated_engine, sco
         await writer.commit()
     async with factory() as reader:
         after = await _projection_versions(reader, trial_ids, job_ids)
+        after_maxima = {
+            job_id: value for job_id, value in (await reader.execute(maxima))
+        }
         asks_after = set(await reader.scalars(sa.select(RunListAsk.ask_id)))
     for table in before:
         assert before[table].keys() == after[table].keys(), (scope, table, "row keys")
@@ -2025,6 +2067,11 @@ async def test_unchanged_score_drain_preserves_row_versions(isolated_engine, sco
         )
     if scope == "family":
         assert asks_after == asks_before
+    print(f"VERSION_ASSERTIONS_CONFIRMED scope={scope}", flush=True)
+    for job_id in expected_jobs:
+        assert after_maxima[job_id] > before_maxima[job_id], (scope, job_id)
+    for job_id in set(job_ids) - expected_jobs:
+        assert after_maxima[job_id] == before_maxima[job_id], (scope, job_id)
 
 
 async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
