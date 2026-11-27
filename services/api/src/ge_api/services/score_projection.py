@@ -1072,6 +1072,7 @@ async def project_then_mark(
     from ge_api.services.comparison_verdicts import follow_comparisons
 
     projected, changed = await project_before_locks(session, owners, defer=True)
+    # The drain's timing log ends before this follow, so its campaign_ms omits it.
     await mark()
     await follow_queued_jobs(session, projected, families=changed)
     await follow_comparisons(session, projected)

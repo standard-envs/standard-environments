@@ -318,9 +318,10 @@ the commit (see "Marks and the rebuild"). The writers:
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
   marks the dataset's boards and asks for the rebuild after the commit. A publish
-  (`settle_publication`) projects the families it queued with the drain's campaign follow
-  deferred, marks, then follows the projected jobs onto their campaigns: a queued job can be
-  a campaign tile's run, and a transaction takes board marks before campaigns.
+  (`_publish_locked`) and a version removal (`mark_removed`) mark through
+  `project_then_mark`: when the drain runs inline, its campaign follow waits until the
+  boards are marked, since a queued job can be a campaign tile's run and a transaction
+  takes board marks before campaigns.
 - **A trial enters or leaves the public pool.** The queue's triggers watch a task's
   `visibility` and `state`, a trial's `owner_only` and `skill2env_task_origins`; the job of
   an `owner_only` trial holds a trial, so the flip marks. A search with `rg` found no
