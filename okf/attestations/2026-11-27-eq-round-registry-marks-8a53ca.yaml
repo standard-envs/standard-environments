@@ -89,3 +89,10 @@
   status: pass
   method: "Read the sentence on drain_queued and project_queued (the start-up pass) against score_projection._project_queued, where _project_families runs first and mark_every_round_registry follows it (lines 1700-1712), and against score_projection._project_and_mark, which marks after project_changes inside the family's savepoint. The rest of the note was not read."
   details: "The start-up pass marks every dataset once for the round registry after it has projected its queued families, not before."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T04:52:16.396478Z"
+  kind: reread
+  status: pass
+  method: "Re-read the register_completed_rounds field list after the rebase onto main (the #2860 sweep_batch_status line now sits above it) against every pass_lap and pass_count in completed_rounds.register_completed_rounds: laps rekey, datasets, commit, lock, rounds, stored, apply, flush and counts datasets, trials, rounds all appear in the note. Did not re-read main's sweep_batch_status or reconcile_remote_lanes lines against schedules.py."
+  details: "The rebase kept main's sweep_batch_status text and this PR's register_completed_rounds text side by side; no wording of either line changed."
