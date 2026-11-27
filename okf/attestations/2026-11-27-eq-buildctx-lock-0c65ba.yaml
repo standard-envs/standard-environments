@@ -2,9 +2,9 @@
   by: "claude/eq-buildctx-lock"
   at: "2026-11-27T02:18:41.810838Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the run-delete Locks bullet (line 974) against ingest.ingest_dataset on this head: _store_build_context (put_dir only, no row) runs before lock_batch(0); _ingest_build_context's _upsert_part_component and the extra_images interns run after it; lock_batch still locks each batch's identities then orgs, repair-only batches included; test_a_same_org_lock_is_free_while_the_build_context_uploads."
-  details: "The build-context archive uploads before any lock and its component row is written under the first batch's locks; a repair-only batch holds its org locks, so a same-org publish waits at most one batch."
+  details: "The build-context archive uploads before any lock and its component row is written under the first batch's locks; a repair-only batch holds its org locks, so a same-org publish waits at most one batch.\nRetraction: Retracts the 02:18:41 reread: its details said the build-context row is written under the first batch's locks, which is false for a run that selects no task (--limit 0); the 03:41:53 reread replaces it."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/eq-buildctx-lock"
   at: "2026-11-27T02:18:42.727744Z"
@@ -36,3 +36,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for _versions, org_refusals, _named, _write_gate, taxonomy suggestion and raw pair; the only hits (lines 133, 448) are secret-scan rows unrelated to this diff. Not read in full. The diff is types and review notes in orgs.py and bundles.py."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T03:41:53.416498Z"
+  kind: reread
+  status: pass
+  method: "Read the Locks bullet (line 974) against ingest.ingest_dataset on 6a1b885e1f: _store_build_context (put_dir only, no row) runs before lock_batch(0); lock_batch(0) runs only when selected is non-empty (selected = entries[:limit]), so --limit 0 takes no lock while _ingest_build_context's _upsert_part_component and the extra_images interns still run; with tasks selected they run after the first batch's identity and org locks (test_a_same_org_lock_is_free_while_the_build_context_uploads); lock_batch locks each batch's identities then orgs, repair-only batches included."
+  details: "The Locks bullet now says a run that selects no task (--limit 0) takes no lock and records its build context row and extra images without one; with tasks selected those rows follow the first batch's locks, and the archive uploads before any lock."
