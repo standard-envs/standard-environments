@@ -4738,8 +4738,8 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
         exclude=True,
         description="The task keys the rows were scored over, for round completion.",
     )
-    #: Every row a live build scored, for round completion; empty on a stored page,
-    #: whose `items` and `incomplete` hold them all when read whole (Review 1444).
+    #: Every row a build scored, for round completion; empty on a page read from store
+    #: until round completion fills them from `items` and `incomplete` (Review 1444).
     _scored_rows: list[BenchmarkLeaderboardRow] = PrivateAttr(default_factory=list)
 
     def with_scored(
@@ -4751,7 +4751,7 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
 
     @property
     def scored_rows(self) -> list[BenchmarkLeaderboardRow]:
-        """Every row a live build scored, ranked or not, before paging."""
+        """Every scored row, ranked or not, before paging."""
         return self._scored_rows
 
 

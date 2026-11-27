@@ -895,6 +895,9 @@ async def _gap_page(
         offset=0,
         limit=ALL_ROWS,
     )
+    # Review finding (a reader who may read more than the owner can be offered a covered
+    # task) shown invalid: the board is built once, as its owner, and completion follows
+    # the board shown, so reading more than the owner sends no reader to the live build.
     if (
         stored is not None
         and not (stored.building or stored.scores_updating or stored.scores_stale)
@@ -1059,9 +1062,9 @@ async def _row_gap(
     current, names = await _current_tasks(
         session, source, page.task_keys, principal=principal, task_range=task_range
     )
-    # Review 1444: a key here is one the caller's own page listed, and each page drops a
-    # member hidden from them (a hidden missing member reads as a complete round), so
-    # these names were already theirs to see; the member lookup below filters anyway.
+    # Review 1444: a key here is one the caller may see: a live page drops a member
+    # hidden from them (a hidden missing member reads as a complete round), and a stored
+    # page is refused to a caller who cannot see every key; the lookup filters anyway.
     if absent := [names.get(key, key) for key in missing_keys if key not in current]:
         raise RoundCompletionRefused(
             f"{', '.join(absent)} is no longer in this benchmark, so the round"

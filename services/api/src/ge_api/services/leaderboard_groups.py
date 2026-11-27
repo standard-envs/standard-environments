@@ -1162,11 +1162,13 @@ async def group_page(
     """Score a group's chosen partition from *source* as *principal* (None: public tasks
     only), keeping each attempt's configuration; run-only boundaries need run pools."""
     evidence, runs = source.evidence, source.runs
+    # Ordered because task_keys follows these rows and is stored, so a stored page and
+    # a live read list a round's missing tasks the same way.
     chosen = await fetch_rows(
         session,
-        sa.select(Task, visible_to(principal)).where(
-            Task.task_id == sa.any_(uuid_array(group.task_ids))
-        ),
+        sa.select(Task, visible_to(principal))
+        .where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
+        .order_by(Task.task_id),
     )
     definitions = saved_definitions(source.stored)
     group = without_removed_members(

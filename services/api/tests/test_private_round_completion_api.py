@@ -744,10 +744,10 @@ def _lab_share(task_id: UUID, user_id: str) -> TaskShare:
 
 
 async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, monkeypatch
 ) -> None:
     """The owner lost the saved version, so the page names the one a run holds; a share
-    reader reads live until that version is shared with them."""
+    reader reads live until it is shared, then from store, and both give one answer."""
     benchmark, *_ = await _private_source(client, session, fake_catalogs, count=1)
     saved, held, newer = [
         Task(
@@ -820,6 +820,62 @@ async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live
     assert stored.status_code == 200, stored.text
     assert not [s for s in shared if LIVE_GROUP_BUILD in s]
     assert [s for s in shared if STORED_PAGE_TABLE in s]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            round_completion, "stored_leaderboard_page", AsyncMock(return_value=None)
+        )
+        with statement_log(session) as forced:
+            built = await client.get(
+                url, params=params, headers=as_user("dev-reviewer")
+            )
+    assert built.status_code == 200, built.text
+    assert [s for s in forced if LIVE_GROUP_BUILD in s]
+    assert stored.json() == built.json()
+
+
+async def test_a_stored_group_lists_its_task_keys_in_task_id_order(
+    client, session, users, fake_catalogs
+) -> None:
+    """Members added with descending ids are stored ascending, so every build lists a
+    round's missing tasks the same way."""
+    benchmark, tasks, *_ = await _private_source(
+        client, session, fake_catalogs, count=1
+    )
+    ids = sorted((uuid4() for _ in range(3)), reverse=True)
+    for ordinal, task_id in enumerate(ids, start=1):
+        task = Task(
+            task_id=task_id,
+            org="dev-lab",
+            name=f"ordered-{ordinal}",
+            version=1,
+            digest=f"sha256:{ordinal}{'c' * 63}",
+            archive_digest=f"sha256:{ordinal}{'d' * 63}",
+            contributor_id=USER,
+            title="Ordered task",
+            visibility=TaskVisibility.SHARED,
+        )
+        session.add(task)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+    group_id = await _stored_group(client, session, benchmark)
+
+    page = await session.scalar(
+        sa.select(AnalyzeGroupStats.page).where(
+            AnalyzeGroupStats.group_id == UUID(group_id)
+        )
+    )
+
+    expected = [str(i) for i in sorted([tasks[0].task_id, *ids])]
+    assert page["task_keys"] == expected
 
 
 async def _gap_both_ways(
