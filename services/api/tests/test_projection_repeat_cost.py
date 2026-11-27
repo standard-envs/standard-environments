@@ -15,7 +15,10 @@ from test_custom_benchmark_delete_api import (
 
 # 110 on the families=2 jobs=2 drain, minus ungraded 8, detail 2, jobs_read 10, plus 1.
 # lineage_jobs, the second _removes and the second mark issued no statement here.
-_TARGET = 91  # 2026-11-26: +1 still-queued read under the lock (its own statement)
+
+# 2026-11-26: +1 still-queued read under the lock (its own statement).
+# 2026-11-27: +1 per family for the round-registry mark insert (mark_round_registry).
+_TARGET = 93
 # Review finding shown invalid (2026-11-26): the read cannot fold into the lock
 # statement, since READ COMMITTED takes a statement's snapshot before it waits, and a
 # further statement still fails this exact bound.
@@ -40,8 +43,8 @@ class _DrainCounts(logging.Handler):
 async def test_two_job_drain_stays_within_the_repeat_budget(
     isolated_engine, monkeypatch, tmp_path
 ) -> None:
-    """The 2-job drain issues at most 91 statements.
-    Drops ungraded (8), detail (2), jobs_read (10); adds the still-queued read (1)."""
+    """The 2-job drain issues at most 93 statements.
+    Drops ungraded (8), detail (2), jobs_read (10); adds still-queued (1), marks (2)."""
     handler = _DrainCounts()
     logger = logging.getLogger("ge_api.services.score_projection.drain")
     logger.addHandler(handler)
