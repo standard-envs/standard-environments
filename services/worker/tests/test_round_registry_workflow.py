@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import test_analyze_rebuild as rebuild_tests
 import test_score_drain_workflow as drain_tests
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.client import Client, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
@@ -34,6 +34,7 @@ class _Passes:
         """Break *failures* attempts; let passes through until the gate is cleared."""
         self.methods: list[str] = []
         self.runs: list[str | None] = []
+        self.started: list[float] = []
         self.failures = failures
         self.gate = asyncio.Event()
         self.gate.set()
@@ -44,15 +45,24 @@ class _Passes:
         """Record the sweep it was asked for, wait for the gate, break if scripted."""
         self.methods.append(method)
         self.runs.append(activity.info().workflow_run_id)
+        self.started.append(activity.info().started_time.timestamp())
         self.arrived.set()
         await self.gate.wait()
         if self.failures:
             self.failures -= 1
             raise RuntimeError("a dataset failed and kept its marks")
 
+    def waits(self) -> list[float]:
+        """Seconds between one pass's start and the next, on the workflow's clock."""
+        return [
+            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
+        ]
+
 
 @asynccontextmanager
-async def _running(passes: _Passes) -> AsyncIterator[WorkflowEnvironment]:
+async def _running(
+    passes: _Passes, **options: Any
+) -> AsyncIterator[WorkflowEnvironment]:
     """A time-skipping Temporal environment with a worker serving the stand-in pass."""
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
@@ -61,6 +71,7 @@ async def _running(passes: _Passes) -> AsyncIterator[WorkflowEnvironment]:
             task_queue=SETTINGS.control_task_queue,
             workflows=[RoundRegistryWorkflow],
             activities=[passes.run],
+            **options,
         ),
     ):
         yield env
@@ -134,6 +145,25 @@ async def test_a_dataset_that_keeps_failing_is_read_less_often_than_mains_row() 
             SETTINGS.round_registry_workflow_id
         ).terminate()
     assert 1 < attempts <= 12
+
+
+async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
+    monkeypatch,
+) -> None:
+    """A run that continues as new after a failed pass keeps the failure count, so each
+    rerun waits the gap plus a failure wait that keeps doubling across the handoff."""
+    monkeypatch.setattr(
+        workflow.Info,
+        "is_continue_as_new_suggested",
+        lambda info: (
+            info.continued_run_id is None and info.get_current_history_length() >= 20
+        ),
+    )
+    passes = _Passes(failures=3)
+    async with _running(passes, workflow_runner=UnsandboxedWorkflowRunner()) as env:
+        await _finished(await _ask(env.client))
+    assert passes.waits() == [330, 360, 420]
+    assert len(set(passes.runs)) == 2
 
 
 async def test_an_ask_after_the_last_pass_starts_a_new_workflow() -> None:
