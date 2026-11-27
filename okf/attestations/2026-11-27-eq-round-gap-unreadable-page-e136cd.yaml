@@ -47,3 +47,38 @@
   status: unknown
   method: "Dependency-only: Read the Converting a round bullet of campaigns.md, which points at the moved paragraph by those opening words. Searched docs-authoring.md for benchmarks.json and Complete this round and found nothing about guide wording. The rest of these notes was not re-read."
   details: "Attestation only (round gap follow-up): analyze-board.md moved its round completion paragraph under Reading a board with its opening words unchanged; one sentence added to a paragraph of docs_seed/benchmarks.json."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eq-round-gap-unreadable-page"
+  at: "2026-11-27T21:43:56.083388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: after group_page changed again, searched these notes for task_keys, missing task, saved order, task order, group_page, ordered by and order of; the missing-task hits in dataset-taxonomy-publication.md and run-submission.md name no order, and the task_keys hits in custom-benchmarks.md are the analyze sector field. Read those passages only; the rest was not re-read."
+  details: "Supersedes the earlier ordering description in this file: group_page keeps its task row query unchanged and lists a saved group task keys in the order the group saved its tasks."

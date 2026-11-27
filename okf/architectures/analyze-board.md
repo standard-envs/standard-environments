@@ -1014,17 +1014,19 @@ unbuilt board reads live and counts that regrade for a reader who may read the v
 production (read-only, main 419993ebef, 2026-11-27, 3 warm runs each) that stored read
 took a median 0.19 s and the live build 5.21 s on the 258-task saved group 277101e1 of
 benchmark 5253b9ff. `task_keys` is a field of `BenchmarkLeaderboardPage` that no response
-carries: the task ids its rows were scored over, listed by saved task id. They can name a
-member the reader may not see, so the model excludes the field from every dump.
+carries: the task ids its rows were scored over, in the order the group saved its tasks.
+They can name a member the reader may not see, so the model excludes the field from every
+dump.
 `_keep_page` writes it into a Standard group's page row beside `evidence_board_id`, and
 `backfill_board_sections` marks and rebuilds a group page stored without it, once. A
-dataset group or model setup page does not store it, as nothing reads it there. Zero syncs the stored `page` whole, so that row's `task_ids` also hold every id
-in `task_keys`. When the owner cannot read a saved task version, a key names another
-version of its family. A viewer who cannot see that version is granted no page id and
-reads live, on the REST read and through Zero, whatever lane ran the trials. A row that
-gains an id this way gets a new `page_id`. The gap never reads an attempt's
-`completion_seconds`, the one field the stored page fills and the completion read's live
-build leaves empty. The dataset and model-group completion reads still build live.
+dataset group or model setup page does not store it, as nothing reads it there. Zero syncs
+the stored `page` whole, so that row's `task_ids` also hold every id in `task_keys`. When
+the owner cannot read a saved task version, a key names another version of its family. A
+viewer who cannot see that version is granted no page id and reads live, on the REST read
+and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
+`page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
+page fills and the completion read's live build leaves empty. The dataset and model-group
+completion reads still build live.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two

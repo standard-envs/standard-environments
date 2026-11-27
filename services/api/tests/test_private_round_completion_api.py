@@ -637,12 +637,14 @@ async def test_a_comparison_that_keeps_task_versions_separate_is_refused(
 # Review finding (module length) shown invalid: this repository has no module-length
 # rule, and API feature suites live in one module per feature (test_jobs_api.py,
 # test_credentials.py). CLAUDE.md Git rule 8 requires this note.
-async def _stored_group(client, session, benchmark) -> str:
-    """Save one comparison over the benchmark's tasks and store its board, as the
-    worker does; the group's id."""
+async def _stored_group(client, session, benchmark, **choices) -> str:
+    """Save one comparison over the benchmark's tasks, `choices` replacing its fields,
+    and store its board as the worker does; the group's id."""
     await drain_score_queue(session)
     settings = await _settings(client, benchmark)
-    group = comparison_document(settings, harness_versions={"codex": ["0.155.0"]})
+    group = comparison_document(
+        settings, harness_versions={"codex": ["0.155.0"]}, **choices
+    )
     saved = await _save(client, benchmark, settings, group)
     assert saved.status_code == 200, saved.text
     await rebuild_all_marked(worker_sessions(session))
@@ -834,15 +836,15 @@ async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live
     assert stored.json() == built.json()
 
 
-async def test_a_stored_group_lists_its_task_keys_in_task_id_order(
+async def test_a_stored_group_lists_its_task_keys_in_saved_order(
     client, session, users, fake_catalogs
 ) -> None:
-    """Members added with descending ids are stored ascending, so every build lists a
-    round's missing tasks the same way."""
+    """A group saved in descending id order, against its members' ascending one, stores
+    its task keys as saved, the order a round's missing tasks are listed in."""
     benchmark, tasks, *_ = await _private_source(
         client, session, fake_catalogs, count=1
     )
-    ids = sorted((uuid4() for _ in range(3)), reverse=True)
+    ids = sorted(uuid4() for _ in range(3))
     for ordinal, task_id in enumerate(ids, start=1):
         task = Task(
             task_id=task_id,
@@ -866,7 +868,8 @@ async def test_a_stored_group_lists_its_task_keys_in_task_id_order(
             )
         )
     await session.commit()
-    group_id = await _stored_group(client, session, benchmark)
+    saved = [str(i) for i in sorted([tasks[0].task_id, *ids], reverse=True)]
+    group_id = await _stored_group(client, session, benchmark, task_ids=saved)
 
     page = await session.scalar(
         sa.select(AnalyzeGroupStats.page).where(
@@ -874,8 +877,7 @@ async def test_a_stored_group_lists_its_task_keys_in_task_id_order(
         )
     )
 
-    expected = [str(i) for i in sorted([tasks[0].task_id, *ids])]
-    assert page["task_keys"] == expected
+    assert page["task_keys"] == saved
 
 
 async def _gap_both_ways(

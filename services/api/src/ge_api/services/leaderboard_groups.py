@@ -1162,13 +1162,11 @@ async def group_page(
     """Score a group's chosen partition from *source* as *principal* (None: public tasks
     only), keeping each attempt's configuration; run-only boundaries need run pools."""
     evidence, runs = source.evidence, source.runs
-    # Ordered because task_keys follows these rows and is stored, so a stored page and
-    # a live read list a round's missing tasks the same way.
     chosen = await fetch_rows(
         session,
-        sa.select(Task, visible_to(principal))
-        .where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
-        .order_by(Task.task_id),
+        sa.select(Task, visible_to(principal)).where(
+            Task.task_id == sa.any_(uuid_array(group.task_ids))
+        ),
     )
     definitions = saved_definitions(source.stored)
     group = without_removed_members(
@@ -1183,7 +1181,13 @@ async def group_page(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
     aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
-    families = {family: aliases[family] for family in chosen_families.values()}
+    # In saved order, which the stored task_keys keep: every build then lists a round's
+    # missing tasks the same way.
+    families = {
+        chosen_families[task_id]: aliases[chosen_families[task_id]]
+        for task_id in group.task_ids
+        if task_id in chosen_families
+    }
     task_keys = list(dict.fromkeys(families.values()))
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     selected_runs = (
