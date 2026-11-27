@@ -13,9 +13,11 @@ import pytest
 import sqlalchemy as sa
 from fastapi import FastAPI, HTTPException, Request
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from run_groups_api_support import _benchmark as _published_dataset
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_analyze_board_public import _round
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _digest
-from test_dataset_groups import _create, _definition, _groups, _pool
+from test_dataset_groups import _create, _definition, _groups
 from test_dataset_reads_api import CURATOR, READER
 from test_fork_origin import NEW_BENCHMARK, _origin_version
 from test_leaderboard_model_groups import _body as _model_body
@@ -28,7 +30,7 @@ from ge_api.routers import custom_benchmarks, datasets, forks, leaderboard_model
 from ge_api.services.dataset_groups import publish_campaign_group
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, readable_subjects
-from ge_api.testing import as_user, seed_dev_users
+from ge_api.testing import as_user, drain_score_queue, seed_dev_users
 from ge_core.ports.identity import Role
 from ge_core.ports.storage import ObjectStorage
 
@@ -361,6 +363,19 @@ async def test_first_empty_model_setup_notifies_and_its_noop_does_not(isolated_e
         )
 
 
+async def _seed_dataset_pool(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[UUID, list[Task]]:
+    """Commit a no-app dataset and one complete scored round."""
+    async with factory() as seed:
+        await seed_dev_users(seed)
+        dataset_id, members = await _published_dataset(seed, count=2)
+        await _round(seed, members)
+        await drain_score_queue(seed, rebuild=False)
+        await seed.commit()
+        return dataset_id, members
+
+
 @pytest.mark.parametrize("kind,writer", [("public", CURATOR), ("custom", READER)])
 async def test_dataset_group_definition_crud_wakes_its_audience(
     isolated_engine, kind, writer
@@ -369,10 +384,7 @@ async def test_dataset_group_definition_crud_wakes_its_audience(
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
-    async with factory() as seed:
-        await seed_dev_users(seed)
-        dataset_id, members, _ = await _pool(seed)
-        await seed.commit()
+    dataset_id, members = await _seed_dataset_pool(factory)
 
     subject = (
         f"comparison_definition:{dataset_id}"
@@ -414,14 +426,11 @@ async def test_community_group_publication_wakes_dataset_readers(isolated_engine
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
-    async with factory() as seed:
-        await seed_dev_users(seed)
-        dataset_id, _, _ = await _pool(seed)
-        await seed.commit()
+    dataset_id, _ = await _seed_dataset_pool(factory)
 
     async with _heard(isolated_engine) as heard, factory() as write:
         group_id = await publish_campaign_group(
-            write, dataset_id, ("codex", "1.0.0", "openai", "model-a")
+            write, dataset_id, ("codex", "1.0.0", "openai", "gpt-test")
         )
         assert group_id is not None
         await write.commit()
