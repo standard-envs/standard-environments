@@ -20,7 +20,13 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
+from test_custom_benchmark_rounds_api import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _digest,
+    _trial,
+)
 from test_custom_benchmarks_api import BODY, _create
 from test_dataset_reads_api import _publication
 from test_leaderboard_groups import _save, _settings
@@ -49,7 +55,7 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_parts, analyze_stats, custom_benchmark_leaderboard
-from ge_api.services.analyze_parts import MARK, built_boards, marks_of
+from ge_api.services.analyze_parts import BOARD_PART, MARK, built_boards, marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked, rebuild_owner
 from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.custom_benchmarks import set_member_order
@@ -568,6 +574,40 @@ async def test_start_up_pass_rebuilds_boards_whose_frontier_predates_complete(
     assert stored and await backfill(_sessions(session)) == stored
     await rebuild_all_marked(worker_sessions(session))
     assert await backfill(_sessions(session)) == 0
+
+
+async def test_start_up_pass_rebuilds_group_pages_stored_before_task_keys(
+    client, session, users
+):
+    """A group page stored without `task_keys` is marked and rebuilt with them, once;
+    a page that has them is left alone."""
+    await _saved(client, session)
+    backfill = analyze_stats.backfill_board_sections
+    paged = AnalyzeGroupStats.page.is_not(None)
+    stored = await session.scalar(
+        sa.select(sa.func.count()).where(
+            AnalyzeBoardPart.part == BOARD_PART,
+            AnalyzeBoardPart.board_id.in_(
+                sa.select(AnalyzeGroupStats.board_id).where(paged)
+            ),
+        )
+    )
+    assert stored and await backfill(_sessions(session)) == 0
+    # A page stored before the field: its key is gone and nothing else is stale.
+    await session.execute(
+        sa.update(AnalyzeGroupStats)
+        .where(paged)
+        .values(page=AnalyzeGroupStats.page.op("-")("task_keys"))
+    )
+    assert await backfill(_sessions(session)) == stored
+    await rebuild_all_marked(worker_sessions(session))
+    assert await backfill(_sessions(session)) == 0
+    keyed = await session.scalar(
+        sa.select(sa.func.count()).where(
+            paged, sa.func.jsonb_array_length(AnalyzeGroupStats.page["task_keys"]) > 0
+        )
+    )
+    assert keyed == stored
 
 
 async def test_start_up_pass_leaves_judge_boards_alone(client, session, users):
@@ -1238,6 +1278,107 @@ async def test_leaderboard_page_allowed_only_to_a_viewer_who_reads_all(
     await session.flush()
     assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
     assert await _authorize_page(client, OWNER, benchmark, group_id) == owner_ids
+
+
+def _writer_page_ids(monkeypatch) -> dict:
+    """By page key, the id each stored page would have from the task list its writer
+    passed, before `_keep_page` adds anything to it."""
+    ids: dict = {}
+    keep = analyze_stats._keep_page
+
+    async def spy(
+        session, row, page, key: tuple[UUID, UUID, str], covered, runs, named, tasks
+    ):
+        """Note the writer's id for *key*, then keep the page."""
+        ids[key] = page_id_for(*key, covered, runs, named, tasks)
+        await keep(session, row, page, key, covered, runs, named, tasks)
+
+    monkeypatch.setattr(analyze_stats, "_keep_page", spy)
+    return ids
+
+
+async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+    monkeypatch,
+):
+    """A page naming a version only a run holds, as its owner lost the saved one, is
+    granted only to a viewer of that version; a page with covered keys keeps its id."""
+    benchmark, [saved] = await _benchmark(session, 1)
+    saved.contributor_id, saved.visibility = STRANGER, TaskVisibility.SHARED
+    queued, newer = [
+        Task(
+            org=saved.org,
+            name=saved.name,
+            version=version,
+            digest=_digest(f"version-{version}"),
+            archive_digest=_digest(f"version-{version}-archive"),
+            contributor_id=OWNER,
+            title=saved.title,
+            visibility=TaskVisibility.SHARED,
+        )
+        for version in (2, 3)
+    ]
+    lost = TaskShare(task_id=saved.task_id, user_id=OWNER, granted_by=STRANGER)
+    session.add_all([queued, newer, lost])
+    run = await _launch(session, benchmark, [saved], [saved])
+    await _trial(session, run, saved)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="stored-page-viewer@example.com")
+    )
+    await _share_with_stranger(client, benchmark)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    group_id = group["group_id"]
+    writer_ids = _writer_page_ids(monkeypatch)
+
+    async def built():
+        """Rebuild, then the saved group's row and the id its writer's list gives."""
+        await build_benchmark_boards(session, benchmark)
+        [row] = [
+            r for r in await _rows(session, benchmark) if str(r.group_id) == group_id
+        ]
+        return row, writer_ids[(row.benchmark_id, row.group_id, row.partition_id)]
+
+    row, writer_id = await built()
+    assert row.page["task_keys"] == [str(saved.task_id)]
+    assert row.page_id == writer_id
+    granted = await _authorize_page(client, STRANGER, benchmark, group_id)
+    assert granted == [str(row.page_id)]
+
+    await session.delete(lost)
+    await _launch(session, benchmark, [queued], [queued])
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    row, writer_id = await built()
+    granted = await _authorize_page(client, STRANGER, benchmark, group_id)
+    assert (granted, row.page["task_keys"]) == ([], [str(queued.task_id)])
+    assert row.page_id != writer_id
+    session.add(TaskShare(task_id=queued.task_id, user_id=STRANGER, granted_by=OWNER))
+    await session.flush()
+    granted = await _authorize_page(client, STRANGER, benchmark, group_id)
+    assert granted == [str(row.page_id)]
+
+
+async def test_a_stored_dataset_page_keeps_no_task_keys(session, users):
+    """Only round completion reads `task_keys`, from a benchmark group's page, so a
+    dataset's stored page keeps none."""
+    from test_analyze_board_public import _dataset, _group, _round
+
+    dataset, members, _ = await _dataset(session)
+    await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    pages = [p for p in await session.scalars(sa.select(AnalyzeDatasetStats.page)) if p]
+    assert pages and not any("task_keys" in page for page in pages)
 
 
 async def test_new_coverage_never_reaches_a_viewer_who_cannot_see_it(

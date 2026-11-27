@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/custom-completion-stored-first"
+  at: "2026-11-27T10:18:02.728061Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete this round paragraph (about lines 1745-1790) against round_completion.private_round_gap, _gap_page and model_group_round_gap and the two completion routes in routers/custom_benchmarks.py. Did not re-read the rest of the 2,200-line note."
+  details: "The Standard completion route reads the saved group's stored page when settled and otherwise builds live; model-group routes stay live."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/custom-completion-stored-first"
+  at: "2026-11-27T10:18:03.776496Z"
+  kind: reread
+  status: pass
+  method: "Read the Converting a round bullet (line 62) against round_completion.convertible_round, which calls private_round_gap for a Standard row. Did not re-read the rest of the note."
+  details: "Said that a Standard row's round for a convert comes from the group's stored page while it is settled."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/custom-completion-stored-first"
+  at: "2026-11-27T10:46:24.414791Z"
+  kind: reread
+  status: pass
+  method: "Read the REST stored-page read paragraph (about lines 119-135), the Round completion paragraph (about lines 130-143) and the start-up backfill paragraph (about line 722) against stored_leaderboard.stored_leaderboard_page and answer_from_store, round_completion._gap_page, schemas.BenchmarkLeaderboardPage.task_keys (excluded from every dump), analyze_stats._keep_page (stores task_keys beside evidence_board_id) and analyze_stats.backfill_board_sections. Did not re-read the rest of the 2,200-line note."
+  details: "Added how round completion reads a saved group's stored page and when it falls back to the live build; task_keys is never in a response and the page row stores it; added the task_keys backfill predicate."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/custom-completion-stored-first"
+  at: "2026-11-27T14:25:17.097012Z"
+  kind: reread
+  status: pass
+  method: "Read the coverage paragraph (about lines 636-678), the Round completion paragraph (about lines 130-145) and the viewer check paragraph (about lines 1001-1009) against analyze_stats._keep_page, stored_leaderboard.page_id_for, coverage_of, viewer_may_read_stored_page, allowed_page_ids and leaderboard_groups._visible_aliases. Did not re-read the rest of the 2,200-line note."
+  details: "A Standard group row's task_ids now hold every id in page.task_keys, so a viewer who cannot see one is granted no page id; only group pages store task_keys."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/custom-completion-stored-first"
+  at: "2026-11-27T16:19:06.901600Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Round completion paragraph (about lines 130-152) against round_completion._gap_page, analyze_stats._keep_page and the task_keys field in schemas.py, and the new timing sentence against the 2026-11-27 production parity run (stored_vs_live_parity.py stored_read and live_read, 3 warm alternating runs on saved group 277101e1 of benchmark 5253b9ff, medians 0.19 s and 5.21 s, read-only on main 419993ebef). Did not re-run the production reads or re-read the rest of the note."
+  details: "Added the production timing of the stored read against the live build, moved out of source comments."

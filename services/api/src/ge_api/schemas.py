@@ -4731,29 +4731,28 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
             "Zero or on the `leaderboard:` live subject."
         ),
     )
-    #: Every row a live build scored and the task keys it scored over, for round
-    #: completion; empty on a stored page and never serialized. Review 1444: both
-    #: `_row_gap` callers read a live build, and a stored page's empty lists would only
-    #: refuse the round as no longer offered, never plan a wrong one.
+    # Never in a response, as it names members a reader may not see;
+    # `_keep_page` stores it with the page.
+    task_keys: list[str] = Field(
+        default_factory=list,
+        exclude=True,
+        description="The task keys the rows were scored over, for round completion.",
+    )
+    #: Every row a live build scored, for round completion; empty on a stored page,
+    #: whose `items` and `incomplete` hold them all when read whole (Review 1444).
     _scored_rows: list[BenchmarkLeaderboardRow] = PrivateAttr(default_factory=list)
-    _task_keys: list[str] = PrivateAttr(default_factory=list)
 
     def with_scored(
         self, rows: list[BenchmarkLeaderboardRow], task_keys: list[str]
     ) -> Self:
-        """Keep a live build's scored rows and task keys on this page."""
-        self._scored_rows, self._task_keys = rows, task_keys
+        """Keep the rows a build scored and the task keys it scored them over."""
+        self._scored_rows, self.task_keys = rows, task_keys
         return self
 
     @property
     def scored_rows(self) -> list[BenchmarkLeaderboardRow]:
         """Every row a live build scored, ranked or not, before paging."""
         return self._scored_rows
-
-    @property
-    def task_keys(self) -> list[str]:
-        """The task keys a live build scored its rows over."""
-        return self._task_keys
 
 
 class CompletedRoundMemberRead(BaseModel):

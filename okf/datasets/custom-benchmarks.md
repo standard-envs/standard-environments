@@ -1763,9 +1763,12 @@ read from `GET .../round-gap` only when the list opens, so a panel at rest makes
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or
 `GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion?model_group_id=&round_number=`
-(`kind` names a dataset audience). Each one recomputes the view live
-(`services/round_completion.py`, `private_round_gap` and `model_group_round_gap`) and finds
-the row and its round. A Codex or Grok sign-in remains selectable after its access token
+(`kind` names a dataset audience). The Standard route finds the row and its round in the
+saved group's stored page when that page is built and settled for the caller (2026-11-27,
+`private_round_gap`; "Round completion on a Standard saved group" in
+`okf/architectures/analyze-board.md`), and otherwise recomputes the view live. The model-group
+routes (`model_group_round_gap`, on a benchmark and a dataset alike) recompute it live
+(`services/round_completion.py`). A Codex or Grok sign-in remains selectable after its access token
 expires; submission refreshes it and refuses an expired token that cannot be renewed.
 It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,

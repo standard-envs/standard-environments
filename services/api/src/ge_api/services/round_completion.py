@@ -60,6 +60,7 @@ from ge_api.schemas import (
     SandboxSelection,
 )
 from ge_api.services.agents import gateway_selection_id
+from ge_api.services.analyze_stats import ALL_ROWS
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaigns import CampaignSource
 from ge_api.services.credentials import (
@@ -112,6 +113,7 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
+from ge_api.services.stored_leaderboard import stored_leaderboard_page
 from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
@@ -871,6 +873,47 @@ async def _unheld(
     return gap
 
 
+async def _gap_page(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID | None,
+    partition_id: str | None,
+) -> BenchmarkLeaderboardPage:
+    """The page `_row_gap` reads, whole: the stored one while it is built and current
+    for this reader, else the live build."""
+    # A marked, updating or unbuilt board pays one stored read before the live build;
+    # a settled one this caller may read, with `task_keys` stored, skips the build.
+    stored = await stored_leaderboard_page(
+        session,
+        benchmark,
+        principal,
+        revision=None,
+        group_id=group_id,
+        partition_id=partition_id,
+        sort=(),
+        offset=0,
+        limit=ALL_ROWS,
+    )
+    if (
+        stored is not None
+        and not (stored.building or stored.scores_updating or stored.scores_stale)
+        and stored.task_keys
+    ):
+        return stored.with_scored([*stored.items, *stored.incomplete], stored.task_keys)
+    return await benchmark_leaderboard(
+        session,
+        benchmark,
+        principal,
+        revision=None,
+        limit=1,
+        offset=0,
+        group_id=group_id,
+        partition_id=partition_id,
+        include_usage=False,
+    )
+
+
 async def private_round_gap(
     session: AsyncSession,
     principal: Principal,
@@ -885,17 +928,7 @@ async def private_round_gap(
 ) -> RoundGap:
     """A private Standard row's next round on the current revision or saved group;
     a group whose next run could never count toward this row is refused."""
-    page = await benchmark_leaderboard(
-        session,
-        benchmark,
-        principal,
-        revision=None,
-        limit=1,
-        offset=0,
-        group_id=group_id,
-        partition_id=partition_id,
-        include_usage=False,
-    )
+    page = await _gap_page(session, principal, benchmark, group_id, partition_id)
     group = next(
         (
             group
@@ -1009,8 +1042,8 @@ async def _row_gap(
     missing_offset: int,
     admitted_models: HarnessModels | None = None,
 ) -> RoundGap:
-    """The matching row's next round on a live `page`, offered only while that round
-    is partly covered and every missing task has a current task that can count."""
+    """The matching row's next round on a whole `page`, offered only while it is partly
+    covered and every missing task has a current task that can count."""
     row = next((row for row in page.scored_rows if matches(row)), None)
     in_round = (
         [e for e in row.evidence if e.round_number == round_number]
