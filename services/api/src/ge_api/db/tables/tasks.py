@@ -744,6 +744,14 @@ class HarborCheckRun(Base):
             unique=True,
             postgresql_where=sa.text("active AND draft_revision_id IS NOT NULL"),
         ),
+        sa.Index(
+            "ix_harbor_check_runs_task_latest",
+            "task_id",
+            sa.desc("active"),
+            sa.desc("created_at"),
+            sa.desc("job_id"),
+            postgresql_where=sa.text("draft_revision_id IS NULL"),
+        ),
     )
 
     job_id: Mapped[UUID] = mapped_column(

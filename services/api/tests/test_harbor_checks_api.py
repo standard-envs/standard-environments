@@ -1383,3 +1383,95 @@ async def test_another_admins_judge_is_refused_while_the_owners_run_is_going(
     assert running.status_code == 202, running.text
     assert refused.status_code == 409, refused.text
     assert "only the pick's owner may name a judge" in refused.json()["detail"]
+
+
+async def test_enqueue_refuses_while_inactive_same_subject_loser_is_still_running(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """An inactive stopping duplicate still blocks new admission until terminal."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    await _set_switch(client, users, "everyone")
+
+    now = datetime.now(UTC)
+    loser_id, survivor_id = uuid4(), uuid4()
+    session.add_all(
+        [
+            JobSubmission(
+                job_id=loser_id,
+                kind="validity_gate",
+                submitted_by=users["contributor"],
+                status=RunStatus.RUNNING,
+                cancel_requested_at=now - timedelta(minutes=2),
+                environment="gcpbatch",
+                harbor_job_config={},
+            ),
+            JobSubmission(
+                job_id=survivor_id,
+                kind="validity_gate",
+                submitted_by=users["contributor"],
+                status=RunStatus.FAILED,
+                environment="gcpbatch",
+                harbor_job_config={},
+            ),
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            ValidityGateRun(
+                job_id=loser_id,
+                task_id=task.task_id,
+                digest=task.digest,
+                rung=None,
+                oracle_authorized=True,
+            ),
+            ValidityGateRun(
+                job_id=survivor_id,
+                task_id=task.task_id,
+                digest=task.digest,
+                rung=None,
+                oracle_authorized=True,
+            ),
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            HarborCheckRun(
+                job_id=loser_id,
+                task_id=task.task_id,
+                active=False,
+                agent="claude-code",
+                model="anthropic/claude-sonnet-5-5",
+                harbor_version="1",
+                created_at=now - timedelta(minutes=2),
+            ),
+            HarborCheckRun(
+                job_id=survivor_id,
+                task_id=task.task_id,
+                active=False,
+                agent="claude-code",
+                model="anthropic/claude-sonnet-5-5",
+                harbor_version="1",
+                passed=False,
+                recorded_at=now - timedelta(minutes=1),
+                created_at=now - timedelta(minutes=1),
+            ),
+        ]
+    )
+    await session.flush()
+
+    path = f"/tasks/{task.task_id}/harbor-checks"
+    refused = await client.post(path, json={}, headers=as_user(users["contributor"]))
+    assert refused.status_code == 409, refused.text
+
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == loser_id)
+        .values(status=RunStatus.CANCELLED)
+    )
+    await session.flush()
+
+    admitted = await client.post(path, json={}, headers=as_user(users["contributor"]))
+    assert admitted.status_code == 202, admitted.text

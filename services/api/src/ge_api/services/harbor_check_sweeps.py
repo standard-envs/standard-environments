@@ -606,7 +606,6 @@ async def _scan_remaining_tasks(
                     .where(
                         ValidityGateRun.task_id == elements.c.task_id,
                         ValidityGateRun.draft_revision_id.is_(None),
-                        ValidityGateRun.rung.is_not(None),
                     )
                     .correlate(elements)
                 ),
@@ -915,10 +914,12 @@ async def advance_harbor_check_sweep(
             if task is not None:
                 await _keep_passed(session, sweep, task.task_id)
             ended = job_id
+            presser = None
             continue
         except HarborChecksRefused:
             # Concurrent check/ladder started after pre-scan: resume set scan past it.
             ended = job_id
+            presser = None
             continue
         return enqueued + 1
 

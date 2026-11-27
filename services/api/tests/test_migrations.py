@@ -6880,6 +6880,9 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
             task_id = uuid4()
             older_job = uuid4()
             newer_job = uuid4()
+            draft_id = uuid4()
+            rev_a, rev_b = uuid4(), uuid4()
+            draft_a_old, draft_a_new, draft_b = uuid4(), uuid4(), uuid4()
             user_id = f"mig-user-{uuid4().hex[:8]}"
             digest = "sha256:" + "a" * 64
             with engine.begin() as conn:
@@ -6903,7 +6906,45 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                         "u": user_id,
                     },
                 )
-                for job_id in (older_job, newer_job):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO task_drafts (draft_id, contributor_id, org, "
+                        "name, current_revision_id) VALUES (:dr, :u, 'mig', :n, :r)"
+                    ),
+                    {
+                        "dr": draft_id,
+                        "u": user_id,
+                        "n": f"d-{uuid4().hex[:6]}",
+                        "r": rev_a,
+                    },
+                )
+                for seq, rev_id, parent_id in (
+                    (1, rev_a, None),
+                    (2, rev_b, rev_a),
+                ):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO draft_revisions (revision_id, draft_id, "
+                            "parent_revision_id, sequence, manifest_digest, "
+                            "harbor_digest, created_by) VALUES "
+                            "(:r, :dr, :parent, :seq, :d, :d, :u)"
+                        ),
+                        {
+                            "r": rev_id,
+                            "dr": draft_id,
+                            "parent": parent_id,
+                            "seq": seq,
+                            "d": digest,
+                            "u": user_id,
+                        },
+                    )
+                for job_id, subj_col, subj_id in (
+                    (older_job, "task_id", task_id),
+                    (newer_job, "task_id", task_id),
+                    (draft_a_old, "draft_revision_id", rev_a),
+                    (draft_a_new, "draft_revision_id", rev_a),
+                    (draft_b, "draft_revision_id", rev_b),
+                ):
                     conn.execute(
                         sa.text(
                             "INSERT INTO job_submissions (job_id, kind, submitted_by, "
@@ -6914,27 +6955,26 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                     )
                     conn.execute(
                         sa.text(
-                            "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
-                            "VALUES (:j, :t, :d)"
+                            f"INSERT INTO validity_gate_runs (job_id, {subj_col}, "
+                            "digest) VALUES (:j, :s, :d)"
                         ),
-                        {"j": job_id, "t": task_id, "d": digest},
+                        {"j": job_id, "s": subj_id, "d": digest},
                     )
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO harbor_check_runs "
-                        "(job_id, agent, model, harbor_version, created_at) "
-                        "VALUES (:j, 'claude-code', 'm', 'v', '2026-11-26T00:00:00Z')"
-                    ),
-                    {"j": older_job},
-                )
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO harbor_check_runs "
-                        "(job_id, agent, model, harbor_version, created_at) "
-                        "VALUES (:j, 'claude-code', 'm', 'v', '2026-11-26T01:00:00Z')"
-                    ),
-                    {"j": newer_job},
-                )
+                for job_id, ts in (
+                    (older_job, "2026-11-26T00:00:00Z"),
+                    (newer_job, "2026-11-26T01:00:00Z"),
+                    (draft_a_old, "2026-11-26T00:00:00Z"),
+                    (draft_a_new, "2026-11-26T01:00:00Z"),
+                    (draft_b, "2026-11-26T00:30:00Z"),
+                ):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO harbor_check_runs "
+                            "(job_id, agent, model, harbor_version, created_at) "
+                            "VALUES (:j, 'claude-code', 'm', 'v', :ts)"
+                        ),
+                        {"j": job_id, "ts": ts},
+                    )
             command.upgrade(config, "head")
             with engine.connect() as conn:
                 rows = dict(
@@ -6947,6 +6987,21 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                     ).all()
                 )
                 assert rows == {older_job: False, newer_job: True}
+                draft_rows = {
+                    row[0]: (row[1], row[2], row[3])
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT job_id, task_id, draft_revision_id, active "
+                            "FROM harbor_check_runs WHERE job_id IN (:a1, :a2, :b1)"
+                        ),
+                        {"a1": draft_a_old, "a2": draft_a_new, "b1": draft_b},
+                    ).all()
+                }
+                assert draft_rows == {
+                    draft_a_old: (None, rev_a, False),
+                    draft_a_new: (None, rev_a, True),
+                    draft_b: (None, rev_b, True),
+                }
                 older_state = conn.execute(
                     sa.text(
                         "SELECT status, cancel_requested_at FROM job_submissions "
@@ -6956,6 +7011,21 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                 ).one()
                 assert older_state[0] == "pending"
                 assert older_state[1] is not None
+                draft_states = {
+                    row[0]: (row[1], row[2] is not None)
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT job_id, status, cancel_requested_at "
+                            "FROM job_submissions WHERE job_id IN (:a1, :a2, :b1)"
+                        ),
+                        {"a1": draft_a_old, "a2": draft_a_new, "b1": draft_b},
+                    ).all()
+                }
+                assert draft_states == {
+                    draft_a_old: ("pending", True),
+                    draft_a_new: ("pending", False),
+                    draft_b: ("pending", False),
+                }
         finally:
             engine.dispose()
 

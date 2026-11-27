@@ -1386,3 +1386,55 @@ async def test_presser_losing_per_task_run_permission_stops_before_second_task(
     assert sweep is not None and sweep.status == "stopped"
     assert sweep.stop_reason == _MAY_NOT_RUN
     assert len(await _jobs(session)) == 1
+
+
+async def test_raced_check_revalidates_presser_and_pick_before_next_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Skipping a raced task clears presser so policy changes stop later tasks."""
+    from ge_api.services.harbor_checks import HarborChecksRefused
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, tasks = await _benchmark(session, count=3)
+    await _admin_pick(session, users["dev"])
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+
+    from ge_api.services import harbor_check_sweeps as sweep_svc
+
+    orig_enqueue = sweep_svc._enqueue
+    raced = {"done": False}
+
+    async def raced_enqueue(db, services, sweep, task, job_id, *, runtime, presser):
+        """Simulate a direct check racing task 2 and launch switching to everyone."""
+        if task.task_id == tasks[1].task_id and not raced["done"]:
+            raced["done"] = True
+            await db.execute(
+                sa.update(PluginSettings)
+                .where(PluginSettings.plugin == "harbor-checks")
+                .values(launch="everyone")
+            )
+            raise HarborChecksRefused("a direct check is already running")
+        return await orig_enqueue(
+            db, services, sweep, task, job_id, runtime=runtime, presser=presser
+        )
+
+    monkeypatch.setattr(sweep_svc, "_enqueue", raced_enqueue)
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert raced["done"]
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None and sweep.status == "stopped"
+    assert len(await _jobs(session)) == 1

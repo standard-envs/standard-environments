@@ -477,10 +477,10 @@ async def _latest(
 async def _ladder_active(
     session: AsyncSession, task_id: UUID | None, draft_revision_id: UUID | None
 ) -> bool:
-    """Whether a ladder rung or its check job is still going for the subject; it writes
-    the same gate projection, as `enqueue_gate_run` refuses the other way round."""
+    """Whether any gate or check job (including an inactive stopping duplicate) is still
+    non-terminal for this subject."""
     rungs = sa.select(ValidityGateRun.job_id).where(
-        _subject_filter(task_id, draft_revision_id), ValidityGateRun.rung.is_not(None)
+        _subject_filter(task_id, draft_revision_id)
     )
     checks = sa.select(DraftQualityCheckRun.job_id).where(
         DraftQualityCheckRun.task_id.is_not_distinct_from(task_id),
