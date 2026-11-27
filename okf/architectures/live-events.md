@@ -205,9 +205,10 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   current policy's last stored runner image check on those same reads.
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
   re-reads on `leaderboard:<dataset id>` and, while a read said scores were updating, on
-  `scores`; it no longer re-reads on window focus (2026-11-27). A viewer's own private run
-  ending marks no header (an owner-only trial is not pool-counted), so that change shows
-  on the section's next read, not by event.
+  `scores`; it no longer re-reads on window focus (2026-11-27). It ranks the community
+  pool only, so a viewer's own private run is never in it. A contributor's display name,
+  the completed section's analysis link and efforts a backfill records mark no header;
+  they show at the dataset's next event or on a reload.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.
