@@ -366,6 +366,10 @@ async def _keys_now(
                         if role is CredentialRole.AGENT
                         else None
                     ),
+                    judge_replaced=keys.get(
+                        "judge_credential_id", run.judge_credential_id
+                    )
+                    != run.judge_credential_id,
                     spendless=role is CredentialRole.AGENT
                     and set(agents) <= SPENDLESS_AGENTS,
                 )

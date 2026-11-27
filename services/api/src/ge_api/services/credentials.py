@@ -1173,6 +1173,7 @@ async def rerun_credential(
     user_id: str,
     role: CredentialRole,
     judge_id: UUID | None = None,
+    judge_replaced: bool = False,
     spendless: bool = False,
 ) -> UUID | None:
     """A new run's key for *role*: its stored one while that runs, else the owner's
@@ -1187,22 +1188,32 @@ async def rerun_credential(
     health = credential_health(stored)
     if health in RUNNABLE_HEALTH:
         return credential_id
-    usable = [
+
+    def fits(credential: UserCredential) -> bool:
+        """Whether *credential* has the stored key's provider and kind."""
+        return credential.provider is stored.provider and credential.kind is stored.kind
+
+    runnable = [
         credential
         for credential in await list_credentials(session, user_id=user_id)
         if credential_health(credential) in RUNNABLE_HEALTH
         and not _starts_machines(credential)
-        # The run's judge key is never an agent candidate, as in auto-selection.
-        and credential.credential_id != judge_id
+    ]
+    # The run's judge key is never an agent candidate, as in auto-selection.
+    usable = [c for c in runnable if c.credential_id != judge_id]
+    # A replaced judge's key breaks an agent tie it can run, since marking another key
+    # of its kind only moves the judge; the launch accepts one key for both (PR 2846).
+    shared = [
+        c
+        for c in runnable
+        if judge_replaced and c.credential_id == judge_id and (spendless or fits(c))
     ]
     # The launch checked this run's route and judge against the key's provider and
     # kind alone, so a key of both runs it the same way, gateway or not (PR 2846).
-    candidates = [
-        credential
-        for credential in usable
-        if credential.provider is stored.provider and credential.kind is stored.kind
-    ]
+    candidates = [credential for credential in usable if fits(credential)]
     picked = preferred_credential(candidates)
+    if picked is None and candidates:
+        picked = preferred_credential([*candidates, *shared])
     if picked is not None:
         return picked.credential_id
     keys = (
@@ -1214,6 +1225,8 @@ async def rerun_credential(
         # Spendless agents then take any key or none, as `select_credentials_for_job`
         # picks; tied defaults leave the refusal below, cleared by a key of this kind.
         fallback = preferred_credential(usable)
+        if fallback is None and usable:
+            fallback = preferred_credential([*usable, *shared])
         if fallback is not None or not usable:
             return None if fallback is None else fallback.credential_id
         if not any(credential.is_default for credential in usable):

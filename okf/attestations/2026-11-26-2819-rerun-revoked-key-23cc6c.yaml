@@ -152,3 +152,24 @@
   status: pass
   method: "Round 3 of PR 2846: read the Run again paragraph against rerun_credential (same provider and kind first, then for spendless agents preferred_credential over every usable key, or None when none is usable) and _keys_now (the judge first; an agent that named the judge's key takes the judge's replacement)."
   details: "The paragraph now states the spendless any-key-or-none case and the shared agent and judge key, which it had left out."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T01:32:13.300966Z"
+  kind: reread
+  status: pass
+  method: "read against rerun_credential and _keys_now in round 4"
+  details: "Run again paragraph: spendless ties (no default says mark one; tied defaults name the stored provider and kind), compute tokens never candidates, and an agent tie sharing a replaced judge's key that fits (PR 2846 round 4)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T01:32:15.013104Z"
+  kind: reread
+  status: pass
+  method: "read against rerun_credential and _keys_now in round 4"
+  details: "Rerun key sentence: a key that no longer runs (revoked, expired or unsupported) and the agent tie taking a replaced judge's fitting key (PR 2846 round 4)."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T01:32:16.685240Z"
+  kind: reread
+  status: pass
+  method: "read against rerun_credential and _keys_now in round 4"
+  details: "Rerun paragraph adds the agent tie taking a replaced judge's fitting key; retries still never swap a key (PR 2846 round 4)."

@@ -2468,10 +2468,16 @@ async def test_a_compared_rerun_judges_every_sibling_on_the_replacement_key(
 
 
 async def _gateway_run_whose_key_left(
-    client, api_app, session, tmp_path, *, judged: bool = False
+    client,
+    api_app,
+    session,
+    tmp_path,
+    *,
+    judged: bool = False,
+    judge: str | None = None,
 ) -> dict:
-    """A finished Codex run on an Anthropic API key through LiteLLM (and, *judged*, its
-    judge on it too), that key revoked since; Codex's own would be OpenAI's."""
+    """A finished Codex run on an Anthropic API key through LiteLLM, judged on it too or
+    on *judge*, each key revoked since; Codex's own would be OpenAI's."""
     credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
     _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
     services = api_app.state.services
@@ -2510,9 +2516,9 @@ async def _gateway_run_whose_key_left(
         "harness_versions": {"codex": "0.156.1"},
         "sandbox": {"provider": "docker"},
     }
-    if judged:
+    if judged or judge is not None:
         body["run"] |= {
-            "judge_credential_id": str(credential.credential_id),
+            "judge_credential_id": judge or str(credential.credential_id),
             "env": {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-haiku-5-5"},
         }
     launched = await client.post("/run-groups", json=body, headers=as_user(OWNER))
@@ -2520,6 +2526,8 @@ async def _gateway_run_whose_key_left(
     source = launched.json()
     await _finish(session, source)
     await _key_gone(client, session, str(credential.credential_id), "revoked")
+    if judge is not None:
+        await _key_gone(client, session, judge, "revoked")
     return source
 
 
@@ -2543,6 +2551,37 @@ async def test_a_rerun_whose_one_key_ran_agent_and_judge_takes_one_spare_for_bot
         JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
     )
     assert route is not None and str(route.credential_id) == spare
+
+
+@pytest.mark.parametrize(("spares", "agent_on"), [(2, "own"), (3, "judge's")])
+async def test_a_rerun_whose_two_keys_of_one_kind_left_shares_the_judge_s_only_on_a_tie(
+    client, api_app, session, users, tmp_path, spares: int, agent_on: str
+) -> None:
+    """Agent and judge keys of one kind, both revoked: the agent takes the other spare,
+    or the judge's default when the rest tie, as marking would move it (PR 2846)."""
+    judge = await _anthropic_key(client, "judge_named")
+    source = await _gateway_run_whose_key_left(
+        client, api_app, session, tmp_path, judge=judge
+    )
+    default, *others = [
+        await _anthropic_key(client, f"spare_{n}") for n in range(spares)
+    ]
+    marked = await client.put(
+        f"/settings/credentials/{default}/default", headers=as_user(OWNER)
+    )
+    assert marked.status_code == 200, marked.text
+
+    again = await _rerun(client, source, "two-keys-again")
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and str(stored.judge_credential_id) == default
+    route = await session.get(
+        JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
+    )
+    assert route is not None
+    assert str(route.credential_id) == (others[0] if agent_on == "own" else default)
 
 
 @pytest.mark.parametrize("others", ["sole", "default"])
@@ -2733,6 +2772,69 @@ async def test_a_spendless_rerun_whose_other_keys_have_no_default_says_to_mark_o
     )
     assert marked.status_code == 200, marked.text
     assert await _rerun_agent_key(client, session, first) == openai
+
+
+async def test_a_spendless_rerun_whose_judge_took_the_default_shares_it_on_a_tie(
+    client, session, users
+) -> None:
+    """A nop run whose OpenAI agent and Anthropic judge keys both left, with only
+    Anthropic keys to spare, runs both on their default one (review, PR 2846)."""
+    agent = await _openai_key(client, "agent_named")
+    judge = await _anthropic_key(client, "judge_named")
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "spendless-judged-first")
+    body["run"] = {**body["run"], "credential_id": agent, "judge_credential_id": judge}
+    created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert created.status_code == 202, created.text
+    first = created.json()
+    await _finish(session, first)
+    await _key_gone(client, session, agent, "revoked")
+    await _key_gone(client, session, judge, "revoked")
+    default, *_ = [await _anthropic_key(client, f"spare_{n}") for n in range(3)]
+    marked = await client.put(
+        f"/settings/credentials/{default}/default", headers=as_user(OWNER)
+    )
+    assert marked.status_code == 200, marked.text
+
+    again = await _rerun(client, first, "spendless-judged-again")
+
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None
+    assert (str(stored.agent_credential_id), str(stored.judge_credential_id)) == (
+        default,
+        default,
+    )
+
+
+async def test_a_spendless_rerun_with_only_a_compute_token_left_runs_with_no_key(
+    client, session, users, monkeypatch
+) -> None:
+    """A compute token is never an agent key, so a nop run whose key was revoked, with
+    only a Hugging Face token left, reruns with none (review, PR 2846)."""
+    named = await _anthropic_key(client, "named")
+    first = await _finished_nop_run_on(client, session, named)
+
+    async def accept(provider, kind, secret, store):
+        """Stand in for Hugging Face's identity check."""
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    token = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "huggingface",
+            "kind": "api_key",
+            "label": "hf_token",
+            "secret": "hf_" + "Cmp7Tok3" * 5,
+        },
+        headers=as_user(OWNER),
+    )
+    assert token.status_code == 201, token.text
+    await _key_gone(client, session, named, "revoked")
+
+    assert await _rerun_agent_key(client, session, first) is None
 
 
 async def test_an_api_judge_rerun_takes_a_spare_api_key_over_a_default_subscription(
