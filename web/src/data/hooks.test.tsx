@@ -181,7 +181,7 @@ describe("useDatasetLeaderboard", () => {
   it.each([
     ["the completed page", true, false],
     ["progress itself", false, true],
-  ])("re-reads round progress on the score drain while %s says scores are updating", async (_name, completedUpdating, progressUpdating) => {
+  ])("re-reads both sections on the score drain while %s says scores are updating", async (_name, completedUpdating, progressUpdating) => {
     vi.useFakeTimers();
     try {
       const completed = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({ ...{

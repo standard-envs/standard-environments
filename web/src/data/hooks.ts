@@ -605,7 +605,8 @@ export function useDatasetLeaderboard(
   query: datasetApi.DatasetLeaderboardQuery = {},
   allCompleted = false,
 ) {
-  const completedKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard", allCompleted ? "snapshot" : query];
+  const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
+  const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
     queryFn: async ({ signal }) => (await (allCompleted
@@ -615,9 +616,7 @@ export function useDatasetLeaderboard(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  // The rounds change when the dataset's stored header is built; while scores are being stored, the drain is too.
-  const rounds = enabled && liveSubject.leaderboard(datasetId);
-  const progressKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard", "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressKey = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progress = useBenchmarkQuery({
     queryKey: progressKey,
     queryFn: async ({ signal }) => {
@@ -632,10 +631,9 @@ export function useDatasetLeaderboard(
     enabled: enabled && allCompleted && !!completed.data,
     refetchOnWindowFocus: false,
   });
-  // While scores are being stored, the drain that finishes them is the change to wait on, and a
-  // score drain that finishes the last pending round adds one to the completed table.
-  useLiveSubjects([allCompleted && rounds, (progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], progressKey);
-  useLiveSubjects([rounds, (progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], completedKey);
+  // Both sections re-read when the dataset's rounds header is built, and on the score drain while either says it is updating.
+  // One subscription for both: one per section made the cache wrapper invalidate twice per event.
+  useLiveSubjects([enabled && liveSubject.leaderboard(datasetId), (progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], leaderboardKey);
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {
     const result = await completed.refetch(options);

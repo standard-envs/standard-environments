@@ -104,11 +104,17 @@ it("reads both sections again when the dataset's rounds header is built", async 
   mount();
   await waitFor(() => expect(progress).toHaveBeenCalledTimes(1));
   expect(streamSubjects()).toEqual(["leaderboard:dataset-1"]);
+  expect(completed).toHaveBeenCalledTimes(1);
+  expect(progress).toHaveBeenCalledTimes(1);
 
   await act(async () => { emitChange(["leaderboard:dataset-1"]); });
 
   await waitFor(() => expect(completed).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(progress).toHaveBeenCalledTimes(2));
+  // One event is one read of each section: let any further pass land, then count again.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+  expect(completed).toHaveBeenCalledTimes(2);
+  expect(progress).toHaveBeenCalledTimes(2);
 });
 
 it("hears no rounds header while the hook is disabled", async () => {
