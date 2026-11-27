@@ -1783,9 +1783,13 @@ only (a historical revision shows none), and Model groups puts it under the tabl
 benchmark and on dataset cards (`Yours` and `Public`) alike. A row's round is offered while
 some but not all of its tasks cover it: round 1 for a row with no complete round, else the
 round after its last complete one. Rounds are ordered by coverage, most first. Since 2026-11-27
-a round whose confirm is open, or whose launch is running or launched, keeps its place until
+a round whose confirm is open, or whose launch is running or has a result, keeps its place until
 Cancel or Done when a re-read reorders the rounds (`useHeldRound` in `RowRoundProgress`, as on
-the public card). The pager releases it, and a refused or failed launch is not held. The panel is
+the public card); a refused or failed launch keeps its reason, with Done beside it. A row round is
+found by its target (`incompleteRowRounds` keys it by `JSON.stringify(target)`) and its missing
+tasks are read by that target, so a reorder does not change which round they read. The pager releases the round, and so
+does a switch of the Model groups audience or the Standard group or partition, which remounts
+the panel (keyed by audience, or by the page's `group_id` and `partition_id`). The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
 read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
 `Complete this round` calls

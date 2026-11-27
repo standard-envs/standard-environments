@@ -42772,7 +42772,7 @@
     },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
-        "description": "Public complete rounds plus the nearest communal round this viewer can open.",
+        "description": "Public complete rounds plus the nearest communal round this viewer can open;\na sent round key reads that round at its current place while still incomplete.",
         "operationId": "getDatasetLeaderboard",
         "parameters": [
           {
@@ -42853,6 +42853,58 @@
               ],
               "title": "Section",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "config_digest",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Config Digest"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_pool",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round Pool"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round Number"
             }
           }
         ],

@@ -121,6 +121,8 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       {/* Only the current revision is completed: a new run joins it, never a historical one. */}
       {revision === null && !data.source_unavailable ? (
         <RowRoundProgress
+          // Keyed by comparison, so a held round never carries over to another group or partition.
+          key={JSON.stringify([data.group_id ?? null, data.partition_id ?? null])}
           rounds={incompleteRowRounds([...data.items, ...data.incomplete], /** The Standard round this row completes, under the shown group and partition. */ (row, roundNumber) => ({
             kind: "standard",
             benchmarkId,

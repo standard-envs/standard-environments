@@ -259,9 +259,8 @@ function CompleteRoundAction({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
-  // Held from opening the confirm until Cancel or Done; a refused or failed launch is not held.
-  const holding = state.step === "preparing" || state.step === "confirm"
-    || state.step === "launching" || state.step === "launched";
+  // Held from opening the confirm until Cancel or Done, whatever the launch's outcome.
+  const holding = state.step !== "idle";
   const reportHolding = useEffectEvent((busy: boolean) => onBusyChange?.(busy));
   useEffect(() => {
     reportHolding(holding);
@@ -672,6 +671,11 @@ function CompleteRoundAction({
           ) : null}
         </p>
       ) : null}
+      {state.step === "refused" || state.step === "failed" ? (
+        <Button size="sm" onClick={cancel}>
+          Done
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -983,21 +987,25 @@ function RoundPager({
   );
 }
 
-/** The round a panel shows while its Complete-round action holds one (`onBusyChange`):
+/** The round a panel shows while its Complete-round action holds `held` (`onBusyChange`):
  *  the live copy when a re-read still lists that round, else the copy held at opening. */
-export function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
-  const [held, setHeld] = useState<Round | null>(null);
-  const heldKey = held === null ? null : identity(held);
-  const index = heldKey === null ? -1 : rounds.findIndex((round) => identity(round) === heldKey);
-  return {
-    held: held === null ? null : { round: rounds[index] ?? held, index },
-    hold: setHeld,
-  };
+export function heldRound<Round>(rounds: readonly Round[], held: Round | null, identity: (round: Round) => string) {
+  if (held === null) return null;
+  const heldKey = identity(held);
+  const index = rounds.findIndex((round) => identity(round) === heldKey);
+  return { round: rounds[index] ?? held, index };
 }
 
-/** Keys the action by a Library round's identity and position, so React remounts it for another round. */
+/** `heldRound` over this panel's own hold, for a panel whose reads do not change with the hold. */
+export function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
+  const [held, setHeld] = useState<Round | null>(null);
+  return { held: heldRound(rounds, held, identity), hold: setHeld };
+}
+
+/** Keys the action by a Library round's identity: the action stays mounted when its round moves
+ *  and remounts for another round; a round sent with no key is told apart by its position. */
 export function progressActionKey(progress: DatasetLeaderboardProgress, offset: number): string {
-  return JSON.stringify([progress.configuration.digest, offset, progress.roundKey]);
+  return JSON.stringify([progress.configuration.digest, progress.roundKey ?? offset]);
 }
 
 /** One public incomplete round: its setup, routes, missing tasks and the action to finish it. */

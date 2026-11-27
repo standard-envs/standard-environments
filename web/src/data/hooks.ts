@@ -627,9 +627,13 @@ export function useDatasetLeaderboard(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const progressKey = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
-  const progress = useBenchmarkQuery({
+  const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressKey = [...progressPage, query.heldRound ?? null];
+  const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
+    // Holding or releasing a round keeps the page shown until its own read answers.
+    placeholderData: (previous, previousQuery) =>
+      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
     queryFn: async ({ signal }) => {
       const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
       if (page && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {

@@ -15,7 +15,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
-import { IncompleteRoundProgress, contributorsText, progressActionKey, useHeldRound } from "@/components/round-completion";
+import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -23,6 +23,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
   knownLicense,
+  type DatasetLeaderboardProgress,
   type DatasetSummary,
 } from "@/data/dataset-client";
 import {
@@ -270,12 +271,21 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   );
 }
 
+/** The incomplete round the card shows, at its place among the incomplete rounds. */
+interface ShownRound {
+  readonly progress: DatasetLeaderboardProgress;
+  readonly offset: number;
+  readonly total: number;
+}
+
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
+  // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
+  const [heldCopy, hold] = useState<ShownRound | null>(null);
   const missingPageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
     limit: 500,
@@ -283,12 +293,13 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     incompleteOffset,
     missingLimit: missingPageSize,
     missingOffset,
+    ...(heldCopy?.progress.roundKey ? { heldRound: heldCopy.progress.roundKey } : {}),
   }, true);
   const page = leaderboard.data;
-  const live = page?.nearestIncompleteRound
+  const live: ShownRound[] = page?.nearestIncompleteRound
     ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
     : [];
-  const { held, hold } = useHeldRound(live, (entry) => progressActionKey(entry.progress, entry.offset));
+  const held = heldRound(live, heldCopy, (entry) => progressActionKey(entry.progress, entry.offset));
   const shownRound = held?.round ?? live[0];
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`

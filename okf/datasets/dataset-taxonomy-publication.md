@@ -565,7 +565,12 @@ anyone's comparable runs fill the same round, and each round lists its
 contributors with their task counts. For every viewer, visitors included, the
 response also counts the rounds that remain completable by fresh launches and
 returns the requested `incomplete_offset` entry, ordered by highest coverage and
-then earliest reachable round. A non-public missing task, or one this viewer
+then earliest reachable round. Since 2026-11-27 a read that also sends a round key
+(`config_digest`, `round_pool` and `round_number`; sending only part of it is a 422) returns that round
+at its current `incomplete_round_offset` while it is still incomplete, else the
+`incomplete_offset` entry. The key carries the published digest, so the lookup is a second
+statement that ranks the incomplete rounds and compares each candidate's published digest
+(`_held_round_offset`); a read with no key makes the same single statement as before. A non-public missing task, or one this viewer
 cannot open, excludes the candidate for that viewer, while a failed or invalid
 attempt leaves that task missing and does not consume a scored-round ordinal.
 The progress projection includes the coarse agent and judge credential routes and
@@ -729,11 +734,14 @@ version the group admits for the model, newest first, and `harness_version` is t
 The panel moved to `web/src/components/round-completion.tsx` unchanged; since 2026-11-06 its
 confirm has no spend-limit field (the per-run spend limit was removed).
 Since 2026-11-27 Complete this round holds its round from opening the confirm until Cancel, or
-Done beside a launch's result. While it is held, a `leaderboard:<dataset>` re-read that puts
-another round first leaves the held round, its confirm and its launch's result on screen
-(`useHeldRound`, keyed by `progressActionKey`). The card skips its offset reconcile while the
+Done beside a launch's result, whether it launched, was refused or failed. While it is held,
+the card's progress reads send the round's key, so a `leaderboard:<dataset>` re-read that puts
+another round first answers the held round at its new place: its launch plans at that offset
+and its missing-task pager pages it. The action is keyed by the round's digest and key
+(`progressActionKey`), so a move does not remount it; once the round is no longer incomplete the
+card shows the copy held at opening (`heldRound`). The card skips its offset reconcile while the
 round is held and runs it against the last page read once the round is released.
-Paging to another incomplete round releases it; a refused or failed launch is not held.
+Paging to another incomplete round releases it.
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
 is still running is left out only of a round that completion fills (an exact row's CLI, version,

@@ -90,6 +90,30 @@ from ge_api.services.task_reads import task_reads
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 
+def _round_key(
+    config_digest: str | None, round_pool: str | None, round_number: int | None
+) -> DatasetRoundKey | None:
+    """The Library round key a panel sends with a read or plan, if any; 422 when
+    only part of it is sent."""
+    if round_pool is None and round_number is None:
+        return None
+    if round_pool is None or round_number is None:
+        # Review finding (string 422 detail) shown invalid:
+        # This router's group write and leaderboard routes use string detail too.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="round_pool and round_number must be supplied together",
+        )
+    if config_digest is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="config_digest must be supplied with round_pool and round_number",
+        )
+    return DatasetRoundKey(
+        config_digest=config_digest, round_pool=round_pool, round_number=round_number
+    )
+
+
 def _summary(row: PublicationRow) -> DatasetRead:
     """Publication fields, with `org` from the legacy row it projects.
 
@@ -253,8 +277,13 @@ async def get_dataset_leaderboard(
     missing_limit: Annotated[int, Query(ge=1)] = 20,
     missing_offset: Annotated[int, Query(ge=0)] = 0,
     section: Literal["all", "completed", "progress"] = "all",
+    config_digest: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    round_pool: Annotated[str | None, Query(min_length=1)] = None,
+    round_number: Annotated[int | None, Query(ge=1)] = None,
 ) -> DatasetLeaderboardPage:
-    """Public complete rounds plus the nearest communal round this viewer can open."""
+    """Public complete rounds plus the nearest communal round this viewer can open;
+    a sent round key reads that round at its current place while still incomplete."""
+    held_round = _round_key(config_digest, round_pool, round_number)
     return await _read_dataset_leaderboard(
         principal,
         session,
@@ -265,6 +294,7 @@ async def get_dataset_leaderboard(
         missing_limit=min(missing_limit, settings.max_page_size),
         missing_offset=missing_offset,
         section=section,
+        held_round=held_round,
     )
 
 
@@ -279,6 +309,7 @@ async def _read_dataset_leaderboard(
     missing_limit: int = 20,
     missing_offset: int = 0,
     section: Literal["all", "completed", "progress"] = "all",
+    held_round: DatasetRoundKey | None = None,
 ) -> DatasetLeaderboardPage:
     """Share admission and existence checks across leaderboard routes."""
     # Keep the service's typed keywords; each route clamps its own limits.
@@ -305,6 +336,7 @@ async def _read_dataset_leaderboard(
             incomplete_offset=incomplete_offset,
             missing_limit=missing_limit,
             missing_offset=missing_offset,
+            held_round=held_round,
             **({"section": section} if section != "all" else {}),
         )
     return DatasetLeaderboardPage(
@@ -469,20 +501,7 @@ async def get_round_completion(
     """The round at this panel position replayed on the caller's credentials,
     under another judge or agent credential when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
-    round_key = None
-    if round_pool is not None or round_number is not None:
-        if round_pool is None or round_number is None:
-            # Review finding (string 422 detail) shown invalid:
-            # This router's group write and leaderboard routes use string detail too.
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="round_pool and round_number must be supplied together",
-            )
-        round_key = DatasetRoundKey(
-            config_digest=config_digest,
-            round_pool=round_pool,
-            round_number=round_number,
-        )
+    round_key = _round_key(config_digest, round_pool, round_number)
 
     async def plan() -> RoundCompletion:
         """Plan the completion once the publication is known to exist."""
