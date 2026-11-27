@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -28,6 +29,7 @@ from test_run_ends import _slot
 from ge_api import cli
 from ge_api.db.tables import AnalyzeGroupStats, ScoreRefreshQueue, TrialOutcome
 from ge_api.services import (
+    analyze_rebuild,
     analyze_stats,
     leaderboard_model_groups,
     leaderboard_model_refresh,
@@ -36,6 +38,7 @@ from ge_api.services import (
 )
 from ge_api.services.analyze_rebuild import LISTING, RebuildPass, rebuild_all_marked
 from ge_api.testing import drain_score_queue, worker_sessions
+from scripts import time_board_rebuild
 
 #: The pass's one line, every field present.
 REBUILD_LINE = re.compile(
@@ -158,6 +161,36 @@ async def test_a_pass_over_a_saved_group_logs_one_line_under_each_process_root_l
         ("benchmark", str(benchmark.benchmark_id), 1)
     ]
     assert found[0]["mark_data"] > 0
+
+
+async def test_timing_samples_one_pass_when_the_owner_needs_another(
+    isolated_engine, monkeypatch
+) -> None:
+    """A pass reporting more work still produces one sample for its timing case."""
+    rebuild_owner = analyze_rebuild.rebuild_owner
+    first = True
+
+    async def remark_once(sessions, kind, owner_id):
+        """Let each pass run and report a new mark on the first result."""
+        nonlocal first
+        rebuilt = await rebuild_owner(sessions, kind, owner_id)
+        if first:
+            first = False
+            return replace(rebuilt, again=True)
+        return rebuilt
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", remark_once)
+    samples = await time_board_rebuild.measure(
+        isolated_engine.url.render_as_string(hide_password=False),
+        configurations=2,
+        tasks=2,
+        repetitions=1,
+    )
+    assert [(case, rep, fields["again"]) for case, rep, fields in samples] == [
+        ("cold build", 1, "1"),
+        ("rebuild, nothing new", 1, "0"),
+        ("one more score", 1, "0"),
+    ]
 
 
 async def test_each_phase_counts_its_own_time_and_the_phases_sum_to_the_total(

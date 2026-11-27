@@ -11,15 +11,16 @@ from ge_api.services.analyze_rebuild import RebuildPass
 
 
 @pytest.mark.parametrize(
-    ("first_result", "first_passes"),
+    "first_results",
     [
-        pytest.param(RebuildPass(again=True), 2, id="marked-again"),
-        pytest.param(RebuildPass(again=True, failed=True), 1, id="failed-pass"),
+        pytest.param(
+            (RebuildPass(again=True), RebuildPass(again=True), RebuildPass()),
+            id="two-successful-follow-ups",
+        ),
+        pytest.param((RebuildPass(again=True, failed=True),), id="failed-pass"),
     ],
 )
-async def test_rebuild_driver_follows_only_successful_again(
-    monkeypatch, first_result, first_passes
-):
+async def test_rebuild_driver_follows_only_successful_again(monkeypatch, first_results):
     """Follow successful passes for an owner before moving to the next."""
     first = ("benchmark", UUID(int=1))
     second = ("benchmark", UUID(int=2))
@@ -32,10 +33,10 @@ async def test_rebuild_driver_follows_only_successful_again(
     monkeypatch.setattr(
         analyze_stats, "marked_owners", AsyncMock(return_value={first, second})
     )
-    rebuild = AsyncMock(side_effect=[first_result, RebuildPass(), RebuildPass()])
+    rebuild = AsyncMock(side_effect=[*first_results, RebuildPass()])
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
 
     assert await analyze_rebuild.rebuild_all_marked(sessions) == 2
-    assert rebuild.await_args_list == [call(sessions, *first)] * first_passes + [
+    assert rebuild.await_args_list == [call(sessions, *first)] * len(first_results) + [
         call(sessions, *second)
     ]

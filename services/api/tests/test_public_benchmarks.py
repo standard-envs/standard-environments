@@ -66,7 +66,8 @@ REWARDS = {"model-a": (1.0, 0.5)}
 
 
 async def _listed(session, rewards=REWARDS):
-    """A published, listed benchmark with a saved setup and its scored runs drained."""
+    """A listing with a saved setup after the publish drain and owner rebuild.
+    `ScoreDrainActivities.drain` calls `score_projection.drain_queued`."""
     benchmark, tasks, group = await _scored(session, rewards)
     await drain_score_queue(session)
     settings, _ = await _settings(session, benchmark, tasks)

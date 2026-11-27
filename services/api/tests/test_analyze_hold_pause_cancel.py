@@ -34,11 +34,13 @@ from ge_api.services import (
     score_projection,
 )
 from ge_api.services.analyze_rebuild import (
+    RebuildPass,
     rebuild_all_marked,
     rebuild_owner,
 )
 from ge_api.services.leaderboard_model_refresh import marked_model_group_owners
 from ge_api.services.public_benchmarks import ANALYSIS, MEASURES
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_summaries import refresh_group
 from ge_api.services.run_groups import (
     cancel_run_group,
@@ -585,12 +587,14 @@ async def test_a_paused_run_holds_no_statistics(session, users):
 async def test_a_paused_runs_running_job_holds_the_statistics_until_it_ends(
     session, users
 ):
-    """A pause leaves a launched job running, so a score mark that outlived its own run
-    stays held until that job ends, as for a run never paused."""
+    """A paused run's active job holds a score-marked board. A different run's
+    end builds with the paused run's scores so far."""
     benchmark, tasks, _, going = await _going_run(session)
     other = await _launch(session, benchmark, tasks, tasks)
     running = await _job(session, other, tasks[2], RunStatus.RUNNING)
-    job, _ = await _trial(session, other, tasks[1], model="model-z", reward=0.25)
+    job, other_score = await _trial(
+        session, other, tasks[1], model="model-z", reward=0.25
+    )
     await _slot(session, other, tasks[1], job)
     assert await _drained(session, rebuild=False) == (set(), set())
     [held] = await _boards(session, benchmark)
@@ -599,10 +603,23 @@ async def test_a_paused_runs_running_job_holds_the_statistics_until_it_ends(
     going.status = RunStatus.SUCCEEDED
     await session.flush()
     with statement_log(session) as statements:
-        await rebuild_all_marked(worker_sessions(session))
+        result = await rebuild_owner(
+            worker_sessions(session), "benchmark", benchmark.benchmark_id
+        )
+    assert result == RebuildPass(again=True)
     assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
     [still] = await _boards(session, benchmark)
     assert still.document == held.document
+    assert other_score.trial_id not in still.trial_ids
+
+    # An overlapping run's end builds with the other run's scores so far
+    # (okf/architectures/analyze-board.md:1207 on main).
+    await rebuild_all_marked(worker_sessions(session))
+    [overlap] = await _boards(session, benchmark)
+    assert await unsettled(session, [other.group_id], paused=False)
+    assert overlap.computed_at > still.computed_at
+    assert other_score.trial_id in overlap.trial_ids
+
     running.status = RunStatus.SUCCEEDED
     await session.flush()
     with statement_log(session) as statements:
@@ -620,7 +637,6 @@ async def test_pause_keeps_results_open_until_batch_confirms_the_trial_is_parked
     provider_state,
 ):
     """A stored SCHEDULED view can be stale when the owner pauses."""
-    from ge_api.services.run_group_settlement import unsettled
     from ge_api.services.score_projection import queue_parked_batch_trial
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 

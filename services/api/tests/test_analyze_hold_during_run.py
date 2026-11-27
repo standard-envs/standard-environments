@@ -41,6 +41,7 @@ from ge_api.services.analyze_rebuild import (
 )
 from ge_api.services.leaderboard_model_refresh import marked_model_group_owners
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
 from ge_core.ports.runner import RunStatus
 
@@ -169,14 +170,18 @@ async def test_a_job_in_a_going_run_moves_neither_the_statistics_nor_the_page(
 async def test_another_owners_going_run_on_a_shared_task_holds_the_board(
     session, users
 ):
-    """A run is found by the task families it ran, whoever launched it: a score mark
-    whose own run has ended stays held while another owner's run on that task goes."""
+    """A shared-family run holds a score-marked board. After the other run's end,
+    the full drain builds with the still-going run's scores so far."""
     benchmark, tasks, launch, going = await _going_run(session)
     other = await _launch(session, benchmark, tasks, tasks)
     other.submitted_by = STRANGER
     theirs, _ = await _trial(session, other, tasks[1], model="model-h")
     theirs.status = RunStatus.RUNNING
     await _slot(session, other, tasks[1], theirs)
+    scored, other_score = await _trial(
+        session, other, tasks[0], model="model-h", reward=0.75
+    )
+    await _slot(session, other, tasks[0], scored)
     job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
     await _slot(session, launch, tasks[1], job)
     await session.flush()
@@ -186,10 +191,23 @@ async def test_another_owners_going_run_on_a_shared_task_holds_the_board(
     going.status = RunStatus.SUCCEEDED
     await session.flush()
     with statement_log(session) as statements:
-        await rebuild_all_marked(worker_sessions(session))
+        result = await rebuild_owner(
+            worker_sessions(session), "benchmark", benchmark.benchmark_id
+        )
+    assert result == RebuildPass(again=True)
     assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
     [still] = await _boards(session, benchmark)
     assert still.document == held.document
+    assert other_score.trial_id not in still.trial_ids
+
+    # An overlapping run's end builds with the other run's scores so far
+    # (okf/architectures/analyze-board.md:1207 on main).
+    await rebuild_all_marked(worker_sessions(session))
+    [overlap] = await _boards(session, benchmark)
+    assert await unsettled(session, [other.group_id], paused=False)
+    assert overlap.computed_at > still.computed_at
+    assert other_score.trial_id in overlap.trial_ids
+
     theirs.status = RunStatus.SUCCEEDED
     await session.flush()
     await drain_score_queue(session)
