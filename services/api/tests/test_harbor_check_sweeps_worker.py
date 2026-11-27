@@ -1018,3 +1018,93 @@ async def test_exhausted_terminalization_discards_secrets_before_gate_upload(
     assert upload_calls == [jid]
     async with factory() as verify:
         await _assert_local_ship(verify, tmp_path, jid, RunStatus.FAILED, shipped=True)
+
+
+async def test_unlocked_gate_upload_aborts_ack_when_owner_or_status_changes(
+    isolated_engine, api_app, tmp_path, monkeypatch
+) -> None:
+    """Owner, status, or cancel changes mid-upload prevent stale terminal acks."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.run_outputs import LOCAL_SHIP_PHASE, ship_run_folder
+    from ge_core.ports.runner import RunStatus
+    from ge_worker.service import JobService, WorkerSettings
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner_lost_id, status_lost_id, cancel_lost_id = uuid4(), uuid4(), uuid4()
+    run_id = "run-lockfree-race"
+    await _seed_local_gate_job(
+        factory,
+        tmp_path,
+        f"race-ack-{uuid4().hex[:8]}",
+        run_id,
+        (
+            (owner_lost_id, None, RunStatus.FAILED, 3, False),
+            (status_lost_id, None, RunStatus.FAILED, 3, False),
+            (cancel_lost_id, datetime.now(UTC), None, 0, False),
+        ),
+    )
+
+    mutated: list[UUID] = []
+
+    async def mutating_ship(job, storage):
+        """Mutate job row in another transaction while upload runs unlocked."""
+        mutated.append(job.job_id)
+        async with factory() as contender, contender.begin():
+            if job.job_id == owner_lost_id:
+                await contender.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .values(workflow_run_id="run-replacement")
+                )
+            elif job.job_id == status_lost_id:
+                await contender.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .values(status=RunStatus.SUCCEEDED)
+                )
+            elif job.job_id == cancel_lost_id:
+                await contender.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .values(cancel_requested_at=None)
+                )
+        return await ship_run_folder(job, storage)
+
+    worker = JobService(factory, api_app.state.services, WorkerSettings())
+    monkeypatch.setattr(worker, "_phase_report", lambda _j: _return_async(None))
+    monkeypatch.setattr("ge_worker.service.ship_run_folder", mutating_ship)
+
+    await worker.terminalize(owner_lost_id, run_id)
+    await worker.terminalize(status_lost_id, run_id)
+    await worker.cancel(cancel_lost_id, run_id)
+
+    assert mutated == [owner_lost_id, status_lost_id, cancel_lost_id]
+
+    async with factory() as verify:
+        owner_row = await verify.get(JobSubmission, owner_lost_id)
+        assert owner_row is not None
+        assert owner_row.status == RunStatus.RUNNING
+        assert owner_row.workflow_run_id == "run-replacement"
+
+        status_row = await verify.get(JobSubmission, status_lost_id)
+        assert status_row is not None
+        assert status_row.status == RunStatus.SUCCEEDED
+
+        cancel_row = await verify.get(JobSubmission, cancel_lost_id)
+        assert cancel_row is not None
+        assert cancel_row.status == RunStatus.RUNNING
+        assert cancel_row.cancel_requested_at is None
+
+        for jid in (owner_lost_id, status_lost_id, cancel_lost_id):
+            phase = await verify.scalar(
+                sa.select(JobProviderPhase).where(
+                    JobProviderPhase.job_id == jid,
+                    JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+                )
+            )
+            assert phase is None
+            assert (tmp_path / str(jid)).is_dir()

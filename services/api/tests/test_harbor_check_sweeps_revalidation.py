@@ -255,3 +255,49 @@ async def test_raced_ownership_transfer_before_admission_write_stops_sweep(
         )
         assert other_runs == []
         assert other_gates == []
+
+
+async def test_deleting_queued_custom_task_stops_sweep_before_next_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Deleting a queued custom task stops the sweep before queuing later tasks."""
+    from harbor_check_sweep_test_support import _custom_benchmark
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    benchmark_id, tasks = await _custom_benchmark(
+        session, users["contributor"], "del-mid-sweep", count=3
+    )
+    await _claude(session, users["contributor"])
+
+    started = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+
+    from ge_api.db.tables import CustomBenchmarkTask
+
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+    await session.execute(sa.delete(Task).where(Task.task_id == tasks[1].task_id))
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None and sweep.status == "stopped"
+    assert (
+        sweep.stop_reason
+        == "a task was removed from this custom benchmark or is no longer accessible"
+    )
+    assert len(await _jobs(session)) == 1

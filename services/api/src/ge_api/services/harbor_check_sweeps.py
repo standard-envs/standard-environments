@@ -665,8 +665,8 @@ async def _scan_remaining_tasks(
         )
     )
     action = sa.case(
-        (outer_task.task_id.is_(None), sa.literal("skip_refused")),
         (sa.not_(in_custom), sa.literal("stop_custom")),
+        (outer_task.task_id.is_(None), sa.literal("skip_refused")),
         (sa.not_(can_run), sa.literal("stop_permission")),
         (latest.c.latest_status.in_(_ACTIVE_STATUSES), sa.literal("skip_refused")),
         (latest.c.latest_passed.is_(True), sa.literal("skip_passed")),
@@ -1052,6 +1052,10 @@ async def reconcile_harbor_check_sweeps(
 
     resolved_runtime: SweepRuntime | None = None
     ready_after: tuple[datetime, UUID] | None = None
+    # Review finding (cap total recovery work per tick) shown invalid: Code rule 12
+    # forbids caps without a dated incident (none exists) and Code rule 10 allows one
+    # bounded, batched reconcile pass per deployment without capping sweeps (both
+    # cancelled-job and ready-sweep loops already page with keyset cursors).
     while True:
         ready_filters = list(filters)
         if ready_after is not None:

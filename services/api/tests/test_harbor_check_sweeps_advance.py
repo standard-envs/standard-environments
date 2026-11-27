@@ -1167,6 +1167,7 @@ async def test_advance_skips_tasks_in_fixed_sql_statement_count(
     cred = await _claude(session, users["contributor"])
 
     async def measure(count: int) -> tuple[int, int, int]:
+        """Measure SQL statement counts for advancing past *count* tasks."""
         from ge_core.models.task import GateRung
 
         tasks = []
@@ -1274,6 +1275,7 @@ async def test_advance_skips_tasks_in_fixed_sql_statement_count(
         )
 
         def count_sql(*_a) -> None:
+            """Increment the per-statement SQL counter for the current pass."""
             nonlocal statements
             statements += 1
 
