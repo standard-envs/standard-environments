@@ -613,6 +613,10 @@ async def test_a_rounds_lap_wakes_a_dataset_no_group_compares(isolated_engine):
         await seed_dev_users(seed)
         dataset = await _publication(seed, name="pool", seed="p", task_count=1)
         await _member(seed, dataset, ordinal=0, seed="p")
+        # The member's app binds no component here, and a lap needs none.
+        await seed.execute(
+            sa.text("UPDATE canonical_dataset_tasks SET app_identities = '{}'")
+        )
         await seed.commit()
     # A publish makes the unbuilt header and marks it, in a commit after the members'.
     async with factory() as publish:
