@@ -795,8 +795,11 @@ async def _drop_members(
         for ordinal, task in enumerate(members)
     )
     await session.commit()
+    # The save's refused or failed return rolls the shared session back, which
+    # expires this object, so its id is read before the save.
+    benchmark_id = benchmark.benchmark_id
     dropped = await client.put(
-        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        f"/custom-benchmarks/{benchmark_id}/tasks",
         json={
             "task_ids": [],
             "expected_task_ids": [str(task.task_id) for task in members],
@@ -806,7 +809,7 @@ async def _drop_members(
     assert dropped.status_code == 200, dropped.text
     left = await session.scalars(
         sa.select(CustomBenchmarkTask.task_id).where(
-            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+            CustomBenchmarkTask.benchmark_id == benchmark_id
         )
     )
     assert list(left) == []
@@ -886,13 +889,15 @@ async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
         raise TimeoutError("database read timed out")
 
     monkeypatch.setattr(fork_run_returns, "revalidate_returns", failing)
-    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+    caplog.set_level("INFO", logger="ge_api.services.fork_run_returns")
 
     returned = await _drop_members(client, session, CURATOR, library.fork)
 
     assert returned == [library.fork.task_id]
     logged = [
-        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ge_api.services.fork_run_returns"
     ]
     assert logged == [
         f"dropped fork {library.fork.task_id} stays returned after an error; "
@@ -930,13 +935,15 @@ async def test_a_dropped_fork_whose_state_read_fails_is_logged_as_unknown(
 
     monkeypatch.setattr(fork_run_returns, "unedited_forks", flaky)
     monkeypatch.setattr(AsyncSession, "get", unreadable_once)
-    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+    caplog.set_level("INFO", logger="ge_api.services.fork_run_returns")
 
     returned = await _drop_members(client, session, CURATOR, library.fork, broken)
 
     assert returned == [library.fork.task_id]
     logged = [
-        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ge_api.services.fork_run_returns"
     ]
     assert logged == [
         f"dropped fork {broken.task_id}: its return state could not be read",
