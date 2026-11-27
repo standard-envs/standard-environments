@@ -45,8 +45,8 @@ class RoundRegistryWorkflow:
         """Register after each gap until a pass lands and no ask arrived during it."""
         failed = request.failed_passes
         while True:
-            # Review finding (Codex Security P2) shown invalid: asks grow one run's
-            # history, but no incident on this workflow backs a cap (Code rule 12).
+            # Review finding (Codex Security) shown invalid: asks grow one run's
+            # history, but no incident on this workflow backs a cap, so none is set.
             # A run the server ends at its hard limit leaves its marks, as a lost ask
             # does, for the next mark's pass or the next process start.
             if workflow.info().is_continue_as_new_suggested():
@@ -65,17 +65,17 @@ class RoundRegistryWorkflow:
             except ActivityError as error:
                 if is_cancelled_exception(error):
                     raise
-                # A failed dataset keeps its marks, and the pass reruns after this wait
-                # plus the gap, so less often than the old five-minute row read them.
+                # A failed dataset keeps its marks for the rerun, which comes after this
+                # wait (doubling with each failure in a row) and then the gap.
                 failed += 1
                 await wait_after_failure(failed, lambda: self.asked)
                 continue
             failed = 0
             if not self.asked:
-                # Review finding (architecture P2) shown invalid: a lost ask leaves its
+                # Review finding (architecture) shown invalid: a lost ask leaves its
                 # marks for the next mark's pass or the restarted process's start pass,
-                # as Code rule 11 has the Analyze rebuild recover; a sweep would bring
-                # back the five-minute reconcile row this workflow replaced.
+                # the recovery the repo rules give the Analyze rebuild. A timed sweep
+                # for missed marks would be polling, which those rules forbid.
                 return
 
 

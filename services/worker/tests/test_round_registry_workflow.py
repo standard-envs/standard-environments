@@ -4,15 +4,17 @@ only when a dataset was marked during a pass."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any, cast
 
+import pytest
 import test_analyze_rebuild as rebuild_tests
 import test_score_drain_workflow as drain_tests
 from temporalio import activity, workflow
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
+from temporalio.exceptions import CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -28,7 +30,8 @@ SETTINGS = TemporalSettings(control_task_queue="round-registry-test")
 
 
 class _Passes:
-    """A stand-in `housekeeping` activity the test can hold open or break."""
+    """A stand-in `housekeeping` activity the test can hold open, break, or give a step
+    to run at the end of a numbered clean pass."""
 
     def __init__(self, failures: int = 0) -> None:
         """Break *failures* attempts; let passes through until the gate is cleared."""
@@ -36,13 +39,15 @@ class _Passes:
         self.runs: list[str | None] = []
         self.started: list[float] = []
         self.failures = failures
+        self.during: dict[int, Callable[[], Awaitable[object]]] = {}
         self.gate = asyncio.Event()
         self.gate.set()
         self.arrived = asyncio.Event()
 
     @activity.defn(name="housekeeping")
     async def run(self, method: str) -> None:
-        """Record the sweep it was asked for, wait for the gate, break if scripted."""
+        """Record the sweep it was asked for, wait for the gate, break if scripted, and
+        otherwise run this pass's step, if it has one."""
         self.methods.append(method)
         self.runs.append(activity.info().workflow_run_id)
         self.started.append(activity.info().started_time.timestamp())
@@ -51,6 +56,8 @@ class _Passes:
         if self.failures:
             self.failures -= 1
             raise RuntimeError("a dataset failed and kept its marks")
+        if step := self.during.pop(len(self.methods), None):
+            await step()
 
     def waits(self) -> list[float]:
         """Seconds between one pass's start and the next, on the workflow's clock."""
@@ -125,6 +132,36 @@ async def test_an_ask_during_a_pass_earns_exactly_one_more() -> None:
     assert len(passes.methods) == 2
 
 
+async def test_each_pass_waits_the_gap_after_the_ask_that_earned_it() -> None:
+    """The first pass starts one gap after the first ask, and an ask during a clean pass
+    earns one more pass a gap after it ends, which reads every mark made in that gap."""
+    passes = _Passes()
+    async with _running(passes) as env:
+        passes.during[1] = lambda: _ask(env.client)
+        registrar = await _ask(env.client)
+        asked = (await registrar.describe()).start_time.timestamp()
+        await _finished(registrar)
+    assert round(passes.started[0] - asked) == 300
+    assert passes.waits() == [300]
+
+
+async def test_cancelling_the_registrar_during_a_pass_ends_it() -> None:
+    """A cancel during a pass reaches the run as a cancelled activity: the registrar
+    ends cancelled instead of counting it as a failed pass and waiting."""
+    passes = _Passes()
+    passes.gate.clear()
+    async with _running(passes) as env:
+        registrar = await _ask(env.client)
+        await env.sleep(registry_workflow.REGISTRY_GAP)
+        async with asyncio.timeout(10):
+            await passes.arrived.wait()
+        await registrar.cancel()
+        with pytest.raises(WorkflowFailureError) as ended:
+            await asyncio.wait_for(registrar.result(), 10)
+    assert isinstance(ended.value.cause, CancelledError)
+    assert len(passes.methods) == 1
+
+
 async def test_a_pass_that_keeps_failing_is_retried_until_it_lands() -> None:
     """With no row behind it, a failed dataset's marks wait for this retry."""
     passes = _Passes(failures=4)
@@ -164,6 +201,37 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
         await _finished(await _ask(env.client))
     assert passes.waits() == [330, 360, 420]
     assert len(set(passes.runs)) == 2
+
+
+async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
+    """An ask after a failed pass ends the failure wait, so the same run reruns one gap
+    later. An ask during the pass or the wait sets the same `asked` flag."""
+    passes = _Passes(failures=1)
+    async with _running(passes) as env:
+        registrar = await _ask(env.client)
+        await env.sleep(registry_workflow.REGISTRY_GAP)
+        async with asyncio.timeout(10):
+            await passes.arrived.wait()
+        await _ask(env.client)
+        await _finished(registrar)
+    assert passes.waits() == [300]
+    assert len(set(passes.runs)) == 1
+
+
+async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -> None:
+    """Reruns wait the gap plus 30 s, then 60 s. A mark during the clean third pass
+    earns a pass one gap later, and the failure after it waits 30 s again, not 120 s."""
+    passes = _Passes(failures=2)
+    async with _running(passes) as env:
+
+        async def mark_then_break_the_next_pass() -> None:
+            """A mark commits during the clean pass, and the pass it earns fails."""
+            await _ask(env.client)
+            passes.failures = 1
+
+        passes.during[3] = mark_then_break_the_next_pass
+        await _finished(await _ask(env.client))
+    assert passes.waits() == [330, 360, 300, 330]
 
 
 async def test_an_ask_after_the_last_pass_starts_a_new_workflow() -> None:
