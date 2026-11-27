@@ -26,6 +26,10 @@ const fake = vi.hoisted(() => ({
   letThrough: 0,
   /** Posts made on a channel that was already closed, which a real BroadcastChannel rejects. */
   postsAfterClose: 0,
+  /** Passes currently awaiting a hold, so a witness can tell queued work from work that escaped. */
+  suspended: 0,
+  /** Whole announcements posted while a pass of this tab was still suspended. */
+  wholeWhileSuspended: 0,
   /** The mocked port itself, so a witness can open a cache the way a fresh tab does. */
   Cache: null as unknown,
 }));
@@ -49,7 +53,9 @@ vi.mock("./client", () => {
       }
       const held = fake.waiter;
       fake.waiter = null;
-      if (held) await held;
+      if (!held) return;
+      fake.suspended += 1;
+      try { await held; } finally { fake.suspended -= 1; }
     }
     /** Adopt the other tab's generation, waiting when a witness holds the pass. */
     async synchronize() {
@@ -111,6 +117,7 @@ class Tabs {
   }
   /** Deliver to every other tab, or record a post a closed channel would have thrown on. */
   postMessage(data: Record<string, unknown>) {
+    if (fake.suspended > 0 && !data.identity && data.key === undefined) fake.wholeWhileSuspended += 1;
     if (!Tabs.open.includes(this)) {
       fake.postsAfterClose += 1;
       return;
@@ -150,6 +157,16 @@ function mount() {
   return { client, tab, ...rendered };
 }
 
+/** What a tab's cache port answers, reduced to the two operations a witness needs. */
+type FreshPort = { open(): Promise<boolean>; get(key: string): Promise<CacheEntry | undefined> };
+
+/** The port a newly loaded tab opens, over the same fixtures and identity scope. */
+async function openedPort(): Promise<FreshPort> {
+  const port = new (fake.Cache as new (scope: string) => FreshPort)(JSON.stringify(["owner", "contributor", false]));
+  await port.open();
+  return port;
+}
+
 /** Mount the provider over the one read a fresh tab asks the store for. */
 function mountOne(queryKey: readonly unknown[], name: string) {
   const tab = `tab${++mounts}`;
@@ -187,6 +204,8 @@ beforeEach(() => {
   fake.waiter = null;
   fake.letThrough = 0;
   fake.postsAfterClose = 0;
+  fake.suspended = 0;
+  fake.wholeWhileSuspended = 0;
   calls.clear();
   byTab.clear();
   mounts = 0;
@@ -453,11 +472,7 @@ it("a pre-write payload for the queued key is not served after the drain", async
 
   // The port first: what a tab opening after the drain is served. The mount below cannot answer
   // this, because its own fetch stores the key and would then look like a servable payload.
-  const fresh = new (fake.Cache as new (scope: string) => {
-    open(): Promise<boolean>;
-    get(key: string): Promise<CacheEntry | undefined>;
-  })(JSON.stringify(["owner", "contributor", false]));
-  await fresh.open();
+  const fresh = await openedPort();
   expect(await fresh.get(key), "RED-WITNESS stale store: the pre-write payload is not servable at the live generation").toBeUndefined();
 
   // And the consequence a reader sees: a tab that opens after the drain still resolves its read.
@@ -517,16 +532,12 @@ it("a remote whole pass with no local key queued keeps stored reads", async () =
 
   await act(async () => { releaseAdopt(); await Promise.allSettled([opening, whole]); });
 
-  const fresh = new (fake.Cache as new (scope: string) => {
-    open(): Promise<boolean>;
-    get(key: string): Promise<CacheEntry | undefined>;
-  })(JSON.stringify(["owner", "contributor", false]));
-  await fresh.open();
+  const fresh = await openedPort();
   expect(ranIn(tabA.tab, "dataset"), "RED-WITNESS adopt path: the queued whole pass re-read this tab").toBe(1);
   expect((await fresh.get(key))?.value, "RED-WITNESS adopt path: a stored read the drain did not name survived it").toBe("kept");
 });
 
-it("a whole local invalidation queued during a held pass clears and announces", async () => {
+it("a whole local invalidation queued during a held pass clears and announces", /** A whole request parked behind a pass clears the store and reaches the peers. */ async () => {
   const tabA = mount();
   await settled(tabA.tab);
   const tabB = mount();
@@ -546,15 +557,15 @@ it("a whole local invalidation queued during a held pass clears and announces", 
   const key = hashKey(UNMOUNTED);
   fake.entries.set(key, { key, value: "kept", updatedAt: Date.now(), epoch: fake.epoch });
 
+  // A request that escaped the queue would do all its work here, while the pass is still held; a
+  // parked one does nothing until the release below. The macrotask keeps the two phases disjoint.
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   await act(async () => { releaseAdopt(); await Promise.allSettled([opening, queued]); });
 
   // `queued` resolves as soon as the request is parked, so the drain needs its own wait: the peer's
   // read is what shows the drain ran at all, and only then does the store say whether it cleared.
   await waitFor(() => expect(ranIn(tabB.tab, "dataset"), "RED-WITNESS whole local: the queued pass announced the whole invalidation").toBe(1));
-  const fresh = new (fake.Cache as new (scope: string) => {
-    open(): Promise<boolean>;
-    get(key: string): Promise<CacheEntry | undefined>;
-  })(JSON.stringify(["owner", "contributor", false]));
-  await fresh.open();
+  const fresh = await openedPort();
+  expect(fake.wholeWhileSuspended, "RED-WITNESS whole local: the held pass parked the whole request").toBe(0);
   expect(await fresh.get(key), "RED-WITNESS whole local: the queued pass cleared the stored generation").toBeUndefined();
 });
