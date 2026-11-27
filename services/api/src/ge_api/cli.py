@@ -5272,9 +5272,10 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
             f"\nno Codex sign-in found in {CODEX_AUTH_FILE}; unless one is already "
             "saved, sign in with the platform login CONTRIBUTING.md shows"
         )
-    # A refused credential or unreadable file is a non-zero exit: a run that would
-    # have used it will now fail, and a green exit would hide that behind a wall of
-    # successful lines.
+    # A refused credential or unreadable file exits 2: a run that would use it fails,
+    # and a green exit would hide that behind a wall of successful lines. No in-app
+    # guide documents this exit or the reason lines, because `ge-ingest` runs from a
+    # checkout against the database; CONTRIBUTING.md and the dev-stack runbook do.
     return 2 if report.refused or report.unreadable else 0
 
 

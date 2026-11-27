@@ -679,13 +679,13 @@ def _stub_import_command(
 
 
 @pytest.mark.parametrize(
-    ("platform_file", "notice", "exit_code"),
+    ("platform_file", "notice", "details", "exit_code"),
     [
-        (None, True, 0),
-        ("{", True, 2),
-        ('{"auth_mode": "chatgpt"}', True, 0),
-        ('{"OPENAI_API_KEY": "sk-proj-key"}', True, 0),
-        (FAKE_CODEX_AUTH_JSON, False, 0),
+        (None, True, [], 0),
+        ("{", True, ["not valid JSON"], 2),
+        ('{"auth_mode": "chatgpt"}', True, [], 0),
+        ('{"OPENAI_API_KEY": "sk-proj-key"}', True, [], 0),
+        (FAKE_CODEX_AUTH_JSON, False, [], 0),
     ],
     ids=["missing", "unreadable", "no tokens", "key only", "sign-in"],
 )
@@ -695,10 +695,11 @@ async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_fin
     capsys: pytest.CaptureFixture[str],
     platform_file: str | None,
     notice: bool,
+    details: list[str],
     exit_code: int,
 ) -> None:
-    """A run that finds a Claude credential still says no Codex sign-in came in, naming
-    the platform file, whether that file is missing, unreadable or holds no sign-in."""
+    """A run with a Claude credential still says no Codex sign-in came in, naming the
+    platform file, whether missing, unreadable (with why) or holding no sign-in."""
     from ge_api import cli
     from ge_api.services import credential_import
 
@@ -725,7 +726,15 @@ async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_fin
     monkeypatch.setattr(cli, "CODEX_AUTH_FILE", path)
 
     assert await cli._run_credentials_import(args) == exit_code
-    assert (f"no Codex sign-in found in {path}" in capsys.readouterr().out) is notice
+    out = capsys.readouterr().out
+    missing = (
+        f"no Codex sign-in found in {path}; unless one is already saved, sign in with "
+        "the platform login CONTRIBUTING.md shows"
+    )
+    assert (missing in out.splitlines()) is notice
+    assert [
+        line.strip() for line in out.splitlines() if line.startswith(" " * 6)
+    ] == details
 
 
 async def test_credentials_import_names_every_file_it_looked_in(

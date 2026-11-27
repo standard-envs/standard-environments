@@ -342,10 +342,12 @@ Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.js
 When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
 (`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in, and it
 reads that file only then. It reads each file as UTF-8 whatever the host locale. Since
-2026-11-27 a Codex or Claude credentials file, or Claude's keychain entry, that it cannot
-read, decode as UTF-8 or parse as a JSON object is reported `unreadable` with the reason;
-the other files still import, and the command exits 2, as it does for a refused credential.
-Before, such a file counted as absent and the command exited 0. When no Codex sign-in comes
+2026-11-27 it reports `unreadable`, with the reason, for a Codex or Claude credentials file
+it cannot read, decode as UTF-8 or parse as a JSON object, and for a Claude keychain entry
+that is not a JSON object. The other files still import, and the command exits 2, as it
+does for a refused credential. Before, such a file counted as absent and the command exited
+0. A keychain lookup that fails (no `security` binary, a locked keychain, a refused prompt)
+still counts as absent, and the import reads Claude's credentials file instead. When no Codex sign-in comes
 back, because the platform file is missing, unreadable or holds none, the import prints a
 line naming that file and, unless a sign-in is already saved, pointing to the platform login
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read. An expired access token on a refreshable sign-in reports
