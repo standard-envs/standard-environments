@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/t82-leaderboard-model-refresh"
+  at: "2026-11-27T02:34:40.500385Z"
+  kind: reread
+  status: pass
+  method: "Read the failure and mark handling and timing paragraphs against rebuild_all_marked, the Temporal workflow, the timing script and the focused driver and saver-access tests. The scope of this reread is those passages."
+  details: "The test driver follows successful again results and leaves failed work pending. Each timing sample calls rebuild_owner once."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/t82-leaderboard-model-refresh"
+  at: "2026-11-27T02:34:42.118031Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by its dependency on analyze-board.md. Searched the campaign note for rebuild_all_marked, RebuildPass and time_board_rebuild, and located the dependency in frontmatter. The rest of the note was not read."

@@ -386,14 +386,16 @@ async def rebuild_owner(
 
 
 async def rebuild_all_marked(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Rebuild every owner that has a marked board, for tests and recovery; returns the
-    number of owners rebuilt."""
+    """Count and rebuild marked owners, following new marks until clean or failed."""
     from ge_api.services.analyze_stats import marked_owners
 
     async with sessions() as session:
         owners = await marked_owners(session)
     for kind, owner_id in sorted(owners):
-        with timed_pass(kind, owner_id) as tally:
-            rebuilt = await rebuild_owner(sessions, kind, owner_id)
-            tally.counts["again"] = int(rebuilt.again)
+        while True:
+            with timed_pass(kind, owner_id) as tally:
+                rebuilt = await rebuild_owner(sessions, kind, owner_id)
+                tally.counts["again"] = int(rebuilt.again)
+            if rebuilt.failed or not rebuilt.again:
+                break
     return len(owners)
