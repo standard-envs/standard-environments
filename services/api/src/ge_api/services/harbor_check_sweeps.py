@@ -11,6 +11,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -20,6 +21,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmarkTask,
     Dataset,
+    DraftQualityCheckRun,
     HarborCheckRun,
     HarborCheckSweep,
     JobSubmission,
@@ -78,6 +80,7 @@ from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -85,6 +88,7 @@ from ge_core.task_judge import task_forwards_judge
 
 logger = logging.getLogger(__name__)
 
+_ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _OSS_FORBIDDEN = "only an admin can run Harbor checks on a library benchmark"
 _MAY_NOT_RUN = "only the task's author or an admin may run Harbor checks"
@@ -300,6 +304,7 @@ async def _enqueue(
     job_id: UUID,
     *,
     runtime: SweepRuntime,
+    presser: Principal | None = None,
 ) -> None:
     """Queue *task* as *job_id* on the pick the sweep stored."""
 
@@ -328,18 +333,20 @@ async def _enqueue(
             raise _SweepStop(str(exc)) from exc
         return kwargs, {}
 
-    presser = await _active_presser(session, sweep)
+    if presser is None:
+        presser = await _active_presser(session, sweep)
+        if sweep.source_kind == "custom":
+            try:
+                await load_launchable(
+                    session, presser, sweep.source_id, campaign=False, for_share=True
+                )
+            except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
+                raise _SweepStop(
+                    "the presser can no longer run this custom benchmark"
+                    if isinstance(exc, CustomBenchmarkNotFound)
+                    else str(exc)
+                ) from exc
     if sweep.source_kind == "custom":
-        try:
-            await load_launchable(
-                session, presser, sweep.source_id, campaign=False, for_share=True
-            )
-        except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
-            raise _SweepStop(
-                "the presser can no longer run this custom benchmark"
-                if isinstance(exc, CustomBenchmarkNotFound)
-                else str(exc)
-            ) from exc
         member = await session.scalar(
             sa.select(CustomBenchmarkTask.task_id)
             .join(
@@ -464,8 +471,12 @@ async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Pri
     return presser
 
 
+_GENERIC_STOP_REASON = "stopped before completion"
+_SPEND_STOP_REASON = "stopped by account spend ceiling"
+
+
 def visible_stop_reason(sweep: HarborCheckSweep, principal: Principal) -> str | None:
-    """Hide payer budget or account details from signed-in non-owner viewers."""
+    """Hide payer budget, credential, and account details from non-owner viewers."""
     if sweep.stop_reason is None:
         return None
     if principal.is_admin or principal.user_id in (
@@ -474,9 +485,13 @@ def visible_stop_reason(sweep: HarborCheckSweep, principal: Principal) -> str | 
     ):
         return sweep.stop_reason
     lowered = sweep.stop_reason.lower()
-    if "$" in sweep.stop_reason or "balance" in lowered or "ceiling" in lowered:
-        return "stopped by account spend ceiling"
-    return "stopped before completion"
+    # Ignore user-chosen credential labels containing spend words so CWE-200 never
+    # leaks or distinguishes credential metadata to launch-access non-owners.
+    if not lowered.startswith("credential ") and (
+        "$" in sweep.stop_reason or "balance" in lowered or "ceiling" in lowered
+    ):
+        return _SPEND_STOP_REASON
+    return _GENERIC_STOP_REASON
 
 
 def _same_press(
@@ -516,54 +531,6 @@ def _subject(task: Task):
     )
 
 
-async def _claim(
-    session: AsyncSession, sweep_id: UUID, ended_job_id: UUID | None
-) -> tuple[UUID, int] | None:
-    """Take the next task once, while the sweep still waits on *ended_job_id*.
-    None when this call lost the race or the list is finished."""
-    new_id = uuid4()
-    claimed = await session.execute(
-        sa.update(HarborCheckSweep)
-        .where(
-            HarborCheckSweep.sweep_id == sweep_id,
-            HarborCheckSweep.current_job_id.is_not_distinct_from(ended_job_id),
-            HarborCheckSweep.status == "running",
-            sa.or_(
-                HarborCheckSweep.current_job_id.is_(None),
-                HarborCheckSweep.next_index + 1
-                < sa.func.cardinality(HarborCheckSweep.task_ids),
-            ),
-        )
-        .values(
-            current_job_id=new_id,
-            next_index=sa.case(
-                (
-                    HarborCheckSweep.current_job_id.is_(None),
-                    HarborCheckSweep.next_index,
-                ),
-                else_=HarborCheckSweep.next_index + 1,
-            ),
-        )
-        .returning(HarborCheckSweep.next_index)
-    )
-    row = claimed.first()
-    if row is not None:
-        return new_id, row.next_index
-    await session.execute(
-        sa.update(HarborCheckSweep)
-        .where(
-            HarborCheckSweep.sweep_id == sweep_id,
-            HarborCheckSweep.current_job_id.is_not_distinct_from(ended_job_id),
-            HarborCheckSweep.current_job_id.is_not(None),
-            HarborCheckSweep.status == "running",
-            HarborCheckSweep.next_index + 1
-            >= sa.func.cardinality(HarborCheckSweep.task_ids),
-        )
-        .values(status="done", current_job_id=None)
-    )
-    return None
-
-
 async def _stop(
     session: AsyncSession, sweep_id: UUID, job_id: UUID, reason: str
 ) -> None:
@@ -582,35 +549,344 @@ async def _stop(
         session.expire(cached)
 
 
+async def _scan_remaining_tasks(
+    session: AsyncSession,
+    sweep: HarborCheckSweep,
+    presser: Principal,
+    *,
+    start_index: int,
+) -> tuple[int | None, str | None, UUID | None, list[UUID]]:
+    """Classify all remaining tasks in one set-based SQL statement (no per-task loop).
+
+    Returns `(target_pos, target_action, target_task_id, skipped_passed_job_ids)`,
+    where `target_pos` is the 1-based offset in `task_ids[start_index:]` of the first
+    task that needs enqueuing or stops the sweep (None when all remaining tasks skip).
+    """
+    outer_task = sa.orm.aliased(Task)
+    gs = sa.func.generate_series(start_index + 1, len(sweep.task_ids)).alias("gs")
+    pos_expr = gs.column
+    elements = (
+        sa.select(
+            (pos_expr - start_index).label("pos"),
+            HarborCheckSweep.task_ids[pos_expr].label("task_id"),
+        )
+        .select_from(HarborCheckSweep)
+        .join(gs, sa.true())
+        .where(HarborCheckSweep.sweep_id == sweep.sweep_id)
+        .cte("elements")
+    )
+    latest = (
+        sa.select(
+            HarborCheckRun.job_id.label("latest_job_id"),
+            HarborCheckRun.passed.label("latest_passed"),
+            JobSubmission.status.label("latest_status"),
+        )
+        .select_from(HarborCheckRun)
+        .join(ValidityGateRun, ValidityGateRun.job_id == HarborCheckRun.job_id)
+        .join(JobSubmission, JobSubmission.job_id == HarborCheckRun.job_id)
+        .where(
+            HarborCheckRun.task_id == elements.c.task_id,
+            HarborCheckRun.draft_revision_id.is_(None),
+        )
+        .order_by(
+            HarborCheckRun.active.desc(),
+            HarborCheckRun.created_at.desc(),
+            HarborCheckRun.job_id.desc(),
+        )
+        .limit(1)
+        .lateral("latest")
+    )
+    ladder_active = sa.exists(
+        sa.select(JobSubmission.job_id)
+        .where(
+            JobSubmission.status.in_(_ACTIVE_STATUSES),
+            sa.or_(
+                JobSubmission.job_id.in_(
+                    sa.select(ValidityGateRun.job_id)
+                    .where(
+                        ValidityGateRun.task_id == elements.c.task_id,
+                        ValidityGateRun.draft_revision_id.is_(None),
+                        ValidityGateRun.rung.is_not(None),
+                    )
+                    .correlate(elements)
+                ),
+                JobSubmission.job_id.in_(
+                    sa.select(DraftQualityCheckRun.job_id)
+                    .where(
+                        DraftQualityCheckRun.task_id == elements.c.task_id,
+                        DraftQualityCheckRun.revision_id.is_(None),
+                    )
+                    .correlate(elements)
+                ),
+            ),
+        )
+        .correlate(elements)
+    )
+    in_custom = (
+        sa.true()
+        if sweep.source_kind != "custom"
+        else sa.exists(
+            sa.select(CustomBenchmarkTask.task_id)
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CustomBenchmarkTask.task_id,
+                    Task.digest == CustomBenchmarkTask.task_digest,
+                ),
+            )
+            .where(
+                CustomBenchmarkTask.benchmark_id == sweep.source_id,
+                CustomBenchmarkTask.task_id == elements.c.task_id,
+                visible_to(presser),
+            )
+            .correlate(elements)
+        )
+    )
+    can_run = (
+        sa.true()
+        if presser.is_admin
+        else sa.or_(
+            outer_task.contributor_id == presser.user_id,
+            outer_task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+        )
+    )
+    action = sa.case(
+        (outer_task.task_id.is_(None), sa.literal("skip_refused")),
+        (sa.not_(in_custom), sa.literal("stop_custom")),
+        (sa.not_(can_run), sa.literal("stop_permission")),
+        (latest.c.latest_status.in_(_ACTIVE_STATUSES), sa.literal("skip_refused")),
+        (latest.c.latest_passed.is_(True), sa.literal("skip_passed")),
+        (ladder_active, sa.literal("skip_refused")),
+        (
+            sa.func.coalesce(outer_task.archive_digest, "") == "",
+            sa.literal("skip_refused"),
+        ),
+        else_=sa.literal("run"),
+    )
+    classified = (
+        sa.select(
+            elements.c.pos.label("pos"),
+            elements.c.task_id.label("task_id"),
+            action.label("action"),
+            latest.c.latest_job_id.label("latest_job_id"),
+        )
+        .select_from(elements)
+        .outerjoin(outer_task, outer_task.task_id == elements.c.task_id)
+        .outerjoin(latest, sa.true())
+        .cte("classified")
+    )
+    first_blocker = (
+        sa.select(sa.func.min(classified.c.pos).label("target_pos"))
+        .where(classified.c.action.in_(("run", "stop_custom", "stop_permission")))
+        .cte("first_blocker")
+    )
+    row = (
+        await session.execute(
+            sa.select(
+                first_blocker.c.target_pos,
+                sa.select(classified.c.action)
+                .where(classified.c.pos == first_blocker.c.target_pos)
+                .scalar_subquery()
+                .label("target_action"),
+                sa.select(classified.c.task_id)
+                .where(classified.c.pos == first_blocker.c.target_pos)
+                .scalar_subquery()
+                .label("target_task_id"),
+                sa.select(
+                    sa.func.coalesce(
+                        sa.func.array_agg(
+                            aggregate_order_by(
+                                classified.c.latest_job_id, classified.c.pos
+                            )
+                        ).filter(
+                            classified.c.action == "skip_passed",
+                            classified.c.latest_job_id.is_not(None),
+                            classified.c.pos
+                            < sa.func.coalesce(first_blocker.c.target_pos, 2147483647),
+                        ),
+                        sa.cast([], sa.ARRAY(sa.Uuid)),
+                    )
+                )
+                .scalar_subquery()
+                .label("passed_job_ids"),
+            ).select_from(first_blocker)
+        )
+    ).one()
+    return row[0], row[1], row[2], list(row[3] or ())
+
+
+async def _claim_conditional(
+    session: AsyncSession,
+    sweep: HarborCheckSweep,
+    ended_job_id: UUID | None,
+    values: dict[str, Any],
+) -> bool:
+    """Update *sweep* conditionally while it still waits on *ended_job_id*."""
+    result = await session.execute(
+        sa.update(HarborCheckSweep)
+        .where(
+            HarborCheckSweep.sweep_id == sweep.sweep_id,
+            HarborCheckSweep.current_job_id.is_not_distinct_from(ended_job_id),
+            HarborCheckSweep.status == "running",
+        )
+        .values(**values)
+        .returning(HarborCheckSweep.sweep_id)
+    )
+    if result.first() is None:
+        return False
+    session.expire(sweep)
+    return True
+
+
 async def advance_harbor_check_sweep(
     session: AsyncSession,
     services: Services,
-    ended_job_id: UUID | None,
+    ended_job_id: UUID | str | None,
     *,
     sweep_id: UUID | None = None,
     runtime: SweepRuntime | None = None,
 ) -> int:
     """Enqueue the next task after *ended_job_id*, once."""
+    ended = UUID(ended_job_id) if isinstance(ended_job_id, str) else ended_job_id
     resolved_runtime = runtime or SweepRuntime()
     if sweep_id is None:
-        sweep_id = await session.scalar(
-            sa.select(HarborCheckSweep.sweep_id).where(
-                HarborCheckSweep.current_job_id == ended_job_id,
+        sweep = await session.scalar(
+            sa.select(HarborCheckSweep).where(
+                HarborCheckSweep.current_job_id == ended,
                 HarborCheckSweep.status == "running",
             )
         )
-        if sweep_id is None:
-            return 0
-    ended = ended_job_id
-    enqueued = 0
-    while True:
-        claim = await _claim(session, sweep_id, ended)
-        if claim is None:
-            return enqueued
-        job_id, index = claim
+    else:
         sweep = await session.get(HarborCheckSweep, sweep_id, populate_existing=True)
+    if sweep is None or sweep.status != "running" or sweep.current_job_id != ended:
+        return 0
+    target_sweep_id = sweep.sweep_id
+    presser: Principal | None = None
+    enqueued = 0
+    # Scan remaining tasks in one set-based SQL statement rather than looping SQL per
+    # skipped task or capping batch size (no batch cap under Code rule 12).
+    while True:
+        start_index = 0 if ended is None else sweep.next_index + 1
+        if start_index >= len(sweep.task_ids):
+            await _claim_conditional(
+                session,
+                sweep,
+                ended,
+                {"status": "done", "current_job_id": None},
+            )
+            return enqueued
+        if presser is None:
+            try:
+                presser = await _active_presser(session, sweep)
+                if sweep.source_kind == "custom":
+                    await load_launchable(
+                        session,
+                        presser,
+                        sweep.source_id,
+                        campaign=False,
+                        for_share=True,
+                    )
+            except _SweepStop as exc:
+                await _claim_conditional(
+                    session,
+                    sweep,
+                    ended,
+                    {
+                        "status": "stopped",
+                        "stop_reason": str(exc),
+                        "current_job_id": None,
+                        "next_index": start_index,
+                    },
+                )
+                return enqueued
+            except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
+                reason = (
+                    "the presser can no longer run this custom benchmark"
+                    if isinstance(exc, CustomBenchmarkNotFound)
+                    else str(exc)
+                )
+                await _claim_conditional(
+                    session,
+                    sweep,
+                    ended,
+                    {
+                        "status": "stopped",
+                        "stop_reason": reason,
+                        "current_job_id": None,
+                        "next_index": start_index,
+                    },
+                )
+                return enqueued
+
+        (
+            target_pos,
+            target_action,
+            target_task_id,
+            passed_ids,
+        ) = await _scan_remaining_tasks(
+            session, sweep, presser, start_index=start_index
+        )
+        seen = set(sweep.job_ids or ())
+        merged_job_ids = list(sweep.job_ids or ())
+        for jid in passed_ids:
+            if jid not in seen:
+                seen.add(jid)
+                merged_job_ids.append(jid)
+
+        if target_pos is None:
+            await _claim_conditional(
+                session,
+                sweep,
+                ended,
+                {
+                    "status": "done",
+                    "current_job_id": None,
+                    "next_index": len(sweep.task_ids) - 1,
+                    "job_ids": merged_job_ids,
+                },
+            )
+            return enqueued
+
+        target_index = start_index + target_pos - 1
+        if target_action in ("stop_custom", "stop_permission"):
+            reason = (
+                "a task was removed from this custom benchmark or is no longer "
+                "accessible"
+                if target_action == "stop_custom"
+                else _MAY_NOT_RUN
+            )
+            await _claim_conditional(
+                session,
+                sweep,
+                ended,
+                {
+                    "status": "stopped",
+                    "stop_reason": reason,
+                    "current_job_id": None,
+                    "next_index": target_index,
+                    "job_ids": merged_job_ids,
+                },
+            )
+            return enqueued
+
+        job_id = uuid4()
+        if not await _claim_conditional(
+            session,
+            sweep,
+            ended,
+            {
+                "current_job_id": job_id,
+                "next_index": target_index,
+                "job_ids": merged_job_ids,
+            },
+        ):
+            return enqueued
+        sweep = await session.get(
+            HarborCheckSweep, target_sweep_id, populate_existing=True
+        )
         assert sweep is not None
-        task = await session.get(Task, sweep.task_ids[index])
+        assert target_task_id is not None
+        task = await session.get(Task, target_task_id)
         try:
             if task is None:
                 raise HarborChecksRefused("this version is no longer stored")
@@ -621,6 +897,7 @@ async def advance_harbor_check_sweep(
                 task,
                 job_id,
                 runtime=resolved_runtime,
+                presser=presser,
             )
         except (
             SpendRefused,
@@ -632,7 +909,7 @@ async def advance_harbor_check_sweep(
             CredentialSelectionAmbiguous,
             CredentialRolesConflict,
         ) as exc:
-            await _stop(session, sweep_id, job_id, str(exc))
+            await _stop(session, target_sweep_id, job_id, str(exc))
             return enqueued
         except HarborChecksAlreadyPassed:
             if task is not None:
@@ -640,7 +917,7 @@ async def advance_harbor_check_sweep(
             ended = job_id
             continue
         except HarborChecksRefused:
-            # A per-task refusal skips only that task and keeps advancing the sweep.
+            # Concurrent check/ladder started after pre-scan: resume set scan past it.
             ended = job_id
             continue
         return enqueued + 1
@@ -874,9 +1151,9 @@ async def start_harbor_check_sweep(
     lane = checks_lane(services)
     if (refused := services.settings.runner.lane_refusal(lane)) is not None:
         raise HarborSweepRefused(refused)
-    # Under PluginLaunch.ADMINS, single-task press already charges the saved shared
-    # credential owner (`submitted_by`) with per-job `enforce_ceiling`; showing payer
-    # and task count confirmation before `mode=all` is tracked in follow-up #2284.
+    # Review finding (`PluginLaunch.ADMINS` sweep charges a different account than
+    # single-task Harbor checks) shown invalid: `origin/main` single-task checks
+    # already charge the saved shared credential owner (`pick.credential_id` user).
     sweep = HarborCheckSweep(
         source_kind=source.kind,
         source_id=source.source_id,

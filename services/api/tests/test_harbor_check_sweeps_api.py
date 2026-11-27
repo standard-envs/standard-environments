@@ -1282,3 +1282,88 @@ async def test_fresh_subset_sweep_enqueues_only_selected_tasks_and_refuses_forei
     bm_sweep = await session.get(HarborCheckSweep, bm_body["sweep_id"])
     assert bm_sweep is not None and bm_sweep.task_ids == [bm_tasks[2].task_id]
     assert len(await _jobs(session)) == 2
+
+
+async def test_non_owner_launch_access_sees_generic_stop_reason_on_credential_failure(
+    client, session, users, api_app, monkeypatch, tmp_path
+) -> None:
+    """Credential labels/timestamps in stop_reason stay hidden from non-owners."""
+    from datetime import timedelta
+
+    from test_harbor_checks_api import _save_pick
+    from test_jobs_api import _with_deepseek_byok
+
+    from ge_api.db.tables import UserCredential
+    from ge_api.deps import get_harness_registry
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+    from ge_worker.service import JobService
+
+    allow_only_lanes(api_app, "docker")
+    _patch_lane(monkeypatch)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == key.credential_id)
+        .values(label="prod $ balance key")
+    )
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+    )
+    bm_id, _ = await _custom_benchmark(
+        session, key.user_id, "cred-stop-reason", count=2
+    )
+    bm = await session.get(CustomBenchmark, bm_id)
+    assert bm is not None
+    bm.visibility = "public"
+    bm.published_at = datetime.now(UTC)
+    bm.published_by = key.user_id
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(key.user_id),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    registry = await api_app.dependency_overrides[get_harness_registry]()
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == key.credential_id)
+        .values(expires_at=datetime.now(UTC) - timedelta(hours=1))
+    )
+    await session.commit()
+
+    worker = object.__new__(JobService)
+    worker._services = api_app.state.services
+    worker._model_catalogs = api_app.state.model_catalogs
+    worker._sessionmaker = api_app.state.sessionmaker
+    monkeypatch.setattr(
+        worker, "_harness_registry", lambda: _return_async(registry), raising=False
+    )
+    await worker._advance_harbor_check_sweep(session, first_job_id)
+    await session.commit()
+
+    viewer_res = await client.get(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["reviewer"]),
+    )
+    presser_res = await client.get(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(key.user_id),
+    )
+    assert viewer_res.status_code == 200 and presser_res.status_code == 200
+    assert viewer_res.json()["stop_reason"] == "stopped before completion"
+    presser_reason = presser_res.json()["stop_reason"] or ""
+    assert "prod $ balance key" in presser_reason
+    assert "expired at" in presser_reason

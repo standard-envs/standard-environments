@@ -1153,3 +1153,236 @@ async def test_normal_sweep_completion_releases_benchmark_slot(
     )
     assert restarted.status_code == 202, restarted.text
     assert restarted.json()["sweep_id"] != started.json()["sweep_id"]
+
+
+async def test_advance_skips_tasks_in_fixed_sql_statement_count(
+    session, users, api_app, monkeypatch
+) -> None:
+    """Skipping already-passed and unrunnable tasks uses fixed queries for 3 vs 30."""
+    from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, ValidityGateRun
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    cred = await _claude(session, users["contributor"])
+
+    async def measure(count: int) -> tuple[int, int, int]:
+        from ge_core.models.task import GateRung
+
+        tasks = []
+        passed_ids: list[UUID] = []
+        for idx in range(count):
+            t = Task(
+                task_id=uuid4(),
+                org=f"cnt-{count}",
+                name=f"cnt-{count}-{idx}-{uuid4().hex[:5]}",
+                version=1,
+                digest=_digest(f"cnt-{count}-{idx}-{uuid4()}"),
+                archive_digest=_digest(f"b-{count}-{idx}-{uuid4()}"),
+                contributor_id=users["contributor"],
+                title=f"Count {idx}",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+            session.add(t)
+            tasks.append(t)
+        await session.flush()
+
+        for idx, t in enumerate(tasks[:-1]):
+            jid = uuid4()
+            is_passed = idx % 2 == 0
+            session.add(
+                JobSubmission(
+                    job_id=jid,
+                    kind="validity_gate",
+                    submitted_by=users["contributor"],
+                    status=RunStatus.SUCCEEDED if is_passed else RunStatus.RUNNING,
+                    environment="gcpbatch",
+                    harbor_job_config={},
+                )
+            )
+            await session.flush()
+            session.add(
+                ValidityGateRun(
+                    job_id=jid,
+                    task_id=t.task_id,
+                    digest=t.digest,
+                    rung=None if is_passed else GateRung.NOP,
+                    oracle_authorized=True,
+                )
+            )
+            if is_passed:
+                await session.flush()
+                session.add(
+                    HarborCheckRun(
+                        job_id=jid,
+                        task_id=t.task_id,
+                        active=False,
+                        passed=True,
+                        agent="claude-code",
+                        model="claude-sonnet-5-5",
+                        harbor_version="0.25.0",
+                    )
+                )
+                passed_ids.append(jid)
+
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=users["contributor"],
+            name=f"cnt-bm-{count}-{uuid4().hex[:6]}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(bm)
+        await session.flush()
+        for idx, t in enumerate(tasks):
+            session.add(
+                CustomBenchmarkTask(
+                    benchmark_id=bm.benchmark_id,
+                    ordinal=idx,
+                    task_id=t.task_id,
+                    task_digest=t.digest,
+                )
+            )
+        sweep = HarborCheckSweep(
+            source_kind="custom",
+            source_id=bm.benchmark_id,
+            pressed_by=users["contributor"],
+            submitted_by=users["contributor"],
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5-5",
+            picked_model="claude-sonnet-5-5",
+            agent_options={},
+            credential_id=cred.credential_id,
+            environment="gcpbatch",
+            estimated_usd=0.75,
+            publish_images=False,
+            task_ids=[t.task_id for t in tasks],
+            job_ids=[],
+        )
+        session.add(sweep)
+        await session.flush()
+
+        statements = 0
+        sync_engine = (
+            session.bind.sync_engine
+            if hasattr(session.bind, "sync_engine")
+            else session.bind
+        )
+
+        def count_sql(*_a) -> None:
+            nonlocal statements
+            statements += 1
+
+        sa.event.listen(sync_engine, "before_cursor_execute", count_sql)
+        try:
+            moved = await advance_harbor_check_sweep(
+                session, api_app.state.services, None, sweep_id=sweep.sweep_id
+            )
+        finally:
+            sa.event.remove(sync_engine, "before_cursor_execute", count_sql)
+        await session.refresh(sweep)
+        assert moved == 1
+        assert sweep.next_index == count - 1
+        assert list(sweep.job_ids)[:-1] == passed_ids
+        return statements, len(passed_ids), len(sweep.job_ids)
+
+    stmts_3, passed_3, jobs_3 = await measure(3)
+    stmts_30, passed_30, jobs_30 = await measure(30)
+    assert (passed_3, jobs_3) == (1, 2)
+    assert (passed_30, jobs_30) == (15, 16)
+    assert stmts_3 == stmts_30
+
+
+async def test_presser_losing_per_task_run_permission_stops_before_second_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Keeping custom-benchmark launch access still stops on an unrunnable task."""
+    from ge_api.services.harbor_check_sweeps import _MAY_NOT_RUN
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    session.add(
+        PluginSettings(
+            plugin="harbor-checks",
+            launch="everyone",
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5-5",
+            picked_model="claude-sonnet-5-5",
+            agent_options={},
+        )
+    )
+    own_task = Task(
+        task_id=uuid4(),
+        org="perm-bench",
+        name="own-task",
+        version=1,
+        digest=_digest("perm-own"),
+        archive_digest=_digest("perm-own-bundle"),
+        contributor_id=users["contributor"],
+        title="Own Task",
+        domain="testing",
+        visibility="listed",
+        provenance=TaskProvenance.CONTRIBUTED,
+        difficulty="medium",
+        category="coding",
+    )
+    other_task = Task(
+        task_id=uuid4(),
+        org="perm-bench",
+        name="other-task",
+        version=1,
+        digest=_digest("perm-other"),
+        archive_digest=_digest("perm-other-bundle"),
+        contributor_id=users["contributor"],
+        title="Other Task",
+        domain="testing",
+        state="accepted",
+        visibility="listed",
+        provenance=TaskProvenance.CONTRIBUTED,
+        difficulty="medium",
+        category="coding",
+    )
+    session.add_all([own_task, other_task])
+    bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=users["contributor"],
+        name="per-task-recheck",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(bm)
+    await _attach_members(session, bm.benchmark_id, [own_task, other_task])
+    await _claude(session, users["contributor"])
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    # Transfer other_task ownership away while keeping launch access and listed task
+    # visibility intact: per-task run permission is gone before task 2 is queued.
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == other_task.task_id)
+        .values(contributor_id=users["admin"])
+    )
+    session.expire(other_task)
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None and sweep.status == "stopped"
+    assert sweep.stop_reason == _MAY_NOT_RUN
+    assert len(await _jobs(session)) == 1

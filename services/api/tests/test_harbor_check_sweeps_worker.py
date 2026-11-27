@@ -976,8 +976,12 @@ async def _assert_local_ship(
             JobProviderPhase.phase == LOCAL_SHIP_PHASE,
         )
     )
-    assert (phase is not None and bool(phase.output_digest)) is shipped
-    assert (tmp_path / str(jid)).exists() is (not shipped)
+    if shipped:
+        assert phase is not None and bool(phase.output_digest)
+        assert not (tmp_path / str(jid)).exists()
+    else:
+        assert phase is None
+        assert (tmp_path / str(jid)).is_dir()
 
 
 async def test_exhausted_terminalization_discards_secrets_before_gate_upload(
