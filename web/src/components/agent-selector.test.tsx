@@ -2316,6 +2316,7 @@ describe("AgentSelector", () => {
   });
 
   it("greys a harness with no release row only where a campaign must lock one", () => {
+    /** Renders the selector with campaign release locking on or off. */
     const view = (requireHarnessVersion: boolean) => (
       <AgentSelector
         {...selectorRoster([
