@@ -9,7 +9,7 @@ import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -517,6 +517,47 @@ it("shows rebuilt Analyze rows when completion precedes the Building response", 
   await waitFor(() => expect(shownModelRow(RENAMED_MODEL), "ANALYZE_MODEL_ROWS_REBUILT").not.toBeNull());
   expect(shownModelRow("Early window")).toBeNull();
   expect(reads.pages).toHaveLength(before + 2);
+});
+
+it("waits for a change after a Model rows refusal", /** An HTTP refusal stays visible until a new build can change the answer. */ async () => {
+  const { reads, rename } = modelRowsResponses();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await waitFor(() => expect(shownModelRow("Early window")).toBeInTheDocument());
+  const before = reads.pages.length;
+  const unavailable = "The saved Model groups include tasks this benchmark no longer has.";
+  rename(/** Answer the same 409 on any read of the unavailable setup. */ () => {
+    throw new CustomBenchmarkRequestError(unavailable, 409);
+  });
+
+  const completion = `leaderboard:${FIRST}`;
+  await act(/** Let the changed page first report its refusal. */ async () => emitChange([completion]));
+  expect(await screen.findByText(unavailable)).toBeInTheDocument();
+  expect(reads.pages).toHaveLength(before + 1);
+  const stream = FakeSource.instances.filter(/** Select the stream mounted for this view. */ (source) => !source.closed).at(-1)!;
+  await act(/** A heartbeat carries no change to the refused setup. */ async () => stream.emit("heartbeat"));
+  expect(reads.pages.length, "ANALYZE_MODEL_ROWS_REFUSAL_HEARTBEAT").toBe(before + 1);
+  expect(screen.getByText(unavailable)).toBeInTheDocument();
+
+  rename();
+  await act(/** A later completed build can make the same setup readable. */ async () => emitChange([completion]));
+  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+  expect(reads.pages).toHaveLength(before + 2);
+});
+
+it("keeps the viewed Model row report open when another group is renamed", /** The report belongs to the row whose analysis was opened. */ async () => {
+  const { rename } = modelRowsResponses();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  const late = await screen.findByRole("row", { name: /Late window/ });
+  await userEvent.setup().click(await within(late).findByRole("button", { name: "View analysis" }));
+  const report = await screen.findByRole("link", { name: "Open complete SE Analyze report" });
+  expect(screen.getByRole("heading", { name: "Late window" })).toBeInTheDocument();
+
+  rename();
+  await act(/** Another tab saves a rename to the other row in the same setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REPORT_RETAINED").not.toBeNull();
+  expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", report.getAttribute("href"));
 });
 
 it.each([
