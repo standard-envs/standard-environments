@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -10,7 +11,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 from test_custom_benchmarks_api import _create, _versions
 from test_dataset_header_board import _header, _marks
@@ -41,6 +42,7 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
 )
+from ge_api.deps import get_session
 from ge_api.services import analyze_stats, fork_run_returns
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
@@ -53,7 +55,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.task_deletion import Removed, mark_removed, remove_version
 from ge_api.services.visibility import public_task_trial_clause, runnable_to
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, seed_dev_users
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -1168,38 +1170,80 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
     ]
 
 
-async def test_a_failed_check_whose_rollback_also_fails_still_saves_the_admin_edit(
-    client, session, library, monkeypatch
+@pytest.fixture
+async def committed(isolated_engine, api_app) -> AsyncIterator[SimpleNamespace]:
+    """A Library benchmark's fork, committed on an isolated database, with every request
+    given the production commit boundary so a dropped connection really ends it."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+
+    async def committed_request() -> AsyncIterator[AsyncSession]:
+        """Commit each request's work, or roll it back, as production does."""
+        async with factory() as request:
+            try:
+                yield request
+                await request.commit()
+            except BaseException:
+                await request.rollback()
+                raise
+
+    api_app.dependency_overrides[get_session] = committed_request
+    api_app.state.sessionmaker = factory
+    async with factory() as seed:
+        await seed_dev_users(seed)
+        dataset = await _publication(seed, name="source", seed="source", task_count=1)
+        parent = await _member(seed, dataset, ordinal=0, seed="source")
+        fork = await _fork(seed, parent)
+        await seed.commit()
+    yield SimpleNamespace(factory=factory, fork=fork)
+
+
+async def test_a_dropped_connection_at_the_gate_still_saves_the_admin_edit(
+    client, committed, monkeypatch
 ) -> None:
-    """When the publication check and its rollback both raise, the admin's save still
-    answers 200, because the member edit committed before either ran."""
-    fork_id = library.fork.task_id
-    benchmark_id = await _published_with(client, library.fork)
+    """The request's connection dies after its member edit commits and before the gate
+    read: the save still answers 200, and a fresh session reads the edit stored."""
+    factory, fork = committed.factory, committed.fork
+    benchmark_id = await _published_with(client, fork)
+    real_return_removed_forks = fork_run_returns.return_removed_forks
+    terminated: list[bool] = []
 
-    def broken_check():
-        """The publication query failing before any return."""
-        raise RuntimeError("database read timed out")
+    async def drop_then_return(session, principal, storage, benchmark, task_ids):
+        """Terminate this request's backend from a second connection, then run the real
+        return, whose gate read finds the connection gone."""
+        pid = await session.scalar(sa.select(sa.func.pg_backend_pid()))
+        async with factory() as other:
+            terminated.append(
+                await other.scalar(sa.select(sa.func.pg_terminate_backend(pid, 5000)))
+            )
+        await real_return_removed_forks(
+            session, principal, storage, benchmark, task_ids
+        )
 
-    async def broken_rollback(self):
-        """The rollback after the failed check, failing too."""
-        raise RuntimeError("connection lost")
-
-    monkeypatch.setattr(fork_run_returns, "public_benchmark", broken_check)
-    monkeypatch.setattr(AsyncSession, "rollback", broken_rollback)
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.return_removed_forks", drop_then_return
+    )
 
     saved = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
-        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        json={"task_ids": [], "expected_task_ids": [str(fork.task_id)]},
         headers=as_user(CURATOR),
     )
 
+    assert terminated == [True]
     assert saved.status_code == 200, saved.text
-    left = await session.scalars(
-        sa.select(CustomBenchmarkTask.task_id).where(
-            CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+    async with factory() as fresh:
+        left = list(
+            await fresh.scalars(
+                sa.select(CustomBenchmarkTask.task_id).where(
+                    CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+                )
+            )
         )
-    )
-    assert list(left) == []
+        returned = list(await fresh.scalars(sa.select(TaskRunReturn.fork_task_id)))
+    assert left == []
+    assert returned == []
 
 
 async def test_a_refused_drop_of_a_returned_fork_is_logged_as_still_returned(
