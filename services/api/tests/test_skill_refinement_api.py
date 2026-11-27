@@ -3626,6 +3626,110 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
         )
 
 
+async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one(
+    client, session, bundle_storage, refinement
+):
+    """A comparison whose arms named a since-revoked key reruns both arms on the
+    launcher's replacement, and the approved request records it (PR 2846 follow-up)."""
+    import sqlalchemy as sa
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import JobSubmission, RunGroup
+    from ge_core.ports.runner import RunStatus
+
+    async def store_key(label: str) -> str:
+        """Store an Anthropic API key for the admin, as Settings does; return its id."""
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "api_key",
+                "label": label,
+                "secret": "sk-ant-api03-" + label.ljust(8, "x") * 6,
+            },
+            headers=as_user(ADMIN),
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["credential_id"]
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    proposal = await service.prepare_comparison(
+        session,
+        bundle_storage,
+        principal,
+        row,
+        list(map(UUID, row.context["task_ids"])),
+        UUID(benchmark["benchmark_id"]),
+    )
+    await session.commit()
+    named = await store_key("qa_named")
+    first = await client.post(
+        "/run-groups/comparisons",
+        headers=as_user(ADMIN),
+        json={
+            "custom_benchmark_id": benchmark["benchmark_id"],
+            "idempotency_key": str(uuid4()),
+            "qa_proposal_id": str(proposal.proposal_id),
+            "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
+            "runs": [
+                {
+                    "agents": ["nop"],
+                    "sandbox": {"provider": "docker"},
+                    "credential_id": named,
+                    "skill_overlay_id": proposal.experiment[key],
+                }
+                for key in ["committed_overlay_id", "edited_overlay_id"]
+            ],
+        },
+    )
+    assert first.status_code == 202, first.text
+    groups = first.json()["groups"]
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [
+                    UUID(child["job_id"])
+                    for group in groups
+                    for child in group["children"]
+                ]
+            )
+        )
+        .values(status=RunStatus.CANCELLED)
+    )
+    await session.commit()
+    revoked = await client.delete(
+        f"/settings/credentials/{named}", headers=as_user(ADMIN)
+    )
+    assert revoked.status_code == 200, revoked.text
+    spare = await store_key("qa_spare")
+
+    rerun = await client.post(
+        f"/run-groups/{groups[0]['group_id']}/rerun",
+        headers=as_user(ADMIN),
+        json={"idempotency_key": "replaced-key-retry"},
+    )
+
+    assert rerun.status_code == 202, rerun.text
+    await session.refresh(proposal)
+    assert rerun.json()["group_id"] in proposal.result["group_ids"]
+    keys = [
+        str((await session.get(RunGroup, UUID(group_id))).agent_credential_id)
+        for group_id in proposal.result["group_ids"]
+    ]
+    assert keys == [spare, spare]
+    approved = proposal.experiment["approved_request"]["runs"]
+    assert [arm["credential_id"] for arm in approved] == [spare, spare]
+
+
 @pytest.mark.parametrize("action", ["rollback-clear", "rollback-restore"])
 async def test_legacy_archived_source_preserves_activation_recovery(
     client, session, refinement, action

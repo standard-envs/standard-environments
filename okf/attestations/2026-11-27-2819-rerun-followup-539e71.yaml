@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2819-rerun-followup"
+  at: "2026-11-27T06:07:08.022049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because the retry-and-rerun guide's Keys bullet changed (#2846 round-5 follow-up). Searched the body for Run again, rerun, retry-and-rerun, credential and key: its only Retry and rerun guide text covers Regrade's replacement limit (lines 97-101), not rerun keys. Did not reread the rest."
+  details: "Dependency only; no text in this note changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-followup"
+  at: "2026-11-27T06:07:09.595676Z"
+  kind: reread
+  status: pass
+  method: "Reread the Run again paragraph (line 3620) against rerun_credential and preferred_credential (credentials.py), _keys_now and RERUN_KEYS (run_group_reruns.py) and validate_experiment (task_qa_proposals.py). Tied defaults are pinned by test_a_spendless_rerun_whose_other_keys_tie_as_defaults_asks_for_its_own_kind and the Task QA match by test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one. Did not reread the rest of the note."
+  details: "Added: a replaced judge's shared key breaks no tie between defaults of different providers or kinds; a Task QA experiment's rerun matches its approved request with the approved arms' keys and stores the request that ran."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/2819-rerun-followup"
+  at: "2026-11-27T06:07:11.167467Z"
+  kind: reread
+  status: pass
+  method: "Reread the approved-request match paragraph against validate_experiment (task_qa_proposals.py:663-685) and RERUN_KEYS; red-first test 409 then 202 in test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one. Did not reread the rest of the note."
+  details: "Added: a rerun's match takes each arm's credential_id and judge_credential_id from the approved arms, and the stored approved request becomes the one that ran."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2819-rerun-followup"
+  at: "2026-11-27T06:07:12.734101Z"
+  kind: reread
+  status: pass
+  method: "Reread the controlled comparison rerun paragraph (lines 1414-1419) against routers/run_group_reruns.py (validate_experiment rerun=True before submit_comparison) and validate_experiment. Did not reread the rest of the note."
+  details: "Added: a key the rerun replaced passes the approved-request match, linking task-qa-comparisons.md."
