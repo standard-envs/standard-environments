@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from test_custom_benchmarks_api import _create, _versions
 from test_dataset_header_board import _header, _marks
 from test_dataset_reads_api import (
     CURATOR,
@@ -816,6 +817,23 @@ async def _drop_members(
     return list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
 
 
+async def _published_with(client, *forks: Task) -> str:
+    """An admin's benchmark holding *forks*, made and published over the API; returns
+    its id."""
+    benchmark_id = (await _create(client, user=CURATOR))["benchmark_id"]
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": _versions(forks)},
+        headers=as_user(CURATOR),
+    )
+    assert appended.status_code == 200, appended.text
+    published = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user(CURATOR)
+    )
+    assert published.status_code == 200, published.text
+    return benchmark_id
+
+
 async def test_an_admin_dropping_an_unedited_fork_returns_its_runs(
     client, session, library
 ) -> None:
@@ -1020,9 +1038,115 @@ async def test_a_contributors_removal_keeps_its_runs_when_an_admin_publishes_fir
         "ge_api.routers.custom_benchmarks.return_removed_forks", publish_then_return
     )
 
-    returned = await _drop_members(
-        client, session, READER, library.fork, published=False
+    parent_id = library.parent.task_id
+    created = await client.post(
+        "/forks", json={"task_ids": [str(parent_id)]}, headers=as_user(READER)
     )
+    assert created.status_code == 201, created.text
+    fork = created.json()["forks"][0]
+    benchmark_id = (await _create(client, user=READER))["benchmark_id"]
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": fork["task_id"], "digest": fork["digest"]}]},
+        headers=as_user(READER),
+    )
+    assert appended.status_code == 200, appended.text
 
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [fork["task_id"]]},
+        headers=as_user(READER),
+    )
+    assert dropped.status_code == 200, dropped.text
+    returned = list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
     assert returned == []
     assert await _counted(session, library.dataset) == []
+
+
+async def test_a_partial_save_by_an_admin_returns_only_the_dropped_fork(
+    client, session, library
+) -> None:
+    """An admin's save that keeps one fork of a published benchmark and drops another
+    returns the dropped fork's runs and leaves the kept fork where it is."""
+    kept = library.fork
+    dropped = await _fork(session, library.parent, seed="dropped", name="source-fork-b")
+    kept_id, dropped_id = kept.task_id, dropped.task_id
+    benchmark_id = await _published_with(client, kept, dropped)
+
+    saved = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(kept_id)],
+            "expected_task_ids": [str(kept_id), str(dropped_id)],
+        },
+        headers=as_user(CURATOR),
+    )
+    assert saved.status_code == 200, saved.text
+    returned = list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
+    assert returned == [dropped_id]
+
+
+async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
+    client, session, library, monkeypatch, caplog
+) -> None:
+    """A publication check that raises leaves the admin's saved edit at 200, the fork
+    dropped and its runs unreturned, and the log says the benchmark kept them."""
+    fork_id = library.fork.task_id
+    benchmark_id = await _published_with(client, library.fork)
+
+    def broken_check():
+        """The publication query failing before any return."""
+        raise RuntimeError("database read timed out")
+
+    monkeypatch.setattr(fork_run_returns, "public_benchmark", broken_check)
+    caplog.set_level("INFO", logger="ge_api.services.fork_run_returns")
+
+    saved = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        headers=as_user(CURATOR),
+    )
+
+    assert saved.status_code == 200, saved.text
+    left = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+        )
+    )
+    assert list(left) == []
+    assert list(await session.scalars(sa.select(TaskRunReturn.fork_task_id))) == []
+    logged = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ge_api.services.fork_run_returns"
+    ]
+    assert logged == [
+        f"dropped forks of benchmark {UUID(benchmark_id)} kept their runs"
+    ]
+
+
+async def test_a_refused_drop_of_a_returned_fork_is_logged_as_still_returned(
+    client, session, library, caplog
+) -> None:
+    """A fork returned earlier whose images now differ is refused on its drop. Its row
+    survives, and the log says it stays returned, not that it kept its runs."""
+    fork_id = library.fork.task_id
+    first = await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
+    assert first.status_code == 200, first.text
+    image = await _image(session, "debian:12-slim", "9")
+    session.add(TaskEnvironmentImage(task_id=fork_id, image_id=image.image_id))
+    await session.flush()
+    caplog.set_level("INFO", logger="ge_api.services.fork_run_returns")
+
+    kept = await _drop_members(client, session, CURATOR, library.fork)
+
+    assert kept == [fork_id]
+    logged = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ge_api.services.fork_run_returns"
+    ]
+    assert logged == [
+        f"dropped fork {fork_id} stays returned after an error; "
+        "its next return or re-import rechecks its images"
+    ]

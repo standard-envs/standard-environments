@@ -43,3 +43,34 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because a note it depends on changed; not re-read. Searched each for return, fork, drop and remove wording; no line describes the member save's return step."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T16:29:59.357605Z"
+  kind: reread
+  status: pass
+  method: "Read the Returning a fork's runs section against services/api/src/ge_api/services/fork_run_returns.py (return_runs, _returned_after_failure, _log_failed_return, return_removed_forks) and services/custom_benchmarks.py require_unpublished (:265) and its call in set_member_order (:669). Not read: the rest of the note."
+  details: "Admin sentence now names return_removed_forks' is_admin check; a refused fork whose row survives logs that it stays returned."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T16:30:00.378811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because okf/datasets/custom-benchmarks.md changed; not re-read. Searched analyze-board.md for returned-fork counting wording (its matches at lines 202-287 are unchanged facts), benchmark-builder.md for the return-step wording (line 115, still true), and the randombench README for return and fork wording (no matches)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T16:30:00.378811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because okf/datasets/custom-benchmarks.md changed; not re-read. Searched analyze-board.md for returned-fork counting wording (its matches at lines 202-287 are unchanged facts), benchmark-builder.md for the return-step wording (line 115, still true), and the randombench README for return and fork wording (no matches)."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T16:30:00.378811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because okf/datasets/custom-benchmarks.md changed; not re-read. Searched analyze-board.md for returned-fork counting wording (its matches at lines 202-287 are unchanged facts), benchmark-builder.md for the return-step wording (line 115, still true), and the randombench README for return and fork wording (no matches)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T16:30:01.372396Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because services/api/src/ge_api/docs_seed/custom-benchmarks.json changed (wording only); not re-read. Searched for 422, checks, guide and automatic wording; the note holds no custom-benchmark return rule."

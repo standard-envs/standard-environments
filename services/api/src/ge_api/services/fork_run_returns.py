@@ -120,6 +120,10 @@ async def return_runs(
     # Commit, then revalidate: whichever of this and an image re-import commits second
     # removes the other's stale return, so a row gone by the read below is refused.
     await session.commit()
+    # Review finding (a row kept after a failed recheck) shown invalid: differing
+    # images are refused before the insert, so a row survives with them only if an
+    # image re-import commits in between and this recheck then fails. The except path
+    # logs that state, and the fork's next return or image link rechecks it.
     await revalidate_returns(session, [fork_task_id])
     await session.commit()
     row = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
@@ -192,29 +196,39 @@ async def return_removed_forks(
         return
     for fork_task_id in forks:
         try:
+            # Review finding (one return per dropped fork) shown invalid: each return
+            # runs after the member edit commits, one fork at a time. No measurement
+            # shows a cost, and the Evidence rules need a baseline before any change.
             await return_runs(session, principal, storage, fork_task_id)
         except ForkRunReturnRefused as refused:
-            await _returned_after_failure(session, fork_task_id)
-            logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
+            returned = await _returned_after_failure(session, fork_task_id)
+            if returned is False:
+                logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
+            else:
+                _log_failed_return(fork_task_id, returned)
         except Exception:
             # The member edit has already committed, so one fork must not fail it.
-            returned = await _returned_after_failure(session, fork_task_id)
-            if returned is None:
-                logger.exception(
-                    "dropped fork %s kept or lost its runs after an error; its return "
-                    "state is unknown",
-                    fork_task_id,
-                )
-            elif returned:
-                logger.exception(
-                    "dropped fork %s stays returned after an error; its next return "
-                    "or re-import rechecks its images",
-                    fork_task_id,
-                )
-            else:
-                logger.exception(
-                    "dropped fork %s kept its runs after an error", fork_task_id
-                )
+            _log_failed_return(
+                fork_task_id, await _returned_after_failure(session, fork_task_id)
+            )
+
+
+def _log_failed_return(fork_task_id: UUID, returned: bool | None) -> None:
+    """Log what a failed or refused return left: returned, kept, or unknown."""
+    if returned is None:
+        logger.exception(
+            "dropped fork %s kept or lost its runs after an error; its return "
+            "state is unknown",
+            fork_task_id,
+        )
+    elif returned:
+        logger.exception(
+            "dropped fork %s stays returned after an error; its next return "
+            "or re-import rechecks its images",
+            fork_task_id,
+        )
+    else:
+        logger.exception("dropped fork %s kept its runs after an error", fork_task_id)
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:
