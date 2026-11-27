@@ -1762,6 +1762,13 @@ starting the new one, so the asked pass runs on the release that asked it. It lo
 `asked unsourced listing passes listings=N`, or `unsourced listing ask failed type=…;
 retrying in Ns` and serves on, asking again after 5, 10, 20, then every 30 seconds until an
 ask succeeds or the worker stops.
+Every worker, of every scope and the score worker too, also re-keys recent trials once as
+it starts (`completed_rounds.rekey_recent_trials`, 2026-11-27): trials finished in the
+last day whose stored digest came from an older release's digest rule move to the key
+this release gives, with their campaigns and logged effort levels
+(`okf/architectures/run-outcome-classification.md`). It logs
+`re-keyed recent trials read=N moved=N ms=N`, or `recent trial re-key failed type=…; retrying
+in Ns` and serves on, retrying on the same 5, 10, 20, then 30 second schedule.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

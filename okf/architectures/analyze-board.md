@@ -1171,7 +1171,7 @@ A scored trial changes no board in its own transaction: the drain marks, and the
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`
 mark, whose value gathers what each job changed as (task org, task name, digests); the
 digests are the new projection's and those of the outcomes it replaced, so a trial re-keyed
-to another digest (`completed_rounds._rekey_recent_trials`) names its old configuration
+to another digest (`completed_rounds.rekey_recent_trials`) names its old configuration
 too. That mark asks for no pass (2026-11-17): it is written held, and the run's end asks
 once. A pass that runs anyway hands each board its changes (`analyze_parts.SCORED`), and
 `_document` then holds the board, for Standard, dataset and model boards alike.

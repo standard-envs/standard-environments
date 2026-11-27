@@ -571,11 +571,14 @@ keeps, and every other row's line is unchanged.
   and `wake_ms`. Until 2026-11-27 the sweep also ran the Batch look, and its line carried
   `live`, `listed`, `due`, `batch_rows_ms`, `batch_list_ms` and `batch_marks_ms`, which
   now appear only on the reconcile's line.
-- `register_completed_rounds`: `trials` (trials the one-day re-key read, counted on every
-  sweep), `datasets` (marked datasets registered) and `rounds` (complete rounds checked),
-  both 0 on a sweep with no marks, then `rekey_ms`, `datasets_ms` (reading the marks and
+- `register_completed_rounds`: `datasets` (marked datasets registered) and `rounds`
+  (complete rounds checked), both 0 on a sweep with no marks, then `datasets_ms` (reading
+  the marks and
   each marked dataset's task count) and, summed over the datasets, `lock_ms`, `rounds_ms`
   (the complete-round aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
+  Until 2026-11-27 the sweep also ran the one-day re-key, and its line carried `trials`
+  and `rekey_ms`; each worker start now logs `re-keyed recent trials read=N moved=N ms=N`
+  (`okf/runbooks/worker-loop.md`).
 - `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
   `reconcile` is handed; `known` is every row the lane ever ran, in every deployment), then
   `live` (this stack's running Batch rows looked at), `listed` (Batch jobs read, one by

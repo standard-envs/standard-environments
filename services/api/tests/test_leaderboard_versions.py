@@ -366,8 +366,8 @@ async def test_a_round_registry_run_logs_each_step_and_what_it_read(
     monkeypatch,
     caplog,
 ) -> None:
-    """The round registry's housekeeping line adds the trials its re-key read, the
-    datasets and rounds it checked, and each step's milliseconds."""
+    """The round registry's housekeeping line adds the datasets and rounds it checked
+    and each step's milliseconds."""
     old = await _first_alpha_tasks(session, two_publications["alpha"])
     await _complete_round(session, old, at=datetime.now(UTC))
     await drain_score_queue(session)
@@ -394,10 +394,10 @@ async def test_a_round_registry_run_logs_each_step_and_what_it_read(
         for record in caplog.records
         if record.getMessage().startswith("housekeeping row=")
     ]
-    steps = ("rekey", "datasets", "lock", "rounds", "stored", "apply", "flush")
+    steps = ("datasets", "lock", "rounds", "stored", "apply", "flush")
     ran = "".join(rf" {step}_ms=[1-9]\d*" for step in (*steps, "commit"))
     assert re.fullmatch(
         r"housekeeping row=register_completed_rounds ms=\d+ result=1"
-        rf" trials=3 datasets=1 rounds=1{ran}",
+        rf" datasets=1 rounds=1{ran}",
         line,
     ), line

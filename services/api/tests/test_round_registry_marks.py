@@ -9,7 +9,9 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
 from test_dataset_reads_api import (
     _complete_round,
     _digest,
@@ -34,6 +36,7 @@ from ge_api.db.tables import (
     Task,
     TaskRunReturn,
     Trial,
+    TrialOutcome,
 )
 from ge_api.services import completed_rounds as completed_rounds_service
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -50,6 +53,15 @@ async def _sweep(session: AsyncSession) -> int:
     """Project queued families, as the worker does, then run the round sweep."""
     await drain_score_queue(session)
     return await register_completed_rounds(session)
+
+
+async def _outcome_digest(session: AsyncSession, trial_id: UUID) -> str | None:
+    """The configuration digest the projection stored for *trial_id*."""
+    return await session.scalar(
+        sa.select(TrialOutcome.evaluation_config_digest).where(
+            TrialOutcome.trial_id == trial_id
+        )
+    )
 
 
 async def _marked(session: AsyncSession) -> list[UUID]:
@@ -98,8 +110,8 @@ async def test_a_sweep_with_no_marks_reads_no_round(
     session,
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
-    """Once the marks are consumed a sweep registers nothing and reads no round: its
-    only trials read is the re-key's."""
+    """Once the marks are consumed a sweep registers nothing and reads no round and no
+    trial: its one statement reads the marks."""
     await _complete_round(
         session, two_publications["alpha"], seed="idle", finished_at=FINISHED
     )
@@ -131,21 +143,19 @@ async def test_a_sweep_with_no_marks_reads_no_round(
         for sql in statements
         if re.search(r"scoped_trials|completed_rounds|eligible", sql)
     ]
-    # The one-day re-key is the sweep's own trials read, and the only one left.
-    assert all(
-        "evaluation_config_digest" in sql
-        for sql in statements
-        if re.search(r"\btrials\b", sql)
-    )
+    # The re-key runs once per worker start, so no sweep reads a trial.
+    assert len(statements) == 1, statements
+    assert "round_registry_marks" in statements[0]
 
 
-async def test_a_sweep_with_no_marks_still_rekeys_a_stale_digest(
+async def test_the_start_rekey_moves_a_stale_digest_the_sweep_leaves(
     session,
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
-    """The re-key runs on every sweep: a trial that marked no dataset, as a campaign's
-    outside every dataset does, still moves to the key its document gives."""
-    [task, *_] = await _first_alpha_tasks(session, two_publications["alpha"])
+    """No sweep moves an old worker's digest; the next worker start moves it to the
+    key its document gives, and the family's projection marks its dataset."""
+    alpha = two_publications["alpha"]
+    [task, *_] = await _first_alpha_tasks(session, alpha)
     trial = await _score(
         session,
         await _run(session, task, status=RunStatus.SUCCEEDED),
@@ -156,13 +166,117 @@ async def test_a_sweep_with_no_marks_still_rekeys_a_stale_digest(
     )
     assert trial.evaluation_config is not None
     expected = round_identity_digest(trial.evaluation_config)
-    assert trial.evaluation_config_digest != expected
-    assert await _marked(session) == []
+    stale = trial.evaluation_config_digest
+    assert stale != expected
+    assert await _sweep(session) == 0
+    assert (await _outcome_digest(session, trial.trial_id), await _marked(session)) == (
+        stale,
+        [],
+    )
 
-    assert await register_completed_rounds(session) == 0
+    _read, moved = await completed_rounds_service.rekey_recent_trials(
+        worker_sessions(session)
+    )
 
     await session.refresh(trial)
-    assert trial.evaluation_config_digest == expected
+    assert (moved, trial.evaluation_config_digest) == (1, expected)
+    # In a worker the re-key's own commit projects the family; here the drain does.
+    await drain_score_queue(session)
+    assert await _outcome_digest(session, trial.trial_id) == expected
+    assert await _marked(session) == [alpha]
+
+
+async def test_the_start_rekey_reads_and_moves_in_one_short_transaction(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A re-key holds no long transaction (2026-11-27 WAL episodes): lock, clock, a read
+    of the day's trials, two updates per moved trial, one commit that projects it."""
+    tasks = await _first_alpha_tasks(session, two_publications["alpha"])
+    for task, seed in zip(tasks[:2], ("moved-before", "moved-now"), strict=True):
+        await _score(
+            session,
+            await _run(session, task, status=RunStatus.SUCCEEDED),
+            task,
+            seed=seed,
+            config_version="1.0.0",
+            finished_at=datetime.now(UTC),
+        )
+        if seed == "moved-before":
+            await completed_rounds_service.rekey_recent_trials(worker_sessions(session))
+    statements: list[str] = []
+    commits: list[int] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture_sql(
+        _connection: Any,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _executemany: Any,
+    ) -> None:
+        """Keep each statement the re-key sends, past the savepoint it joins under."""
+        if not re.match(r"(RELEASE )?SAVEPOINT|ROLLBACK TO", statement):
+            statements.append(" ".join(statement.split()))
+
+    def mark_commit(sync_session: Session) -> None:
+        """Note how many statements the re-key sent when its own commit begins."""
+        if not sync_session.in_nested_transaction():
+            commits.append(len(statements))
+
+    sa.event.listen(connection, "before_cursor_execute", capture_sql)
+    # Inserted first, so it runs before the projection's `before_commit` listener.
+    sa.event.listen(Session, "before_commit", mark_commit, insert=True)
+    try:
+        counts = await completed_rounds_service.rekey_recent_trials(
+            worker_sessions(session)
+        )
+    finally:
+        sa.event.remove(Session, "before_commit", mark_commit)
+        sa.event.remove(connection, "before_cursor_execute", capture_sql)
+
+    assert counts == (2, 1)
+    assert len(commits) == 1, commits
+    sent, projected = statements[: commits[0]], statements[commits[0] :]
+    assert [sql.split()[0] for sql in sent] == [
+        "SELECT",
+        "SELECT",
+        "SELECT",
+        "UPDATE",
+        "UPDATE",
+    ], sent
+    assert "pg_advisory_xact_lock" in sent[0]
+    assert "clock_timestamp" in sent[1]
+    assert re.search(r"\bFROM trials\b", sent[2])
+    assert [re.search(r"UPDATE (\w+)", sql)[1] for sql in sent[3:]] == [
+        "trials",
+        "campaigns",
+    ]
+    # The commit projects the moved trial's family before it ends.
+    assert any("FROM score_refresh_queue" in sql for sql in projected), projected
+
+
+async def test_the_start_rekey_waits_for_a_worker_already_rekeying(
+    isolated_engine,
+) -> None:
+    """Workers a release starts together re-key one at a time, so none updates rows
+    another is moving; the second waits on the first's transaction lock."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as holder, isolated_engine.connect() as waiter:
+        await holder.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": "round-rekey"},
+        )
+        await waiter.execute(sa.text("SET lock_timeout = '100ms'"))
+        await waiter.commit()
+        on_waiter = async_sessionmaker(bind=waiter, expire_on_commit=False)
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await completed_rounds_service.rekey_recent_trials(on_waiter)
+        await waiter.rollback()
+        await holder.commit()
+
+        assert await completed_rounds_service.rekey_recent_trials(on_waiter) == (0, 0)
 
 
 async def test_a_graded_trial_marks_its_dataset_and_registers_its_round(

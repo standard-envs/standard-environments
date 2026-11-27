@@ -161,6 +161,38 @@ async def _ask_unsourced_listings(
         return
 
 
+async def _rekey_recent_trials_at_start(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Move trials an older release keyed under its digest rule to this release's; a
+    failure is logged and the re-key run again after `_backoff_delay`."""
+    from ge_api.services.completed_rounds import rekey_recent_trials
+
+    attempt = 0
+    while True:
+        started = time.monotonic()
+        try:
+            read, moved = await rekey_recent_trials(sessionmaker)
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "recent trial re-key failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info(
+            "re-keyed recent trials read=%d moved=%d ms=%d",
+            read,
+            moved,
+            (time.monotonic() - started) * 1000,
+        )
+        return
+
+
 async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
@@ -722,6 +754,9 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start in every worker. The last worker a release starts runs
+            # it after every older process stopped, so it moves what they keyed.
+            rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
             # One pass per start: a version bump re-reads what is behind it.
             refreshes = [
                 (
@@ -784,6 +819,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("runner image preparation", runner_images),
                     ("platform catalog sync", catalog_sync),
                     ("unsourced listing asks", listing_asks),
+                    ("recent trial re-key", rekey),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
                 ):
@@ -853,12 +889,14 @@ async def serve_scores(
         logger.info("score worker starting queue=%s", queue)
         async with _score_worker(client, queue, settings, sessionmaker):
             leftovers = asyncio.create_task(project_queued(sessionmaker))
+            rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
             # Once the projection above ends, start each owner whose rebuild
             # start a dead process lost.
             ask_owed_beside(sessionmaker, leftovers)
             await stop.wait()
             leftovers.cancel()
-            finished = await asyncio.gather(leftovers, return_exceptions=True)
+            rekey.cancel()
+            finished = await asyncio.gather(leftovers, rekey, return_exceptions=True)
             if isinstance(finished[0], Exception):
                 logger.warning(
                     "score projection of queued changes failed type=%s",

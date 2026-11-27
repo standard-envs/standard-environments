@@ -58,6 +58,9 @@ ALLOWED = {
     "cli_model_listing.py:_publish": "a failed publish's retry backoff",
     "main.py:_restart_after_fault": "the worker's restart backoff after a fault",
     "main.py:_ask_unsourced_listings": "a failed start-up listing ask's retry backoff",
+    "main.py:_rekey_recent_trials_at_start": (
+        "a failed start-up recent trial re-key's retry backoff"
+    ),
     "main.py:_sync_platform_catalogs_at_start": (
         "a failed start-up public list fetch's retry backoff"
     ),
