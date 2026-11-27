@@ -2272,7 +2272,7 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
                 > 0,
             ),
             # A group page stored before it carried `task_keys` gives round completion
-            # no tasks to read (production 2026-11-27: 23 rows, one scan in 1.6 ms).
+            # no tasks to read.
             AnalyzeBoardPart.board_id.in_(
                 sa.select(AnalyzeGroupStats.board_id).where(
                     AnalyzeGroupStats.page.is_not(None),

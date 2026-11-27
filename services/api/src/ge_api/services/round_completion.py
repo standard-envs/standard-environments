@@ -882,8 +882,8 @@ async def _gap_page(
 ) -> BenchmarkLeaderboardPage:
     """The page `_row_gap` reads, whole: the stored one while it is built and current
     for this reader, else the live build."""
-    # A marked, updating or unbuilt board pays this 0.19 s read (production, 2026-11-27)
-    # before the live build; every other board skips the 5 s build.
+    # A marked, updating or unbuilt board pays one stored read before the live build;
+    # a settled one this caller may read, with `task_keys` stored, skips the build.
     stored = await stored_leaderboard_page(
         session,
         benchmark,

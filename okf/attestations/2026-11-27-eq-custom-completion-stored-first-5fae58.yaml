@@ -26,3 +26,10 @@
   status: pass
   method: "Read the coverage paragraph (about lines 636-678), the Round completion paragraph (about lines 130-145) and the viewer check paragraph (about lines 1001-1009) against analyze_stats._keep_page, stored_leaderboard.page_id_for, coverage_of, viewer_may_read_stored_page, allowed_page_ids and leaderboard_groups._visible_aliases. Did not re-read the rest of the 2,200-line note."
   details: "A Standard group row's task_ids now hold every id in page.task_keys, so a viewer who cannot see one is granted no page id; only group pages store task_keys."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/custom-completion-stored-first"
+  at: "2026-11-27T16:19:06.901600Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Round completion paragraph (about lines 130-152) against round_completion._gap_page, analyze_stats._keep_page and the task_keys field in schemas.py, and the new timing sentence against the 2026-11-27 production parity run (stored_vs_live_parity.py stored_read and live_read, 3 warm alternating runs on saved group 277101e1 of benchmark 5253b9ff, medians 0.19 s and 5.21 s, read-only on main 419993ebef). Did not re-run the production reads or re-read the rest of the note."
+  details: "Added the production timing of the stored read against the live build, moved out of source comments."

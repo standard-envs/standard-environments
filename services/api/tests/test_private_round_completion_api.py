@@ -627,7 +627,7 @@ async def test_a_comparison_that_keeps_task_versions_separate_is_refused(
 
 # Review finding (module length) shown invalid: this repository has no module-length
 # rule, and API feature suites live in one module per feature (test_jobs_api.py,
-# test_credentials.py). CLAUDE.md Git rule 8 requires this note (2026-11-27).
+# test_credentials.py). CLAUDE.md Git rule 8 requires this note.
 async def _stored_group(client, session, benchmark) -> str:
     """Save one comparison over the benchmark's tasks and store its board, as the
     worker does; the group's id."""
