@@ -634,8 +634,9 @@ async def _stored_group(client, session, benchmark) -> str:
     return group["group_id"]
 
 
-async def _unfinished_row(client, benchmark, group_id: str) -> dict:
-    """The one row of the group's stored page that has a round left to complete."""
+async def _unfinished_row(client, benchmark, group_id: str, *, ranked=False) -> dict:
+    """The one row of the group's stored page with a round left to complete: an
+    unranked one, or a ranked one when `ranked`."""
     page = await client.get(
         f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
         params={"group_id": group_id},
@@ -643,8 +644,26 @@ async def _unfinished_row(client, benchmark, group_id: str) -> dict:
     )
     assert page.status_code == 200, page.text
     assert page.json()["computed_at"] is not None
-    [row] = page.json()["incomplete"]
+    [row] = page.json()["items" if ranked else "incomplete"]
     return row
+
+
+async def _begin_second_round(client, session, benchmark, children, request) -> None:
+    """Finish the row's first round, then score one task of a second launch of it."""
+    await _score(session, children[1], harness_version="0.155.0")
+    body = request(
+        "private-round-second",
+        run={
+            "harness_versions": {"codex": "0.155.0"},
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+    del body["dataset_id"]
+    body["custom_benchmark_id"] = str(benchmark.benchmark_id)
+    created = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    [first, *_] = await _children(session, created)
+    await _score(session, first, harness_version="0.155.0")
 
 
 @pytest.mark.parametrize("route", ["round-gap", "completion"])
@@ -673,12 +692,18 @@ async def test_a_stored_group_page_answers_round_completion_without_a_live_build
     assert [s for s in statements if STORED_PAGE_TABLE in s]
 
 
-async def _gap_both_ways(client, session, fake_catalogs, monkeypatch, *, settle=None):
+async def _gap_both_ways(
+    client, session, fake_catalogs, monkeypatch, *, settle=None, ranked=False
+):
     """The task ids, then the gap, statements and source page of a stored and a live
-    read; `settle` changes the stored row first."""
-    benchmark, tasks, *_ = await _private_source(client, session, fake_catalogs)
+    read; `settle` changes the stored row first, `ranked` ranks the row first."""
+    benchmark, tasks, children, request = await _private_source(
+        client, session, fake_catalogs
+    )
+    if ranked:
+        await _begin_second_round(client, session, benchmark, children, request)
     group_id = await _stored_group(client, session, benchmark)
-    row = await _unfinished_row(client, benchmark, group_id)
+    row = await _unfinished_row(client, benchmark, group_id, ranked=ranked)
     principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
     seen = []
     real = round_completion._row_gap
@@ -697,7 +722,7 @@ async def _gap_both_ways(client, session, fake_catalogs, monkeypatch, *, settle=
             principal,
             benchmark,
             configuration_id=row["configuration_id"],
-            round_number=1,
+            round_number=2 if ranked else 1,
             group_id=UUID(group_id),
             partition_id=None,
             missing_limit=20,
@@ -749,6 +774,42 @@ async def test_the_stored_page_and_the_live_build_give_one_round_gap(
     assert from_store.missing == [tasks[1]]
     assert from_store.covered
     assert from_store == from_live
+
+
+async def test_a_ranked_row_with_a_second_round_begun_gives_one_round_gap(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A row ranked on its first round with one task of its second scored is in the
+    stored page's `items`, and the gap built from there equals the live one."""
+    tasks, stored, live = await _gap_both_ways(
+        client, session, fake_catalogs, monkeypatch, ranked=True
+    )
+    (from_store, stored_statements, stored_page) = stored
+
+    assert stored_page.items and not stored_page.incomplete
+    assert not [s for s in stored_statements if LIVE_GROUP_BUILD in s]
+    assert from_store.missing == [tasks[1]]
+    assert from_store.covered
+    assert from_store == live[0]
+
+
+async def test_a_leaderboard_response_never_carries_its_task_keys(
+    client, session, users, fake_catalogs
+) -> None:
+    """A page's task keys serve round completion only, as they name members a reader
+    may not see: the stored group page and the live Standard read both omit them."""
+    benchmark, *_ = await _private_source(client, session, fake_catalogs)
+    group_id = await _stored_group(client, session, benchmark)
+    stored = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(USER),
+    )
+
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["computed_at"] is not None
+    assert "task_keys" not in stored.json()
+    assert "task_keys" not in await _standard_page(client, benchmark)
 
 
 async def _mark_board(session, boards) -> None:

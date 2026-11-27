@@ -1086,6 +1086,8 @@ async def _keep_page(
         row.page_id = page_id_for(*key, covered, runs, named, tasks)
         row.page = json.loads(page.model_dump_json())
         row.page["evidence_board_id"] = str(row.board_id)
+        # `task_keys` is never dumped (no response carries it); the row keeps it here.
+        row.page["task_keys"] = page.task_keys
         await store_evidence(
             session, row.board_id, split_evidence(row.page, row.page_id)
         )

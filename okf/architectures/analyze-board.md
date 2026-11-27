@@ -133,10 +133,12 @@ Round completion on a Standard saved group reads that stored page too (2026-11-2
 caller. It is not Building, no change is queued or marked for it (`scores_updating`), no score
 projection has failed (`scores_stale`), and it holds `task_keys`. Any other state builds
 the page live as before, so a marked board never plans a round from old rows. `task_keys`
-is a serialized field of `BenchmarkLeaderboardPage` (the task ids its rows were scored
-over, every build sets it); `backfill_board_sections` marks and rebuilds a group page
-stored without it, once. A dataset group or model setup page gets it at its next build
-and has no backfill, as nothing reads it there. The gap never reads an attempt's `completion_seconds`, the one
+is a field of `BenchmarkLeaderboardPage` that no response carries (the task ids its rows
+were scored over, which can name a member the reader may not see, so the model excludes
+it from every dump); `_keep_page` writes it into the page row beside `evidence_board_id`,
+and `backfill_board_sections` marks and rebuilds a group page stored without it, once. A
+dataset group or model setup page gets it at its next build and has no backfill, as
+nothing reads it there. The gap never reads an attempt's `completion_seconds`, the one
 field the stored page fills and the completion read's live build leaves empty. The
 dataset and model-group completion reads still build live.
 

@@ -1,10 +1,3 @@
-- note: "okf/architectures/analyze-board.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:18:01.743068Z"
-  kind: reread
-  status: pass
-  method: "Read the REST stored-page read paragraph (about lines 119-135), the new Round completion paragraph and the start-up backfill paragraph (about line 722) against stored_leaderboard.stored_leaderboard_page and answer_from_store, round_completion._gap_page, schemas.BenchmarkLeaderboardPage.task_keys and analyze_stats.backfill_board_sections. Did not re-read the rest of the 2,200-line note."
-  details: "Added how round completion reads a saved group's stored page and when it falls back to the live build; added the task_keys backfill predicate."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/custom-completion-stored-first"
   at: "2026-11-27T10:18:02.728061Z"
@@ -19,52 +12,10 @@
   status: pass
   method: "Read the Converting a round bullet (line 62) against round_completion.convertible_round, which calls private_round_gap for a Standard row. Did not re-read the rest of the note."
   details: "Said that a Standard row's round for a convert comes from the group's stored page while it is settled."
-- note: "okf/architectures/run-submission.md"
+- note: "okf/architectures/analyze-board.md"
   by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:20:59.638242Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap and found no mention of the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
-- note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:20:59.638242Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap and found no mention of the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
-- note: "okf/runbooks/workos-auth-foundation.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:20:59.638242Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap and found no mention of the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
-- note: "okf/schemas/agent-roster.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:20:59.638242Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap and found no mention of the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
-- note: "okf/architectures/rest-inventory.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:21:00.615934Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap; its matches are about the REST scan, the judge parameter or dataset completion, none about the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
-- note: "okf/architectures/run-outcome-classification.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:21:00.615934Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap; its matches are about the REST scan, the judge parameter or dataset completion, none about the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
-- note: "okf/datasets/dataset-taxonomy-publication.md"
-  by: "claude/custom-completion-stored-first"
-  at: "2026-11-27T10:21:00.615934Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the note for BenchmarkLeaderboardPage, task_keys, leaderboard/completion and round-gap; its matches are about the REST scan, the judge parameter or dataset completion, none about the private page's fields. Did not read the rest."
-  details: "openapi.json gained the serialized task_keys field on BenchmarkLeaderboardPage; no route or parameter changed."
+  at: "2026-11-27T10:46:24.414791Z"
+  kind: reread
+  status: pass
+  method: "Read the REST stored-page read paragraph (about lines 119-135), the Round completion paragraph (about lines 130-143) and the start-up backfill paragraph (about line 722) against stored_leaderboard.stored_leaderboard_page and answer_from_store, round_completion._gap_page, schemas.BenchmarkLeaderboardPage.task_keys (excluded from every dump), analyze_stats._keep_page (stores task_keys beside evidence_board_id) and analyze_stats.backfill_board_sections. Did not re-read the rest of the 2,200-line note."
+  details: "Added how round completion reads a saved group's stored page and when it falls back to the live build; task_keys is never in a response and the page row stores it; added the task_keys backfill predicate."
