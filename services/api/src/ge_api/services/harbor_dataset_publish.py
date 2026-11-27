@@ -99,7 +99,6 @@ from ge_api.db.tables import (
     DatasetPrivateAppTool,
     ImportAttempt,
     RegistryComponent,
-    RoundRegistryMark,
 )
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.analyze_stats import mark_dataset_boards
@@ -111,6 +110,7 @@ from ge_api.services.bundles import (
     lock_task_identities,
     prepare_bundle,
 )
+from ge_api.services.completed_rounds import mark_dataset_round_registry
 from ge_api.services.controlled_taxonomy import (
     ControlledTaxonomyReportInvalid,
     persist_controlled_taxonomy,
@@ -1305,7 +1305,7 @@ class PostgresDatasetPublisher:
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         # Reused task rows with no trial queue nothing, so the dataset marks itself.
-        session.add(RoundRegistryMark(dataset_id=dataset.dataset_id))
+        mark_dataset_round_registry(session, dataset.dataset_id)
         # The task inserts queued their family; it is projected before any mark.
         await project_before_locks(session)
         await mark_dataset_boards(session, dataset.dataset_id)

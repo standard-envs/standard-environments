@@ -123,3 +123,17 @@
   status: pass
   method: "After the pre-push review: re-read the Since 2026-11-27 sentences against RoundRegistryWorkflow (REGISTRY_GAP sleeps before every pass, so the first mark of a run waits the full 5 minutes) and ask_marked_beside's start pass."
   details: "The latency sentence now says the first mark after a quiet spell waits the full 5 minutes, the old row's worst case, and a mark during that wait waits less; a lost ask's marks wait for the next mark's pass or the next process start, which asks when a mark waits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T08:43:40.866295Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #2859, read the Completed rounds have stored ids paragraph against completed_rounds.py (mark_round_registry over family arrays, mark_every_round_registry, mark_dataset_round_registry, each calling request_round_registry; the sweep's per-dataset array-bind delete), score_projection.skip_unscored and _mark_skipped (skipped families mark), harbor_dataset_publish (the publish's own mark now asks), and the process-start pass wiring. The rest of the note was not re-read."
+  details: "Merged #2859's facts (skipped families and a dataset's publish mark; the sweep deletes its mark ids in each dataset's own transaction with one array bind) with this branch's: no timer, a marking commit asks RoundRegistryWorkflow, the first mark after a quiet spell waits 5 minutes, and each process start asks when a mark waits."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T08:43:41.835686Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto #2859, read the score-projection sentence naming the round registry sweep against score_projection (projected and skipped families mark), harbor_dataset_publish (the publish marks itself through mark_dataset_round_registry, which asks) and round_registry_ask (the marking commit asks for the next pass). The rest of the note was not re-read."
+  details: "Merged #2859's sentence (the drain marks families it projects or skips, and a publish marks itself) with this branch's: the round registry sweep has no row, and the commit that marks asks for its next pass."

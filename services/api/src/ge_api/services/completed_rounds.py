@@ -118,6 +118,12 @@ async def mark_every_round_registry(session: AsyncSession) -> None:
         request_round_registry(session)
 
 
+def mark_dataset_round_registry(session: AsyncSession, dataset_id: UUID) -> None:
+    """Mark one dataset whose change queued no family, and ask for the pass it needs."""
+    session.add(RoundRegistryMark(dataset_id=dataset_id))
+    request_round_registry(session)
+
+
 async def register_completed_rounds(session: AsyncSession) -> int:
     """Register each marked dataset's complete rounds with its marks deleted; raises if
     any failed, else returns the rows changed."""
