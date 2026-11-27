@@ -594,13 +594,15 @@ async def test_inactive_harbor_check_never_overwrites_subject_gate_projection(
 
 
 async def test_superseded_committed_harbor_check_leaves_gate_projection_unchanged(
-    isolated_engine,
+    isolated_engine, monkeypatch
 ) -> None:
-    """Superseded active=False committed in another session must not overwrite gate."""
+    """Superseding between read and guarded write in either recorder preserves gate."""
     from datetime import UTC, datetime
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
+    import ge_api.services.gate as gate_svc
+    import ge_api.services.harbor_checks as hc_svc
     from ge_api.db.tables import (
         HarborCheckRun,
         ValidityGateResult,
@@ -612,6 +614,7 @@ async def test_superseded_committed_harbor_check_leaves_gate_projection_unchange
     digest = _digest(f"superseded-race-{uuid4()}")
     task_id = uuid4()
     stale_job_id = uuid4()
+    stale_job_id_2 = uuid4()
     user_id = f"superseded-{uuid4().hex[:8]}"
 
     async with factory() as seed_session:
@@ -653,26 +656,28 @@ async def test_superseded_committed_harbor_check_leaves_gate_projection_unchange
                 checked_at=datetime.now(UTC),
             )
         )
-        seed_session.add(
-            JobSubmission(
-                job_id=stale_job_id,
-                kind=GATE_KIND,
-                submitted_by=user_id,
-                status=RunStatus.RUNNING,
-                environment="gcpbatch",
-                harbor_job_config={},
+        for job_id in (stale_job_id, stale_job_id_2):
+            seed_session.add(
+                JobSubmission(
+                    job_id=job_id,
+                    kind=GATE_KIND,
+                    submitted_by=user_id,
+                    status=RunStatus.RUNNING,
+                    environment="gcpbatch",
+                    harbor_job_config={},
+                )
             )
-        )
         await seed_session.flush()
-        seed_session.add(
-            ValidityGateRun(
-                job_id=stale_job_id,
-                task_id=task_id,
-                digest=digest,
-                rung=None,
-                oracle_authorized=True,
+        for job_id in (stale_job_id, stale_job_id_2):
+            seed_session.add(
+                ValidityGateRun(
+                    job_id=job_id,
+                    task_id=task_id,
+                    digest=digest,
+                    rung=None,
+                    oracle_authorized=True,
+                )
             )
-        )
         await seed_session.flush()
         seed_session.add(
             HarborCheckRun(
@@ -686,44 +691,198 @@ async def test_superseded_committed_harbor_check_leaves_gate_projection_unchange
         )
         await seed_session.commit()
 
-    async with factory() as worker_session:
-        # Cached active=True snapshot before another writer commits active=False.
-        cached_run = await worker_session.get(HarborCheckRun, stale_job_id)
-        assert cached_run is not None and cached_run.active is True
-
+    async def _supersede_committed(target_job_id) -> None:
         async with factory() as superseder_session:
             await superseder_session.execute(
                 sa.update(HarborCheckRun)
-                .where(HarborCheckRun.job_id == stale_job_id)
+                .where(HarborCheckRun.job_id == target_job_id)
                 .values(active=False)
             )
             await superseder_session.commit()
 
+    orig_read_rungs = gate_svc._read_rungs
+    gate_seam_calls = 0
+
+    async def _supersede_before_gate_write(session, job_id):
+        nonlocal gate_seam_calls
+        if job_id == stale_job_id:
+            gate_seam_calls += 1
+            await _supersede_committed(stale_job_id)
+        return await orig_read_rungs(session, job_id)
+
+    monkeypatch.setattr(gate_svc, "_read_rungs", _supersede_before_gate_write)
+    async with factory() as gate_session:
         await record_gate_result(
-            worker_session,
+            gate_session,
             stale_job_id,
             run_status=RunStatus.SUCCEEDED,
             run_error=None,
         )
+        await gate_session.commit()
+    assert gate_seam_calls == 1
+
+    async with factory() as seed_second:
+        seed_second.add(
+            HarborCheckRun(
+                job_id=stale_job_id_2,
+                task_id=task_id,
+                active=True,
+                agent="claude-code",
+                model="claude-sonnet-5-5",
+                harbor_version="0.25.0",
+            )
+        )
+        await seed_second.commit()
+
+    orig_lock_subject = hc_svc._locked_run_subject
+    checks_seam_calls = 0
+
+    async def _supersede_before_checks_write(session, gate_run):
+        nonlocal checks_seam_calls
+        if gate_run.job_id == stale_job_id_2:
+            checks_seam_calls += 1
+            await _supersede_committed(stale_job_id_2)
+        return await orig_lock_subject(session, gate_run)
+
+    monkeypatch.setattr(hc_svc, "_locked_run_subject", _supersede_before_checks_write)
+    async with factory() as checks_session:
         await record_harbor_checks(
-            worker_session,
-            stale_job_id,
+            checks_session,
+            stale_job_id_2,
             run_status=RunStatus.SUCCEEDED,
             output_dir=None,
         )
-        await worker_session.commit()
+        await checks_session.commit()
+    assert checks_seam_calls == 1
 
     async with factory() as check_session:
         gate = await check_session.get(ValidityGateResult, task_id)
-        stale_run = await check_session.get(HarborCheckRun, stale_job_id)
         stale_gate_run = await check_session.get(ValidityGateRun, stale_job_id)
+        stale_run_2 = await check_session.get(HarborCheckRun, stale_job_id_2)
         assert gate is not None
-        assert stale_run is not None
         assert stale_gate_run is not None
-        assert stale_run.recorded_at is not None
-        assert stale_run.active is False
+        assert stale_run_2 is not None
         assert stale_gate_run.result_recorded_at is not None
+        assert stale_run_2.recorded_at is not None
+        assert stale_run_2.active is False
         assert gate.quality_check_passed is True
         assert gate.quality_check_notes == "Harbor check: pass"
         assert gate.nop_reward == 0.0
         assert gate.oracle_reward == 1.0
+
+
+async def test_record_harbor_checks_without_report_stores_sql_null(
+    isolated_engine,
+) -> None:
+    """Missing reports store SQL NULL (matching report IS NULL), not JSON 'null'."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import HarborCheckRun, ValidityGateResult, ValidityGateRun
+    from ge_api.services.gate import GATE_KIND
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    digest = _digest(f"sql-null-{uuid4()}")
+    task_id = uuid4()
+    active_job_id = uuid4()
+    cancelled_job_id = uuid4()
+    user_id = f"sqlnull-{uuid4().hex[:8]}"
+
+    async with factory() as seed:
+        seed.add(User(user_id=user_id, role=Role.CONTRIBUTOR, display_name="NullCheck"))
+        await seed.flush()
+        seed.add(
+            Task(
+                task_id=task_id,
+                org="sql-null-org",
+                name=f"sqlnull-{uuid4().hex[:6]}",
+                version=1,
+                digest=digest,
+                archive_digest=_digest(f"sql-null-b-{uuid4()}"),
+                contributor_id=user_id,
+                title="SQL null report",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+        )
+        await seed.flush()
+        seed.add(
+            ValidityGateResult(
+                task_id=task_id,
+                digest=digest,
+                schema_valid=True,
+                canary_present=True,
+                nop_reward=0.0,
+                oracle_reward=1.0,
+                quality_check_passed=False,
+                quality_check_notes="pending",
+                checked_at=datetime.now(UTC),
+            )
+        )
+        for job_id in (active_job_id, cancelled_job_id):
+            seed.add(
+                JobSubmission(
+                    job_id=job_id,
+                    kind=GATE_KIND,
+                    submitted_by=user_id,
+                    status=RunStatus.RUNNING,
+                    environment="gcpbatch",
+                    harbor_job_config={},
+                )
+            )
+        await seed.flush()
+        for job_id in (active_job_id, cancelled_job_id):
+            seed.add(
+                ValidityGateRun(
+                    job_id=job_id,
+                    task_id=task_id,
+                    digest=digest,
+                    rung=None,
+                    oracle_authorized=True,
+                )
+            )
+        await seed.flush()
+        seed.add(
+            HarborCheckRun(
+                job_id=active_job_id,
+                task_id=task_id,
+                active=True,
+                agent="claude-code",
+                model="claude-sonnet-5-5",
+                harbor_version="0.25.0",
+            )
+        )
+        seed.add(
+            HarborCheckRun(
+                job_id=cancelled_job_id,
+                task_id=task_id,
+                active=False,
+                agent="claude-code",
+                model="claude-sonnet-5-5",
+                harbor_version="0.25.0",
+            )
+        )
+        await seed.commit()
+
+    async with factory() as work:
+        await record_harbor_checks(
+            work, active_job_id, run_status=RunStatus.FAILED, output_dir=None
+        )
+        await record_harbor_checks(
+            work, cancelled_job_id, run_status=RunStatus.CANCELLED, output_dir=None
+        )
+        await work.commit()
+
+    async with factory() as verify:
+        matched = set(
+            await verify.scalars(
+                sa.select(HarborCheckRun.job_id).where(
+                    HarborCheckRun.job_id.in_((active_job_id, cancelled_job_id)),
+                    HarborCheckRun.report.is_(None),
+                )
+            )
+        )
+        assert matched == {active_job_id, cancelled_job_id}

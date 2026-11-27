@@ -961,13 +961,13 @@ async def record_harbor_checks(
     )
     recorded_at = datetime.now(UTC)
     passed = all_passed(lines)
+    report_value = sa.null() if report is None else report
     subject = None
     was_active = False
     if run_status is not RunStatus.CANCELLED and run.active:
         subject = await _locked_run_subject(session, gate_run)
-        # Other writers clear `HarborCheckRun.active` outside `_locked_run_subject`
-        # (cancel / job-end triggers); claim `active = True` conditionally so
-        # no row lock is added and only a winning active claim updates `gate`.
+        # Other paths clear `active` without `_locked_run_subject`; claim `active`
+        # conditionally so no row lock is added and only a winning claim writes `gate`.
         claimed_job_id = await session.scalar(
             sa.update(HarborCheckRun)
             .where(
@@ -975,7 +975,7 @@ async def record_harbor_checks(
                 HarborCheckRun.active.is_(True),
             )
             .values(
-                report=report,
+                report=report_value,
                 passed=passed,
                 recorded_at=recorded_at,
                 active=False,
@@ -991,7 +991,7 @@ async def record_harbor_checks(
                 HarborCheckRun.recorded_at.is_(None),
             )
             .values(
-                report=report,
+                report=report_value,
                 passed=passed,
                 recorded_at=recorded_at,
                 active=False,

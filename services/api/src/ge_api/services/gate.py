@@ -820,9 +820,8 @@ async def record_gate_result(
     if run.result_recorded_at is not None:
         return await _gate_projection(session, subject)
 
-    # Other writers clear `HarborCheckRun.active` outside `_locked_run_subject`
-    # (cancel / job-end triggers); use a fresh read here and gate the
-    # projection write below on `active = True` rather than taking a row lock.
+    # Other paths clear `active` without `_locked_run_subject`, so read fresh
+    # and fence the projection write below on `active = True` with no row lock.
     harbor_run = (
         await session.scalar(
             sa.select(HarborCheckRun)
