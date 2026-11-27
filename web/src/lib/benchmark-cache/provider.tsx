@@ -198,8 +198,8 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
           const adopting = remote && locals.length === 0;
           await invalidate(adopting, undefined, !remote);
           if (!alive || identityBlocked) return;
-          // Review finding (the sender's in-flight reads now fail where they did not) shown invalid:
-          // the replay cleared this generation too, only after its re-reads, so both advance it here.
+          // Review finding (a peer read in flight is rejected) shown invalid as a defect: a clear is
+          // required after this write, and it runs first so the pass's re-reads persist in the new one.
           // A remote pass announced nothing, so the local keys still have to reach the other tabs.
           for (const entry of locals) {
             if (!locals.some((other) => covers(other, entry)))
