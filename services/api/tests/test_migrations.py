@@ -30,6 +30,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from ge_api.db.migration_retry import MIGRATION_LOCK_TIMEOUT_SECONDS
 from ge_api.db.schema_revision import alembic_head
@@ -50,7 +51,9 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
 ) -> None:
     """One rewrite preserves missing, null and valued preferences on upgrade."""
     config = _alembic_config(migrated_database)
-    command.downgrade(config, "e59b6c2a174d")
+    revision = ScriptDirectory.from_config(config).get_revision("e91a76c4b2d8")
+    assert revision is not None and isinstance(revision.down_revision, str)
+    command.downgrade(config, revision.down_revision)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     job_id = uuid4()
     with engine.begin() as connection:
