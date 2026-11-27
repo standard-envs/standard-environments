@@ -1292,6 +1292,9 @@ async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
         for job_id, (values, held, bodies) in (await calculate(db, job_ids)).items():
             extra = [pair for pair in pairs if pair != dropped.get(job_id)]
             keys = sorted([*held, *itertools.chain.from_iterable(extra)])
+            # Review finding shown invalid (2026-11-27): every reader of these runs
+            # reads their only trial, so open_ids == all_ids and calculate_runs
+            # stores only its trial reward map under the benchmark share key.
             rewards = next(
                 body["trial_rewards"]
                 for _, key, body in bodies
