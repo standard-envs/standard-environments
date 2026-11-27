@@ -97,7 +97,6 @@ from ge_api.services.run_visibility import counted_trials
 from ge_api.services.runs import (
     RUN_GATEWAY_COLUMNS,
     RUN_JOB_COLUMNS,
-    RUN_TRIAL_NARROW_COLUMNS,
     RunRow,
     list_graded_runs_by_tasks,
     read_trial_summaries,
@@ -341,8 +340,9 @@ async def _fingerprints(
         ]
         for number, chunk in chunks.items()
     }
-    # Payload backfills queue scores; the drain rewrites outcome timestamps and asks
-    # for this pass. Fingerprinting payloads here would read them on every pass.
+    # Review (PR 1529, invalidate chunks on run evidence) does not hold: the backfills'
+    # trial columns feed the score queue, whose drain deletes and reinserts the family's
+    # outcomes with that drain's `projected_at`, hashed here, and asks for this pass.
     job_columns = tuple(
         column for column in RUN_JOB_COLUMNS if column.key != "harbor_job_config"
     )
@@ -366,10 +366,7 @@ async def _fingerprints(
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_array(
-                        Trial.cost_measurement_source,
-                        Trial.cost_usd,
-                        *RUN_TRIAL_NARROW_COLUMNS,
-                        Trial.evaluation_config_digest,
+                        Trial.trial_id, Trial.cost_measurement_source, Trial.cost_usd
                     ),
                     Trial.trial_id,
                 )

@@ -21,6 +21,7 @@ from harbor_dataset_test_support import valid_storage
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from taxonomy_support import label_task
 from test_analyze_board import _next_version, _scored
+from test_cost_metrics_backfill import _trajectory
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     FINISHED,
@@ -32,6 +33,7 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from test_harbor_pricing_backfill import _ingested_summary
 from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import (
@@ -57,12 +59,15 @@ from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY, rebuild_causes
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, round_identity_digest
+from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
 from ge_api.services.run_list_rows import ASK_TABLES
 from ge_api.services.score_projection import compute_family, project_family
 from ge_api.testing import drain_score_queue, worker_sessions
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal, Role
@@ -969,23 +974,93 @@ async def test_a_cost_correction_rebuilds_the_public_run_before_scoring(session,
     assert after == "$0.75"
 
 
-async def test_a_token_correction_rebuilds_the_public_run_before_scoring(
-    session, users
+async def _age_public_projection(session, listing, task):
+    """Give a stored outcome the earlier timestamp a separate committed pass had."""
+    await _refresh(session, listing)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.task_org == task.org, TrialOutcome.task_name == task.name)
+        .values(projected_at=sa.func.now() - sa.text("interval '1 day'"))
+    )
+    await refresh_listing(session, listing)
+
+
+async def test_a_token_backfill_reaches_the_public_run_through_score_drain(
+    session, users, tmp_path
 ):
-    """A changed token count reaches the public run before a score projection."""
+    """A real ATIF backfill queues scores and the resulting pass shows its tokens."""
     listing, _, tasks, _ = await _listed(session)
     trial = await session.scalar(
         sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
     )
     assert trial is not None
-    await _refresh(session, listing)
-    before = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
-    trial.n_input_tokens = 1200
+    trial.n_input_tokens = None
+    trial.cost_usd = 0.25
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    trial.trial_uri = tmp_path.as_uri()
+    _trajectory(tmp_path, {"total_cost_usd": 0.25, "total_prompt_tokens": 1200})
     await session.flush()
-    await refresh_listing(session, listing)
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
+    report = await backfill_cost_metrics(session, agent_name="codex")
+    await session.flush()
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert report.updated == 1 and waiting > 0
+    await drain_score_queue(session)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
-    assert before == "1,200 total"
+    assert before == "Total not recorded"
     assert after == "1,400 total"
+
+
+async def test_a_pricing_summary_reaches_the_public_run_through_score_drain(
+    session, users
+):
+    """A real pricing-summary repair queues scores and updates the public cost."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None and trial.evaluation_config is not None
+    trial.agent_name = "antigravity-cli"
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "harness": "antigravity-cli",
+    }
+    trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest is not None
+    trial.cost_usd = 0.25
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_info": {"name": "antigravity-cli"},
+        RETAINED_METRICS_KEY: _ingested_summary(None),
+    }
+    await session.flush()
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    report = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map={}, limit=1
+    )
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert report.summaries_repaired == 1 and waiting > 0
+    await drain_score_queue(session)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    assert before == "Not recorded · pricing unavailable"
+    assert after == "$0.25"
 
 
 async def test_a_public_run_moves_when_its_projection_is_unchanged(session, users):
