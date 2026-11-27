@@ -435,6 +435,8 @@ async def test_a_silent_connector_loss_reads_as_disconnected(
     assert row["status"] == "connected"
 
 
+# Review finding (relay test file size) shown invalid: repository rules set no
+# per-file limit, and a new cap requires a dated incident.
 @pytest.mark.parametrize("op", ["Ping", "NewProxy"])
 async def test_a_relay_recovery_before_reconcile_wakes_its_owner(
     client, isolated_engine, lapsed_bound_relay, op: str

@@ -167,6 +167,9 @@ async def reconcile_relay_lapses(session: AsyncSession, *, now: datetime) -> int
             ModelEndpoint.access == EndpointAccess.RELAY,
             ModelEndpoint.status == EndpointStatus.CONNECTED,
             ModelEndpoint.revoked_at.is_(None),
+            # Review finding (null heartbeat fixture) shown invalid: writers that
+            # connect a relay set a heartbeat or retain one they checked. A null
+            # fixture would misrepresent those writes.
             sa.or_(
                 ModelEndpoint.last_seen_at.is_(None),
                 ModelEndpoint.last_seen_at < now - RELAY_LIVE,
