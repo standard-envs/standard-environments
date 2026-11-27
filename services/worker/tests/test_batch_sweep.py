@@ -475,6 +475,7 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
     monkeypatch.setattr(service, "held_heads", heads)
     client = _Client()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
 
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
@@ -524,6 +525,7 @@ async def test_remote_reconcile_counts_held_preparation_wakes(
     monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
     monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[row.job_id]))
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
 
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 

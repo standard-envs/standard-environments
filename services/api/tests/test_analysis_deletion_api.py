@@ -151,10 +151,12 @@ async def test_deleted_analyses_wake_their_exact_workflows_after_commit(
     comparison = await _comparison(session, row)
     await session.commit()
     woken: list[str] = []
+    wake_check = asyncio.Lock()
 
     async def wake(*, workflow_id: str) -> None:
         """Check the row is gone before its workflow receives the wake."""
-        assert not await _exists(session, UUID(workflow_id.split("/")[1]))
+        async with wake_check:
+            assert not await _exists(session, UUID(workflow_id.split("/")[1]))
         woken.append(workflow_id)
 
     api_app.state.workflow_waker = wake
