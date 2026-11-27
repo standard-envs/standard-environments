@@ -41,6 +41,8 @@ STORED_PAGE_TABLE = "analyze_group_stats"
 
 #: The digest a 0.156.1 attempt of the same model stores under; the CLI is identity.
 NEWER_DIGEST = "sha256:" + "6" * 64
+#: The digest the same model's medium-effort attempts store under: a second row.
+MEDIUM_DIGEST = "sha256:" + "9" * 64
 
 
 async def _private_source(client, session, fake_catalogs, *, count: int = 2):
@@ -625,7 +627,7 @@ async def test_a_comparison_that_keeps_task_versions_separate_is_refused(
 
 # Review finding (module length) shown invalid: this repository has no module-length
 # rule, and API feature suites live in one module per feature (test_jobs_api.py,
-# test_credentials.py).
+# test_credentials.py). CLAUDE.md Git rule 8 requires this note (2026-11-27).
 async def _stored_group(client, session, benchmark) -> str:
     """Save one comparison over the benchmark's tasks and store its board, as the
     worker does; the group's id."""
@@ -639,8 +641,8 @@ async def _stored_group(client, session, benchmark) -> str:
 
 
 async def _unfinished_row(client, benchmark, group_id: str, *, ranked=False) -> dict:
-    """The one row of the group's stored page with a round left to complete: an
-    unranked one, or a ranked one when `ranked`."""
+    """The one unranked row of the group's stored page, or when `ranked` the second
+    of its two ranked rows; the row has a round left to complete."""
     page = await client.get(
         f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
         params={"group_id": group_id},
@@ -648,26 +650,57 @@ async def _unfinished_row(client, benchmark, group_id: str, *, ranked=False) -> 
     )
     assert page.status_code == 200, page.text
     assert page.json()["computed_at"] is not None
-    [row] = page.json()["items" if ranked else "incomplete"]
-    return row
+    rows = page.json()["items" if ranked else "incomplete"]
+    assert len(rows) == (2 if ranked else 1)
+    return rows[-1]
 
 
-async def _begin_second_round(client, session, benchmark, children, request) -> None:
-    """Finish the row's first round, then score one task of a second launch of it."""
-    await _score(session, children[1], harness_version="0.155.0")
+async def _launch_again(
+    client, session, benchmark, request, key: str, effort: str
+) -> list:
+    """Launch the benchmark once more on codex 0.155.0 at `effort`; its jobs."""
     body = request(
-        "private-round-second",
+        key,
         run={
             "harness_versions": {"codex": "0.155.0"},
-            "agent_options": {"reasoning_effort": "high"},
+            "agent_options": {"reasoning_effort": effort},
         },
     )
     del body["dataset_id"]
     body["custom_benchmark_id"] = str(benchmark.benchmark_id)
     created = await client.post("/run-groups", json=body, headers=as_user(USER))
     assert created.status_code == 202, created.text
-    [first, *_] = await _children(session, created)
-    await _score(session, first, harness_version="0.155.0")
+    return await _children(session, created)
+
+
+async def _begin_second_round(
+    client, session, benchmark, children, request, effort="high", digest=ROUND_DIGEST
+) -> None:
+    """Finish the row's first round, then score one task of a second launch of it."""
+    row = {"harness_version": "0.155.0", "effort": effort, "digest": digest}
+    await _score(session, children[1], **row)
+    [first, *_] = await _launch_again(
+        client, session, benchmark, request, f"private-round-second-{effort}", effort
+    )
+    await _score(session, first, **row)
+
+
+async def _add_medium_row(client, session, benchmark, request) -> None:
+    """Take the same model at medium effort as far as the first row: round 1 done
+    and one task of round 2 scored."""
+    children = await _launch_again(
+        client, session, benchmark, request, "private-round-medium", "medium"
+    )
+    await _score(
+        session,
+        children[0],
+        harness_version="0.155.0",
+        effort="medium",
+        digest=MEDIUM_DIGEST,
+    )
+    await _begin_second_round(
+        client, session, benchmark, children, request, "medium", MEDIUM_DIGEST
+    )
 
 
 @pytest.mark.parametrize("route", ["round-gap", "completion"])
@@ -700,12 +733,13 @@ async def _gap_both_ways(
     client, session, fake_catalogs, monkeypatch, *, settle=None, ranked=False
 ):
     """The task ids, then the gap, statements and source page of a stored and a live
-    read; `settle` changes the stored row first, `ranked` ranks the row first."""
+    read; `settle` changes the stored row first, `ranked` reads a second ranked row."""
     benchmark, tasks, children, request = await _private_source(
         client, session, fake_catalogs
     )
     if ranked:
         await _begin_second_round(client, session, benchmark, children, request)
+        await _add_medium_row(client, session, benchmark, request)
     group_id = await _stored_group(client, session, benchmark)
     row = await _unfinished_row(client, benchmark, group_id, ranked=ranked)
     principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
@@ -783,14 +817,14 @@ async def test_the_stored_page_and_the_live_build_give_one_round_gap(
 async def test_a_ranked_row_with_a_second_round_begun_gives_one_round_gap(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """A row ranked on its first round with one task of its second scored is in the
-    stored page's `items`, and the gap built from there equals the live one."""
+    """The second of two rows ranked on round 1, each with one task of round 2 scored,
+    has the same gap from the stored page's `items` as from the live build."""
     tasks, stored, live = await _gap_both_ways(
         client, session, fake_catalogs, monkeypatch, ranked=True
     )
     (from_store, stored_statements, stored_page) = stored
 
-    assert stored_page.items and not stored_page.incomplete
+    assert len(stored_page.items) == 2 and not stored_page.incomplete
     assert not [s for s in stored_statements if LIVE_GROUP_BUILD in s]
     assert from_store.missing == [tasks[1]]
     assert from_store.covered
