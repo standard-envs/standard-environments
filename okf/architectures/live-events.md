@@ -188,7 +188,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A failed re-read is tried again at the stream's next heartbeat, every 15 s, until it
-  succeeds; the tab asks each failed query alone, by its exact key. An API refusal is not
+  succeeds; the tab asks each failed query alone, by its exact key. A retry refetches without
+  invalidating, so asking again neither clears the benchmark cache's saved results nor
+  messages the account's other tabs (`reread` in `live-events.tsx`). An API refusal is not
   retried: an error whose `status` is 400 to 499, other than 408 and 429, whichever web client
   threw it (`refused` in `web/src/lib/live-events.tsx`). The rule reads that status, so a web
   read that runs again on an event puts the response's status on the error it throws for a

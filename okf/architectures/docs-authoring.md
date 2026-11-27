@@ -86,7 +86,8 @@ they match a saved login; an unrecognized schema keyword before overflow makes t
 benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip.
 Its Open a benchmark paragraph also says an open leaderboard refreshes itself when its dataset's
-rounds are rebuilt (2026-11-27; `live-events.md` is a source ref).
+rounds are rebuilt, and what a failed round progress refresh shows and retries (2026-11-27;
+`live-events.md` is a source ref).
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what

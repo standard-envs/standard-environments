@@ -124,3 +124,17 @@
   status: unknown
   method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; read the runner preparation passage the search matched. The rest of the note was not read."
   details: "Attestation only: run-groups-client.ts and trial-stream.ts reads now throw the response status; readiness errors still block launch."
+- note: "okf/architectures/live-events.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:38:47.789727Z"
+  kind: reread
+  status: pass
+  method: "Read the dropped-stream bullet against reread, retryFailed and gate in web/src/lib/live-events.tsx and observeInvalidation in web/src/lib/benchmark-cache/provider.tsx, which wraps invalidateQueries only. The rest of the note was not re-read."
+  details: "A heartbeat or shown-tab retry refetches without invalidating, so the benchmark cache clears nothing and messages no other tab."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:38:49.296205Z"
+  kind: reread
+  status: pass
+  method: "Read the Open a benchmark sentence against that paragraph in docs_seed/benchmarks.json and the progress notice and access-error return in benchmarks-index.tsx. The rest of the note was not re-read."
+  details: "The paragraph also says what a failed round progress refresh shows and retries."
