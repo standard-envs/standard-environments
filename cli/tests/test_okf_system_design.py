@@ -296,8 +296,9 @@ def _label_collisions(
         box = (left, base - size, left + width, base + size / 4)
         halo = number(classes, "stroke-width") / 2 if classes[0] == "lbl" else 0.0
         # A label is exempt only from the arrow it names; source order does not say.
-        # Review finding shown invalid: a label moved onto or tagged for another arrow
-        # still touches the arrow it does not name, so `_label_collisions` flags it.
+        # Review finding shown invalid: a label moved onto another arrow still collides.
+        # Its `data-arrow` stays trusted: neither order nor distance says which arrow a
+        # label is for (`replicates` is nearer `ingest`).
         own = attrs.get("data-arrow", "") if classes[0] == "lbl" else None
         marks.append((text, halo, box, own))
     assert edges and marks
