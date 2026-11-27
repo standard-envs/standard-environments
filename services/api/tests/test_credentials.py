@@ -11,9 +11,12 @@ this machine, and no test prints one.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import dataclasses
+import io
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -402,6 +405,248 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
     assert found["auth.json"] == blob.strip()
 
 
+def test_import_reads_the_codex_home_the_settings_guide_signs_in_to() -> None:
+    """`credentials import` reads the Codex home the Settings guide signs in to, never
+    the laptop CLI's `~/.codex`, whose next refresh revokes the copy (ADR-0008)."""
+    from ge_api.services import credential_import
+
+    guide_path = "services/api/src/ge_api/docs_seed/settings-credentials.json"
+    guide = json.loads((Path(__file__).resolve().parents[3] / guide_path).read_text())
+    shown = "\n".join(
+        part["text"]
+        for block in guide["blocks"]
+        if block["type"] == "codeBlock"
+        for part in block["content"]
+    )
+    homes = set(re.findall(r'CODEX_HOME="\$HOME/([^"]+)"', shown))
+
+    assert len(homes) == 1, homes
+    assert Path.home() / homes.pop() / "auth.json" == credential_import.CODEX_AUTH_FILE
+
+
+def test_import_takes_an_api_key_but_no_sign_in_from_the_laptop_codex_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An API key in the laptop CLI's `~/.codex/auth.json` still imports, since no
+    refresh revokes it, while that file's sign-in stays out (ADR-0008)."""
+    from ge_api.services import credential_import
+
+    shared = tmp_path / "auth.json"
+    shared.write_text(
+        json.dumps(
+            {
+                "auth_mode": "chatgpt",
+                "OPENAI_API_KEY": "sk-proj-laptop-key",
+                "tokens": {"access_token": "e30.e30.sig", "refresh_token": "rt"},
+            }
+        )
+    )
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", tmp_path / "none.json")
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", shared, raising=False)
+
+    found = [(d.kind, d.secret, d.source) for d in credential_import._discover_codex()]
+
+    assert found == [(CredentialKind.API_KEY, "sk-proj-laptop-key", str(shared))]
+
+
+def _default_to_latin_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make an unnamed text encoding Latin-1, as a host locale can; it decodes every
+    byte, so only a read that names UTF-8 refuses a file that is not UTF-8."""
+
+    def named_or_latin_1(encoding: str | None, stacklevel: int = 2) -> str:
+        """The encoding the caller named, else Latin-1."""
+        return encoding or "latin-1"
+
+    monkeypatch.setattr(io, "text_encoding", named_or_latin_1)
+
+
+@pytest.mark.parametrize(
+    ("broken", "how"),
+    [("platform", "not utf-8"), ("platform", "directory"), ("laptop", "not utf-8")],
+)
+def test_an_unreadable_codex_file_counts_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str, how: str
+) -> None:
+    """A Codex file that cannot be read or is not UTF-8 counts as absent on any locale,
+    so it adds nothing, the other file still imports and the import does not abort."""
+    from ge_api.services import credential_import
+
+    files = {name: tmp_path / name / "auth.json" for name in ("platform", "laptop")}
+    # The platform file holds a sign-in and no key, so the importer takes the laptop
+    # file's key: a broken laptop file read as Latin-1 would add one.
+    sign_in = json.dumps({"tokens": {"access_token": "a"}})
+    good = {"platform": sign_in, "laptop": '{"OPENAI_API_KEY": "sk-proj-laptop-key"}'}
+    for name, path in files.items():
+        if name == broken and how == "directory":
+            path.mkdir(parents=True)
+            continue
+        path.parent.mkdir()
+        if name == broken:
+            path.write_bytes(b'{"OPENAI_API_KEY": "\xff"}')
+        else:
+            path.write_text(good[name])
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", files["platform"])
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", files["laptop"])
+    _default_to_latin_1(monkeypatch)
+
+    found = [(d.kind, d.secret, d.source) for d in credential_import._discover_codex()]
+
+    if broken == "platform":
+        key = (CredentialKind.API_KEY, "sk-proj-laptop-key", str(files["laptop"]))
+        assert found == [key]
+    else:
+        oauth = CredentialKind.OAUTH_SUBSCRIPTION
+        assert found == [(oauth, sign_in, str(files["platform"]))]
+
+
+@pytest.mark.parametrize("how", ["not utf-8", "directory"])
+def test_an_unreadable_claude_file_counts_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """A Claude credentials file that cannot be read or is not UTF-8 counts as absent
+    on any locale, so the Codex key still imports instead of the import aborting."""
+    from ge_api.services import credential_import
+
+    claude = tmp_path / ".credentials.json"
+    if how == "directory":
+        claude.mkdir()
+    else:
+        claude.write_bytes(b'{"claudeAiOauth": {"accessToken": "\xff"}}')
+    codex = tmp_path / "auth.json"
+    codex.write_text(json.dumps({"OPENAI_API_KEY": "sk-proj-platform-key"}))
+
+    def no_keychain_entry() -> None:
+        """No Claude Code entry in the login keychain, so the file is read."""
+        return None
+
+    monkeypatch.setattr(credential_import, "_keychain_blob", no_keychain_entry)
+    monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude)
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", codex)
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", tmp_path / "none.json")
+    _default_to_latin_1(monkeypatch)
+
+    found = [(d.provider, d.kind, d.secret) for d in credential_import.discover()]
+
+    assert found == [
+        (CredentialProvider.OPENAI, CredentialKind.API_KEY, "sk-proj-platform-key")
+    ]
+
+
+def test_credentials_import_help_names_the_codex_files_it_reads(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`credentials import --help` names the platform login and the laptop file it
+    takes a key from, the paths the import itself reads."""
+    from ge_api import cli
+    from ge_api.services import credential_import
+
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["credentials", "import", "--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+
+    for path in (credential_import.CODEX_AUTH_FILE, credential_import.CODEX_KEY_FILE):
+        assert f"~/{path.relative_to(Path.home())}" in shown, path
+
+
+def _stub_import_command(
+    monkeypatch: pytest.MonkeyPatch, found: list[tuple[str, str]]
+) -> argparse.Namespace:
+    """Point `credentials import` at outcomes of these (provider, kind) pairs, with no
+    database or vault, and return its parsed arguments."""
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.credential_import import ImportOutcome, ImportReport
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[None]:
+        """Hand the command a session it never reads."""
+        yield None
+
+    async def ensure_user(session: object, user_id: str) -> None:
+        """Skip the users row the command would create."""
+
+    async def report(*args: object, **kwargs: object) -> ImportReport:
+        """Report one imported credential per pair."""
+        return ImportReport(
+            [
+                ImportOutcome(
+                    source="s", provider=p, kind=k, label="l", status="imported"
+                )
+                for p, k in found
+            ]
+        )
+
+    secrets = SimpleNamespace(default_user_id="u", fingerprint_salt="s")
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(secrets=secrets))
+    monkeypatch.setattr(cli, "build_secret_store", lambda settings: None)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "import_credentials", report)
+    return cli.build_parser().parse_args(["credentials", "import", "--as-user", "u"])
+
+
+@pytest.mark.parametrize(
+    ("platform_file", "codex", "notice"),
+    [
+        (None, None, True),
+        ("{", None, True),
+        ('{"auth_mode": "chatgpt"}', None, True),
+        ('{"OPENAI_API_KEY": "sk-proj-key"}', "api_key", True),
+        ('{"tokens": {"access_token": "a"}}', "oauth_subscription", False),
+    ],
+)
+async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_finds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    platform_file: str | None,
+    codex: str | None,
+    notice: bool,
+) -> None:
+    """A run that finds a Claude credential still says no Codex sign-in came in, naming
+    the platform file, whether that file is missing, unreadable or holds no sign-in."""
+    from ge_api import cli
+
+    path = tmp_path / ".codex-platform" / "auth.json"
+    if platform_file is not None:
+        path.parent.mkdir()
+        path.write_text(platform_file)
+    found = [("anthropic", "oauth_subscription")] + (
+        [("openai", codex)] if codex else []
+    )
+    args = _stub_import_command(monkeypatch, found)
+    monkeypatch.setattr(cli, "CODEX_AUTH_FILE", path)
+
+    assert await cli._run_credentials_import(args) == 0
+    assert (f"no Codex sign-in found in {path}" in capsys.readouterr().out) is notice
+
+
+async def test_credentials_import_names_every_file_it_looked_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A run that finds nothing names each file the import reads, the laptop Codex file
+    included, since a key there is imported too."""
+    from ge_api import cli
+
+    args = _stub_import_command(monkeypatch, [])
+    files = {
+        name: tmp_path / name.lower()
+        for name in ("CLAUDE_CREDENTIALS_FILE", "CODEX_AUTH_FILE", "CODEX_KEY_FILE")
+    }
+    for name, path in files.items():
+        monkeypatch.setattr(cli, name, path)
+
+    assert await cli._run_credentials_import(args) == 1
+    out = capsys.readouterr().out
+    for path in files.values():
+        assert str(path) in out, path
+
+
 @pytest.mark.parametrize("nested_in", ["file", "access_token"])
 def test_import_reads_a_codex_file_nested_too_deep_as_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_in: str
@@ -421,6 +666,9 @@ def test_import_reads_a_codex_file_nested_too_deep_as_unreadable(
     auth = tmp_path / "auth.json"
     auth.write_text(blob)
     monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", auth)
+    monkeypatch.setattr(
+        credential_import, "CODEX_KEY_FILE", tmp_path / "none.json", raising=False
+    )
 
     found = [(d.kind, d.expires_at) for d in credential_import._discover_codex()]
 

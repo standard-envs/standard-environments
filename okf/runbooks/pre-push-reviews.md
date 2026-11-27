@@ -306,9 +306,23 @@ is, which only runs one more test. Since 2026-11-26 a test that names a changed 
 trailing slash (`services/api/src/ge_api/docs_seed/`, read whole by the guide checks in
 `docs-code.test.ts` and `docs-context.test.tsx`) is also selected. Those two tests also name the
 manifest `services/api/src/ge_api/docs_seed.json` by path, so a push that only lists a new guide runs
-them, and `test_a_seed_manifest_edit_selects_every_web_test_that_reads_it` fails when a web test reads
-the manifest without naming it. That test always counts those two as readers, so one that stops
-spelling the name out still fails it. Only the file's own folder counts,
+them. `cli/tests/test_seed_guide_readers.py` fails when a web test names the manifest or a guide
+(from `docs_seed` on) and an edit to that file would not select it, as the Analyze board test did
+while it split the guide's path in two. It finds those tests with `git ls-files` (untracked files
+included) rather than the selector's own `web/src` and `web/scripts` scan, so a selector that stops
+scanning a folder fails it too, and it always counts those two guide tests as readers of the
+manifest and of every guide, so one that stops spelling the manifest or the `docs_seed/` folder
+out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`
+and `services/api/tests/test_*.py`) runs it whenever a web or API test changes, because no other
+suite names that test; the selector reads those rows for test files and OKF notes too, which no row
+matched before. Since 2026-11-27 it also fails when an API test that calls `load_seed_guides()` or
+names the manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. A
+Python test outside `services/api/tests` that reads a guide is not checked, so a test edit in
+another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
+edit to a guide alone ran none of its Python checks. The four tests that load every guide
+(`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
+`docs_seed/*.json`, and `test_credentials.py` and `test_custom_benchmark_rounds_api.py` spell their
+guide's path whole. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs
 one more test. They run on their own, with no lint of files nobody changed, and

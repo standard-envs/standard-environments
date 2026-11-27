@@ -150,7 +150,8 @@ the token fresh, which is why such a launch failed once and worked on the second
   `REFRESHABLE` and the preflight read the rows. Codex and Grok are
   refreshable today.
 - A shared login stays fatal: the platform needs its own Codex login
-  (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
+  (a `~/.codex-platform` home signed in with the file credential store, as
+  CONTRIBUTING.md shows) because the CLI's next refresh
   revokes whichever refresh token it did not mint. Grok is the same: sign the
   vault in with `HOME=~/.cache/grok-vault-login grok login` and upload that
   `~/.grok/auth.json`; grok deletes its own file when a refresh is refused.

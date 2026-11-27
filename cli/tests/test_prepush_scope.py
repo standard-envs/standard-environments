@@ -1610,26 +1610,34 @@ def test_a_web_test_naming_a_changed_files_folder_reads_it(
     ]
 
 
-def test_a_seed_manifest_edit_selects_every_web_test_that_reads_it(
+def test_a_web_test_edit_selects_the_seed_reader_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every web test that reads the guide manifest names it by its repo path, so a push
-    that only edits `docs_seed.json` runs it; the two guide tests are always counted."""
-    root = Path(__file__).resolve().parents[2]
-    monkeypatch.chdir(root)
-    guides = {
-        "web/src/components/docs/docs-code.test.ts",
+    """An edited or new web or API test runs the seed-reader guard, since a reader
+    that stops naming its guide, or a new one, is named by no other suite."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guard = "cli/tests/test_seed_guide_readers.py"
+    for test in (
         "web/src/lib/docs-context.test.tsx",
-    }
-    readers = guides | {
-        str(test.relative_to(root))
-        for test in (root / "web/src").rglob("*.test.ts*")
-        if "docs_seed.json" in test.read_text()
-    }
+        "web/scripts/new-reader.test.mjs",
+        "services/api/tests/test_docs_seed_content.py",
+        "services/api/tests/test_new_guide_reader.py",
+    ):
+        assert guard in gate.touched_surfaces([test])[0], test
 
-    selected = gate.web_readers(["services/api/src/ge_api/docs_seed.json"])
 
-    assert readers <= set(selected), sorted(readers - set(selected))
+def test_a_guide_edit_selects_the_python_tests_that_check_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An edit to the Settings guide alone runs its content checks, which load every
+    guide through `load_seed_guides`, and the import test that reads it by path."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guide = "services/api/src/ge_api/docs_seed/settings-credentials.json"
+    roots, _, unknown = gate.touched_surfaces([guide])
+
+    assert "services/api/tests/test_docs_seed_content.py" in roots
+    assert "services/api/tests/test_credentials.py" in roots
+    assert unknown == []
 
 
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(

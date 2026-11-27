@@ -2340,7 +2340,7 @@ async def resolve_for_run(
     **The vault is the whole consumption path: this and `resolve_task_secrets`,
     both through `_runnable_secret`, and the plugin launches in `ge_worker`, which
     read it outside their transaction and stamp `last_used_at` themselves.** Reading
-    `~/.codex/auth.json` or the login keychain directly is a one-time import
+    `~/.codex-platform/auth.json` or the login keychain directly is a one-time import
     into the vault (`ge-ingest credentials import`), never a runtime fallback:
     a runner that can reach the operator's home directory produces runs whose
     recorded provenance is a guess about whose credential was on that machine.
