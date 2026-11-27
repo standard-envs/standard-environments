@@ -154,3 +154,69 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: this round changed the credentials import --help text and added a line naming a missing ~/.codex-platform/auth.json (cli.py), took an OPENAI_API_KEY from ~/.codex/auth.json when the platform file has none (credential_import.py), renamed that path in one credentials.py docstring, and added import tests (test_credentials.py). Searched each body for credentials import, credential_import, codex/auth.json, codex-platform, OPENAI_API_KEY, one-time import and login keychain; the only hits were live-events.md:1069 (Task QA expiry marking during an import, unchanged) and ADR-0008:55 and :153 (dated context and the platform home, both still true). The rest of each body was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/live-events.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:37:25.339637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."

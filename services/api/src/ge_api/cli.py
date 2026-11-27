@@ -137,7 +137,12 @@ from ge_api.services.cost_metrics_backfill import (
     backfill_cache_write_tokens,
     backfill_cost_metrics,
 )
-from ge_api.services.credential_import import CODEX_AUTH_FILE, import_credentials
+from ge_api.services.credential_import import (
+    CLAUDE_CREDENTIALS_FILE,
+    CODEX_AUTH_FILE,
+    CODEX_KEY_FILE,
+    import_credentials,
+)
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -304,6 +309,7 @@ from ge_core.adapters.openrouter_taxonomy import (
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.harbor.launch_options import EFFORT_OPTION
 from ge_core.models.catalog import ImageOrigin
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
 from ge_core.ports.identity import IdentityProvider, Principal, Role
@@ -5231,8 +5237,8 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
     if not report.outcomes:
         print("no importable credentials found on this machine")
         print(
-            "looked in: the login keychain, ~/.claude/.credentials.json, "
-            "~/.codex-platform/auth.json"
+            f"looked in: the login keychain, {CLAUDE_CREDENTIALS_FILE}, "
+            f"{CODEX_AUTH_FILE}, {CODEX_KEY_FILE} (API key only)"
         )
         return 1
 
@@ -5250,10 +5256,15 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
         print(line)
         if outcome.detail and outcome.status in {"refused", "already-present"}:
             print(f"      {outcome.detail}")
-    if not CODEX_AUTH_FILE.exists():
-        # A found Claude credential would otherwise hide that no Codex sign-in came in.
+    # A found Claude credential would otherwise hide that no Codex sign-in came in,
+    # whether its file is missing, unreadable or holds no sign-in.
+    if not any(
+        o.provider == CredentialProvider.OPENAI
+        and o.kind == CredentialKind.OAUTH_SUBSCRIPTION
+        for o in report.outcomes
+    ):
         print(
-            f"\nno Codex sign-in: {CODEX_AUTH_FILE} is missing; create it with "
+            f"\nno Codex sign-in found in {CODEX_AUTH_FILE}; sign in with "
             "the platform login CONTRIBUTING.md shows"
         )
     # A refusal is a non-zero exit: the scrubber refusing a credential means a

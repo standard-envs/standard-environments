@@ -11,6 +11,7 @@ this machine, and no test prints one.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import dataclasses
 import json
@@ -463,51 +464,103 @@ def test_credentials_import_help_names_the_codex_files_it_reads(
         assert f"~/{path.relative_to(Path.home())}" in shown, path
 
 
-async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_finds(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A run that finds a Claude credential still says no Codex sign-in came in, naming
-    the platform file, so a login left in `~/.codex` is not missed."""
+def _stub_import_command(
+    monkeypatch: pytest.MonkeyPatch, found: list[tuple[str, str]]
+) -> argparse.Namespace:
+    """Point `credentials import` at outcomes of these (provider, kind) pairs, with no
+    database or vault, and return its parsed arguments."""
+    from collections.abc import AsyncIterator
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
     from ge_api import cli
     from ge_api.services.credential_import import ImportOutcome, ImportReport
 
-    missing = tmp_path / ".codex-platform" / "auth.json"
-
     @asynccontextmanager
-    async def scope():  # type: ignore[no-untyped-def]
+    async def scope() -> AsyncIterator[None]:
         """Hand the command a session it never reads."""
         yield None
 
     async def ensure_user(session: object, user_id: str) -> None:
         """Skip the users row the command would create."""
 
-    async def found(*args: object, **kwargs: object) -> ImportReport:
-        """Report one Claude credential and no Codex one."""
-        claude = ImportOutcome(
-            source="keychain",
-            provider="anthropic",
-            kind="oauth_subscription",
-            label="claude",
-            status="imported",
+    async def report(*args: object, **kwargs: object) -> ImportReport:
+        """Report one imported credential per pair."""
+        return ImportReport(
+            [
+                ImportOutcome(
+                    source="s", provider=p, kind=k, label="l", status="imported"
+                )
+                for p, k in found
+            ]
         )
-        return ImportReport([claude])
 
     secrets = SimpleNamespace(default_user_id="u", fingerprint_salt="s")
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(secrets=secrets))
     monkeypatch.setattr(cli, "build_secret_store", lambda settings: None)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
-    monkeypatch.setattr(cli, "import_credentials", found)
-    monkeypatch.setattr(cli, "CODEX_AUTH_FILE", missing, raising=False)
-    args = cli.build_parser().parse_args(["credentials", "import", "--as-user", "u"])
+    monkeypatch.setattr(cli, "import_credentials", report)
+    return cli.build_parser().parse_args(["credentials", "import", "--as-user", "u"])
+
+
+@pytest.mark.parametrize(
+    ("platform_file", "codex", "notice"),
+    [
+        (None, None, True),
+        ("{", None, True),
+        ('{"auth_mode": "chatgpt"}', None, True),
+        ('{"OPENAI_API_KEY": "sk-proj-key"}', "api_key", True),
+        ('{"tokens": {"access_token": "a"}}', "oauth_subscription", False),
+    ],
+)
+async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_finds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    platform_file: str | None,
+    codex: str | None,
+    notice: bool,
+) -> None:
+    """A run that finds a Claude credential still says no Codex sign-in came in, naming
+    the platform file, whether that file is missing, unreadable or holds no sign-in."""
+    from ge_api import cli
+
+    path = tmp_path / ".codex-platform" / "auth.json"
+    if platform_file is not None:
+        path.parent.mkdir()
+        path.write_text(platform_file)
+    found = [("anthropic", "oauth_subscription")] + (
+        [("openai", codex)] if codex else []
+    )
+    args = _stub_import_command(monkeypatch, found)
+    monkeypatch.setattr(cli, "CODEX_AUTH_FILE", path)
 
     assert await cli._run_credentials_import(args) == 0
-    assert str(missing) in capsys.readouterr().out
+    assert (f"no Codex sign-in found in {path}" in capsys.readouterr().out) is notice
+
+
+async def test_credentials_import_names_every_file_it_looked_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A run that finds nothing names each file the import reads, the laptop Codex file
+    included, since a key there is imported too."""
+    from ge_api import cli
+
+    args = _stub_import_command(monkeypatch, [])
+    files = {
+        name: tmp_path / name.lower()
+        for name in ("CLAUDE_CREDENTIALS_FILE", "CODEX_AUTH_FILE", "CODEX_KEY_FILE")
+    }
+    for name, path in files.items():
+        monkeypatch.setattr(cli, name, path)
+
+    assert await cli._run_credentials_import(args) == 1
+    out = capsys.readouterr().out
+    for path in files.values():
+        assert str(path) in out, path
 
 
 @pytest.mark.parametrize("nested_in", ["file", "access_token"])
