@@ -35,7 +35,8 @@ describe("LiveEvents", () => {
 
   /** Mount a page's observer on a key whose state is already set, so mounting reads nothing. */
   function mounted(queryKey: QueryKey): void {
-    const observer = new QueryObserver(client, { queryKey, retryOnMount: false, staleTime: Infinity });
+    // query-core marks a failed query invalidated, so `staleTime` alone would not stop a refetch on mount.
+    const observer = new QueryObserver(client, { queryKey, retryOnMount: false, refetchOnMount: false });
     unmount.push(observer.subscribe(() => undefined));
   }
 
