@@ -68,6 +68,9 @@ async def mark_round_registry(session: AsyncSession, org: str, name: str) -> Non
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
         .where(pinned.org == org, pinned.name == name)
     )
+    # Review: "the fork arm scans task_run_returns" was shown invalid: its parent family
+    # has ix_task_run_returns_parent_family, fork_task_id is its key, and tasks has the
+    # (org, name, version) key, as run_family's join uses them.
     via_fork = (
         sa.select(CanonicalDatasetTask.dataset_id)
         .join(parent, parent.task_id == CanonicalDatasetTask.task_id)
@@ -99,8 +102,10 @@ async def mark_every_round_registry(session: AsyncSession) -> None:
 
 
 async def register_completed_rounds(session: AsyncSession) -> int:
-    """Register the complete rounds of each marked dataset, committing it with the
-    marks it read deleted; raises if any failed, else returns the rows changed."""
+    """Re-key recent trials, then register each marked dataset's complete rounds with
+    its marks deleted; raises if any failed, else returns the rows changed."""
+    with pass_lap("rekey"):
+        await _rekey_recent_trials(session)
     with pass_lap("datasets"):
         marks = (
             await session.execute(
@@ -127,10 +132,6 @@ async def register_completed_rounds(session: AsyncSession) -> int:
                 )
             ).tuples()
         )
-    # Gated on marks, not scoped to them: campaigns and custom benchmarks outside every
-    # dataset read the digest it writes (campaign_cells.py, round_completion.py).
-    with pass_lap("rekey"):
-        await _rekey_recent_trials(session)
     changed = 0
     failed: list[UUID] = []
     for dataset_id, mark_ids in marks:

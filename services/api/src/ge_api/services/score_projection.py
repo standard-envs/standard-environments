@@ -1687,6 +1687,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     then project every queue row, backfill pages; returns families done."""
     # Every dataset is marked once for the round registry: a change an older process
     # wrote queued its family but marked no dataset, and this pass is what recovers it.
+    # Review: "each restart re-registers every dataset" was shown invalid: marks of
+    # workers starting together coalesce into one pass, replacing twelve passes an hour.
     from ge_api.services.completed_rounds import mark_every_round_registry
 
     async with sessions() as session:

@@ -35,6 +35,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import completed_rounds as completed_rounds_service
 from ge_api.services.completed_rounds import register_completed_rounds
+from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.score_projection import project_queued
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
@@ -91,11 +92,12 @@ async def _fork_of(session: AsyncSession, parent: Task) -> Task:
     return fork
 
 
-async def test_a_sweep_with_no_marks_reads_no_trials(
+async def test_a_sweep_with_no_marks_reads_no_round(
     session,
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
-    """Once the marks are consumed a sweep reads the mark table and nothing else."""
+    """Once the marks are consumed a sweep registers nothing and reads no round: its
+    only trials read is the re-key's."""
     await _complete_round(
         session, two_publications["alpha"], seed="idle", finished_at=FINISHED
     )
@@ -125,8 +127,40 @@ async def test_a_sweep_with_no_marks_reads_no_trials(
     assert not [
         sql
         for sql in statements
-        if re.search(r"\btrials\b|completed_rounds|eligible", sql)
+        if re.search(r"scoped_trials|completed_rounds|eligible", sql)
     ]
+    # The one-day re-key is the sweep's own trials read, and the only one left.
+    assert all(
+        "evaluation_config_digest" in sql
+        for sql in statements
+        if re.search(r"\btrials\b", sql)
+    )
+
+
+async def test_a_sweep_with_no_marks_still_rekeys_a_stale_digest(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The re-key runs on every sweep: a trial that marked no dataset, as a campaign's
+    outside every dataset does, still moves to the key its document gives."""
+    [task, *_] = await _first_alpha_tasks(session, two_publications["alpha"])
+    trial = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="unmarked",
+        config_version="1.0.0",
+        finished_at=datetime.now(UTC),
+    )
+    assert trial.evaluation_config is not None
+    expected = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest != expected
+    assert await _marked(session) == []
+
+    assert await register_completed_rounds(session) == 0
+
+    await session.refresh(trial)
+    assert trial.evaluation_config_digest == expected
 
 
 async def test_a_graded_trial_marks_its_dataset_and_registers_its_round(

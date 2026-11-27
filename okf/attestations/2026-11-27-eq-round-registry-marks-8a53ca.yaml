@@ -9,16 +9,16 @@
   by: "claude/round-registry-marks"
   at: "2026-11-27T00:50:10.240559Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the re-key sentence (the old worker keeps ingesting until the deploy lands) and the 'Completed rounds have stored ids' paragraph against completed_rounds.register_completed_rounds, mark_round_registry, mark_every_round_registry and _rekey_recent_trials, the migration 20261127_round_registry_marks.py and test_round_registry_marks.py. The eligible_round_trials sentence naming the round-registry sweep was re-read and stays true. The rest of the note was not read."
-  details: "The sweep registers only datasets that hold a round_registry_marks row, the score drain and the start pass write the marks, the sweep deletes the mark ids it read, and the one-day re-key runs only on a sweep that has marks, still over every task."
+  details: "The sweep registers only datasets that hold a round_registry_marks row, the score drain and the start pass write the marks, the sweep deletes the mark ids it read, and the one-day re-key runs only on a sweep that has marks, still over every task.\nRetraction: Retracted: the stamp said the re-key runs only on a sweep that has marks; the sweep re-keys on every sweep again."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "claude/round-registry-marks"
   at: "2026-11-27T00:50:11.111176Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the register_completed_rounds housekeeping-line field list and the round-registry registry-row sentence against completed_rounds.register_completed_rounds and pass_timing (a count that was not counted prints 0, and a sweep with no marks laps only 'datasets'). The rest of the note was not read."
-  details: "The datasets count and datasets_ms now cover the marked datasets, a sweep with no marks logs 0 counts, and the round-registry row registers the datasets a change marked."
+  details: "The datasets count and datasets_ms now cover the marked datasets, a sweep with no marks logs 0 counts, and the round-registry row registers the datasets a change marked.\nRetraction: Retracted: the stamp said a sweep with no marks logs 0 counts; trials is the re-key's count on every sweep."
 - note: "okf/runbooks/worker-loop.md"
   by: "claude/round-registry-marks"
   at: "2026-11-27T00:50:11.989023Z"
@@ -68,3 +68,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because db/tables/__init__.py changed (it exports the new RoundRegistryMark). Searched for round-registry, round_registry, completed_rounds, CompletedRound, re-key and tables/__init__; the matches are the governed-source list at line 113 and an unrelated login-entry re-key sentence at line 222. The note was not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:54:38.238871Z"
+  kind: reread
+  status: pass
+  method: "Read the re-key sentence (an old worker keeps ingesting until the deploy lands) and the 'Completed rounds have stored ids' paragraph against completed_rounds.register_completed_rounds (the re-key runs first on every sweep, then the marks are read, a sweep with none returns 0), mark_round_registry, mark_every_round_registry and _rekey_recent_trials, the migration 20261127_round_registry_marks.py and test_round_registry_marks.py. The eligible_round_trials sentence naming the round-registry sweep was re-read and stays true. The rest of the note was not read."
+  details: "The sweep registers only datasets that hold a round_registry_marks row, the score drain and the start pass write the marks, the sweep deletes the mark ids it read, a restart costs one registration pass, and the one-day re-key still runs on every sweep, over every task."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:54:39.102059Z"
+  kind: reread
+  status: pass
+  method: "Read the register_completed_rounds housekeeping-line field list and the round-registry registry-row sentence against completed_rounds.register_completed_rounds and pass_timing (the re-key laps first and counts trials on every sweep; a sweep with no marks lays only the re-key and datasets laps, with datasets and rounds counting 0). The rest of the note was not read."
+  details: "trials counts the re-key's rows on every sweep, datasets counts the marked datasets registered and rounds the complete rounds checked, both 0 on a sweep with no marks, and the round-registry row registers the datasets a change marked."

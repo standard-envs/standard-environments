@@ -1824,9 +1824,8 @@ migrations `a7d2c9e4b1f3` (the judge) and `b8e4f1a7c3d6` (the route, 2026-10-30,
 moves `trial_outcomes`) re-keyed every stored trial digest and
 `completed_rounds.config_digest`, dropping a later round that collided with an earlier
 one at the same position for the sweep to register again. An old worker keeps ingesting
-until the deploy lands, so each `round-registry` pass that has a mark also re-keys
-trials finished in the last day, of any task, whose digest differs from
-`round_identity_digest` of their document. Each
+until the deploy lands, so each `round-registry` pass also re-keys trials finished in
+the last day whose digest differs from `round_identity_digest` of their document. Each
 round lists `judges`: every judge that graded its tasks with a trial count, most first;
 the public row sums one judge's shares across credential routes it does not show. Finishing a round
 with a more lenient judge is the accepted cost of this; the list is how a reader sees it.
@@ -1936,14 +1935,15 @@ running is left out of the plan, and a plan with nothing else is refused (2026-1
 Completed rounds have stored ids (2026-10-08). The worker's `round-registry` sweep
 runs every five minutes and reads rounds from the same eligible-trial query
 (`eligible_round_trials`), so the registry and the page agree on every round. It
-registers only the datasets that hold a row in `round_registry_marks` (2026-11-27), and a
-sweep with no marks reads nothing else. The score drain writes the marks: for each family
+registers only the datasets that hold a row in `round_registry_marks` (2026-11-27); a
+sweep with no marks runs the one-day re-key and nothing else. The score drain writes the marks: for each family
 it projects, in the same savepoint as the projection and the queue delete, it marks every
 dataset that pins a task of the family or the parent a returned fork in it counts on, so
 a graded, regraded, retried or purged run, a task visibility or state change, an
 `owner_only` flip and a member added to a dataset (each queues its family by trigger)
-reach the registry. The worker's start pass marks every dataset once, and the migration
-seeded one mark per dataset. The sweep deletes exactly the mark ids it read after each
+reach the registry. The worker's start pass marks every dataset once (marks of workers
+starting together coalesce, so a restart costs one pass), and the migration seeded one
+mark per dataset. The sweep deletes exactly the mark ids it read after each
 dataset's commit, so a mark written meanwhile waits for the next sweep, a dataset that
 fails keeps its marks, and marks of a dataset with no tasks are dropped. It
 records each complete round in `completed_rounds` under its position (dataset,
