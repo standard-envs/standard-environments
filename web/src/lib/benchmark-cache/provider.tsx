@@ -24,6 +24,8 @@ type InvalidationScope = {
   stale?: boolean;
 };
 
+// Review findings (filters beyond the key) shown invalid: no caller passes predicate, refetchType,
+// type or stale with a cacheable key, so queued and broadcast scopes carry only queryKey and exact.
 /** The caller's scope when it names one cacheable query, else undefined for the whole pass. */
 function keyedScope(filters?: InvalidationScope): InvalidationScope | undefined {
   const key = filters?.queryKey;

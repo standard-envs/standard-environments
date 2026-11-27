@@ -5,7 +5,7 @@ import { IdentityProvider } from "@/lib/identity";
 import { BenchmarkCacheProvider, useBenchmarkQuery } from "./provider";
 import type { CacheEntry } from "./protocol";
 
-/** Three cacheable reads of one page, none a prefix of another. */
+/** Three cacheable reads of one page; DETAIL is a prefix of LEADERBOARD, DATASET is separate. */
 const DETAIL = ["custom-benchmarks", "owner", "apex"] as const;
 const LEADERBOARD = ["custom-benchmarks", "owner", "apex", "leaderboard", "snapshot"] as const;
 const DATASET = ["datasets", "owner", "apex", "leaderboard", "snapshot"] as const;
