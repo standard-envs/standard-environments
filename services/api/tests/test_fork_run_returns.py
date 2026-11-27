@@ -902,6 +902,47 @@ async def test_a_private_benchmarks_dropped_fork_keeps_its_runs(
     assert await _counted(session, library.dataset) == []
 
 
+@pytest.mark.parametrize("closing", ["archive", "deletion"])
+async def test_a_benchmark_closed_after_the_save_keeps_the_dropped_fork_unreturned(
+    client, session, library, monkeypatch, closing
+) -> None:
+    """A benchmark closed after the save and before the gate reads it keeps the fork's
+    runs unreturned; a save on a closed benchmark answers 409 before the gate runs."""
+    fork_id = library.fork.task_id
+    benchmark_id = await _published_with(client, library.fork)
+    real_return_removed_forks = fork_run_returns.return_removed_forks
+
+    async def close_then_return(session, principal, storage, benchmark, task_ids):
+        """Close the benchmark as the archive or deletion does, then return for real."""
+        closed_at = datetime.now(UTC)
+        values = (
+            {"archived_at": closed_at}
+            if closing == "archive"
+            else {"deletion_started_at": closed_at}
+        )
+        await session.execute(
+            sa.update(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == benchmark)
+            .values(**values)
+        )
+        await real_return_removed_forks(
+            session, principal, storage, benchmark, task_ids
+        )
+
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.return_removed_forks", close_then_return
+    )
+    saved = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        headers=as_user(CURATOR),
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert list(await session.scalars(sa.select(TaskRunReturn.fork_task_id))) == []
+    assert await _counted(session, library.dataset) == []
+
+
 async def test_an_edited_fork_dropped_with_an_unedited_one_keeps_its_runs(
     client, session, library
 ) -> None:
@@ -1171,7 +1212,9 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
         if r.name == "ge_api.services.fork_run_returns"
     ]
     assert logged == [
-        f"dropped forks of benchmark {UUID(benchmark_id)} kept their runs"
+        f"dropped tasks of benchmark {UUID(benchmark_id)} kept their runs "
+        "(the publication check failed, so forks among them are unknown): "
+        f"{fork_id}"
     ]
 
 
