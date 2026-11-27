@@ -29,7 +29,7 @@ from ge_api.db.tables import (
     TaskShare,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services import round_completion
+from ge_api.services import analyze_stats, round_completion
 from ge_api.services.analyze_parts import DATA, mark_boards
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.run_groups import execution_snapshot
@@ -836,11 +836,9 @@ async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live
     assert stored.json() == built.json()
 
 
-async def test_a_stored_group_lists_its_task_keys_in_saved_order(
-    client, session, users, fake_catalogs
-) -> None:
-    """A group saved in descending id order, against its members' ascending one, stores
-    its task keys as saved, and the round gap lists the missing tasks in that order."""
+async def _reversed_group(client, session, fake_catalogs):
+    """A stored group saved in descending id order over four members; the benchmark, the
+    saved task ids, the id of the one task that ran, and the group's id."""
     benchmark, tasks, *_ = await _private_source(
         client, session, fake_catalogs, count=1
     )
@@ -870,14 +868,11 @@ async def test_a_stored_group_lists_its_task_keys_in_saved_order(
     await session.commit()
     saved = [str(i) for i in sorted([tasks[0].task_id, *ids], reverse=True)]
     group_id = await _stored_group(client, session, benchmark, task_ids=saved)
+    return benchmark, saved, str(tasks[0].task_id), group_id
 
-    page = await session.scalar(
-        sa.select(AnalyzeGroupStats.page).where(
-            AnalyzeGroupStats.group_id == UUID(group_id)
-        )
-    )
 
-    assert page["task_keys"] == saved
+async def _missing_ids(client, benchmark, group_id: str) -> list[str]:
+    """The task ids the round gap of the group's one unranked row lists, in order."""
     row = await _unfinished_row(client, benchmark, group_id)
     gap = await client.get(
         f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/round-gap",
@@ -889,9 +884,60 @@ async def test_a_stored_group_lists_its_task_keys_in_saved_order(
         headers=as_user(USER),
     )
     assert gap.status_code == 200, gap.text
-    assert [task["task_id"] for task in gap.json()["missing_tasks"]] == [
-        task_id for task_id in saved if task_id != str(tasks[0].task_id)
+    return [task["task_id"] for task in gap.json()["missing_tasks"]]
+
+
+async def test_a_stored_group_lists_its_task_keys_in_saved_order(
+    client, session, users, fake_catalogs
+) -> None:
+    """A group saved in descending id order, against its members' ascending one, stores
+    its task keys as saved, and the round gap lists the missing tasks in that order."""
+    benchmark, saved, ran, group_id = await _reversed_group(
+        client, session, fake_catalogs
+    )
+
+    page = await session.scalar(
+        sa.select(AnalyzeGroupStats.page).where(
+            AnalyzeGroupStats.group_id == UUID(group_id)
+        )
+    )
+
+    assert page["task_keys"] == saved
+    assert await _missing_ids(client, benchmark, group_id) == [
+        task_id for task_id in saved if task_id != ran
     ]
+
+
+async def test_the_start_up_pass_rebuilds_a_page_stored_before_saved_order(
+    client, session, users, fake_catalogs
+) -> None:
+    """A page stored without the saved-order marker answers the gap in its old order
+    until the pass marks it; the rebuild stores the saved order, and marks it once."""
+    benchmark, saved, ran, group_id = await _reversed_group(
+        client, session, fake_catalogs
+    )
+    sessions = worker_sessions(session)
+    held = AnalyzeGroupStats.group_id == UUID(group_id)
+    assert await analyze_stats.backfill_board_sections(sessions) == 0
+    # The page as the earlier build stored it: no marker, its keys in id order.
+    page = await session.scalar(sa.select(AnalyzeGroupStats.page).where(held))
+    old = {key: value for key, value in page.items() if key != "saved_order"}
+    old["task_keys"] = sorted(saved)
+    await session.execute(sa.update(AnalyzeGroupStats).where(held).values(page=old))
+    await session.commit()
+    assert await _missing_ids(client, benchmark, group_id) == [
+        task_id for task_id in sorted(saved) if task_id != ran
+    ]
+
+    assert await analyze_stats.backfill_board_sections(sessions) == 1
+    await rebuild_all_marked(sessions)
+
+    page = await session.scalar(sa.select(AnalyzeGroupStats.page).where(held))
+    assert page["task_keys"] == saved
+    assert await _missing_ids(client, benchmark, group_id) == [
+        task_id for task_id in saved if task_id != ran
+    ]
+    assert await analyze_stats.backfill_board_sections(sessions) == 0
 
 
 async def _gap_both_ways(

@@ -716,7 +716,9 @@ a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
 change), or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
-pages on production, scanned in 1.6 ms), and asks its owner's rebuild, in one commit
+pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
+stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
+rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models or figure precision
@@ -1027,7 +1029,12 @@ and through Zero, whatever lane ran the trials. A row that gains an id this way 
 `page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
 page fills and the completion read's live build leaves empty. The dataset and model-group
 completion reads still build live. Custom and dataset groups are both scored by `group_page`,
-so every row of either lists evidence in the group's saved task order.
+so every row of either lists evidence in the group's saved task order. `_keep_page` marks
+each page it stores with `saved_order`. A custom or dataset group page without that key may
+still list its keys and evidence in task id order, so `backfill_board_sections` has it
+rebuilt once; while its board is marked, the round gap builds live. A model setup page
+carries the key too and is not rebuilt for lacking it, as model groups already followed
+saved order.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
