@@ -351,6 +351,9 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     page = SimpleNamespace(benchmark_id=benchmark_id)
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
+    # Review finding (the blank-partition lookup fails) shown invalid: neither
+    # comparison lists a task, so the pass finds both unavailable (`group_unavailable`)
+    # and each keeps its blank partition row.
     found = (
         await session.execute(
             sa.select(
