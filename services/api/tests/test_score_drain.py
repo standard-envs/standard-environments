@@ -564,6 +564,8 @@ async def test_a_row_queued_while_a_drain_waits_stays_for_the_next_drain(
     assert later[0][0].job_id in kept and earlier[0][0].job_id not in kept
     assert calls == [(tasks[0].name, {earlier[0][0].job_id})]
 
+    # Review finding answered (2026-11-27): the line-556 witness drives this same
+    # wrapper to TimeoutError; a stall here retests asyncio.wait_for, not this test.
     assert await asyncio.wait_for(_drain_family(factory, tasks[0]), HANG_GUARD_S) == 0
     assert calls[1:] == [(tasks[0].name, {later[0][0].job_id})]
     assert len(await _outcomes(factory, [earlier[0], later[0]])) == 2
