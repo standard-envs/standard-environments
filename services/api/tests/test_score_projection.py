@@ -100,7 +100,9 @@ async def test_projection_write_uses_key_index(session):
     plan = "\n".join(explain.plan)
     print(f"PROJECTION_INDEX_PLAN\n{plan}", flush=True)
     assert "Seq Scan on projection_index_probe" not in plan
-    assert "Index" in plan and "projection_index_probe" in plan
+    assert (
+        "Index Scan using projection_index_probe_pkey on projection_index_probe" in plan
+    )
 
 
 def _sessions(session):
