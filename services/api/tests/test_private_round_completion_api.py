@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, store_groups
 from run_groups_api_support import USER, _children, _versioned_codex_launch
 from skill2env_support import stamp_historical_unapproved_tasks
+from test_custom_benchmark_leaderboard import _launch
 from test_leaderboard_groups import _save, _settings
 from test_round_completion_api import (  # noqa: F401 (stored_bundle is a fixture)
     ROUND_DIGEST,
@@ -25,13 +26,21 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     ScoreRefreshQueue,
     Task,
+    TaskShare,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import round_completion
 from ge_api.services.analyze_parts import DATA, mark_boards
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.run_groups import execution_snapshot
-from ge_api.testing import as_user, drain_score_queue, statement_log, worker_sessions
+from ge_api.testing import (
+    as_user,
+    build_benchmark_boards,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 #: A statement only the live group build sends, so a read that ran it was not stored.
@@ -727,6 +736,87 @@ async def test_a_stored_group_page_answers_round_completion_without_a_live_build
     assert response.status_code == 200, response.text
     assert not [s for s in statements if LIVE_GROUP_BUILD in s]
     assert [s for s in statements if STORED_PAGE_TABLE in s]
+
+
+def _lab_share(task_id: UUID, user_id: str) -> TaskShare:
+    """The lab's share of its task version with `user_id`."""
+    return TaskShare(task_id=task_id, user_id=user_id, granted_by="dev-lab")
+
+
+async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live(
+    client, session, users, fake_catalogs
+) -> None:
+    """The owner lost the saved version, so the page names the one a run holds; a share
+    reader reads live until that version is shared with them."""
+    benchmark, *_ = await _private_source(client, session, fake_catalogs, count=1)
+    saved, held, newer = [
+        Task(
+            org="dev-lab",
+            name="shared-task",
+            version=version,
+            digest=f"sha256:{version}{'a' * 63}",
+            archive_digest=f"sha256:{version}{'b' * 63}",
+            contributor_id="dev-lab",
+            title="Shared task",
+            visibility=TaskVisibility.SHARED,
+        )
+        for version in (1, 2, 3)
+    ]
+    session.add(saved)
+    await session.flush()
+    lost = _lab_share(saved.task_id, USER)
+    member = CustomBenchmarkTask(
+        benchmark_id=benchmark.benchmark_id,
+        ordinal=1,
+        task_id=saved.task_id,
+        task_digest=saved.digest,
+    )
+    reader_share = _lab_share(saved.task_id, "dev-reviewer")
+    session.add_all([lost, reader_share, member, _view_share(benchmark)])
+    await session.commit()
+    group_id = await _stored_group(client, session, benchmark)
+    row = await _unfinished_row(client, benchmark, group_id)
+
+    # The lab publishes v2 and v3 to the owner, then withdraws the saved v1 from them.
+    session.add_all([held, newer])
+    await session.flush()
+    session.add_all([_lab_share(t.task_id, USER) for t in (held, newer)])
+    await _launch(session, benchmark, [held], [held])
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == saved.task_id)
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    await session.delete(lost)
+    await session.commit()
+    await drain_score_queue(session)
+    await build_benchmark_boards(session, benchmark)
+    page = await session.scalar(
+        sa.select(AnalyzeGroupStats.page).where(
+            AnalyzeGroupStats.group_id == UUID(group_id)
+        )
+    )
+    assert str(held.task_id) in page["task_keys"]
+
+    url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/round-gap"
+    params = {
+        "configuration_id": row["configuration_id"],
+        "round_number": 1,
+        "group_id": group_id,
+    }
+    with statement_log(session) as unshared:
+        live = await client.get(url, params=params, headers=as_user("dev-reviewer"))
+    assert live.status_code == 200, live.text
+    assert [s for s in unshared if LIVE_GROUP_BUILD in s]
+    assert str(held.task_id) not in live.text
+
+    session.add(_lab_share(held.task_id, "dev-reviewer"))
+    await session.commit()
+    with statement_log(session) as shared:
+        stored = await client.get(url, params=params, headers=as_user("dev-reviewer"))
+    assert stored.status_code == 200, stored.text
+    assert not [s for s in shared if LIVE_GROUP_BUILD in s]
+    assert [s for s in shared if STORED_PAGE_TABLE in s]
 
 
 async def _gap_both_ways(
