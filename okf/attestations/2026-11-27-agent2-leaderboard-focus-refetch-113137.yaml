@@ -112,3 +112,24 @@
   status: pass
   method: "Read the final wording of the same dataset leaderboard sentences, on the text this commit carries, against the files the previous record in this file names. The wording changed, the claims did not. No test or page run was executed. The rest of the note was not read."
   details: "Final wording of the one-pass sentence."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T19:10:25.856753Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed wake passage, on the text this commit carries, against notify_leaderboard_pages in services/live_changes.py, unbuilt_boards_showing and _member_trials in services/dataset_leaderboard.py, and _replace_rows in services/stored_dataset_rounds.py, which sets stored_at and writes the rows for both build_dataset_rounds and write_dataset_rounds (rg found no write that clears stored_at). The 465, 264 and 527 counts are from a read-only Cloud SQL count the orchestrator ran and sent; I did not query production. The new trial read has no production timing in this note. The rest of the note was not reread."
+  details: "The name and effort wakes now also read the trials of datasets with no built header."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T19:10:26.922767Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed wake sentence in each note, on the text this commit carries, against notify_leaderboard_pages in services/live_changes.py and its configs callers in results.py, reasoning_effort_backfill.py and completed_rounds.py. The rest of each note was not reread."
+  details: "The effort wake is no longer limited to datasets with stored rounds."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T19:10:26.922767Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed wake sentence in each note, on the text this commit carries, against notify_leaderboard_pages in services/live_changes.py and its configs callers in results.py, reasoning_effort_backfill.py and completed_rounds.py. The rest of each note was not reread."
+  details: "The effort wake is no longer limited to datasets with stored rounds."

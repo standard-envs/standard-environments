@@ -1160,8 +1160,8 @@ and OpenCode, Pi and trials whose retained files were purged have none to read, 
 reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
 a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
 digest rows, then marks every stored page that shows a default effort for a rebuild. Job ingest,
-a replay, this command and the worker-start re-key also wake the dataset leaderboards whose stored
-rounds show a configuration that gained a level ([live-events.md](live-events.md)). A trial that
+a replay, this command and the worker-start re-key also wake the dataset leaderboards that show a
+configuration that gained a level ([live-events.md](live-events.md)). A trial that
 already holds levels is not read again; they are copied to its digest. A replay records a trial's
 levels under its digest the same way, and both write the trial's row before its digest row, as
 ingest does, so no two of them lock the rows in opposite orders. The backfill commits each row

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -20,6 +21,7 @@ from ge_api.db.tables import (
     CompletedRound,
     JobSubmission,
     RunGroup,
+    StoredDatasetRounds,
     Task,
     Trial,
     TrialOutcome,
@@ -227,6 +229,30 @@ class RoundScope:
     is_outdated: sa.SQLColumnExpression[Any] = sa.literal(0, sa.Integer)
 
 
+def _member_trials(
+    statement: sa.Select[Any], ran: Any, pinned: Any, *only: sa.ColumnElement[bool]
+) -> sa.Select[Any]:
+    """*statement* kept to trials of a version of a dataset task, never newer than the
+    one that dataset pins; *only* narrows which datasets."""
+    return (
+        statement.join(
+            ran,
+            # The run's own indexed version: a run attached by name carries bytes
+            # no task row names, so its score is not comparable and stays off.
+            sa.and_(ran.c.task_id == Trial.task_id, ran.c.digest == Trial.task_digest),
+        )
+        .join(pinned, pinned_version_of(ran.c, pinned))
+        .join(
+            CanonicalDatasetTask,
+            sa.and_(
+                *only,
+                CanonicalDatasetTask.task_id == pinned.task_id,
+                CanonicalDatasetTask.task_digest == pinned.digest,
+            ),
+        )
+    )
+
+
 def community_scope(dataset_id: UUID) -> RoundScope:
     """The public scope: the dataset's public tasks, in one communal pool, each filled
     by a run of any indexed version of that task, or of its returned forks, up to the
@@ -235,26 +261,9 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     pinned = sa.orm.aliased(Task, name="pinned_task")
 
     def members(statement: sa.Select[Any]) -> sa.Select[Any]:
-        """*statement* kept to trials of a version of a dataset task, never newer than
-        the one the dataset pins."""
-        return (
-            statement.join(
-                ran,
-                # The run's own indexed version: a run attached by name carries bytes
-                # no task row names, so its score is not comparable and stays off.
-                sa.and_(
-                    ran.c.task_id == Trial.task_id, ran.c.digest == Trial.task_digest
-                ),
-            )
-            .join(pinned, pinned_version_of(ran.c, pinned))
-            .join(
-                CanonicalDatasetTask,
-                sa.and_(
-                    CanonicalDatasetTask.dataset_id == dataset_id,
-                    CanonicalDatasetTask.task_id == pinned.task_id,
-                    CanonicalDatasetTask.task_digest == pinned.digest,
-                ),
-            )
+        """*statement* kept to this dataset's member trials."""
+        return _member_trials(
+            statement, ran, pinned, CanonicalDatasetTask.dataset_id == dataset_id
         )
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
@@ -270,6 +279,38 @@ def community_scope(dataset_id: UUID) -> RoundScope:
         slot_task_id=CanonicalDatasetTask.task_id,
         task_version=ran.c.version,
         is_outdated=sa.cast(ran.c.version < pinned.version, sa.Integer),
+    )
+
+
+def unbuilt_boards_showing(
+    users: Collection[str], configs: Collection[str]
+) -> sa.Select[tuple[UUID]]:
+    """Datasets with no built rounds header whose live leaderboard counts a trial of one
+    of these contributors or configurations; no stored row can name them."""
+    ran = run_family("ran_task")
+    pinned = sa.orm.aliased(Task, name="pinned_task")
+    named: list[sa.ColumnElement[bool]] = []
+    if users:
+        named.append(TrialOutcome.contributor_user_id == sa.any_(text_array(users)))
+    if configs:
+        named.append(Trial.evaluation_config_digest == sa.any_(text_array(configs)))
+    built = sa.exists().where(
+        StoredDatasetRounds.dataset_id == CanonicalDatasetTask.dataset_id,
+        StoredDatasetRounds.stored_at.is_not(None),
+    )
+    trials = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+    )
+    return _member_trials(trials, ran, pinned).where(
+        sa.or_(*named),
+        TrialOutcome.eligible,
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.purged_at.is_(None),
+        public_task_trial_clause(),
+        ~built,
     )
 
 

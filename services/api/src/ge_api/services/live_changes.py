@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import Analysis, CompletedRound, StoredDatasetRoundRow
 from ge_api.services.analyses import analysis_facts
+from ge_api.services.dataset_leaderboard import unbuilt_boards_showing
 from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
 
 # This re-export lets workers import the channel without loading API read services;
@@ -102,6 +103,9 @@ async def notify_leaderboard_pages(
     if configs:
         ran = stored.config_digest == sa.any_(text_array(configs))
         found.append(sa.select(stored.dataset_id).where(ran))
+    if users or configs:
+        # A dataset with no built header has no stored row, so this reads its trials.
+        found.append(unbuilt_boards_showing(users, configs))
     if not found:
         return
     shown = sa.union_all(*found).subquery()

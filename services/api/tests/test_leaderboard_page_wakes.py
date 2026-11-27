@@ -31,12 +31,15 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RoundRegistryMark,
+    StoredDatasetRounds,
     Trial,
+    TrialOutcome,
     User,
 )
 from ge_api.db.tables.identity import Identity
 from ge_api.services import reasoning_effort_backfill, results
 from ge_api.services.analyses import place_round
+from ge_api.services.analyze_stats import backfill_dataset_headers
 from ge_api.services.completed_rounds import (
     register_completed_rounds,
     rekey_recent_trials,
@@ -80,17 +83,25 @@ async def _board(
     return SimpleNamespace(id=dataset, trial=trial, subject=f"leaderboard:{dataset}")
 
 
-async def _ingest_job(session: AsyncSession, *, efforts: tuple[str, ...]) -> Trial:
+async def _deliver(
+    session: AsyncSession,
+    trial_id: UUID,
+    *,
+    efforts: tuple[str, ...],
+    reward_errors: dict[str, dict[str, str]] | None = None,
+) -> results.IngestSummary:
     """Ingest a one-trial job of a default-effort configuration, as the worker does."""
-    trial_id, job_id = uuid4(), uuid4()
+    job_id = uuid4()
     job = JobSubmission(job_id=job_id, submitted_by="dev-admin", harbor_job_config={})
     session.add(job)
     await session.flush()
     result = _claude_result(trial_id)
     evidence = results._TrialEvidence(
-        authority="host_attested", reasoning_efforts=efforts
+        authority="host_attested",
+        reasoning_efforts=efforts,
+        reward_errors=reward_errors,
     )
-    await results.ingest_job_result(
+    return await results.ingest_job_result(
         session,
         job_id,
         {"id": str(uuid4()), "trial_results": [result]},
@@ -98,6 +109,12 @@ async def _ingest_job(session: AsyncSession, *, efforts: tuple[str, ...]) -> Tri
         credential_source=CredentialSource.BYO_API_KEY,
         _trial_candidates=[results._TrialCandidate(result, evidence)],
     )
+
+
+async def _ingest_job(session: AsyncSession, *, efforts: tuple[str, ...]) -> Trial:
+    """Ingest such a job and return its stored trial."""
+    trial_id = uuid4()
+    await _deliver(session, trial_id, efforts=efforts)
     trial = await session.get(Trial, trial_id)
     assert trial is not None and trial.evaluation_config_digest is not None
     return trial
@@ -131,6 +148,22 @@ async def _woken(session: AsyncSession, heard) -> list[str]:
     return [s for s in await _sent(session, heard) if s.startswith("leaderboard:")]
 
 
+async def _unbuild(session: AsyncSession, engine) -> None:
+    """Replace the stored rounds with the unbuilt, unmarked headers the worker's start
+    pass leaves, whose pages are computed on request."""
+    await session.execute(sa.delete(StoredDatasetRounds))
+    await session.commit()
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    assert await backfill_dataset_headers(sessions) >= 2
+
+
+@pytest.fixture(params=["stored rounds", "no built header"])
+async def board_state(request, session, boards, isolated_engine) -> None:
+    """Run a test with both boards' rounds stored, then with neither header built."""
+    if request.param == "no built header":
+        await _unbuild(session, isolated_engine)
+
+
 async def _sweep(session: AsyncSession, *datasets: UUID) -> int:
     """Run the worker's round sweep with exactly *datasets* marked."""
     await session.execute(sa.delete(RoundRegistryMark))
@@ -149,6 +182,7 @@ async def _round(session: AsyncSession, boards: SimpleNamespace) -> CompletedRou
     return found
 
 
+@pytest.mark.usefixtures("board_state")
 async def test_a_saved_name_wakes_the_datasets_that_credit_it(
     client, session, boards, isolated_engine
 ) -> None:
@@ -165,6 +199,7 @@ async def test_a_saved_name_wakes_the_datasets_that_credit_it(
             assert await _woken(session, heard) == expected
 
 
+@pytest.mark.usefixtures("board_state")
 async def test_a_name_filled_at_sign_in_wakes_the_datasets_that_credit_it(
     session, boards, isolated_engine
 ) -> None:
@@ -301,6 +336,7 @@ def _rekey(session, boards, engine) -> Writer:
     return partial(rekey_recent_trials, sessions)
 
 
+@pytest.mark.usefixtures("board_state")
 @pytest.mark.parametrize("writer", [_ingest, _replay, _backfill, _rekey])
 async def test_a_new_effort_level_wakes_the_datasets_showing_that_configuration(
     session, boards, isolated_engine, writer
@@ -313,6 +349,56 @@ async def test_a_new_effort_level_wakes_the_datasets_showing_that_configuration(
         for expected in ([boards.shown.subject], []):
             await write()
             assert await _woken(session, heard) == expected
+
+
+#: For each rule by which the live page drops a trial, the write that trips it.
+LEFT_OUT = {
+    "owner only": lambda trial: (
+        sa.update(Trial).where(Trial.trial_id == trial.trial_id).values(owner_only=True)
+    ),
+    "purged": lambda trial: (
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == trial.job_id)
+        .values(purged_at=sa.func.now())
+    ),
+    "ineligible": lambda trial: (
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(eligible=False)
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", LEFT_OUT)
+async def test_a_trial_the_live_page_leaves_out_wakes_nothing(
+    client, session, boards, isolated_engine, rule
+) -> None:
+    """With no built header, a saved name wakes no dataset whose page counts none of
+    the account's trials."""
+    session.info["score_projector"] = False
+    await _unbuild(session, isolated_engine)
+    await session.execute(LEFT_OUT[rule](boards.shown.trial))
+    await session.commit()
+    name = {"first_name": "Ada", "last_name": "Lovelace"}
+    async with _heard(isolated_engine) as heard:
+        saved = await client.put("/settings/profile", json=name, headers=as_user(SHOWN))
+        assert saved.status_code == 200, saved.text
+        assert await _woken(session, heard) == []
+
+
+async def test_a_refused_trials_effort_level_wakes_no_page(
+    session, boards, isolated_engine
+) -> None:
+    """A trial refused after its level was recorded rolls the level back with its
+    savepoint, so the job wakes no page for its configuration."""
+    await session.commit()
+    refused = {"reward": {"status": "scored"}}
+    async with _heard(isolated_engine) as heard:
+        summary = await _deliver(
+            session, uuid4(), efforts=("medium",), reward_errors=refused
+        )
+        assert summary.n_quarantined == 1
+        assert await _woken(session, heard) == []
 
 
 async def test_a_backfill_that_fails_midway_has_woken_the_pages_of_its_saved_rows(

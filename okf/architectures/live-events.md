@@ -221,17 +221,24 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   the one linked), an observed reasoning effort (job ingest, receipt replay, the backfill
   command and the worker-start re-key) and a round id the registry inserts. A transaction
   sends each dataset's subject once, and a repeat that changes nothing sends none. The
-  name and effort writers find their datasets in the stored rounds, by contributor or
-  configuration digest, with one lookup per write call (the backfill command: one per row that
-  adds a level). No index leads with either filtered column. On 2026-11-27 in production, the
-  contributor lookup for a user id that matches nobody scanned the 550 stored round rows. It
-  took 19.8 ms on a cold first run and 1.6 ms on each of two warm runs. The same day, the
-  configuration lookup for a digest that matches nothing was an index-only scan of the primary
-  key, at 8.0 ms cold and 0.17 ms and 0.22 ms warm. A dataset whose stored rounds do not yet
-  hold that account or configuration gets no wake. The backfill commits one row at a time, and
-  a row that adds a level to its digest sends the wake in that row's commit, so a run that
-  stops partway has already sent the wake for each level it added. A run whose only failures
-  are trial reads still finishes and then exits 1.
+  name and effort writers find their datasets by contributor or configuration digest, in one
+  statement per write call (the backfill command: one per row that adds a level). A dataset
+  with a built header is matched in its stored round rows. No index leads with either column
+  filtered there. On 2026-11-27 in production, the contributor lookup for a user id that
+  matches nobody scanned the 550 stored round rows. It took 19.8 ms on a cold first run and
+  1.6 ms on each of two warm runs. The same day, the configuration lookup for a digest that
+  matches nothing was an index-only scan of the primary key, at 8.0 ms cold and 0.17 ms and
+  0.22 ms warm. A built dataset whose stored rows do not yet hold that account or
+  configuration gets no wake from the write. A dataset with no built header has no row to
+  match, so the same statement reads the trials its live page counts (`unbuilt_boards_showing`
+  in `services/dataset_leaderboard.py`): eligible, public, unpurged Harbor trials of a version
+  of a member task, up to the pinned one. It skips the page's regrade-root check and its
+  paging, so it can wake a page whose matching round is not on screen. On 2026-11-27 in
+  production, 465 of 527 published datasets had no built header, and 264 of those had a trial
+  on a member task. The backfill commits one row at a time, and a row that adds a level
+  to its digest sends the wake in that row's commit, so a run that stops partway has already
+  sent the wake for each level it added. A run whose only failures are trial reads still
+  finishes and then exits 1.
   A public job scored while its run is still going writes a held score mark on the header
   and asks no build. Its `score_refresh_queue` row is inserted and deleted in the scoring
   transaction, so an ordinary score never shows the family as updating and the page does not
