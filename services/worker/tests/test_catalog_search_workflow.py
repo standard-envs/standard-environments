@@ -199,6 +199,29 @@ async def test_the_failed_builds_in_a_row_survive_a_continue_as_new(
     assert len(set(builds.runs)) == 2
 
 
+async def test_a_build_cut_by_a_worker_restart_is_run_again() -> None:
+    """A stopping worker cuts the build, which counts as a failed one, so the next
+    worker builds again after the failure wait and the gap, and the workflow ends."""
+    builds = _Builds()
+    builds.gate.clear()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        serving: dict[str, Any] = {
+            "task_queue": _QUEUE,
+            "workflows": [CatalogSearchIndexWorkflow],
+            "activities": [builds.run],
+        }
+        async with Worker(env.client, **serving):
+            handle = await _ask(env.client)
+            await env.sleep(search_workflow.BUILD_GAP)
+            async with asyncio.timeout(10):
+                await builds.arrived.wait()
+        builds.gate.set()
+        async with Worker(env.client, **serving):
+            await handle.result()
+    assert builds.calls == 2
+    assert builds.waits()[0] >= 150
+
+
 async def test_an_ask_after_the_last_build_starts_a_new_workflow() -> None:
     """The next catalog change after a quiet end still reaches a build."""
     builds = _Builds()
