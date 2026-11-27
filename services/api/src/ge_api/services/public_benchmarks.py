@@ -13,7 +13,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import JsonValue
-from sqlalchemy.dialects.postgresql import array, insert
+from sqlalchemy.dialects.postgresql import aggregate_order_by, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.util import await_only
@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupTask,
     Task,
+    Trial,
     TrialOutcome,
     User,
 )
@@ -93,6 +94,7 @@ from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_totals import TaskRunTotals, task_run_totals
 from ge_api.services.run_visibility import counted_trials
 from ge_api.services.runs import (
+    RUN_JOB_COLUMNS,
     RunRow,
     list_graded_runs_by_tasks,
     read_trial_summaries,
@@ -339,6 +341,11 @@ async def _fingerprints(
     # Review (PR 1529, invalidate chunks on run evidence) does not hold: the backfills'
     # trial columns feed the score queue, whose drain deletes and reinserts the family's
     # outcomes with that drain's `projected_at`, hashed here, and asks for this pass.
+    # Review finding (PR 2873, trial evidence) shown invalid: token, pricing-summary
+    # and same-authority cost writers reach the listing through that drain on main.
+    job_columns = tuple(
+        column for column in RUN_JOB_COLUMNS if column.key != "harbor_job_config"
+    )
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_org,
@@ -349,8 +356,18 @@ async def _fingerprints(
             sa.func.count(),
             sa.func.sum(TrialOutcome.display_reward),
             sa.func.max(TrialOutcome.projected_at),
+            *job_columns,
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_array(
+                        Trial.trial_id, Trial.cost_measurement_source
+                    ),
+                    Trial.trial_id,
+                )
+            ),
         )
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .where(
             in_arrays(
                 (TrialOutcome.task_org, TrialOutcome.task_name),
@@ -358,12 +375,15 @@ async def _fingerprints(
                 text_array(name for _, name in families),
             )
         )
+        # Review finding (fingerprint group key) shown invalid: each added job value
+        # belongs to the job keyed here, so it adds no groups; key width is unmeasured.
         .group_by(
             TrialOutcome.task_org,
             TrialOutcome.task_name,
             TrialOutcome.job_id,
             JobSubmission.status,
             JobSubmission.purged_at.is_not(None),
+            *job_columns,
         )
     )
     for org, name, *facts in rows:

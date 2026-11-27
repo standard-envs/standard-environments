@@ -20,6 +20,7 @@ from harbor_dataset_test_support import valid_storage
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from taxonomy_support import label_task
 from test_analyze_board import _next_version, _scored
+from test_cost_metrics_backfill import _trajectory
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     FINISHED,
@@ -31,6 +32,7 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from test_harbor_pricing_backfill import _ingested_summary
 from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import (
@@ -45,19 +47,32 @@ from ge_api.db.tables import (
     Task,
     TaskTaxonomyAssignment,
     Trial,
+    TrialOutcome,
     TrialReward,
     User,
 )
 from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
-from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY, rebuild_causes
+from ge_api.services.analyze_rebuild import (
+    LISTING,
+    REBUILD_KEY,
+    discard_rebuild_frame,
+    rebuild_causes,
+    root_rebuild_frame,
+)
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
+from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
+from ge_api.services.score_projection import compute_family, project_family
 from ge_api.testing import drain_score_queue, worker_sessions
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.task import TaskVisibility
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION
 
@@ -813,6 +828,261 @@ async def test_one_new_run_rewrites_only_its_own_chunk(session, users, monkeypat
     assert after["tasks:0"] != before["tasks:0"]
     assert after["runs:1"] == before["runs:1"]
     assert after["tasks:1"] == before["tasks:1"]
+
+
+async def test_a_run_start_rebuilds_only_its_chunk_before_score_projection(
+    session, users, monkeypatch
+):
+    """A changed job date reaches the public runs part without a score projection."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, _, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    job = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
+    )
+    assert job is not None and job.started_at is None
+    stored_at = await session.scalar(
+        sa.select(TrialOutcome.projected_at).where(TrialOutcome.job_id == job.job_id)
+    )
+    built = []
+    build = public_benchmarks._run_chunk
+
+    async def record(session, members):
+        """Record which members the listing read for its run parts."""
+        built.append([member.task.task_id for member in members])
+        return await build(session, members)
+
+    monkeypatch.setattr(public_benchmarks, "_run_chunk", record)
+    job.started_at = datetime(2026, 9, 30, 12, tzinfo=UTC)
+    await session.flush()
+    await refresh_listing(session, listing)
+    after = await _parts(session, listing)
+    assert (
+        await session.scalar(
+            sa.select(TrialOutcome.projected_at).where(
+                TrialOutcome.job_id == job.job_id
+            )
+        )
+        == stored_at
+    )
+    assert after["runs:0"]["runs"][0]["ran_at"] == "2026-09-30T12:00:00Z"
+    assert after["runs:1"] == before["runs:1"]
+    assert built == [[tasks[0].task_id]]
+
+
+async def test_a_cost_authority_change_rebuilds_the_public_run_without_scoring(
+    session, users
+):
+    """A measured zero is visible even when only its cost authority changed."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    trial.cost_usd = 0
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    await session.flush()
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    await session.flush()
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert waiting == 0
+    await refresh_listing(session, listing)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    assert before == "Not recorded"
+    assert after == "$0.00"
+
+
+async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
+    session, users, tmp_path, monkeypatch
+):
+    """A cost backfill reaches the public run with unchanged cost authority."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    trial.cost_usd = 0
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    trial.trial_uri = tmp_path.as_uri()
+    _trajectory(tmp_path, {"total_cost_usd": 0.75})
+    await session.flush()
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    report = await backfill_cost_metrics(session, agent_name="codex")
+    await session.flush()
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert report.updated == 1 and waiting > 0
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    assert trial.cost_measurement_source == CostMeasurementSource.ATIF_FINAL_METRICS
+    assert before == "$0.00"
+    assert after == "$0.75"
+
+
+async def _age_public_projection(session, listing, task):
+    """Give a stored outcome the earlier timestamp a separate committed pass had."""
+    await _refresh(session, listing)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.task_org == task.org, TrialOutcome.task_name == task.name)
+        .values(projected_at=sa.func.now() - sa.text("interval '1 day'"))
+    )
+    await refresh_listing(session, listing)
+    # The test never commits its setup; start recording the writer's asks afresh.
+    discard_rebuild_frame(session.sync_session)
+
+
+# Review finding (PR 2873, commit dispatch) shown invalid: test_public_listing_asks
+# covers commit-to-starter dispatch; these witnesses check the writer and listing.
+async def _dispatch_listing_after_drain(session, listing, monkeypatch):
+    """Run the commit listener and the listing pass it asks after a score drain."""
+    await drain_score_queue(session, rebuild=False)
+    frame = root_rebuild_frame(session.sync_session)
+    assert ("benchmark", listing.benchmark_id) in frame.owners
+    asked = set()
+    real = public_benchmarks.request_rebuilds
+
+    def record(target, owners, **kwargs):
+        """Record the listener's asks and preserve their normal effects."""
+        owners = list(owners)
+        asked.update(owners)
+        real(target, owners, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(public_benchmarks, "request_rebuilds", record)
+        await session.run_sync(public_benchmarks.ask_listings_on_commit)
+    assert (LISTING, listing.benchmark_id) in asked
+    await refresh_listed(worker_sessions(session), listing.benchmark_id)
+
+
+async def test_a_token_backfill_reaches_the_public_run_through_score_drain(
+    session, users, tmp_path, monkeypatch
+):
+    """A real ATIF backfill queues scores and the resulting pass shows its tokens."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    trial.n_input_tokens = None
+    trial.cost_usd = 0.25
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    trial.trial_uri = tmp_path.as_uri()
+    _trajectory(tmp_path, {"total_cost_usd": 0.25, "total_prompt_tokens": 1200})
+    await session.flush()
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
+    report = await backfill_cost_metrics(session, agent_name="codex")
+    await session.flush()
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert report.updated == 1 and waiting > 0
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
+    assert before == "Total not recorded"
+    assert after == "1,400 total"
+
+
+async def test_a_pricing_summary_reaches_the_public_run_through_score_drain(
+    session, users, monkeypatch
+):
+    """A real pricing-summary repair queues scores and updates the public cost."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None and trial.evaluation_config is not None
+    trial.agent_name = "antigravity-cli"
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "harness": "antigravity-cli",
+    }
+    trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest is not None
+    trial.cost_usd = 0.25
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_info": {"name": "antigravity-cli"},
+        RETAINED_METRICS_KEY: _ingested_summary(None),
+    }
+    await session.flush()
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    report = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map={}, limit=1
+    )
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert report.summaries_repaired == 1 and waiting > 0
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    assert before == "Not recorded · pricing unavailable"
+    assert after == "$0.25"
+
+
+async def test_a_public_run_moves_when_its_projection_is_unchanged(session, users):
+    """A job start changes a public run without changing outcome business fields."""
+    listing, _, tasks, _ = await _listed(session)
+    task = tasks[0]
+    outcome = await session.scalar(
+        sa.select(TrialOutcome).where(
+            TrialOutcome.task_org == task.org, TrialOutcome.task_name == task.name
+        )
+    )
+    assert outcome is not None
+    job = await session.get(JobSubmission, outcome.job_id)
+    assert job is not None and job.started_at is None
+    # Tests share one outer transaction; emulate the previous committed projection time.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == outcome.trial_id)
+        .values(projected_at=sa.func.now() - sa.text("interval '1 day'"))
+    )
+    await _refresh(session, listing)
+    before_part = (await _parts(session, listing))["runs:0"]
+    before = await compute_family(session, task.org, task.name)
+    job.started_at = datetime(2026, 9, 30, 12, tzinfo=UTC)
+    await session.flush()
+    after = await compute_family(session, task.org, task.name)
+    assert before.outcomes == after.outcomes
+    await project_family(session, task.org, task.name)
+    await _refresh(session, listing)
+    after_part = (await _parts(session, listing))["runs:0"]
+    assert before_part != after_part
+    assert any(
+        row["ran_at"] and row["ran_at"].startswith("2026-09-30")
+        for row in after_part["runs"]
+    )
 
 
 async def test_a_purged_run_leaves_its_chunk(session, users):
