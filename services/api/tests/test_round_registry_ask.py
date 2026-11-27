@@ -137,7 +137,7 @@ async def test_a_family_no_dataset_pins_marks_nothing_and_asks_nothing(
     asks: list[int] = []
     set_round_registry_starter(_counting(asks))
     try:
-        await mark_round_registry(session, "no-such-org", "no-such-family")
+        await mark_round_registry(session, {("no-such-org", "no-such-family")})
         await session.commit()
         await background.drain_beside()
     finally:
@@ -162,7 +162,7 @@ async def test_a_family_a_dataset_pins_asks_at_commit(
     asks: list[int] = []
     set_round_registry_starter(_counting(asks))
     try:
-        await mark_round_registry(session, task.org, task.name)
+        await mark_round_registry(session, {(task.org, task.name)})
         await session.commit()
         await background.drain_beside()
     finally:
