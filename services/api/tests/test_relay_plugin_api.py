@@ -221,14 +221,14 @@ async def test_one_token_authorises_exactly_its_port(
 async def test_two_endpoints_sharing_a_short_id_are_told_apart_by_token(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app
 ) -> None:
-    from uuid import UUID
+    """Each token authenticates a colliding short ID only for its assigned port."""
+    from ge_api.services.relay_slots import allocate_slot
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, PortRange
 
-    from ge_api.db.tables import ModelEndpoint
-    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
-
-    user, token_a, _ = await _registered(client, users["contributor"])
+    first_owner, twin_owner = users["contributor"], users["lab"]
+    user, token_a, port_a = await _registered(client, first_owner)
     first = (
-        await client.get("/settings/endpoints", headers=as_user(users["contributor"]))
+        await client.get("/settings/endpoints", headers=as_user(first_owner))
     ).json()[0]
     twin_id = UUID(first["endpoint_id"].replace("-", "")[:8] + "cafe" * 6)
     token_b = "twin-token-" + "b" * 24
@@ -236,13 +236,20 @@ async def test_two_endpoints_sharing_a_short_id_are_told_apart_by_token(
     session.add(
         ModelEndpoint(
             endpoint_id=twin_id,
-            user_id=users["lab"],
+            user_id=twin_owner,
             label="twin",
             access=EndpointAccess.RELAY,
             status=EndpointStatus.PENDING,
             connector_secret_ref=await store.put(token_b),
         )
     )
+    await session.flush()
+    port_b = await allocate_slot(
+        session,
+        endpoint_id=twin_id,
+        port_range=PortRange.parse(api_app.state.services.settings.relay.port_range),
+    )
+    assert port_a != port_b
     await session.commit()
 
     plugin = f"/relay/plugin/{PLUGIN}"
@@ -254,8 +261,46 @@ async def test_two_endpoints_sharing_a_short_id_are_told_apart_by_token(
         plugin, json=_op("Login", user=user, metas={"token": token_a})
     )
     assert as_first.json()["reject"] is False
-    listed = await client.get("/settings/endpoints", headers=as_user(users["lab"]))
-    assert listed.json()[0]["last_seen_at"] is not None
+    for owner in (first_owner, twin_owner):
+        (row,) = (
+            await client.get("/settings/endpoints", headers=as_user(owner))
+        ).json()
+        assert row["status"] == "pending" and row["last_seen_at"] is None
+
+    for token, own_port, other_port in (
+        (token_a, port_a, port_b),
+        (token_b, port_b, port_a),
+    ):
+        crossed = _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="models",
+            proxy_type="tcp",
+            remote_port=other_port,
+        )
+        rejected = (await client.post(plugin, json=crossed)).json()
+        assert rejected["reject"] is True, "a relay token must reject the twin's port"
+        assert (
+            rejected["reject_reason"]
+            == "remote port does not match the assigned relay port"
+        )
+        bind = _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="models",
+            proxy_type="tcp",
+            remote_port=own_port,
+        )
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+
+    for owner, port in ((first_owner, port_a), (twin_owner, port_b)):
+        (row,) = (
+            await client.get("/settings/endpoints", headers=as_user(owner))
+        ).json()
+        assert row["relay_port"] == port and row["status"] == "connected"
+        assert row["last_seen_at"] is not None
     wrong = await client.post(
         plugin, json=_op("Login", user=user, metas={"token": "neither"})
     )
