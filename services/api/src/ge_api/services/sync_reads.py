@@ -45,8 +45,8 @@ from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
 from ge_api.services.run_groups import (
     evidence_readable_group_ids,
-    group_trial_data_readable_to,
     group_list_visibility,
+    group_trial_data_readable_to,
 )
 from ge_api.services.run_visibility import (
     job_visible_to,
