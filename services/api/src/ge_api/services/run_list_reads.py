@@ -66,8 +66,7 @@ _CARRIED = ("job_id", "row", "shape", "submitted_by", "submitted_at", "status_ra
 
 
 class Viewer(NamedTuple):
-    """A reader of stored runs: who, the keys its rows and parts unlock by, and the runs
-    it shares only through `shared_job`'s per-reader check (`viewer_run_extras`)."""
+    """A reader's row keys, live-shared runs, and preference-only part keys."""
 
     principal: Principal | None
     keys: list[str]
@@ -89,7 +88,7 @@ class Viewer(NamedTuple):
 
 
 async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
-    """The keys *principal* holds and the live-checked runs it reads beyond them."""
+    """The reader's row keys, live run grants, and preference-only part grants."""
     keys = await viewer_run_keys(session, principal)
     extras, preference_keys = await viewer_run_grants(session, principal)
     return Viewer(principal, keys, extras, preference_keys)

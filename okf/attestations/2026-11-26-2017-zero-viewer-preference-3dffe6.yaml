@@ -152,3 +152,10 @@
   status: pass
   method: "Read the shared lineage and stored-key paragraphs against benchmark_access.shared_job and the shared-job walk tests; did not re-read the rest of the note."
   details: "The fenced source-trial lookup keeps the same shared lineage and pinned-version visibility decisions."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-27T16:29:04.955660Z"
+  kind: reread
+  status: pass
+  method: "Read the edited run-list and fallback sentences against runFromZeroRow, withLiveRows and the preference hook tests; did not re-read the rest of the note."
+  details: "Zero windows use the viewer-authorized preference part; search retains the REST preference until its next re-read."
