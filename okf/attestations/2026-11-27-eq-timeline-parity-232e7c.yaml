@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/opus-timeline-parity"
+  at: "2026-11-27T19:30:16.294526Z"
+  kind: reread
+  status: pass
+  method: "Read 'Marks and the rebuild' lines 1427-1463 (first ask, REBUILD_GAP, continue-as-new at the suggestion or past 1,000 events, three attempts, the 30 s failure wait doubling with no ceiling, its reset, an ask ending it, failed_passes carried behind the patch, a run's last job ending the gap) against services/worker/src/ge_worker/workflows/analyze_rebuild.py and retry.py at 46f3519bb3. The rest of the note (lines 1-1426 and 1464 onward) was not read."
+  details: "Line 1429 said the run stays open for REBUILD_GAP after each pass; it does so after each clean pass only, since a failed pass waits its failure wait and runs again without the gap (analyze_rebuild.py:134-145). The converted test_analyze_rebuild.py timelines now pin both."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/opus-timeline-parity"
+  at: "2026-11-27T19:30:17.685565Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists okf/architectures/analyze-board.md as a source, whose line 1429 changed (the REBUILD_GAP follows a clean pass only). Searched campaigns.md for analyze-board, REBUILD_GAP, rebuild gap, gap after, clean pass, failed pass, gap and rebuild: only the source entry at line 12 and line 151 matched, where a savepoint rolls back with its rebuild ask, which says when an ask is sent, not what follows a pass. The note's text was not read."
