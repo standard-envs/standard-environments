@@ -187,8 +187,10 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   second. These browser queries do not poll; backend reads listed below remain. The one change no write announces, a zone
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
-  A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
-  heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again. Only a
+  A failed re-read is tried again at the stream's next heartbeat, every 15 s, until it
+  succeeds. The exception is an API refusal: an error whose `status` is 400 to 499, other
+  than 408 and 429, is not asked again, whichever web client threw it (`refused` in
+  `web/src/lib/live-events.tsx`). Only a
   query a page has mounted is retried: an error left under a key the viewer paged away from
   is skipped, so it cannot keep the page's other reads repeating.
   A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden
@@ -215,7 +217,11 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   sections share one subscription on the `leaderboard` key prefix, so one event runs the
   benchmark cache wrapper once for both; a subscription per section would run it twice,
   clearing the persistent cache and messaging the account's other tabs each time. They no
-  longer re-read on window focus (2026-11-27). The page ranks the community pool only, so a
+  longer re-read on window focus (2026-11-27). A first load of the progress section tries
+  twice. A re-read over progress the page already holds tries once, so a failing refresh does
+  not delay the completed section's next re-read with a second attempt. After that one failure
+  the page keeps the held progress figures and shows "Could not refresh round progress" with a
+  "Retry progress" button until a progress read succeeds. The page ranks the community pool only, so a
   viewer's own private run is never in it. Four
   things the page reads on each request mark no header, so their writers send
   `leaderboard:<dataset id>` themselves (`notify_leaderboard_pages` in
@@ -838,7 +844,9 @@ development-identity, other API requests and other streams retain their existing
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
 the delay starts over once a stream sends `ready`. `web/src/lib/stream-backoff.ts` holds that
-delay, and the Task QA transcript stream reuses it, starting over once its source opens. A hidden tab keeps its stream open and holds
+delay, and the Task QA transcript stream reuses it, starting over once its source opens. The
+same file holds `retryableStatus` (408, 429 and 5xx), which the failed-read rule and the live
+trial stream share. A hidden tab keeps its stream open and holds
 the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them), and a
 subscriber added while hidden holds the change it missed. Showing the tab re-reads, once, those
 subscriptions and any whose read failed; a hidden tab's heartbeats retry nothing.

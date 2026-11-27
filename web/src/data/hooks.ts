@@ -605,6 +605,7 @@ export function useDatasetLeaderboard(
   query: datasetApi.DatasetLeaderboardQuery = {},
   allCompleted = false,
 ) {
+  const queryClient = useQueryClient();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
   // A score held mid-run builds no header, so it can lag until the run's end, another dataset event or a reload.
@@ -632,6 +633,8 @@ export function useDatasetLeaderboard(
     },
     enabled: enabled && allCompleted && !!completed.data,
     refetchOnWindowFocus: false,
+    // Only a first load retries: a retried refresh would delay the completed section's re-read; the heartbeat asks again.
+    retry: (failures) => failures < 1 && queryClient.getQueryData(progressKey) === undefined,
   });
   // Both sections re-read on the dataset's wake and, while either says scores are updating, on the drain, which can complete a round.
   // One subscription on their shared key: one per section would make the cache wrapper clear storage and notify other tabs twice.

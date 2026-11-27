@@ -18,6 +18,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
+import { retryableStatus } from "@/lib/stream-backoff";
 import { readTaskGradingType } from "@/lib/task-toml";
 import { fetchTaskFile } from "@/data/dataset-client";
 
@@ -527,11 +528,10 @@ export async function streamTrial(
     throw new TrialStreamError("Trial stream request failed", null, true);
   }
   if (!response.ok) {
-    const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
     throw new TrialStreamError(
       `Trial stream request failed with HTTP ${response.status}`,
       response.status,
-      retryable,
+      retryableStatus(response.status),
     );
   }
   const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();

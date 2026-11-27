@@ -3,9 +3,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { hashKey, useQueryClient, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 
-import { ApiRequestError } from "@/data/client";
 import { API_BASE_URL } from "@/lib/api-base";
-import { refusalDelay } from "@/lib/stream-backoff";
+import { refusalDelay, retryableStatus } from "@/lib/stream-backoff";
 
 /** A query to invalidate, or a read to run again, when one of its subjects changes;
  *  `since` is when a read-callback's own last read began. */
@@ -16,6 +15,12 @@ export async function afterCurrentQueryReads(client: QueryClient, filters: Query
   const running = client.getQueryCache().findAll({ ...filters, fetchStatus: "fetching" });
   if (running.length > 0) await Promise.allSettled(running.map(/** Wait for each in-flight query. */ (query) => query.promise));
   await read();
+}
+
+/** Whether a read's error, from any API client, is a refusal that asking again cannot change. */
+function refused(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && status >= 400 && !retryableStatus(status);
 }
 
 /** One tab's live stream: queries register the subjects they wait on, and a changed
@@ -183,8 +188,8 @@ export class LiveEvents {
       this.recoveryRevision = ++this.revision;
       this.onChange();
     });
-    // The server's one heartbeat timer retries a failed read, so a change whose re-read
-    // failed is not lost; an API refusal (4xx) is final and is not asked again.
+    // The server's one heartbeat timer retries a failed read, so a change whose re-read failed
+    // is not lost; an API refusal (a 4xx except 408 and 429) is final and is not asked again.
     stream.addEventListener("heartbeat", () => {
       if (!this.hidden) this.rerun((s) => this.failed(s));
     });
@@ -230,7 +235,7 @@ export class LiveEvents {
   private failed(subscription: Subscription): boolean {
     if (typeof subscription.key === "function") return false;
     return this.client.getQueryCache().findAll({ queryKey: subscription.key, type: "active" }).some(({ state }) =>
-      state.status === "error" && state.fetchStatus === "idle" && !(state.error instanceof ApiRequestError && state.error.status < 500));
+      state.status === "error" && state.fetchStatus === "idle" && !refused(state.error));
   }
 
   /** Re-read every matching subscription once: run its read, or re-read its key, once per key. */
