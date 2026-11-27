@@ -4,13 +4,14 @@ import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { focusManager, QueryClient } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import {
   BENCHMARK_TAXONOMY,
@@ -98,7 +99,13 @@ import {
   runGroupWith,
   serve,
 } from "./custom-benchmark-detail.test-support";
-import { emitChange, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { BenchmarkCache } from "@/lib/benchmark-cache/client";
+import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
+import { FRESH_MS } from "@/lib/benchmark-cache/protocol";
+import {
+  page as modelPage, row as modelRow, saved as savedModel, settings as modelSettings, SETUP as MODEL_SETUP,
+} from "@/components/leaderboard-model-groups.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
@@ -2229,6 +2236,60 @@ it("refreshes the Standard page on focus for a published non-owner", /** Public 
 
   await waitFor(() => expect(leaderboard.mock.calls.length, "PUBLIC_FOCUS_PAGE_WAKE").toBe(before + 1));
   expect(await screen.findByText(leaderboardApi.BUILDING_PAGE)).toBeVisible();
+});
+
+it("refreshes the Model summary and page on focus for a published non-owner", /** Verify the actual detail's fallback for a viewer outside the recipient audience. */ async () => {
+  serve([member(1)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
+    customBenchmark({ ownerId: "another-account", visibility: "public", canEdit: false, canShare: false }),
+  );
+  const initialSummary = modelGroupsApi.modelGroupSummarySchema.parse(modelSettings({ editable: false }));
+  const initialPage = modelGroupsApi.modelGroupPageSchema.parse(modelPage());
+  const summary = vi.spyOn(modelGroupsApi, "fetchModelGroupSummary").mockResolvedValue(initialSummary);
+  const scores = vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue(initialPage);
+  vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue({ audience: "custom", settings_ids: { custom: MODEL_SETUP } });
+
+  // Keep the real provider and its freshness policy while replacing browser persistence.
+  vi.stubGlobal("Worker", /** Provide an inert browser port for the stubbed cache. */ class { terminate = vi.fn(); });
+  vi.stubGlobal("SharedWorker", undefined);
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
+  onTestFinished(/** Restore the platform stubs and shared focus state. */ () => {
+    if (locks) Object.defineProperty(navigator, "locks", locks);
+    else Reflect.deleteProperty(navigator, "locks");
+    focusManager.setFocused(undefined);
+  });
+  vi.spyOn(BenchmarkCache.prototype, "open").mockResolvedValue(false);
+  vi.spyOn(BenchmarkCache.prototype, "get").mockResolvedValue(undefined);
+  vi.spyOn(BenchmarkCache.prototype, "put").mockResolvedValue(undefined);
+  vi.spyOn(BenchmarkCache.prototype, "fetch").mockImplementation(/** Leave unrelated HTTP reads at their usual boundary. */ (url, signal) => fetch(url, { signal }));
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  render(<LiveQueryProvider client={client}><BenchmarkCacheProvider>
+    <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="leaderboard" />
+  </BenchmarkCacheProvider></LiveQueryProvider>);
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).getByText(savedModel.name)).toBeVisible();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = { summary: summary.mock.calls.length, page: scores.mock.calls.length };
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + FRESH_MS + 1_000);
+  const name = "Current Model comparison";
+  summary.mockResolvedValue({ ...initialSummary, version: "v2", groups: [{ ...savedModel, name }] });
+  const pageRead = Promise.withResolvers<typeof initialPage>();
+  scores.mockReturnValue(pageRead.promise);
+  const updatedPage = modelGroupsApi.modelGroupPageSchema.parse(modelPage({ items: [modelRow({ model_group_name: name })] }));
+
+  try {
+    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    // The focus reads must happen before the score result can trigger its own metadata refresh.
+    await waitFor(() => expect(summary.mock.calls.length, "PUBLIC_MODEL_FOCUS_SUMMARY").toBe(before.summary + 1));
+    await waitFor(() => expect(scores.mock.calls.length, "PUBLIC_MODEL_FOCUS_PAGE").toBe(before.page + 1));
+  } finally {
+    await act(async () => { pageRead.resolve(updatedPage); });
+  }
+  expect(await within(table).findByText(name)).toBeVisible();
 });
 
 it("refreshes an open leaderboard when its watched run settles", async () => {

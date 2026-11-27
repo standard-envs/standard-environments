@@ -207,7 +207,7 @@ async function openEditor(): Promise<void> {
   await screen.findByRole("region", { name: "Model group editor" });
 }
 
-beforeEach(() => {
+beforeEach(/** Install the browser storage and worker stubs for each reader. */ () => {
   localStorage.clear();
   vi.stubGlobal("Worker", class {});
   vi.stubGlobal("BroadcastChannel", undefined);
@@ -215,7 +215,7 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 
-afterEach(() => {
+afterEach(/** Restore browser state and discard the test replica and cache. */ () => {
   cleanup();
   focusManager.setFocused(undefined);
   vi.unstubAllGlobals();
@@ -333,14 +333,17 @@ function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) =>
   const ownerPath = `${API_BASE_URL}/${kind === "custom" ? "custom-benchmarks" : "datasets"}/${ID}`;
   const summaryPath = `${ownerPath}/leaderboard/groups${kind === "custom" ? "/summary" : ""}`;
   const requests = { summary: 0, page: 0 };
+  const pageUrls: URL[] = [];
   vi.stubGlobal("fetch", /** Count only the affected comparison reads. */ async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), "http://localhost").pathname;
+    const url = new URL(String(input), "http://localhost");
+    const path = url.pathname;
     if (path === summaryPath) {
       requests.summary += 1;
       return readSummary(requests.summary);
     }
     if (path.startsWith(`${ownerPath}/leaderboard`) && path.endsWith("/leaderboard")) {
       requests.page += 1;
+      pageUrls.push(url);
       return jsonResponse(scores);
     }
     if (path.endsWith("/analyze/status")) return jsonResponse(BOARD_STATUS);
@@ -349,11 +352,11 @@ function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) =>
   localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:${kind}:${ID}`, "standard");
   window.history.replaceState(null, "", "/?view=analyze");
   mountCacheReaders(<BenchmarkAnalyze source={{ kind, id: ID }} />);
-  return requests;
+  return { requests, pageUrls };
 }
 
 it.each(["custom", "dataset"] as const)("retries the refused Standard summary from Analyze Refresh for %s", /** Refresh repeats the refused read instead of requesting disabled scores. */ async (kind) => {
-  const requests = mountStandardAnalyze(kind, /** Continue to refuse access. */ () => jsonResponse({ detail: "Comparison access refused" }, 403));
+  const { requests } = mountStandardAnalyze(kind, /** Continue to refuse access. */ () => jsonResponse({ detail: "Comparison access refused" }, 403));
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
   expect(requests).toEqual({ summary: 1, page: 0 });
 
@@ -370,7 +373,7 @@ it.each(["custom", "dataset"] as const)("restores the Standard comparison after 
     run_groups: [], task_versions: [1], harness_versions: group.harness_versions,
   };
   const retry = Promise.withResolvers<Response>();
-  const requests = mountStandardAnalyze(kind, /** Hold the successful response until scores are proven idle. */ (attempt) =>
+  const { requests, pageUrls } = mountStandardAnalyze(kind, /** Hold the successful response until scores are proven idle. */ (attempt) =>
     attempt === 1 ? jsonResponse({ detail: "Comparison access refused" }, 403) : retry.promise,
   { ...standardPage, group_id: group.group_id });
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
@@ -388,6 +391,9 @@ it.each(["custom", "dataset"] as const)("restores the Standard comparison after 
   expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(group.group_id);
   expect(await screen.findByText("Tasks: 10/10 · Contributing runs: 6")).toBeInTheDocument();
   expect(requests).toEqual({ summary: 2, page: 1 });
+  const requestedGroups = pageUrls.map(/** Custom names its group in the query; dataset scores name it in the path. */ (url) =>
+    kind === "custom" ? url.searchParams.get("group_id") : url.pathname.split("/").at(-2));
+  expect(requestedGroups, "ANALYZE_STANDARD_RECOVERY_GROUP").toEqual([group.group_id]);
 });
 
 it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {

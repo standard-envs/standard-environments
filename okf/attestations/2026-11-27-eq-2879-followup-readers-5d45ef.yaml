@@ -1,0 +1,12 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T21:34:14.941895Z"
+  kind: reread
+  status: pass
+  method: "Read the member drop and comparison event sections against the existing call-time notification import. The new review note describes why the writer's import happens after module initialization; the comparison wake, audience and transaction rules are unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T21:34:14.941895Z"
+  kind: reread
+  status: pass
+  method: "Read the member drop and comparison event sections against the existing call-time notification import. The new review note describes why the writer's import happens after module initialization; the comparison wake, audience and transaction rules are unchanged."
