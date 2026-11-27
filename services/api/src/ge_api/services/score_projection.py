@@ -733,7 +733,9 @@ async def _write_projection(
         .select_from(table)
         .where(
             *(
-                column.is_not_distinct_from(proposed.c[column.name])
+                column == proposed.c[column.name]
+                if column.name in keys
+                else column.is_not_distinct_from(proposed.c[column.name])
                 for column in columns
             )
         )
@@ -761,8 +763,8 @@ async def _write_projection(
 async def project_family(
     session: AsyncSession, org: str, name: str, jobs: Sequence[UUID] | None = None
 ) -> FamilyProjection:
-    """Update one family's stored rows, or only *jobs*' rows, with a fresh projection
-    inside the caller's transaction, serialized per family by an advisory lock."""
+    """Update one family's stored rows under its advisory lock.
+    A score drain advances listing fingerprints separately via project_changes."""
     await lock_families(session, [(org, name)])
     projection = await compute_family(session, org, name, jobs)
     family = sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name)

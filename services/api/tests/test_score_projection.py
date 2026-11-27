@@ -62,6 +62,47 @@ from ge_core.ports.runner import RunStatus
 JOBS_READ_MARKER = "SELECT job_submissions.job_id, job_submissions.status ="
 
 
+async def test_projection_write_uses_key_index(session):
+    """The real write can probe the projection primary key for each incoming row."""
+    table = sa.Table(
+        "projection_index_probe",
+        sa.MetaData(),
+        sa.Column("trial_id", sa.Integer, primary_key=True),
+        sa.Column("metric_key", sa.Integer, primary_key=True),
+        sa.Column("value", sa.String, nullable=True),
+    )
+    await session.execute(
+        sa.text(
+            "CREATE TEMPORARY TABLE projection_index_probe "
+            "(trial_id integer NOT NULL, metric_key integer NOT NULL, value varchar, "
+            "PRIMARY KEY (trial_id, metric_key)) ON COMMIT DROP"
+        )
+    )
+    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+
+    class ExplainSession:
+        """Explain the statement the write helper actually executes."""
+
+        plan: list[str]
+
+        async def execute(self, statement):
+            """Run PostgreSQL's planner on the helper's complete insert statement."""
+            sql = statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+            self.plan = list((await session.scalars(sa.text(f"EXPLAIN {sql}"))).all())
+
+    explain = ExplainSession()
+    model = type("ProjectionIndexProbe", (), {"__table__": table})
+    await score_projection._write_projection(
+        explain, model, {(1, 2): {"trial_id": 1, "metric_key": 2, "value": "a"}}
+    )
+    plan = "\n".join(explain.plan)
+    print(f"PROJECTION_INDEX_PLAN\n{plan}", flush=True)
+    assert "Seq Scan on projection_index_probe" not in plan
+    assert "Index" in plan and "projection_index_probe" in plan
+
+
 def _sessions(session):
     """Worker sessions that share the test's rolled-back connection."""
     return async_sessionmaker(
