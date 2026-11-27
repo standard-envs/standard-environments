@@ -984,6 +984,29 @@ async def _dispatch_listing_after_drain(session, listing, monkeypatch, *, requir
     return benchmark_asked, listing_asked
 
 
+def _spy_dispatched_listing(session, monkeypatch):
+    """Record the dispatched listing pass and chunks while running the real rebuild."""
+    sessions = worker_sessions(session)
+    built = []
+    started = []
+    build = public_benchmarks._run_chunk
+
+    async def record_chunk(current, members):
+        """Record which run chunks the listing pass rebuilds."""
+        built.append([member.task.task_id for member in members])
+        return await build(current, members)
+
+    async def start(kind, owner, run_finished):
+        """Execute the listing pass the commit dispatches."""
+        started.append((kind, owner))
+        if kind == LISTING:
+            await refresh_listed(sessions, owner)
+
+    monkeypatch.setattr(public_benchmarks, "_run_chunk", record_chunk)
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    return sessions, built, started
+
+
 async def test_zero_cost_authority_backfill_reaches_the_public_run(
     session, users, tmp_path, monkeypatch
 ):
@@ -1185,24 +1208,7 @@ async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
     before = await _parts(session, listing)
     trial_id = trial.trial_id
     expected = await compute_family(session, tasks[0].org, tasks[0].name)
-    sessions = worker_sessions(session)
-    built = []
-    started = []
-    build = public_benchmarks._run_chunk
-
-    async def record_chunk(current, members):
-        """Record the chunks the actual listing pass builds."""
-        built.append([member.task.task_id for member in members])
-        return await build(current, members)
-
-    async def start(kind, owner, run_finished):
-        """Execute the listing pass the commit dispatches."""
-        started.append((kind, owner))
-        if kind == LISTING:
-            await refresh_listed(sessions, owner)
-
-    monkeypatch.setattr(public_benchmarks, "_run_chunk", record_chunk)
-    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    sessions, built, started = _spy_dispatched_listing(session, monkeypatch)
     async with sessions() as writer, writer.begin():
         changed = await writer.get(Trial, trial_id)
         assert changed is not None
@@ -1222,6 +1228,8 @@ async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
     assert built == [[tasks[0].task_id]]
 
 
+# Review finding (test-file size) shown invalid: no repository rule caps file length;
+# these adjacent listing tests share their fixtures and dispatch helper.
 async def test_source_only_evidence_reaches_listing_after_database_clock_moves_back(
     session, users, monkeypatch
 ):
@@ -1298,24 +1306,7 @@ async def test_source_only_evidence_reaches_listing_after_database_clock_moves_b
     before = await _parts(session, listing)
     assert before["runs:0"]["runs"][0]["reasoning"] == "high"
     expected = await compute_family(session, tasks[0].org, tasks[0].name)
-    sessions = worker_sessions(session)
-    built = []
-    started = []
-    build = public_benchmarks._run_chunk
-
-    async def record_chunk(current, members):
-        """Record which real run chunks the listing pass rebuilds."""
-        built.append([member.task.task_id for member in members])
-        return await build(current, members)
-
-    async def start(kind, owner, run_finished):
-        """Execute the listing pass the commit dispatches."""
-        started.append((kind, owner))
-        if kind == LISTING:
-            await refresh_listed(sessions, owner)
-
-    monkeypatch.setattr(public_benchmarks, "_run_chunk", record_chunk)
-    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    sessions, built, started = _spy_dispatched_listing(session, monkeypatch)
     async with sessions() as writer, writer.begin():
         for trial_id in trial_ids:
             changed = await writer.get(Trial, trial_id)
