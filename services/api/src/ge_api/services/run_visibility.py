@@ -491,8 +491,7 @@ def withheld_runs(
     """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
     pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
     # Review finding (`keyed` used twice) shown invalid: both uses predate the lateral,
-    # and the plan hashes `run_list_keys` once for the filter and probes its index once
-    # per reached row, with no measurable cost.
+    # and this change added neither.
     keyed = (
         sa.exists()
         .where(
