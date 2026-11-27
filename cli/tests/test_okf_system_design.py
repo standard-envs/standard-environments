@@ -252,11 +252,11 @@ def test_okf_edge_segments_refuse_a_run_they_would_skip() -> None:
             _edge_segments(path)
 
 
-def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
-    """No arrow label or group heading on the system design map touches an arrow's
-    line, except the arrow a label names (the last one drawn before it)."""
-    page, _rules, drawing, _view_width = _system_design_page()
-    css = dict(re.findall(r"^(\.[\w.]+) \{([^}]*)\}", page, re.MULTILINE))
+def _label_collisions(
+    drawing: list[_Tag], css: dict[str, str]
+) -> list[tuple[str, str, tuple[float, float, float, float]]]:
+    """List each (text, arrow, segment) where a label or heading touches an arrow its
+    `data-arrow` does not name; each arrow is named once and each label names one."""
 
     def number(classes: list[str], prop: str) -> float:
         """Read `prop` from the class rules, the most specific (`.lbl.run`) winning."""
@@ -267,13 +267,15 @@ def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
             value = float(found[1]) if found else value
         return value
 
-    edges: list[tuple[float, list[tuple[float, float, float, float]]]] = []
-    marks: list[tuple[str, float, tuple[float, float, float, float], int]] = []
+    edges: dict[str, tuple[float, list[tuple[float, float, float, float]]]] = {}
+    marks: list[tuple[str, float, tuple[float, float, float, float], str | None]] = []
     for name, attrs, text in drawing:
         classes = attrs.get("class", "").split()
         if name == "path" and classes[:1] == ["edge"]:
+            arrow = attrs.get("data-arrow", "")
+            assert arrow and arrow not in edges, attrs
             segments = _edge_segments(attrs["d"])
-            edges.append((number(classes, "stroke-width") / 2, segments))
+            edges[arrow] = (number(classes, "stroke-width") / 2, segments)
             continue
         if name != "text" or classes[:1] not in (["h"], ["lbl"]):
             continue
@@ -293,13 +295,47 @@ def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
         left, base = float(attrs["x"]) - shift, float(attrs["y"])
         box = (left, base - size, left + width, base + size / 4)
         halo = number(classes, "stroke-width") / 2 if classes[0] == "lbl" else 0.0
-        marks.append((text, halo, box, len(edges) - 1 if classes[0] == "lbl" else -1))
+        # A label is exempt only from the arrow it names; source order does not say.
+        own = attrs.get("data-arrow", "") if classes[0] == "lbl" else None
+        marks.append((text, halo, box, own))
     assert edges and marks
+    assert all(own is None or own in edges for _t, _h, _b, own in marks), marks
+    collisions = []
     for text, halo, box, own in marks:
-        for index, (line, segments) in enumerate(edges):
-            if index == own:
+        for arrow, (line, segments) in edges.items():
+            if arrow == own:
                 continue
             for seg in segments:
                 dx = max(0.0, seg[0] - box[2], box[0] - seg[2])
                 dy = max(0.0, seg[1] - box[3], box[1] - seg[3])
-                assert math.hypot(dx, dy) > halo + line, (text, index, seg)
+                if math.hypot(dx, dy) <= halo + line:
+                    collisions.append((text, arrow, seg))
+    return collisions
+
+
+def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
+    """No arrow label or group heading on the system design map touches an arrow's
+    line, except the arrow the label's `data-arrow` names."""
+    page, _rules, drawing, _view_width = _system_design_page()
+    css = dict(re.findall(r"^(\.[\w.]+) \{([^}]*)\}", page, re.MULTILINE))
+    assert _label_collisions(drawing, css) == []
+
+
+def test_okf_label_exemption_follows_the_named_arrow_not_the_source_order() -> None:
+    """An unrelated arrow drawn between a label and its own arrow still collides with
+    the label, and a label that names no drawn arrow is refused."""
+    css = {".edge": "stroke-width: 2", ".lbl": "font-size: 12px; stroke-width: 0"}
+    # Arrow `a` is clear of the label; arrow `b` crosses it and is drawn just before it.
+    arrows = (
+        '<path class="edge" data-arrow="a" d="M0 0 H100"/>'
+        '<path class="edge" data-arrow="b" d="M0 60 H200"/>'
+        '<text class="lbl" data-arrow="a" x="100" y="60" '
+        'text-anchor="middle">calls</text>'
+    )
+    found = _label_collisions(_page_tags(arrows), css)
+    assert [(text, arrow) for text, arrow, _seg in found] == [("calls", "b")]
+    with pytest.raises(AssertionError):
+        _label_collisions(
+            _page_tags(arrows.replace('"lbl" data-arrow="a"', '"lbl" data-arrow="z"')),
+            css,
+        )
