@@ -642,7 +642,7 @@ function BenchmarkRunLauncherIntent({
   /** Apply settings and submit each compatible sibling group under one launch key. */
   async function launch() {
     if (!runLane || laneRefusal || maxConcurrencyRefusal) return;
-    // Readiness has no write to wait on, so a launch reads it again; the API refuses an unready lane.
+    // Refresh the picker on submit. The API checks the selected lane before launching.
     void laneReadiness.refetch();
     const groups = siblingRunGroups(targets);
     const configuredGroups = groups.map((group) =>

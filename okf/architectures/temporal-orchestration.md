@@ -485,6 +485,8 @@ Lane readiness reads `runner_contract_checks` for that selected policy. The
 policy generation and latest probe claim fence the worker's readiness writes.
 A pending check carries neither a digest nor a refusal. A completed check
 carries exactly one.
+Committed changes to the selected policy or visible check result wake open
+lane pickers in that deployment through [Live events](live-events.md).
 Startup retries only a failed probe and ends when the control worker stops.
 
 ## Deployment scope on job rows

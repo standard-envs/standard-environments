@@ -205,13 +205,15 @@ export function useStoredNewerVersions(
   }, [rows, wanted]);
 }
 
-/** The server's execution-lane registry with its readiness, read on open and on window
- *  focus; no table holds readiness, and a launch is refused server-side when a lane is not ready. */
+/** Read the execution lanes on open and when a stored readiness check or policy changes. */
 export function useExecutionLanes(devUserId: string, enabled = true) {
+  const queryKey = ["run-group-lane-readiness", devUserId] as const;
+  useLiveSubjects([enabled && liveSubject.laneReadiness], queryKey);
   return useQuery({
-    queryKey: ["run-group-lane-readiness", devUserId] as const,
+    queryKey,
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     enabled,
   });
 }

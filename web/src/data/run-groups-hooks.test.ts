@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as zeroReads from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
@@ -137,18 +137,20 @@ describe("run group reads wait for their run group's changes", () => {
       provider: "gcpbatch", label: "GCP Batch", description: "private VM pair",
       acceptsDrafts: true, sizesBootDisk: true, canPrepare: false,
     };
-    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness")
-      .mockResolvedValueOnce({ lanes: [{ ...lane, ready: false, reason: "not ready: no check recorded" }] })
-      .mockResolvedValue({ lanes: [{ ...lane, ready: true, reason: null }] });
+    const pending = { lanes: [{ ...lane, ready: false, reason: "not ready: no check recorded" }] };
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue(pending);
     const { Wrapper } = liveWrapper();
     const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.lanes[0].ready).toBe(false);
     expect(streamSubjects()).toContain("lane_readiness");
-    await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    await act(async () => { emitChange(["lane_readiness"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockResolvedValue({ lanes: [{ ...lane, ready: true, reason: null }] });
+    await act(async () => { emitChange(["lane_readiness"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(view.result.current.data?.lanes[0].ready).toBe(true);
   });
 

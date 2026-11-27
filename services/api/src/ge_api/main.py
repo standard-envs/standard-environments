@@ -140,7 +140,11 @@ from ge_api.services.gateway_cleanup import (
     set_gateway_cleanup_starter,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
+from ge_api.services.live_changes import (
+    LANE_READINESS_SUBJECT,
+    LIVE_CHANNEL,
+    live_wakes,
+)
 from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.round_registry_ask import (
     ask_marked_beside,
@@ -183,7 +187,12 @@ configure_process_logging(logging.WARNING)
 
 
 def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) -> None:
-    """Deliver page and private worker subjects from the shared listener."""
+    """Scope readiness notices to this deployment and forward other subjects."""
+    kind, _, deployment = payload.partition(":")
+    if kind == LANE_READINESS_SUBJECT:
+        if deployment == get_settings().deployment:
+            live_wakes.notify(LANE_READINESS_SUBJECT)
+        return
     live_wakes.receive(connection, pid, channel, payload)
     worker_wakes.receive(connection, pid, channel, payload)
 

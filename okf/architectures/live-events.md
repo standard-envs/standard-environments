@@ -15,6 +15,7 @@ sources:
   - resource: "scripts/polling_guard/python.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
+  - resource: "services/api/migrations/versions/20261127_live_lane_readiness.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
@@ -44,6 +45,8 @@ covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - "services/api/migrations/versions/20261114_live_run_group_retry.py"
+  - "services/api/migrations/versions/20261127_live_lane_readiness.py"
+  - "web/src/data/run-groups-hooks.ts"
   - "services/api/migrations/versions/20261115_retry_state_missed_wakes.py"
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
@@ -206,9 +209,13 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   private notices silently, leaving the existing
   heartbeat cadence intact so a frame or connection closure cannot reveal private write
   timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.
-- The run launcher reads lane readiness when it opens, on window focus, and on submit, and
-  the API still refuses a launch on a lane that is not ready. GCP Batch reads the
-  current policy's last stored runner image check on those same reads.
+- Lane pickers read readiness on open and on a `lane_readiness` notice. They re-read once
+  when the stream first confirms the subject to cover any change since the picker opened.
+  Window focus alone starts no read. The benchmark launcher has a Recheck readiness button
+  and re-reads on submit. The API checks the selected lane before launch.
+- GCP Batch reads the selected policy's last stored runner image check. The API probes the
+  Docker daemon on a Local Docker readiness read and at submission. A daemon change sends
+  no notice, so reopen the picker or choose Recheck readiness in the benchmark launcher.
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
   re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
   on `scores`, which re-reads both because a drain can add a completed round. The two
@@ -451,6 +458,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `credentials`, `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages; since 2026-11-21 no web page subscribes to `skill2env`, which the API still sends |
 | `scores` | none | any signed-in viewer: the score drain finishing |
+| `lane_readiness` | none | any signed-in viewer: this deployment's runner policy selection or stored readiness result changed |
 | `docs` | none | any signed-in viewer: publication and public contributions |
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
@@ -459,6 +467,12 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted; `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+`20261127_live_lane_readiness` sends `lane_readiness:<deployment>` at commit from
+`runner_preparation_policies` and `runner_contract_checks`. A check sends the notice when
+its completion, refusal reason or binding to the selected policy changes. A pending claim
+or an update to the timestamp or digest alone sends nothing. The API's shared listener
+drops notices for other deployments and sends bare `lane_readiness` to its own subscribers.
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
 finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["stale"]`) is

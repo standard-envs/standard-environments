@@ -1,0 +1,40 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:42.666072Z"
+  kind: reread
+  status: pass
+  method: "Compared the lane readiness paragraphs and subject list against the runner policy and check writers, readiness route, PostgreSQL triggers, deployment-filtered API listener and shared picker hook. The other sections were not reread."
+  details: "Open pickers refresh on the committed GCP Batch verdict or policy selection for their deployment. Docker probes remain on readiness reads and submit."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:42.666072Z"
+  kind: reread
+  status: pass
+  method: "Compared the lane readiness paragraphs and subject list against the runner policy and check writers, readiness route, PostgreSQL triggers, deployment-filtered API listener and shared picker hook. The other sections were not reread."
+  details: "Open pickers refresh on the committed GCP Batch verdict or policy selection for their deployment. Docker probes remain on readiness reads and submit."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:42.666072Z"
+  kind: reread
+  status: pass
+  method: "Compared the lane readiness paragraphs and subject list against the runner policy and check writers, readiness route, PostgreSQL triggers, deployment-filtered API listener and shared picker hook. The other sections were not reread."
+  details: "Open pickers refresh on the committed GCP Batch verdict or policy selection for their deployment. Docker probes remain on readiness reads and submit."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:43.619703Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup description against docs_seed/run-setup.json, useExecutionLanes, and Recheck readiness in the benchmark launcher. The other guide descriptions were not reread."
+  details: "The Run setup guide explains live Batch readiness and where to recheck Local Docker."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:44.642014Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the live-events source reference and searched for lane readiness and runner policy. This change adds a picker event rather than a documentation event. Did not reread the persistence and API sections."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:45.616910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the temporal-orchestration source reference and searched for runner readiness. Only the picker wake was added. Did not reread the capacity model and admission sections."
