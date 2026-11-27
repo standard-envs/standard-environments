@@ -974,8 +974,9 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 Use latest version (`scope: "newer_versions"` on the same route) runs only the run's
 failed tasks whose `org/name` the benchmark now holds at a higher version, picked by the
 same newest-member rule (`newest_by_name` in `services/custom_benchmarks.py`, read with
-`member_rows_query` visibility), each newer version once per run; its rules are in
-run-submission.md's Run again section.
+`member_rows_query` visibility), each newer version once per run; a failed task the group
+Regrade grades on the newest version instead, or whose trial a regrade already grades, is
+left out (2026-11-27). Its rules are in run-submission.md's Run again section.
 
 ## Deleting a benchmark
 

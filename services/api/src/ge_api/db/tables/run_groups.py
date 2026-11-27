@@ -708,6 +708,10 @@ class RunGroupOperatorRetryRequest(Base):
     affected_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     created_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     skipped_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    # Regrades on another task version, which no slot can hold, so a replay names them.
+    regraded_job_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(sa.Uuid), nullable=False, server_default="{}"
+    )
     created_at: Mapped[datetime] = created_at()
 
 

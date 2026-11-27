@@ -4403,7 +4403,7 @@ async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
             "images": {"python:3.13-slim": "reg/python@sha256:" + "a" * 64},
         }
 
-    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", resolve)
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         json={"task_id": str(newer.task_id)},
@@ -4421,6 +4421,67 @@ async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
         },
     }
     assert [row.reference for row in retry.sandbox_images] == ["python:3.13-slim"]
+
+
+async def test_another_version_on_the_same_lane_takes_its_own_grader_resources(
+    client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A fix that gives its grader a GPU regrades with that GPU: on the source's lane,
+    the newer version's admission shapes the machine, not the old run's sandbox."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="admit-gpu"
+    )
+    source.environment = "gcpbatch"
+    source.output_dir = None
+    source.retained_output_ref = _remote_ref(source.job_id)
+    source.sandbox_project_id = "ge-sandbox"
+    source.sandbox_region = "us-central1"
+    source.sandbox_machine_type = "g2-standard-8"
+    source.sandbox_disk_gib = 120
+    source.sandbox_gpus = JobSandboxGpu.rows({"agent": {"count": 1, "types": ["T4"]}})
+    source.harbor_job_config = {
+        **source.harbor_job_config,
+        "agents": [{"name": "nop"}],
+        "n_attempts": 1,
+    }
+    await session.flush()
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    asked: list[dict[str, object]] = []
+
+    async def resolve(selection, *, task, **_kwargs):
+        """The newer version's gcpbatch admission, its verifier on a leased L4."""
+        asked.append(selection.model_dump(exclude_none=True))
+        return "gcpbatch", {
+            "project_id": selection.project_id,
+            "region": selection.region,
+            "machine_type": selection.machine_type,
+            "disk_gb": selection.disk_gb,
+            "gpus": {"verifier": {"count": 1, "types": ["L4"]}},
+        }
+
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(newer.task_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert [entry["provider"] for entry in asked] == ["gcpbatch"]
+    assert retry.environment == "gcpbatch"
+    assert (retry.sandbox_project_id, retry.sandbox_region) == (
+        "ge-sandbox",
+        "us-central1",
+    )
+    assert (retry.sandbox_machine_type, retry.sandbox_disk_gib) == (
+        "g2-standard-8",
+        120,
+    )
+    assert JobSandboxGpu.kwarg(retry.sandbox_gpus) == {
+        "verifier": {"count": 1, "types": ["L4"]}
+    }
 
 
 async def test_another_version_waits_on_the_publish_its_admission_started(
@@ -4448,7 +4509,7 @@ async def test_another_version_waits_on_the_publish_its_admission_started(
             environment="docker",
         )
 
-    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", pending)
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", pending)
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         json={"task_id": str(newer.task_id)},
@@ -6109,7 +6170,7 @@ async def test_a_dead_image_of_the_old_version_does_not_block_another_version(
         """Only the old version's image is gone."""
         return {gone}
 
-    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", resolve)
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
     previous = getattr(api_app.state, "image_liveness", None)
     api_app.state.image_liveness = liveness
     try:
@@ -7148,7 +7209,7 @@ def _admit_on(monkeypatch, admitted: list[str], kwargs: dict[str, object]) -> No
         admitted.append(selection.provider)
         return selection.provider, dict(kwargs)
 
-    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", admit)
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", admit)
 
     async def ready(*_args, **_kwargs) -> list[str]:
         """The named lane passes its live readiness check."""

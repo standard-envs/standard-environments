@@ -2555,8 +2555,8 @@ async def retry_grading_job(
         admitted, hold = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
         sandbox_images = columns["sandbox_images"]
-        if switched:
-            sandbox = {key: columns[key] for key in sandbox}
+        # A fix may give its grader a GPU, so its own admission sets the grader machine.
+        sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)
         if (images := admitted.get("source_build_images")) is not None:
             config["environment"] = {
@@ -4114,6 +4114,10 @@ async def active_task_job(
                 JobSubmission.task_id == task_id,
                 ~sa.exists().where(
                     RunGroupAttemptExecution.job_id == JobSubmission.job_id
+                ),
+                # A regrade of a slot's agent run is that group's, off any slot.
+                ~sa.exists().where(
+                    RunGroupAttemptExecution.job_id == JobSubmission.source_agent_job_id
                 ),
                 # Another judge's grading counts for nothing, so it blocks nothing.
                 JobSubmission.replaces_grade,

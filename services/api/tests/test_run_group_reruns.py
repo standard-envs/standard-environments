@@ -24,12 +24,15 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     Job,
     JobGatewayRoute,
+    JobProviderPhase,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupTask,
     Task,
     TaskShare,
+    Trial,
+    TrialReward,
     User,
     UserCredential,
 )
@@ -41,11 +44,19 @@ from ge_api.services.platform_catalogs import (
     store_platform_catalog,
 )
 from ge_api.services.run_group_retries import settled_failed_or_void_tasks
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
+from ge_api.services.trial_policy import regradable_trial
 from ge_api.testing import as_user, statement_binds, statement_log, worker_sessions
 from ge_core.adapters.model_catalogs import GatewayCatalogSource
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    VERIFIER_NOT_SCORED,
+)
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -58,13 +69,13 @@ def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
 
-async def _launch(client, benchmark_id: UUID, selection: dict, key: str) -> dict:
-    """POST a nop run group over the benchmark as its owner."""
-    response = await client.post(
-        "/run-groups",
-        json=_request(benchmark_id, selection, key),
-        headers=as_user(OWNER),
-    )
+async def _launch(
+    client, benchmark_id: UUID, selection: dict, key: str, **run: object
+) -> dict:
+    """POST a nop run group over the benchmark as its owner, *run* overriding fields."""
+    body = _request(benchmark_id, selection, key)
+    body["run"] = {**body["run"], **run}
+    response = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert response.status_code == 202, response.text
     return response.json()
 
@@ -1739,6 +1750,136 @@ async def test_an_archived_benchmark_offers_no_newer_version_and_keeps_its_state
         "can_run_again": False,
         "newer_version_task_ids": [],
     }
+
+
+async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
+    client, session, users
+) -> None:
+    """A failed slot whose agent kept its answer, or whose trial a regrade already
+    graded, is Regrade's: only the slot whose agent left no output reruns on the fix."""
+    benchmark_id, forks = await _custom_benchmark(session, count=3)
+    # One attempt, so each job ran for one slot, the only shape Regrade grades.
+    first = await _launch(
+        client, benchmark_id, {"mode": "all"}, "latest-regradable", n_attempts=1
+    )
+    await _finish(session, first)
+    jobs = await _jobs(first)
+    trials = []
+    for index, fork in enumerate(forks):
+        job_id = jobs[fork.task_id]
+        await _fail(session, job_id)
+        job = await session.get(JobSubmission, job_id)
+        job.failure_stage, job.failure_reason = "grader", "verifier_not_scored"
+        session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+        trial = _api_trial(job_id, fork, index, void=False)
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            ATTEMPT_OUTCOME_KEY: "failed",
+            ATTEMPT_FAILURE_KEY: {
+                "phase": "verifier",
+                "code": VERIFIER_NOT_SCORED,
+                "message": "[verifier] NOT SCORED",
+                "retryable": True,
+            },
+            **({"agent_result": {"n_input_tokens": 9}} if index != 1 else {}),
+        }
+        session.add(trial)
+        trials.append(trial)
+        if index == 0:  # the worker-local run tree a regrade reads
+            job.output_dir = f"/srv/ge/runs/{job_id}/jobs/{job_id}"
+            session.add(
+                JobProviderPhase(
+                    job_id=job_id,
+                    phase=LOCAL_SHIP_PHASE,
+                    provider=job.environment,
+                    external_job_name=str(job_id),
+                    output_digest=_digest(f"run-tree-{job_id}"),
+                )
+            )
+    await session.flush()
+    # The third slot kept no tree, but a trial-page regrade graded it before that.
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=forks[2].task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=trials[2].trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade.job_id, harbor_payload={}, n_total_trials=1))
+    graded = _api_trial(regrade.job_id, forks[2], 5, void=False)
+    session.add(graded)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=graded.trial_id,
+            dimension="reward",
+            value=1.0,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+    for fork in forks:
+        moved = await _repoint(session, fork)
+        if fork is forks[1]:
+            fixed = moved
+
+    offered = await _newer_ids(client, first)
+    latest = await _use_latest(client, first, "latest-regradable-again")
+
+    assert offered == [str(fixed.task_id)]
+    assert latest.status_code == 202, latest.text
+    assert [child["task_id"] for child in latest.json()["children"]] == [
+        str(fixed.task_id)
+    ]
+
+
+async def test_use_latest_version_reruns_an_agent_failure_regrade_does_not_take(
+    client, session, users
+) -> None:
+    """An agent-stage failure is rerun, not regraded, even when its trial kept an
+    answer the trial page could grade, so Use latest version still offers its fix."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    # One attempt, so its job ran for one slot, as a slot Regrade could take.
+    first = await _launch(
+        client, benchmark_id, {"mode": "all"}, "latest-agent-fail", n_attempts=1
+    )
+    await _finish(session, first)
+    job_id = (await _jobs(first))[forks[0].task_id]
+    await _fail(session, job_id)
+    job = await session.get(JobSubmission, job_id)
+    job.failure_stage, job.failure_reason = "agent", "agent_exit"
+    job.output_dir = f"/srv/ge/runs/{job_id}/jobs/{job_id}"
+    session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+    trial = _api_trial(job_id, forks[0], 0, void=True)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_result": {"n_input_tokens": 9},
+    }
+    session.add(trial)
+    session.add(
+        JobProviderPhase(
+            job_id=job_id,
+            phase=LOCAL_SHIP_PHASE,
+            provider=job.environment,
+            external_job_name=str(job_id),
+            output_digest=_digest(f"run-tree-{job_id}"),
+        )
+    )
+    await session.commit()
+    regradable = await session.scalar(
+        sa.select(regradable_trial(Trial)).where(Trial.trial_id == trial.trial_id)
+    )
+    fixed = await _repoint(session, forks[0])
+
+    offered = await _newer_ids(client, first)
+
+    assert regradable is True  # the trial page would regrade it
+    assert offered == [str(fixed.task_id)]
 
 
 async def test_use_latest_version_reruns_a_void_trial_whose_task_moved(

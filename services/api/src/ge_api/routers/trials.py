@@ -37,7 +37,6 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     JobSubmission,
-    Task,
     Trial,
     TrialAnalysis,
     TrialOutcome,
@@ -63,7 +62,6 @@ from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
     Page,
-    SandboxSelection,
     TrialAnalysisRead,
     TrialAnalysisReadiness,
     TrialAnalyzeRequest,
@@ -86,7 +84,6 @@ from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.job_logs import run_scrubber
 from ge_api.services.jobs import (
     JobSubmissionRefused,
-    image_publish_hold,
     judge_selectors_for_jobs,
     retry_grading_job,
 )
@@ -102,7 +99,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
 )
 from ge_api.services.runs import trial_reward_summaries
-from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+from ge_api.services.sandbox import version_admission
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.task_tree import (
     TaskTreeError,
@@ -933,28 +930,13 @@ async def retry_trial_grading(
         reasons := await remote_lane_reasons(request.environment, services, session)
     ):
         raise HTTPException(status_code=409, detail="; ".join(reasons))
-
-    async def admit_version(
-        task: Task, selection: dict[str, Any]
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Admit a task version on a lane as a fresh run would: its sandbox kwargs, and
-        the hold on the publish an unpublished image starts."""
-        # Any user's regrade may start it, as any retry may: the principal chose this,
-        # and a publish only records an org's images or builds them from its catalog.
-        try:
-            _, kwargs = await resolve_sandbox(
-                SandboxSelection.model_validate(selection),
-                settings=services.settings,
-                storage=services.storage,
-                task=task,
-                session=session,
-                image_publisher=image_publisher,
-                image_liveness=image_liveness,
-            )
-        except ImagePublishPending as exc:
-            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
-        return kwargs, {}
-
+    admit_version = version_admission(
+        session,
+        settings=services.settings,
+        storage=services.storage,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
+    )
     try:
         job = await retry_grading_job(
             session,

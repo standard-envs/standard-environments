@@ -1963,7 +1963,7 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 
   expect(await screen.findByText(/estimated \$2\.97 for 9 runs/)).toBeInTheDocument();
   expect(
-    screen.getByText("7 failed at grading; grades them again without running the agent"),
+    screen.getByText("7 failed at grading; grades them again on the newest version without running the agent"),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Regrade" }));

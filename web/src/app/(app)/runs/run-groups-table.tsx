@@ -994,7 +994,7 @@ function GroupRow({
                         {regrade.isPending ? "Regrading…" : "Regrade"}
                       </button> : null}
                       <span className="text-muted">
-                        {regradableCount} failed at grading; grades them again without running the agent
+                        {regradableCount} failed at grading; grades them again on the newest version without running the agent
                       </span>
                     </>
                   ) : null}
