@@ -1286,6 +1286,8 @@ async def test_a_publish_whose_drain_follows_a_campaign_marks_its_boards_first(
         session_scope=committed_session_scope(isolated_engine),
         allow_legacy_unclassified=True,
     )
+    # The order is checked in-transaction: `lock_order.reach` raises on marks after
+    # campaigns, so the old order fails here without a competing lock holder.
     report = await publisher.publish(await validated_import(fixture, tmp_path / "keep"))
     assert report.status == "accepted"
     # Claimed until the publish's deferred follow moved it, after the board marks.
