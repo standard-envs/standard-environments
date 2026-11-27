@@ -269,10 +269,13 @@ def _replay(session, boards, engine) -> Writer:
         reasoning_efforts=("medium",),
     )
     candidate = results._TrialCandidate({"id": str(boards.bare.trial_id)}, evidence)
-    job = Job(job_id=uuid4(), harbor_payload={})
-    return partial(
-        results._backfill_replayed_usage, session, job, [candidate], None, None
-    )
+
+    async def replay() -> None:
+        """Replay a receipt of the stored job that ran the trial."""
+        job = await session.get_one(Job, boards.bare.job_id)
+        await results._backfill_replayed_usage(session, job, [candidate], None, None)
+
+    return replay
 
 
 def _backfill(session, boards, engine) -> Writer:

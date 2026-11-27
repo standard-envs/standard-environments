@@ -228,8 +228,8 @@ async def backfill_reasoning_efforts(
                     await session.commit()
         done += len(rows)
         cursor = rows[-1].trial_id
-    # One wake for the whole call, after the rows' own commits; a call that fails
-    # part way sends none, so its committed levels show at a page's next read.
+    # One wake per call, after the rows' own commits, even if reads failed; a call
+    # that raises sends none, so its committed levels show at a page's next read.
     await notify_leaderboard_pages(session, configs=labelled)
     await session.commit()
     more = await session.scalar(

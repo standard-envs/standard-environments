@@ -78,3 +78,10 @@
   status: pass
   method: "Reread the changed Closest incomplete round refresh sentence against useDatasetLeaderboard in web/src/data/hooks.ts (one subscription for both sections on leaderboard:<dataset id>, and on scores while either section says scores are updating; refetchOnWindowFocus false) and the notify_leaderboard_pages callers that send the same subject, code as at 60325bcd27. It matches. The rest of the note, including #2867's Library sentences, was not read."
   details: "The panel's refresh sentence now counts the writers' wake beside the header build."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:55:29.751998Z"
+  kind: reread
+  status: pass
+  method: "Reread the round 2 passage on the stored-row lookups and the backfill wake, on the text this commit carries: the index sentence against the two indexes and primary key in db/tables/stored_rounds.py; the backfill sentences against backfill_reasoning_efforts and _store in reasoning_effort_backfill.py, notify_leaderboard_pages in live_changes.py and the reasoning-efforts command's exit in cli.py. The row count and timings are copied from the team orchestrator's read-only production run of 2026-11-27 and were not re-run by this seat. Not measured: the configuration lookup. The rest of the note was not read."
+  details: "Added the contributor lookup's production timing; only a backfill call that raises sends no wake."

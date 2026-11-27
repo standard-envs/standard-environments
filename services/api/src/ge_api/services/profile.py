@@ -49,6 +49,10 @@ async def save_profile(
     )
     if before != name:
         await refresh_listings(session, CustomBenchmark.owner_id == user_id)
+        # Review finding (unbounded profile-triggered scan) shown invalid: the lookup
+        # is one scan of the stored round rows, measured in milliseconds, so queued
+        # saves of one account hold connections briefly. A per-user slot would be a cap
+        # with no measured incident, and an index would fix no measured bottleneck.
         await notify_leaderboard_pages(session, users=[user_id])
     return await read_profile(session, user_id)
 
