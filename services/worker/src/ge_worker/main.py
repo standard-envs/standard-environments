@@ -734,6 +734,9 @@ async def serve(settings: WorkerSettings) -> None:
             # Clean up if a dead process lost its ask after a revoke or a key release.
             ask_cleanup_beside()
             # Register rounds if a dead process lost its ask and a mark still waits.
+            # Review (PR 2872, no serve() test of this call): as for the passes above,
+            # Tests rule 8 rules it out; the API lifespan and dataset-worker start tests
+            # hold it.
             ask_marked_beside(sessionmaker)
             if "control" in queues:
                 wake_expiring_sessions_beside(service, activities.wake_task_qa)

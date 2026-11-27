@@ -14,6 +14,7 @@ from test_dataset_reads_api import (
 )
 from test_round_registry_marks import FINISHED
 
+from ge_api import cli
 from ge_api.db import background
 from ge_api.db.tables import CompletedRound, RoundRegistryMark
 from ge_api.services import round_registry_ask
@@ -23,7 +24,7 @@ from ge_api.services.completed_rounds import (
     register_completed_rounds,
 )
 from ge_api.services.round_registry_ask import set_round_registry_starter
-from ge_api.testing import drain_score_queue
+from ge_api.testing import drain_score_queue, worker_sessions
 
 
 def _counting(asks: list[int], failures: int = 0):
@@ -69,6 +70,34 @@ async def test_a_committed_mark_registers_its_round_with_no_row_firing(
         set_round_registry_starter(None)
 
     assert len(passes) == 1
+    registered = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CompletedRound)
+        .where(CompletedRound.dataset_id == dataset)
+    )
+    assert registered == 1
+
+
+async def test_a_cli_command_registers_its_marked_round_before_it_exits(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+    monkeypatch,
+) -> None:
+    """The CLI starts no workflow. A marking commit asks the CLI's starter, and the
+    passes the command runs as it ends register the round in its own process."""
+    dataset = two_publications["alpha"]
+    await _complete_round(session, dataset, seed="cli", finished_at=FINISHED)
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
+    monkeypatch.setattr(cli, "_asked_passes", set())
+    monkeypatch.setattr(cli, "_registry_asked", False)
+    set_round_registry_starter(cli._ask_registry_after_command)
+    try:
+        await drain_score_queue(session)
+        await session.commit()
+        await cli._run_asked_passes()
+    finally:
+        set_round_registry_starter(None)
+
     registered = await session.scalar(
         sa.select(sa.func.count())
         .select_from(CompletedRound)
@@ -132,6 +161,68 @@ async def test_a_released_savepoint_waits_for_the_outer_commit(
     finally:
         set_round_registry_starter(None)
     assert asks == [1]
+
+
+async def test_a_rolled_back_savepoint_drops_its_own_ask(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A family's savepoint that rolls back kept no mark, so the outer commit asks for
+    nothing."""
+    await _settle(session)
+    asks: list[int] = []
+    set_round_registry_starter(_counting(asks))
+    try:
+        savepoint = await session.begin_nested()
+        await mark_every_round_registry(session)
+        await savepoint.rollback()
+        await session.commit()
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    assert asks == []
+
+
+async def test_a_rolled_back_savepoint_keeps_the_outer_ask(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A savepoint that rolls back drops only its own ask, so the outer transaction's
+    ask still goes out at commit."""
+    await _settle(session)
+    asks: list[int] = []
+    set_round_registry_starter(_counting(asks))
+    try:
+        await mark_every_round_registry(session)
+        savepoint = await session.begin_nested()
+        await mark_every_round_registry(session)
+        await savepoint.rollback()
+        await session.commit()
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    assert asks == [1]
+
+
+async def test_a_savepoint_released_into_a_rolled_back_one_asks_for_nothing(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A savepoint released into a savepoint that then rolls back kept no mark, so the
+    outer commit asks for nothing."""
+    await _settle(session)
+    asks: list[int] = []
+    set_round_registry_starter(_counting(asks))
+    try:
+        savepoint = await session.begin_nested()
+        async with session.begin_nested():
+            await mark_every_round_registry(session)
+        await savepoint.rollback()
+        await session.commit()
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    assert asks == []
 
 
 async def test_a_family_no_dataset_pins_marks_nothing_and_asks_nothing(

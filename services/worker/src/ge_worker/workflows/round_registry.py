@@ -41,6 +41,10 @@ class RoundRegistryWorkflow:
     async def run(self, request: RoundRegistryInput) -> None:
         """Wait out the gap and register, until a pass saw no ask."""
         while True:
+            # Review finding (Codex Security P2) shown invalid: asks grow one run's
+            # history, but no incident on this workflow backs a cap (Code rule 12).
+            # A run the server ends at its hard limit leaves its marks, as a lost ask
+            # does, for the next mark's pass or the next process start.
             if workflow.info().is_continue_as_new_suggested():
                 workflow.continue_as_new(request)
             await workflow.sleep(REGISTRY_GAP)

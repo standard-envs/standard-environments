@@ -137,3 +137,17 @@
   status: pass
   method: "After the rebase onto #2859, read the score-projection sentence naming the round registry sweep against score_projection (projected and skipped families mark), harbor_dataset_publish (the publish marks itself through mark_dataset_round_registry, which asks) and round_registry_ask (the marking commit asks for the next pass). The rest of the note was not re-read."
   details: "Merged #2859's sentence (the drain marks families it projects or skips, and a publish marks itself) with this branch's: the round registry sweep has no row, and the commit that marks asks for its next pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T10:18:34.397033Z"
+  kind: reread
+  status: pass
+  method: "PR 2872 review round 1: read the Completed rounds have stored ids latency and recovery sentences against round_registry.py (asked is cleared before the pass, then one more full REGISTRY_GAP when an ask arrived during it), round_registry_ask.py (start_round_registry, ask_marked_beside) and temporal_control.py (start_round_registry on the deployment's own Temporal), plus CONTRIBUTING.md's local backend on shared Cloud SQL with GE_TEMPORAL__ENDPOINT=localhost:7233. The rest of the note was not re-read."
+  details: "A mark committed while a pass runs waits for that pass to end and then the full 5 minutes; a local API on the shared database without its workers asks its own Temporal, where no control worker runs, so its marks wait for the hosted deployment's next mark's pass or process start."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T10:18:35.343350Z"
+  kind: reread
+  status: pass
+  method: "PR 2872 review round 1: read the Round registry section against round_registry.py (the loop clears asked before the activity and sleeps REGISTRY_GAP before the next pass) and against round_registry_ask.py and db/session.py (request_round_registry records the innermost transaction; the after_soft_rollback listener calls forget_rolled_back, which drops the asks at or under the rolled-back transaction; the outermost after_commit starts the workflow when any ask remains). Other sections were not re-read."
+  details: "Says a mark committed during a pass waits for that pass to end and then the full gap, and that a rollback drops the asks of the transaction or savepoint that rolled back along with any savepoint released into it."

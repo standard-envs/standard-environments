@@ -9,13 +9,14 @@ from functools import partial
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session, SessionTransaction
 
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.tables import RoundRegistryMark
 
 logger = logging.getLogger(__name__)
 
-#: The session.info key a transaction sets to ask for a registry pass once it commits.
+#: The session.info key holding each transaction that asked for a pass at its commit.
 REGISTRY_KEY = "ge_round_registry"
 #: Names a failed ask's retry in logs and keys it, so a process runs one retry at once.
 RETRY = "round registry ask retry"
@@ -32,7 +33,25 @@ def set_round_registry_starter(starter: Callable[[], Awaitable[None]] | None) ->
 
 def request_round_registry(session: AsyncSession) -> None:
     """Ask for a registry pass once this session's outermost commit succeeds."""
-    session.sync_session.info[REGISTRY_KEY] = True
+    sync = session.sync_session
+    owner = sync.get_nested_transaction() or sync.get_transaction()
+    sync.info.setdefault(REGISTRY_KEY, set()).add(owner)
+
+
+def forget_rolled_back(session: Session, ended: SessionTransaction) -> None:
+    """Drop the asks of *ended*, which just rolled back, and of savepoints inside it."""
+    asks = session.info.get(REGISTRY_KEY)
+    if asks is not None:
+        asks.difference_update({owner for owner in asks if _within(owner, ended)})
+
+
+def _within(owner: SessionTransaction | None, ended: SessionTransaction) -> bool:
+    """Whether *owner* is *ended* or a savepoint opened inside it."""
+    while owner is not None:
+        if owner is ended:
+            return True
+        owner = owner.parent
+    return False
 
 
 def start_round_registry() -> None:
@@ -90,6 +109,7 @@ __all__ = [
     "START_PASS",
     "ask_marked_beside",
     "ask_when_marked",
+    "forget_rolled_back",
     "marks_wait",
     "request_round_registry",
     "set_round_registry_starter",

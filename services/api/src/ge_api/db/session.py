@@ -341,14 +341,13 @@ def _start_round_registry_after_commit(session: Session) -> None:
         start_round_registry()
 
 
-@event.listens_for(Session, "after_rollback")
-def _forget_round_registry(session: Session) -> None:
-    """A rolled-back transaction marked nothing, so it asks for nothing."""
-    from ge_api.services.round_registry_ask import REGISTRY_KEY
+@event.listens_for(Session, "after_soft_rollback")
+def _forget_round_registry(session: Session, previous: SessionTransaction) -> None:
+    """A rolled-back savepoint drops its asks and those of savepoints inside it; the
+    outermost rollback drops all."""
+    from ge_api.services.round_registry_ask import forget_rolled_back
 
-    # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
-    if session.get_nested_transaction() is None:
-        session.info.pop(REGISTRY_KEY, None)
+    forget_rolled_back(session, previous)
 
 
 @event.listens_for(Session, "after_commit")
