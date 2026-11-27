@@ -56,8 +56,8 @@ def _lock_events(seen) -> list[tuple[str, str, list[UUID]]]:
 async def test_a_close_locks_its_campaigns_in_one_sorted_pass_before_any_tile(
     own_campaign, holders, client, session, users, fake_catalogs
 ) -> None:
-    """A close locks its own and the carrying campaigns in one FOR UPDATE before any
-    tile, even if another benchmark still shares it or this one has no live campaign."""
+    """A close locks its own and carrying campaigns in one sorted pass before any tile
+    (FOR UPDATE with live campaigns of its own, else FOR NO KEY UPDATE)."""
     campaign_id, _, held = await _held_by(client, session, fake_catalogs, holders)
     holder = held[0]
     touched, own_id = UUID(str(campaign_id)), None
@@ -76,7 +76,8 @@ async def test_a_close_locks_its_campaigns_in_one_sorted_pass_before_any_tile(
     first_tile = kinds.index("tile")
     before, after = events[:first_tile], events[first_tile:]
     ids = [touched] if own_id is None else [touched, own_id]
-    assert before == [("campaign", "FOR UPDATE", sorted(ids))]
+    mode = "FOR UPDATE" if own_campaign else "FOR NO KEY UPDATE"
+    assert before == [("campaign", mode, sorted(ids))]
     held = {i for _, _, locked in before for i in locked}
     assert all(set(locked) <= held for kind, _, locked in after if kind == "campaign")
 

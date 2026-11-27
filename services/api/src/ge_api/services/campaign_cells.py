@@ -813,7 +813,7 @@ async def follow_jobs(
     unfenced_return: sa.ColumnElement[bool] | None = None,
 ) -> set[UUID]:
     """Recompute the cells these jobs or task families touch, locking campaigns before
-    tiles; *extra* campaigns and withdrawals take FOR UPDATE."""
+    tiles; *extra* campaigns take FOR UPDATE and withdrawals FOR NO KEY UPDATE."""
     # campaigns uses this module for recount and the returned-tile precedence read.
     from ge_api.services.campaigns import adopt_follow_tiles, follow_score_candidates
 
@@ -921,7 +921,9 @@ async def follow_jobs(
     )
     if not (ordinary or candidates):
         if withdrawing:
-            await lock_campaigns(session, setup_campaigns | set(extra), ending=True)
+            await lock_campaigns(
+                session, setup_campaigns | set(extra), ending=bool(extra)
+            )
         return setup_campaigns
     touched_campaigns = {campaign_id for campaign_id, _ in ordinary | candidates.keys()}
     if extra or withdrawing:
@@ -930,7 +932,7 @@ async def follow_jobs(
         locked_campaigns = touched_campaigns | set(extra)
         if withdrawing:
             locked_campaigns |= setup_campaigns
-        await lock_campaigns(session, locked_campaigns, ending=True)
+        await lock_campaigns(session, locked_campaigns, ending=bool(extra))
     else:
         # Key-share every campaign of any status before any tile, as a join does;
         # the recount upgrades it after the tiles, as the sweep's recount does.
@@ -1306,7 +1308,7 @@ async def follow_queued_jobs(
     adding: bool = False,
 ) -> bool:
     """Follow queued jobs in savepoints, writing an ask on failure; *extra* campaigns
-    and withdrawals lock FOR UPDATE, and when *adding* get added members (True)."""
+    lock FOR UPDATE, withdrawals FOR NO KEY UPDATE, and *adding* appends (True)."""
     if not job_ids and not extra and not families:
         return False
     campaigns: set[UUID] = set()
@@ -1322,7 +1324,7 @@ async def follow_queued_jobs(
                 # An *extra* campaign upgraded from a weaker lock later would deadlock
                 # with a sweep's key share, so it is taken FOR UPDATE at once.
                 await lock_campaigns(
-                    session, campaigns | set(extra), ending=bool(extra) or withdrawing
+                    session, campaigns | set(extra), ending=bool(extra)
                 )
                 # Before the recount, so a queued score that finishes the last old tile
                 # cannot complete the campaign on the total the add is about to grow.

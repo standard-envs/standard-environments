@@ -14,7 +14,7 @@ import test_private_round_completion_api as private_api
 import test_round_completion_api as round_api
 from test_campaign_carried_follow import _drop_member, _members
 from test_campaign_follow_asks import _committed
-from test_campaigns_api import ADMIN
+from test_campaigns_api import ADMIN, OTHER, _range
 from test_private_round_completion_api import _newer_version
 from test_transaction_lock_order import _waits_on_a_lock
 
@@ -30,10 +30,12 @@ from ge_api.services import (
     benchmark_publishing,
     campaign_cells,
     campaign_follow_asks,
+    campaigns,
 )
-from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.custom_benchmarks import append_owned_tasks, repoint_members
 from ge_api.testing import as_user
-from ge_core.models.task import TaskVisibility
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 _ACTOR: ContextVar[str | None] = ContextVar("withdrawal_actor", default=None)
@@ -68,19 +70,21 @@ async def _scene(client, api_app, isolated_engine, monkeypatch, fake_catalogs):
     return factory, campaign_id, benchmark_id, members, old_id, before
 
 
-async def _publish_holder(client, factory, task_id: UUID) -> UUID:
-    """Create and publish a second benchmark through the owner's real API."""
+async def _publish_holder(client, factory, *task_ids: UUID) -> UUID:
+    """Create and publish a benchmark holding *task_ids* through the real API."""
+    tasks_payload = []
     async with factory() as seed:
-        task = await seed.get_one(Task, task_id)
-        assert task.contributor_id == ADMIN
-        digest = task.digest
+        for task_id in task_ids:
+            task = await seed.get_one(Task, task_id)
+            assert task.contributor_id == ADMIN
+            tasks_payload.append({"task_id": str(task_id), "digest": task.digest})
     created = await client.post(
         "/custom-benchmarks",
         json={
             "name": f"other-withdrawal-{uuid4().hex}",
             "domain_keys": ["software_computing"],
             "capability_keys": ["coding_software_maintenance"],
-            "tasks": [{"task_id": str(task_id), "digest": digest}],
+            "tasks": tasks_payload,
         },
         headers=as_user(ADMIN),
     )
@@ -331,11 +335,11 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
     monkeypatch.setattr(benchmark_publishing, "publication_changed", pause_close)
 
     def sent(_connection, _cursor, statement, *_args):
-        """Observe the replay's actual campaign FOR UPDATE request."""
+        """Observe the replay's actual campaign lock request."""
         if (
             _ACTOR.get() == "replay"
             and "FROM campaigns" in statement
-            and "FOR UPDATE" in statement
+            and ("FOR NO KEY UPDATE" in statement or "FOR UPDATE" in statement)
         ):
             replay_lock.set()
 
@@ -408,3 +412,186 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
         assert await check.get(CampaignFollowAsk, ask_id) is None
     await _assert_reopened(factory, campaign_id, old_id, before)
     assert waited and replay_lock.is_set(), "replay skipped the campaign lock"
+
+
+async def test_family_withdrawal_replay_does_not_deadlock_with_an_in_flight_join(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+):
+    """A family withdrawal replay takes FOR NO KEY UPDATE so an in-flight join's FK
+    key share and post-launch family projection both commit without a 40P01 deadlock."""
+    captured_runs: list[dict] = []
+    real_plan_run = convert_api._plan_run
+
+    async def capture_plan_run(client, url, params):
+        """Record the campaign setup's run payload for the concurrent join."""
+        run = await real_plan_run(client, url, params)
+        captured_runs.append(run)
+        return run
+
+    monkeypatch.setattr(convert_api, "_plan_run", capture_plan_run)
+    factory, campaign_id, source, members, old_id, before = await _scene(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    assert captured_runs, "failed to capture campaign join run payload"
+    join_run = captured_runs[-1]
+
+    async with factory() as seed:
+        old = await seed.get_one(Task, old_id)
+        open_task = Task(
+            org=old.org,
+            name=f"join-open-{uuid4().hex[:6]}",
+            version=1,
+            digest="sha256:" + uuid4().hex * 2,
+            archive_digest="sha256:" + uuid4().hex * 2,
+            contributor_id=ADMIN,
+            title="Open join task",
+            domain="testing",
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+        seed.add(open_task)
+        await seed.flush()
+        open_id = open_task.task_id
+        open_family = (open_task.org, open_task.name)
+        old_family = (old.org, old.name)
+        await append_owned_tasks(
+            seed,
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            source,
+            [(open_id, open_task.digest)],
+        )
+        await seed.commit()
+
+    async with factory() as check:
+        open_tile = await check.get_one(CampaignTask, (campaign_id, open_id))
+        assert open_tile.state == "open"
+        open_ordinal = open_tile.ordinal
+        _, updated_members = await _members(check, campaign_id)
+
+    holder = await _publish_holder(client, factory, old_id, open_id)
+    await _drop_member(client, source, updated_members, old_id)
+
+    async def fail_follow(*_args, **_kwargs):
+        """Leave holder's close follow in a durable multi-family ask."""
+        raise RuntimeError("follow interrupted")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(campaign_cells, "follow_jobs", fail_follow)
+        closed = await client.post(
+            f"/custom-benchmarks/{holder}/unpublish", headers=as_user(ADMIN)
+        )
+        assert closed.status_code == 200, closed.text
+
+    async with factory() as seed:
+        asks = list(await seed.scalars(sa.select(CampaignFollowAsk)))
+        [ask] = [
+            item
+            for item in asks
+            if {old_family, open_family}
+            <= set(zip(item.family_orgs, item.family_names, strict=True))
+        ]
+        ask_id = ask.ask_id
+
+    join_launched, release_join, replay_locked_families = (
+        asyncio.Event() for _ in range(3)
+    )
+    real_launched_snapshot = campaigns._launched_snapshot
+    real_lock_families = campaign_follow_asks.lock_families
+
+    async def pause_after_launch(session, group):
+        """Pause the join after launch's RunGroup insert holds FK FOR KEY SHARE."""
+        result = await real_launched_snapshot(session, group)
+        if _ACTOR.get() == "join" and not join_launched.is_set():
+            join_launched.set()
+            await release_join.wait()
+        return result
+
+    async def note_replay_families(session, families):
+        """Signal once the replay holds both family locks before follow_jobs."""
+        await real_lock_families(session, families)
+        if _ACTOR.get() == "replay":
+            replay_locked_families.set()
+
+    monkeypatch.setattr(campaigns, "_launched_snapshot", pause_after_launch)
+    monkeypatch.setattr(campaign_follow_asks, "lock_families", note_replay_families)
+
+    async def run_join():
+        """Join the campaign on the open tile through the real HTTP route."""
+        token = _ACTOR.set("join")
+        try:
+            return await client.post(
+                f"/campaigns/{campaign_id}/joins",
+                json=_range(join_run, open_ordinal, open_ordinal, "join-68exvy"),
+                headers=as_user(OTHER),
+            )
+        finally:
+            _ACTOR.reset(token)
+
+    async def run_replay():
+        """Replay the multi-family withdrawal ask in its own worker transaction."""
+        token = _ACTOR.set("replay")
+        try:
+            async with factory() as session, session.begin():
+                await campaign_follow_asks.finish_ask(session, ask_id)
+        finally:
+            _ACTOR.reset(token)
+
+    join_task = asyncio.create_task(run_join())
+    replay_task: asyncio.Task | None = None
+    lock_probe: asyncio.Task | None = None
+    try:
+        await asyncio.wait_for(join_launched.wait(), 20)
+        replay_task = asyncio.create_task(run_replay())
+        await asyncio.wait_for(replay_locked_families.wait(), 20)
+        lock_probe = asyncio.create_task(_wait_for_lock(factory, replay_task))
+        await asyncio.wait(
+            (replay_task, lock_probe),
+            return_when=asyncio.FIRST_COMPLETED,
+            timeout=20,
+        )
+        release_join.set()
+        join_response = await asyncio.wait_for(join_task, 30)
+        await asyncio.wait_for(replay_task, 30)
+    finally:
+        release_join.set()
+        for task in (lock_probe, join_task, replay_task):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(
+            *(t for t in (lock_probe, join_task, replay_task) if t is not None),
+            return_exceptions=True,
+        )
+
+    assert join_launched.is_set() and replay_locked_families.is_set()
+    assert join_response.status_code == 202, join_response.text
+    async with factory() as check:
+        assert await check.get(CampaignFollowAsk, ask_id) is None
+        reopened = await check.get_one(CampaignTask, (campaign_id, old_id))
+        assert (reopened.state, reopened.trial_id) == ("open", None)
+        joined_tile = await check.get_one(CampaignTask, (campaign_id, open_id))
+        assert joined_tile.state in ("claimed", "running")
+        assert joined_tile.group_id is not None
+        campaign = await check.get_one(Campaign, campaign_id)
+        assert campaign.finished_count == before - 1
+        counts_after = (
+            campaign.finished_count,
+            campaign.running_count,
+            campaign.claimed_count,
+            campaign.contributor_count,
+            campaign.score_so_far,
+        )
+        await campaign_cells.recount_campaigns(
+            check, {campaign_id}, ask_for_publish=False
+        )
+        await check.flush()
+        check.expire_all()
+        recounted = await check.get_one(Campaign, campaign_id)
+        assert (
+            recounted.finished_count,
+            recounted.running_count,
+            recounted.claimed_count,
+            recounted.contributor_count,
+            recounted.score_so_far,
+        ) == counts_after
+        await check.rollback()
