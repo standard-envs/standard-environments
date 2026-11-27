@@ -281,7 +281,21 @@ async def create_dataset_group(
     )
     session.add(row)
     await session.flush()
+    await _notify_definition(session, row)
     return _read(row, principal, await _members(session, dataset_id, principal))
+
+
+async def _notify_definition(session: AsyncSession, row: LeaderboardGroup) -> None:
+    """Wake the dataset's public readers or this personal group's creator."""
+    from ge_api.services.live_changes import notify_comparison_definition
+
+    assert row.dataset_id is not None
+    await notify_comparison_definition(
+        session,
+        row.dataset_id,
+        public=row.kind == "public",
+        recipients=(row.created_by,) if row.created_by is not None else (),
+    )
 
 
 async def _completed_models(
@@ -370,6 +384,7 @@ async def publish_campaign_group(
             return None
         row.definition = extended
         await session.flush()
+        await _notify_definition(session, row)
         return row.group_id
     current = await read_dataset_groups(session, dataset_id, _PUBLISHER)
     choices = [*await _completed_models(session, dataset_id), model]
@@ -398,6 +413,7 @@ async def publish_campaign_group(
     created.system_key = COMMUNITY_KEY
     session.add(created)
     await session.flush()
+    await _notify_definition(session, created)
     return group.group_id
 
 
@@ -422,9 +438,14 @@ async def update_dataset_group(
     others = [g for g in current.groups if g.group_id != group_id]
     _validate(current, body.group, [g for g in others if g.kind == row.kind])
     # An unavailable group keeps its stored definition, which the viewer cannot see.
+    changed = False
     if not body.group.unavailable:
-        row.definition = stored_definition(body.group, current.tasks)
+        definition = stored_definition(body.group, current.tasks)
+        changed = row.definition != definition
+        row.definition = definition
     await session.flush()
+    if changed:
+        await _notify_definition(session, row)
     return _read(row, principal, await _members(session, dataset_id, principal))
 
 
@@ -438,6 +459,7 @@ async def delete_dataset_group(
         raise DatasetGroupForbidden("only an admin can remove a public group")
     await session.delete(row)
     await session.flush()
+    await _notify_definition(session, row)
 
 
 async def _score(

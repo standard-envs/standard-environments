@@ -262,6 +262,8 @@ function CustomBenchmarkDetailView({
   const archived = data?.archivedAt != null;
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
+  // The detail cannot distinguish an explicit View grant from public or operator access.
+  const keepComparisonFocus = !owned && (capabilities.isAdmin || (published && !data?.canEdit));
   const mayManage = !!data && (data.canShare ?? (capabilities.isAdmin || data.ownerId === identity.userId));
   // A chat reads a benchmark as its owner does, so a person it is only shared with gets no tab.
   // Review note: Refine reads `qaMine`, which already requires `qaAccess.shown`, so it is
@@ -559,11 +561,11 @@ function CustomBenchmarkDetailView({
               </ViewShown.Provider>
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} keepComparisonFocus={keepComparisonFocus} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} /> : null}
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} keepComparisonFocus={keepComparisonFocus} /> : null}
       {view === "runs" ? (
             <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
           ) : null}

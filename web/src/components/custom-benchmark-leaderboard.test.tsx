@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import { BUILDING_PAGE, fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
-import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
@@ -12,6 +12,7 @@ import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
+import { useLeaderboardComparison } from "./leaderboard-group-bar";
 
 const ID = "11111111-0000-4000-8000-0000000000aa";
 const CURRENT = `sha256:${"a".repeat(64)}`;
@@ -84,6 +85,56 @@ it("shows Building for a group with no stored page, and reads it again once the 
   await act(async () => { emitChange([`leaderboard:${ID}`]); });
   expect(await screen.findAllByText("0.1400")).toHaveLength(2);
   expect(screen.queryByText(BUILDING_PAGE)).toBeNull();
+});
+
+/** Use the Standard comparison hook for a Library dataset without a Zero page. */
+function LibraryComparison() {
+  const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "dataset", devUserId: "owner" });
+  return <output>{comparison.effectiveGroupId ?? "No saved comparison"}</output>;
+}
+
+it("reads the Standard group list when the first and last Library comparisons change", async () => {
+  installFakeEventSource();
+  let groups = groupSettings().groups.slice(0, 0);
+  const list = vi.fn(() => ({ ...groupSettings(), groups }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith("/groups") ? list() : page()))));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<LiveQueryProvider client={client}><LibraryComparison /></LiveQueryProvider>);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  expect(screen.getByText("No saved comparison")).toBeInTheDocument();
+
+  groups = groupSettings().groups.slice(0, 1);
+  await act(async () => {
+    FakeSource.instances.at(-1)?.changed([`comparison_definition:${ID}`]);
+  });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(groups[0].group_id)).toBeInTheDocument();
+
+  groups = [];
+  await act(async () => {
+    FakeSource.instances.at(-1)?.changed([`comparison_definition:${ID}`]);
+  });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  expect(await screen.findByText("No saved comparison")).toBeInTheDocument();
+});
+
+it("reads an already shown Standard REST page when its stored page changes", async () => {
+  installFakeEventSource();
+  let answer = page();
+  const scores = vi.fn(() => answer);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
+    /\/groups\/summary$/.test(url) ? groupSettings() : scores(),
+  ))));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<LiveQueryProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></LiveQueryProvider>);
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
+  answer = page({ items: [row({ mean_score: 0.42 })] });
+  await act(async () => {
+    FakeSource.instances.at(-1)?.changed([`leaderboard:${ID}`]);
+  });
+  await waitFor(() => expect(scores).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.4200");
 });
 
 it("offers Complete this round for a partly covered round on the current revision only", /** A new run joins the current revision, so a historical one offers no round. */ async () => {

@@ -3,8 +3,8 @@
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
-import { useBuildingWake } from "@/lib/live-events";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
@@ -18,7 +18,7 @@ import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGr
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [], completeEvidence = false }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -32,6 +32,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   sort?: readonly string[];
   /** Analyze derives its targets from every row's evidence. */
   completeEvidence?: boolean;
+  keepComparisonFocus?: boolean;
 }) {
   const queryClient = useQueryClient();
   const owner = GROUP_OWNERS[ownerKind];
@@ -70,16 +71,24 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
   // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
+  const summaryKey = [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
   const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
-    queryKey: [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
+    queryKey: summaryKey,
     placeholderData: /** Retain the prior summary only for this owner. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) ? previous : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
     enabled,
   });
+  // First and last groups cannot rely on a stored page to refresh the list.
+  const summaryWake = enabled && revision === null;
+  useLiveSubjects([
+    summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
+    summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),
+  ], summaryKey);
+  const summaryRefusal = accessFailure(groupsQuery.error) ? groupsQuery.error : null;
   const refetchSummary = groupsQuery.refetch;
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
-  useEffect(/** Read the groups summary again when the shown page changes. */ () => { if (enabled && changedAt) void refetchSummary(); }, [changedAt, enabled, refetchSummary]);
+  useEffect(/** Read the groups summary again when the shown page changes. */ () => { if (enabled && changedAt) void refetchSummary({ cancelRefetch: false }); }, [changedAt, enabled, refetchSummary]);
   useEffect(/** Ignore editor requests after leaving this view. */ () => {
     return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
   }, []);
@@ -189,13 +198,17 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter };
   const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
   const [unsettledAsked, setUnsettledAsked] = useState("");
+  const restEnabled = enabled && !summaryRefusal && navigationRestored && (groupId !== null || !groupsQuery.isPending)
+    && (needsFullPage || !live.page) && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : live.fallbackReady)
+    && (!owner.groupRequired || effectiveGroupId !== null);
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
-    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && (needsFullPage || !live.page) && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : live.fallbackReady) && (!owner.groupRequired || effectiveGroupId !== null),
+    enabled: restEnabled,
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
+    ...(revision === null && !keepComparisonFocus ? { refetchOnWindowFocus: false } : {}),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
@@ -211,11 +224,18 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     return /** Discard a queued latch for the old view. */ () => {active = false;};
   }, [unsettledFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
   useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage);
-  useBuildingWake(unsettledFullPage ? undefined : restQuery.data, benchmarkId, restKey);
-  const query = pageReadResult(restQuery, needsFullPage ? undefined : live.page, freshAfter, live.updatedAt);
+  useLiveSubjects([
+    restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
+  ], restKey);
+  const result = pageReadResult(restQuery, needsFullPage ? undefined : live.page, freshAfter, live.updatedAt);
+  const query = summaryRefusal ? {
+    ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
+    isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,
+    isLoading: false, isInitialLoading: false,
+  } as const : result;
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
-  const groupSettings = groupsQuery.data;
+  const groupSettings = summaryRefusal ? undefined : groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}

@@ -1348,12 +1348,18 @@ async def remove_benchmark_share(
         await require_grant_change(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    await session.execute(
-        sa.delete(CustomBenchmarkShare).where(
+    removed = await session.scalar(
+        sa.delete(CustomBenchmarkShare)
+        .where(
             CustomBenchmarkShare.benchmark_id == benchmark_id,
             CustomBenchmarkShare.user_id == user_id,
         )
+        .returning(CustomBenchmarkShare.user_id)
     )
+    if removed is not None:
+        from ge_api.services.live_changes import notify_comparison_definition
+
+        await notify_comparison_definition(session, benchmark_id, recipients=(removed,))
     await session.commit()
 
 

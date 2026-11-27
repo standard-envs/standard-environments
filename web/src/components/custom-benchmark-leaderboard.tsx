@@ -17,7 +17,7 @@ import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
-function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit, canConvert = false }: {
+function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit, canConvert = false, keepComparisonFocus = false }: {
   benchmarkId: string;
   devUserId: string;
   canEdit?: boolean;
@@ -25,9 +25,10 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   canLaunch?: boolean;
   /** A published benchmark this viewer may run, whose rounds may become campaigns. */
   canConvert?: boolean;
+  keepComparisonFocus?: boolean;
 }) {
   const { sort, setSort } = useLeaderboardSort();
-  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort });
+  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, keepComparisonFocus });
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
   // A `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
   // leaving it unmarked would time the viewer's later revision pick, not the page.
@@ -138,6 +139,6 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
 }
 
 /** Keep Standard behavior intact while offering a separately saved model leaderboard. */
-export function CustomBenchmarkLeaderboard({ canConvert, ...props }: { benchmarkId: string; devUserId: string; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean }) {
+export function CustomBenchmarkLeaderboard({ canConvert, ...props }: { benchmarkId: string; devUserId: string; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean; keepComparisonFocus?: boolean }) {
   return <LeaderboardGrouping {...props} canConvert={canConvert} standard={<StandardBenchmarkLeaderboard {...props} canConvert={canConvert} />} />;
 }

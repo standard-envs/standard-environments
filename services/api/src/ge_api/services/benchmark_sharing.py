@@ -132,7 +132,7 @@ async def grant_benchmark(
     if users[0].user_id == benchmark.owner_id:
         raise CustomBenchmarkInvalid("The benchmark owner already has access.")
     await require_approved_members(session, benchmark_id)
-    await session.execute(
+    change = (
         insert(CustomBenchmarkShare)
         .values(
             benchmark_id=benchmark_id,
@@ -145,3 +145,20 @@ async def grant_benchmark(
             set_={"can_edit": can_edit, "granted_by": principal.user_id},
         )
     )
+    if can_edit:
+        await session.execute(change)
+        return
+    # PostgreSQL 18 returns the row actually replaced, including after a concurrent grant.
+    downgraded_recipient = await session.scalar(
+        change.returning(
+            sa.literal_column(
+                "CASE WHEN old.can_edit THEN old.user_id END", type_=sa.Text
+            )
+        )
+    )
+    if downgraded_recipient is not None:
+        from ge_api.services.live_changes import notify_comparison_definition
+
+        await notify_comparison_definition(
+            session, benchmark_id, recipients=(downgraded_recipient,)
+        )

@@ -1,0 +1,270 @@
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BenchmarkAnalyze } from "./benchmark-analyze";
+import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
+import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
+import { IdentityProvider } from "@/lib/identity";
+import { LiveEventsProvider } from "@/lib/live-events";
+import { FakeSource, installFakeEventSource } from "@/lib/live-events.test-support";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { ID, page, saved, settings } from "./leaderboard-model-groups.test-support";
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+  useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }),
+}));
+
+/** Keep the real cache provider ready while its browser persistence port stays in memory. */
+vi.mock("@/lib/benchmark-cache/client", () => ({
+  benchmarkFetch: /** Send production data requests through the test's HTTP boundary. */ (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+  setBenchmarkCache: /** Leave cache ownership with the real provider. */ () => {},
+  BenchmarkCache: class {
+    epoch = 1;
+    /** Bind the fake cache to the provider's verified identity. */
+    constructor(readonly scope: string) {}
+    /** Open the cache without reporting an identity change. */
+    async open() { return false; }
+    /** Report no saved entry so the real query makes its initial request. */
+    async get() { return undefined; }
+    /** Accept cache writes without retaining page data in the test port. */
+    async put() {}
+    /** Advance the cache generation when the provider invalidates it. */
+    async clear() { this.epoch += 1; }
+    /** Adopt the shared generation after a remote invalidation. */
+    async synchronize() {}
+    /** Close the fake browser port. */
+    close() {}
+  },
+}));
+
+const VIEWER = "viewer-account";
+const OTHER_VIEWER = "other-account";
+const OTHER_OWNER = "99999999-9999-4999-8999-999999999999";
+const PRIVATE_SUBJECT = `comparison_definition:${ID}:${VIEWER}`;
+const PUBLIC_SUBJECT = `comparison_definition:${ID}`;
+const LEADERBOARD_SUBJECT = `leaderboard:${ID}`;
+const EMPTY_SETTINGS = settings({ settings_id: null, groups: [], task_ids: [], task_count: 0, version: "empty" });
+const BOARD_STATUS = {
+  board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null,
+  computed_at: "2026-11-27T12:00:00+00:00", scores_updating: false, scores_stale: false,
+  regrades: { regraded: 0, graded: 0 }, replicated: false, building: true,
+};
+
+type RequestRecord = { path: string; method: string };
+type OwnerKind = "custom" | "dataset";
+
+/** Return a JSON response with the requested HTTP status. */
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+}
+
+/** Project a settings fixture to the fields the summary endpoint stores. */
+function summaryOf(value: ReturnType<typeof settings>) {
+  const { settings_id, version, task_ids, groups, archived, editable, unavailable, task_count } = value;
+  return { settings_id, version, task_ids, groups, archived, editable, unavailable, task_count };
+}
+
+/** Mount the real readers with a query client, authenticated cache provider and controllable HTTP state. */
+function mountReaders({
+  initialSettings = settings(), viewer = VIEWER, ownerKind = "custom" as OwnerKind,
+  audience = "custom" as "custom" | "public", includeAnalyze = false, pageBuilding = false,
+}: {
+  initialSettings?: ReturnType<typeof settings>;
+  viewer?: string;
+  ownerKind?: OwnerKind;
+  audience?: "custom" | "public";
+  includeAnalyze?: boolean;
+  pageBuilding?: boolean;
+} = {}) {
+  let currentSettings = initialSettings;
+  let currentPage: Record<string, unknown> = pageBuilding ? { ...page(), building: true } : page();
+  let revoked = false;
+  const requests: RequestRecord[] = [];
+  /** Answer API reads using production-shaped comparison fixtures. */
+  const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = typeof input === "string" ? new URL(input, "http://localhost")
+      : input instanceof URL ? input : new URL(input.url);
+    const path = target.pathname;
+    const method = init?.method ?? "GET";
+    requests.push({ path, method });
+    if (path.endsWith("/leaderboard/model-groups/default")) {
+      const settingsIds = currentSettings.settings_id ? { [audience]: currentSettings.settings_id } : {};
+      return jsonResponse({ audience: currentSettings.settings_id ? audience : null, settings_ids: settingsIds });
+    }
+    if (path.endsWith("/leaderboard/model-groups/summary")) {
+      return revoked ? jsonResponse({ detail: "Access revoked" }, 404) : jsonResponse(summaryOf(currentSettings));
+    }
+    if (path.endsWith("/leaderboard/model-groups/settings")) {
+      return revoked ? jsonResponse({ detail: "Access revoked" }, 403) : jsonResponse(currentSettings);
+    }
+    if (path.endsWith("/leaderboard/model-groups")) {
+      return revoked ? jsonResponse({ detail: "Access revoked" }, 403) : jsonResponse(currentPage);
+    }
+    if (path.endsWith("/leaderboard/groups/summary")) return jsonResponse({ archived: false, groups: [] });
+    if (path.endsWith("/leaderboard/groups")) {
+      return jsonResponse({ version: "v1", archived: false, groups: [], tasks: [], run_groups: [], task_versions: [], harness_versions: {} });
+    }
+    if (path.endsWith("/analyze/status")) return jsonResponse(BOARD_STATUS);
+    if (path.endsWith("/leaderboard")) return jsonResponse(page());
+    return jsonResponse({});
+  };
+  vi.stubGlobal("fetch", fetcher);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const identity = { userId: viewer, role: "contributor" as const, displayName: "Viewer", canReview: false };
+  localStorage.setItem(`ge.leaderboard-grouping:${viewer}:${ownerKind}:${ID}`, "models");
+  if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_models_audience=public");
+  const readers = <>
+    <ModelGroupsLeaderboard benchmarkId={ID} devUserId={viewer} ownerKind={ownerKind} openingAudience={audience} />
+    {includeAnalyze ? <BenchmarkAnalyze source={{ kind: ownerKind, id: ID }} /> : null}
+  </>;
+  installFakeEventSource();
+  const rendered = render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={identity}>
+    <BenchmarkCacheProvider><LiveEventsProvider>{readers}</LiveEventsProvider></BenchmarkCacheProvider>
+  </IdentityProvider></QueryClientProvider>);
+  return {
+    client, requests, ...rendered,
+    /** Change the server's next summary and settings answers. */ setSettings(value: ReturnType<typeof settings>) { currentSettings = value; },
+    /** Change the server's next aggregate page answer. */ setPage(value: Record<string, unknown>) { currentPage = value; },
+    /** Refuse following reads as a revoked recipient. */ revoke() { revoked = true; },
+  };
+}
+
+/** Count GETs to one model-group endpoint on the current owner. */
+function modelReads(harness: ReturnType<typeof mountReaders>, suffix: "summary" | "settings" | "page"): number {
+  const endpoint = suffix === "page" ? "/leaderboard/model-groups" : `/leaderboard/model-groups/${suffix}`;
+  return harness.requests.filter(({ path, method }) => method === "GET" && path.endsWith(endpoint)).length;
+}
+
+/** Let a live change and its query invalidation settle before taking a request-count snapshot. */
+async function settleChange(subjects: string[]): Promise<void> {
+  await act(async () => {
+    const stream = FakeSource.instances.filter((source) => !source.closed).at(-1);
+    stream?.changed(subjects);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+/** Open the actual model-group editor for the first saved group. */
+async function openEditor(): Promise<void> {
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  fireEvent.click(await screen.findByRole("button", { name: `Edit ${saved.name}` }));
+  await screen.findByRole("region", { name: "Model group editor" });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.stubGlobal("Worker", class {});
+  vi.stubGlobal("BroadcastChannel", undefined);
+  Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+});
+
+afterEach(() => {
+  cleanup();
+  focusManager.setFocused(undefined);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+});
+
+it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {
+  const harness = mountReaders();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + 60_000);
+  const summaries = modelReads(harness, "summary"), pages = modelReads(harness, "page");
+
+  await act(async () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(modelReads(harness, "summary")).toBe(summaries);
+  expect(modelReads(harness, "page")).toBe(pages);
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+  await waitFor(() => expect(modelReads(harness, "page")).toBe(pages + 1));
+});
+
+it("shares one first-save summary read between Leaderboard and Analyze before a page exists", /** Both actual readers share the private definition query and follow its first save. */ async () => {
+  const harness = mountReaders({ initialSettings: EMPTY_SETTINGS, includeAnalyze: true, pageBuilding: true });
+  expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
+  expect(modelReads(harness, "summary")).toBe(1);
+  expect(modelReads(harness, "page")).toBe(0);
+
+  harness.setSettings(settings());
+  await settleChange([PRIVATE_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "summary")).toBe(2));
+  expect(modelReads(harness, "summary")).toBe(2);
+  expect(modelReads(harness, "settings")).toBe(0);
+  expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+  const pagesAtBuild = modelReads(harness, "page");
+
+  harness.setPage(page());
+  await settleChange([LEADERBOARD_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "page")).toBe(pagesAtBuild + 2));
+});
+
+it.each(["rename", "remove"] as const)("re-reads editor settings once when another tab saves a %s", /** An open editor follows the same private definition event as its summary. */ async (change) => {
+  const harness = mountReaders();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await openEditor();
+  const settingsBefore = modelReads(harness, "settings");
+  harness.setSettings(change === "rename" ? settings({ version: "v2", groups: [{ ...saved, name: "Renamed model" }] })
+    : settings({ version: "v2", groups: [], task_ids: [] }));
+
+  await settleChange([PRIVATE_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "settings")).toBe(settingsBefore + 1));
+  expect(modelReads(harness, "settings")).toBe(settingsBefore + 1);
+});
+
+it("does not read editor settings when the editor is closed", /** Closed editors do not subscribe to choice changes. */ async () => {
+  const harness = mountReaders();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const settingsBefore = modelReads(harness, "settings");
+  harness.setSettings(settings({ version: "v2", groups: [{ ...saved, name: "Renamed model" }] }));
+
+  await settleChange([PRIVATE_SUBJECT]);
+  expect(modelReads(harness, "settings")).toBe(settingsBefore);
+});
+
+it.each([
+  ["another owner", `comparison_definition:${OTHER_OWNER}:${VIEWER}`],
+  ["another recipient", `comparison_definition:${ID}:${OTHER_VIEWER}`],
+])("does not read a definition for %s", /** Owner and recipient matching keep unrelated notices out of this page. */ async (_label, subject) => {
+  const harness = mountReaders();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const summaries = modelReads(harness, "summary"), settingsReads = modelReads(harness, "settings"), pages = modelReads(harness, "page");
+
+  await settleChange([subject]);
+  expect(modelReads(harness, "summary")).toBe(summaries);
+  expect(modelReads(harness, "settings")).toBe(settingsReads);
+  expect(modelReads(harness, "page")).toBe(pages);
+});
+
+it("uses an owner-only definition subject for public dataset groups", /** Public setup events address the dataset without a recipient account suffix. */ async () => {
+  const harness = mountReaders({ ownerKind: "dataset", audience: "public" });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const summaries = modelReads(harness, "summary");
+
+  await settleChange([PUBLIC_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "summary")).toBe(summaries + 1));
+});
+
+it("evicts a revoked recipient's rendered and cached model-group page", /** A private read refused after revocation removes the last rendered page. */ async () => {
+  const harness = mountReaders({ viewer: VIEWER });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const pageQueries = () => harness.client.getQueryCache().findAll({ predicate: (query) => query.queryKey.includes("model-groups") && query.queryKey.includes("page") });
+  expect(pageQueries().some((query) => query.state.data !== undefined)).toBe(true);
+  const summaries = modelReads(harness, "summary");
+
+  harness.revoke();
+  await settleChange([PRIVATE_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "summary")).toBe(summaries + 1));
+  expect(modelReads(harness, "summary")).toBe(summaries + 1);
+  await waitFor(() => expect(pageQueries().every((query) => query.state.data === undefined)).toBe(true));
+  expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+});

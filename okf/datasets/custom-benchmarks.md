@@ -1564,6 +1564,11 @@ Private list/detail reads, leaderboard pages and saved group summaries use the
 Revision, group, partition, sort and offset remain part of each query key. Settings
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
+A saved comparison wakes the owner and current explicit recipients. Removing a share
+wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
+wakes the same reader and removes Model group editor access while keeping the read.
+The public and operator views whose explicit grant the detail cannot identify retain
+their focus refresh.
 A ranked configuration's Details shows its task grades by round with the header and
 first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19). An unavailable
 task-grade read is announced as an alert; loading remains a status.

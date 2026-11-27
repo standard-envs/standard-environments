@@ -1,0 +1,78 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:12:28.665679Z"
+  kind: reread
+  status: pass
+  method: "Read the subject registry and API admission section against readable_subjects, transaction writers for groups and share changes, and the browser subscription."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:12:29.568487Z"
+  kind: reread
+  status: pass
+  method: "Re-read the comparison page and custom detail paragraphs against useZeroLeaderboardPage and the two current REST fallback subscriptions, preserving the historical revision boundary."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:12:30.463194Z"
+  kind: reread
+  status: pass
+  method: "Read Browser benchmark cache against useBenchmarkQuery, the per-reader overrides, permission-failure purges, and the shared Model groups summary."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:16.252223Z"
+  kind: reread
+  status: pass
+  method: "Re-read Sharing and Overall leaderboard against recipient-keyed save and removal notices, the group summary refusal, and the custom comparison callers that keep focus."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:17.139787Z"
+  kind: reread
+  status: pass
+  method: "Re-read Initial guides against the existing checked-in Benchmarks and Custom benchmarks blocks. Added guidance on comparison updates and revocation with no seed import changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:18.026122Z"
+  kind: reread
+  status: pass
+  method: "Searched the router source coverage and read the single changed DELETE share route against existing authoring guard require_grant_change. This adds a comparison wake after deletion and changes no Skill2Env authoring or member policy."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:18.904514Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Live subjects and the API authorization passages after editing live-events.md. Comparison notices do not change documentation subjects. Other sections not reread."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:19.785925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for comparison, groups and scoring rule passages after editing the browser cache note. No survey method or result changes. Other sections not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:20.680595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the campaign publication and public group paths after editing zero-display-sync.md. The existing commit gains a definition notice and no campaign visibility or stored board rule changes. Other sections not reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:17:21.574457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the named comparison and A/B bounds after editing zero-display-sync.md. No historical results change. Other sections not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:19:58.795811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the model setup, stored comparison page and definition-mark passages after updating custom-benchmarks.md. The comparison metadata subject does not change stored board ownership or scoring. Other sections not reread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:19:59.679346Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for comparison, leaderboard and benchmark creation after updating custom-benchmarks.md. No builder request or storage behavior changes. Other sections not reread."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent4"
+  at: "2026-11-27T15:20:00.567807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the benchmark and comparison references after updating custom-benchmarks.md. No selection decision, score or dataset input changes. Other sections not reread."

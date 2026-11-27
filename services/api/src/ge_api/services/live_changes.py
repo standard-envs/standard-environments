@@ -16,7 +16,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import text_array, uuid_array
-from ge_api.db.tables import Analysis, CompletedRound, StoredDatasetRoundRow
+from ge_api.db.tables import (
+    Analysis,
+    CompletedRound,
+    CustomBenchmark,
+    StoredDatasetRoundRow,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.dataset_leaderboard import unbuilt_boards_showing
 from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
@@ -35,11 +41,13 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 
-#: `sync` and `rest` follow their read rules; `self`, `open`, `open_id`, `operator`
-#: and `owner` admit the viewer, all viewers, all viewers to a named row id, Admin or
-#: Dev, and the owner.
+#: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
+#: that UUID addressed to this account, and the other rules name their audiences.
 LIVE_KINDS: dict[
-    str, Literal["sync", "rest", "self", "open", "open_id", "operator", "owner"]
+    str,
+    Literal[
+        "sync", "rest", "self", "open", "open_id", "operator", "owner", "comparison"
+    ],
 ] = {
     "job": "sync",
     "job_stage": "sync",
@@ -61,6 +69,7 @@ LIVE_KINDS: dict[
     # `scores`; gating it means a per-viewer leaderboard read check on each subscription
     # (`20261107_live_leaderboard_pages`).
     "leaderboard": "open_id",
+    "comparison_definition": "comparison",
     "docs": "open",
     "docs_drafts": "operator",
     "pipelines": "open",
@@ -112,6 +121,42 @@ async def notify_leaderboard_pages(
     once = sa.select(shown.c.dataset_id).distinct().subquery()
     subject = sa.literal("leaderboard:") + sa.cast(once.c.dataset_id, sa.Text)
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, subject)))
+
+
+async def notify_comparison_definition(
+    session: AsyncSession,
+    owner_id: UUID,
+    *,
+    public: bool = False,
+    recipients: Iterable[str] = (),
+    benchmark: CustomBenchmark | None = None,
+) -> None:
+    """Queue a definition wake for its public dataset or explicit account audience;
+    Postgres folds identical notices within the caller's transaction."""
+    subject = f"comparison_definition:{owner_id}"
+    if public:
+        subjects = [subject]
+    else:
+        audience = set(recipients)
+        if benchmark is not None:
+            audience.add(benchmark.owner_id)
+            audience.update(
+                await session.scalars(
+                    sa.select(CustomBenchmarkShare.user_id).where(
+                        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
+                    )
+                )
+            )
+        subjects = [f"{subject}:{recipient}" for recipient in sorted(audience)]
+    if subjects:
+        changes = (
+            sa.func.unnest(sa.cast(subjects, sa.ARRAY(sa.Text)))
+            .table_valued("subject")
+            .render_derived()
+        )
+        await session.execute(
+            sa.select(sa.func.pg_notify(LIVE_CHANNEL, changes.c.subject))
+        )
 
 
 async def _rest_readable_analyses(
@@ -182,6 +227,15 @@ async def readable_subjects(
     for subject in subjects:
         kind, _, key = subject.partition(":")
         rule = LIVE_KINDS.get(kind)
+        if rule == "comparison":
+            owner, separator, recipient = key.partition(":")
+            if separator:
+                rule, key = (
+                    "self" if recipient and _names_id(owner) else None,
+                    recipient,
+                )
+            else:
+                rule = "open_id"
         if (
             (rule == "open" and not key)
             or (rule == "open_id" and _names_id(key))

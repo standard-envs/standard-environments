@@ -1,0 +1,399 @@
+"""Comparison-definition wakes follow committed REST writes and their audiences."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from fastapi import FastAPI, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _digest
+
+from ge_api.db.tables import CustomBenchmarkTask, Task, User
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.deps import get_current_user, get_session
+from ge_api.routers import custom_benchmarks, leaderboard_model_groups
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.live_changes import LIVE_CHANNEL, readable_subjects
+from ge_api.testing import as_user, seed_dev_users
+from ge_core.ports.identity import Role
+
+GRANTEE = "comparison-definition-grantee"
+GRANTEE_EMAIL = "comparison-grantee@example.test"
+
+
+class _CommitRejected(RuntimeError):
+    """The route's transaction is rolled back at its commit boundary."""
+
+
+class _RejectingCommitSession(AsyncSession):
+    async def commit(self) -> None:
+        """Reject one explicitly armed commit after rolling back its transaction."""
+        if self.info.pop("reject_commit", False):
+            await super().rollback()
+            raise _CommitRejected("test commit rejection")
+        await super().commit()
+
+
+async def _seed_benchmark(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    evidence: bool = False,
+    share_edit: bool | None = None,
+) -> UUID:
+    """Commit dev users, one benchmark, its optional evidence and optional grantee."""
+    async with factory() as session:
+        await seed_dev_users(session)
+        session.add(
+            User(
+                user_id=GRANTEE,
+                role=Role.CONTRIBUTOR,
+                display_name="Comparison grantee",
+                email=GRANTEE_EMAIL,
+            )
+        )
+        await session.flush()
+        if evidence:
+            benchmark, _versions, _runs = await seed_comparison_evidence(session)
+        else:
+            benchmark, _tasks = await _benchmark(session, 1)
+        if share_edit is not None:
+            session.add(
+                CustomBenchmarkShare(
+                    benchmark_id=benchmark.benchmark_id,
+                    user_id=GRANTEE,
+                    granted_by=OWNER,
+                    can_edit=share_edit,
+                )
+            )
+        await session.commit()
+        return benchmark.benchmark_id
+
+
+def _app(
+    factory: async_sessionmaker[AsyncSession], *, reject_write_commits: bool = False
+) -> FastAPI:
+    """Mount the real comparison routes with database-backed principals and sessions."""
+    app = FastAPI()
+    app.include_router(custom_benchmarks.router)
+    app.include_router(leaderboard_model_groups.router)
+    app.state.sessionmaker = factory
+    identity = DatabasePrincipalRepository(factory)
+
+    async def current_user(request: Request):
+        """Resolve the test header from the same committed account rows as production."""
+        principal = await identity.principal_for(request.headers.get("X-Dev-User", ""))
+        if principal is None:
+            raise HTTPException(401, "inactive account")
+        return principal
+
+    app.dependency_overrides[get_current_user] = current_user
+    if reject_write_commits:
+
+        async def rejecting_session(request: Request) -> AsyncIterator[AsyncSession]:
+            """Arm only writes; reads still finish through the regular commit path."""
+            async with factory() as session:
+                if request.method in {"PUT", "POST", "DELETE"}:
+                    session.info["reject_commit"] = True
+                try:
+                    yield session
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                    raise
+
+        app.dependency_overrides[get_session] = rejecting_session
+    return app
+
+
+@asynccontextmanager
+async def _client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """Use the real ASGI route stack without starting app lifespan workers."""
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        yield client
+
+
+@asynccontextmanager
+async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
+    """Listen on the real Postgres channel used by the live-events worker."""
+    async with engine.connect() as connection:
+        raw = (await connection.get_raw_connection()).driver_connection
+        heard: asyncio.Queue[str] = asyncio.Queue()
+
+        def receive(_connection, _pid, _channel: str, payload: str) -> None:
+            heard.put_nowait(payload)
+
+        await raw.add_listener(LIVE_CHANNEL, receive)
+        try:
+            yield heard
+        finally:
+            await raw.remove_listener(LIVE_CHANNEL, receive)
+
+
+async def _sent(
+    factory: async_sessionmaker[AsyncSession], heard: asyncio.Queue[str]
+) -> list[str]:
+    """Return committed subjects through a marker committed after the tested route."""
+    async with factory() as marker:
+        await marker.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "end")))
+        await marker.commit()
+    sent: list[str] = []
+    while (subject := await asyncio.wait_for(heard.get(), timeout=5)) != "end":
+        sent.append(subject)
+    return sent
+
+
+def _private_subject(owner_id: UUID, user_id: str) -> str:
+    """One account's private subscription to a comparison owner."""
+    return f"comparison_definition:{owner_id}:{user_id}"
+
+
+def _model_write(settings: dict) -> dict:
+    """Reuse the current REST recipe and ordered groups as an optimistic save body."""
+    return {
+        "version": settings["version"],
+        "task_ids": settings["task_ids"],
+        "groups": settings["groups"],
+    }
+
+
+async def test_comparison_subjects_use_public_or_self_recipient_admission(
+    session, users
+):
+    """Public owner keys pass; a private key passes only for its named recipient."""
+    owner_id = uuid4()
+    public = f"comparison_definition:{owner_id}"
+    owner_key = _private_subject(owner_id, users["contributor"])
+    grantee_key = _private_subject(owner_id, users["reviewer"])
+    stranger_key = _private_subject(owner_id, users["lab"])
+    malformed = f"comparison_definition:not-a-uuid:{users['lab']}"
+    forged = f"comparison_definition:{owner_id}:{users['reviewer']}:extra"
+
+    principals = {
+        user_id: await DatabasePrincipalRepository.read_principal(session, user_id)
+        for user_id in (users["contributor"], users["reviewer"], users["lab"])
+    }
+    owner, grantee, stranger = (
+        principals[users["contributor"]],
+        principals[users["reviewer"]],
+        principals[users["lab"]],
+    )
+    assert owner is not None and grantee is not None and stranger is not None
+    assert await readable_subjects(
+        session,
+        owner,
+        [public, owner_key, grantee_key, stranger_key, malformed, forged],
+    ) == {public, owner_key}
+    assert await readable_subjects(
+        session,
+        grantee,
+        [public, owner_key, grantee_key, stranger_key, forged],
+    ) == {public, grantee_key}
+    assert await readable_subjects(
+        session,
+        stranger,
+        [public, owner_key, grantee_key, stranger_key, forged],
+    ) == {public, stranger_key}
+
+
+async def test_saved_comparison_route_commits_private_wakes_and_noop_is_quiet(
+    isolated_engine,
+):
+    """The actual saved-groups route changes REST data and wakes owner plus grantee."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    benchmark_id = await _seed_benchmark(factory, evidence=True, share_edit=False)
+    app = _app(factory)
+    path = f"/custom-benchmarks/{benchmark_id}/leaderboard/groups"
+    base_subject = f"comparison_definition:{benchmark_id}"
+    expected = sorted(
+        [
+            _private_subject(benchmark_id, OWNER),
+            _private_subject(benchmark_id, GRANTEE),
+        ]
+    )
+
+    async with _client(app) as client, _heard(isolated_engine) as heard:
+        before = await client.get(path, headers=as_user(OWNER))
+        assert before.status_code == 200, before.text
+        old_groups = before.json()["groups"]
+        added = comparison_document(before.json())
+        saved = await client.put(
+            path,
+            headers=as_user(OWNER),
+            json={"version": before.json()["version"], "groups": [*old_groups, added]},
+        )
+        assert saved.status_code == 200, saved.text
+
+        owner_read = await client.get(path, headers=as_user(OWNER))
+        grantee_read = await client.get(path, headers=as_user(GRANTEE))
+        stranger_read = await client.get(path, headers=as_user(STRANGER))
+        assert owner_read.status_code == grantee_read.status_code == 200
+        assert stranger_read.status_code == 404
+        assert added["group_id"] in {g["group_id"] for g in owner_read.json()["groups"]}
+        assert added["group_id"] in {
+            g["group_id"] for g in grantee_read.json()["groups"]
+        }
+        sent = await _sent(factory, heard)
+        assert sorted(sent) == expected
+        assert base_subject not in sent
+        assert _private_subject(benchmark_id, STRANGER) not in sent
+
+        unchanged = owner_read.json()
+        no_op = await client.put(
+            path,
+            headers=as_user(OWNER),
+            json={"version": unchanged["version"], "groups": unchanged["groups"]},
+        )
+        assert no_op.status_code == 200, no_op.text
+        assert await _sent(factory, heard) == []
+
+
+async def test_first_empty_model_setup_notifies_and_its_noop_does_not(isolated_engine):
+    """Creating an empty model definition is a change; its identical re-save is not."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    benchmark_id = await _seed_benchmark(factory, share_edit=False)
+    app = _app(factory)
+    path = f"/custom-benchmarks/{benchmark_id}/leaderboard/model-groups/settings"
+    expected = sorted(
+        [
+            _private_subject(benchmark_id, OWNER),
+            _private_subject(benchmark_id, GRANTEE),
+        ]
+    )
+
+    async with _client(app) as client, _heard(isolated_engine) as heard:
+        before = await client.get(path, headers=as_user(OWNER))
+        assert before.status_code == 200, before.text
+        assert before.json()["settings_id"] is None
+        saved = await client.put(
+            path, headers=as_user(OWNER), json=_model_write(before.json())
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["settings_id"] is not None
+
+        grantee_read = await client.get(path, headers=as_user(GRANTEE))
+        assert grantee_read.status_code == 200, grantee_read.text
+        assert grantee_read.json()["settings_id"] == saved.json()["settings_id"]
+        assert sorted(await _sent(factory, heard)) == expected
+
+        async with factory() as writer:
+            offered = Task(
+                org=OWNER,
+                name=f"new-offer-{uuid4().hex}",
+                version=1,
+                digest=_digest(f"task-{uuid4()}"),
+                archive_digest=_digest(f"archive-{uuid4()}"),
+                contributor_id=OWNER,
+                title="New offered task",
+            )
+            writer.add(offered)
+            await writer.flush()
+            writer.add(
+                CustomBenchmarkTask(
+                    benchmark_id=benchmark_id,
+                    ordinal=1,
+                    task_id=offered.task_id,
+                    task_digest=offered.digest,
+                )
+            )
+            await writer.commit()
+        assert not any(
+            subject.startswith("comparison_definition:")
+            for subject in await _sent(factory, heard)
+        )
+
+        current = await client.get(path, headers=as_user(OWNER))
+        assert current.json()["version"] != saved.json()["version"]
+        no_op = await client.put(
+            path, headers=as_user(OWNER), json=_model_write(current.json())
+        )
+        assert no_op.status_code == 200, no_op.text
+        assert not any(
+            subject.startswith("comparison_definition:")
+            for subject in await _sent(factory, heard)
+        )
+
+
+@pytest.mark.parametrize("change", ["delete", "downgrade"])
+async def test_share_delete_or_downgrade_wakes_the_old_recipient(
+    isolated_engine, change
+):
+    """A removed or downgraded edit grant wakes only its former editor."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    benchmark_id = await _seed_benchmark(factory, share_edit=True)
+    app = _app(factory)
+    shares = f"/custom-benchmarks/{benchmark_id}/shares"
+    groups = f"/custom-benchmarks/{benchmark_id}/leaderboard/groups"
+
+    async with _client(app) as client, _heard(isolated_engine) as heard:
+        if change == "delete":
+            changed = await client.delete(f"{shares}/{GRANTEE}", headers=as_user(OWNER))
+        else:
+            changed = await client.put(
+                shares,
+                headers=as_user(OWNER),
+                json={"email": GRANTEE_EMAIL, "can_edit": False},
+            )
+        assert changed.status_code == 204, changed.text
+        assert await _sent(factory, heard) == [_private_subject(benchmark_id, GRANTEE)]
+
+        still_readable = await client.get(groups, headers=as_user(GRANTEE))
+        if change == "delete":
+            assert still_readable.status_code == 404
+        else:
+            assert still_readable.status_code == 200, still_readable.text
+            denied_edit = await client.put(
+                groups,
+                headers=as_user(GRANTEE),
+                json={
+                    "version": still_readable.json()["version"],
+                    "groups": still_readable.json()["groups"],
+                },
+            )
+            assert denied_edit.status_code == 404
+
+
+async def test_rolled_back_real_model_save_sends_no_subject(isolated_engine):
+    """The actual settings route cannot publish its queued subject before commit."""
+    committed_factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    benchmark_id = await _seed_benchmark(committed_factory, share_edit=False)
+    rejecting_factory = async_sessionmaker(
+        isolated_engine,
+        class_=_RejectingCommitSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+    app = _app(rejecting_factory, reject_write_commits=True)
+    path = f"/custom-benchmarks/{benchmark_id}/leaderboard/model-groups/settings"
+
+    async with _client(app) as client, _heard(isolated_engine) as heard:
+        before = await client.get(path, headers=as_user(OWNER))
+        assert before.status_code == 200, before.text
+        with pytest.raises(_CommitRejected):
+            await client.put(
+                path, headers=as_user(OWNER), json=_model_write(before.json())
+            )
+        assert await _sent(committed_factory, heard) == []
+
+    normal_app = _app(committed_factory)
+    async with _client(normal_app) as client:
+        after = await client.get(path, headers=as_user(OWNER))
+        assert after.status_code == 200, after.text
+        assert after.json()["settings_id"] is None

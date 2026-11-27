@@ -407,6 +407,9 @@ export const liveSubject = {
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
+  /** A saved comparison changed. Recipient-scoped notices reach only that account. */
+  comparisonDefinition: (id: string, recipient?: string) =>
+    id ? (recipient === undefined ? `comparison_definition:${id}` : recipient ? `comparison_definition:${id}:${recipient}` : null) : null,
   scores: "scores",
   /** A platform gateway listing a background refresh replaced after the roster or judge read answered. */
   platformModels: "platform_models",
