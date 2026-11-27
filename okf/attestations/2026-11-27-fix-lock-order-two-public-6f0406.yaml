@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent8-lock-order-two-public"
+  at: "2026-11-27T18:26:00.883443Z"
+  kind: reread
+  status: pass
+  method: "Reread the lock-order harness paragraph against worker_sessions, project_pending, _project_families and both local probe results, then checked test_score_drain.py. The rest of the note was not reread."
+  details: "The public-family test commits its writer and drains on independent sessions. The shared savepoint reproduction reaches a second family from the first commit hook."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent8-lock-order-two-public"
+  at: "2026-11-27T18:27:17.390424Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for LockOrderError, forget_for_harness, worker_sessions, test_score_drain, one family per commit and savepoint fixture. No match. The campaign note was not read in full."

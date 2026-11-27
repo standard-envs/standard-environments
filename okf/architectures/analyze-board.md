@@ -1598,7 +1598,10 @@ test's transaction id. The run-list `_answer_asks` (`test_run_withheld.py`) ther
 re-stamps the test's queued rows with `xact_id` 0 before its worker pass, so a worker
 commit's `project_pending` (one select matching `txid_current_if_assigned()`, empty when no
 id is assigned) leaves them to the drain. Production's worker runs in its own
-transaction and never sees them as its own.
+transaction and never sees them as its own. The two-public-family drain test in
+`test_score_drain.py` commits the writer and drains through independent worker sessions.
+A savepoint fixture shares the writer's transaction id, so after marking the first
+family its commit hook can try to lock the second family and raise `LockOrderError`.
 
 ## The pass's timing line
 
