@@ -633,8 +633,8 @@ export function useDatasetLeaderboard(
     enabled: enabled && allCompleted && !!completed.data,
     refetchOnWindowFocus: false,
   });
-  // Both sections re-read on the dataset's wake, and on the score drain while either says it is updating.
-  // One subscription for both: one per section made the cache wrapper invalidate twice per event.
+  // Both sections re-read on the dataset's wake and, while either says scores are updating, on the drain, which can complete a round.
+  // One subscription on their shared key: one per section would make the cache wrapper clear storage and notify other tabs twice.
   useLiveSubjects([enabled && liveSubject.leaderboard(datasetId), (progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], leaderboardKey);
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {

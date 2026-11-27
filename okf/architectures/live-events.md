@@ -207,10 +207,12 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   current policy's last stored runner image check on those same reads.
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
   re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
-  on `scores`. The two sections share one subscription on the `leaderboard` key prefix,
-  because one per section made the benchmark cache wrapper invalidate twice per event and
-  read each section three times. They no longer re-read on window focus (2026-11-27). The
-  page ranks the community pool only, so a viewer's own private run is never in it. Four
+  on `scores`, which re-reads both because a drain can add a completed round. The two
+  sections share one subscription on the `leaderboard` key prefix, so one event runs the
+  benchmark cache wrapper once for both; a subscription per section would run it twice,
+  clearing the persistent cache and messaging the account's other tabs each time. They no
+  longer re-read on window focus (2026-11-27). The page ranks the community pool only, so a
+  viewer's own private run is never in it. Four
   things the page reads on each request mark no header, so their writers send
   `leaderboard:<dataset id>` themselves (`notify_leaderboard_pages` in
   `services/live_changes.py`). The four are a contributor's display name (a profile save,
@@ -236,9 +238,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   listen on `scores` for it. That score alone sends the page no event, so the closest
   incomplete round can lag until the run's end builds the header or another event for the
   dataset makes the page re-read. Each event goes through the cache wrapper, which clears
-  the persistent benchmark cache, refetches every active cached read and tells the account's
-  other tabs to do the same; the API recomputes the leaderboard for each open viewer on
-  every re-read.
+  the persistent benchmark cache, re-reads the active reads under that dataset's
+  `leaderboard` key and tells the account's other tabs to do the same; the API recomputes
+  the leaderboard for each open viewer on every re-read.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.

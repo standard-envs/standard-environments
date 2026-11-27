@@ -98,3 +98,17 @@
   status: pass
   method: "Reread the backfill wake and stored-row lookup sentences, on the text this commit carries, against backfill_reasoning_efforts, _commit_row and _store in reasoning_effort_backfill.py and notify_leaderboard_pages in live_changes.py. Read from code; no failing run was executed. The configuration lookup's production timing is copied from the team orchestrator's read-only run of 2026-11-27 and was not re-run by this seat. The rest of the note was not read."
   details: "Each level-adding backfill row now sends its wake in its own commit; added the configuration lookup's timing."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T18:40:34.339205Z"
+  kind: reread
+  status: pass
+  method: "Reread the dataset leaderboard bullet's changed sentences, on the text this commit carries, against useDatasetLeaderboard in web/src/data/hooks.ts, observeInvalidation and invalidate in web/src/lib/benchmark-cache/provider.tsx as merged by PR 2876, cacheableKey in protocol.ts, BenchmarkCache.clear in client.ts and rerun and reread in web/src/lib/live-events.tsx. Read from code; no test or page run was executed for this stamp. The drain's finished-round reason is taken from PR 2876's hooks test, not re-derived from the API. The rest of the note was not read."
+  details: "After PR 2876 a live event refetches only its key: the note now says one leaderboard event re-reads the reads under that dataset's leaderboard key, and why the drain re-reads both sections."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T18:41:17.167149Z"
+  kind: reread
+  status: pass
+  method: "Read the final wording of the same dataset leaderboard sentences, on the text this commit carries, against the files the previous record in this file names. The wording changed, the claims did not. No test or page run was executed. The rest of the note was not read."
+  details: "Final wording of the one-pass sentence."
