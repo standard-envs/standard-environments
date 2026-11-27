@@ -7444,9 +7444,9 @@ class JobService:
                 )
             )
 
-    async def mark_batch_looks(self, *, settled: bool) -> list[UUID]:
-        """Set `look_at` on running Batch rows whose job moved with no event. With
-        *settled* (the reconcile) ended and missing jobs count, and late events log."""
+    async def mark_batch_looks(self) -> list[UUID]:
+        """Set `look_at` on running Batch rows whose job moved, ended or is gone with no
+        event; a change past event delivery logs as a missed event."""
         runner = self._services.runners.get(RunnerEnvironment.GCPBATCH.value)
         if not isinstance(runner, GcpBatchRunner):
             return []
@@ -7481,7 +7481,7 @@ class JobService:
         due: list[UUID] = []
         for job_id, external_ref, look_at in rows:
             try:
-                look = batch_look(external_ref, views, settled=settled)
+                look = batch_look(external_ref, views)
             except Exception as exc:  # noqa: BLE001 -- one bad handle, not the pass
                 logger.warning("batch look for job %s failed: %s", job_id, exc)
                 continue
@@ -7492,7 +7492,7 @@ class JobService:
                 # A job Batch created since the last pass waits one more pass before it
                 # counts as missing, so a read just after its create never ends its run.
                 continue
-            unseen = settled and not look.missing and look_at is None
+            unseen = not look.missing and look_at is None
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
             due.append(job_id)
@@ -8245,11 +8245,11 @@ class JobService:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
         # Review note: Code rule 10 bans a timer per item, and both these passes are one
-        # batch across all rows. Each reads its running rows' jobs by name, and only
-        # this one counts a job that ended or is gone; the sweep leaves those to events.
+        # batch across all rows. This is the only Batch look. It reads each running
+        # row's job by name and also counts a job that ended or is gone.
         if self._settings.reconcile_interval_seconds > 0:
             try:
-                await self.mark_batch_looks(settled=True)
+                await self.mark_batch_looks()
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("batch event reconcile failed")
             try:

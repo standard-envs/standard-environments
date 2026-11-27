@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:01.126235Z"
+  kind: reread
+  status: pass
+  method: "Read the State changes arrive as events section against batch_views, batch_look and BatchLook in gcp_batch_runner.py, mark_batch_looks and reconcile_remote_lanes in service.py, and sweep_batch_status in activities.py. The rest of the note was not reread."
+  details: "The batch status sweep no longer runs the Batch look; only the remote-lane reconcile does, every 300 s, and batch_look has no settled mode."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:02.376507Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping line fields (sweep_batch_status and reconcile_remote_lanes) against SweepCount, SweepStep, LaneCount, LaneStep and ROW_FIELDS in pass_timing.py, the Schedules list against schedules.housekeeping, and the batch status sweep paragraph against sweep_batch_status. The rest of the note was not reread."
+  details: "The sweep's line drops live, listed, due and the three Batch step timings, which stay on the reconcile's line, and the sweep paragraph says the sweep reads no Batch job."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:03.608976Z"
+  kind: reread
+  status: pass
+  method: "Read The pass's timing line section against pass_timing.py (Counted, Lapped, ROW_FIELDS, timed_row, lap); it names the housekeeping rows' labels only through temporal-orchestration.md, and its claims hold with the sweep's labels cut. The rest of the note was not reread."
+  details: "No change: the batch sweep's count and step labels shrank in pass_timing.py, which this section does not list."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:04.805725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for sweep_batch_status, batch status sweep, mark_batch_looks, batch_look, GetJob, reconcile, poll_interval and status event; none appears, so nothing in it describes the Batch look. The note was not reread."
+  details: "Named because temporal-orchestration.md's sweep counters and sweep paragraph changed."

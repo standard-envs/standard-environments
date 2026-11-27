@@ -105,6 +105,6 @@ async def test_publish_failure_leaves_other_repair_responsibilities_running(
     )
     await instance.reconcile_remote_lanes()
     instance._maybe_reconcile_remote_lanes.assert_awaited_once()
-    instance.mark_batch_looks.assert_awaited_once_with(settled=True)
+    instance.mark_batch_looks.assert_awaited_once_with()
     instance.mark_cloud_run_looks.assert_awaited_once()
     instance.collect_refinements.assert_awaited_once()

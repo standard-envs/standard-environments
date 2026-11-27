@@ -1,5 +1,5 @@
 """A Batch job names the events topic, reports its next deadline, and shows the
-sweep and reconcile what moved without an event (U6)."""
+reconcile what moved without an event (U6)."""
 
 from __future__ import annotations
 
@@ -138,7 +138,7 @@ async def test_a_job_held_by_global_quota_looks_again_at_its_hold_ceiling(
     assert handle.next_look_at == held_at + ceiling
 
 
-async def test_the_sweep_sees_only_status_events_the_handle_has_not(
+async def test_the_look_sees_only_status_events_the_handle_has_not(
     tmp_path: Path,
 ) -> None:
     """Quota and stock-out stalls arrive only as status events (U1 found no message)."""
@@ -150,7 +150,7 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
     handle = await h.runner.status(handle)
     assert handle.external_ref is not None
     views = await h.runner.batch_views([handle.external_ref])
-    assert GcpBatchRunner.batch_look(handle.external_ref, views, settled=False) is None
+    assert GcpBatchRunner.batch_look(handle.external_ref, views) is None
 
     h.batch.set_state(
         name,
@@ -159,14 +159,14 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
         description="Quota checking process decided to delay scheduling for the job",
     )
     views = await h.runner.batch_views([handle.external_ref])
-    look = GcpBatchRunner.batch_look(handle.external_ref, views, settled=False)
+    look = GcpBatchRunner.batch_look(handle.external_ref, views)
     assert look == BatchLook(False, h.now + timedelta(seconds=30))
 
 
 async def test_a_handle_with_no_job_yet_or_that_ended_is_neither_read_nor_looked_at(
     tmp_path: Path,
 ) -> None:
-    """Both looks skip a handle whose live phase has no job yet or that has ended,
+    """The look skips a handle whose live phase has no job yet or that has ended,
     by the one rule `batch_views` and `batch_look` share."""
     h = Harness(tmp_path)
     handle = await h.launch(h.spec())
@@ -180,8 +180,7 @@ async def test_a_handle_with_no_job_yet_or_that_ended_is_neither_read_nor_looked
     views = await h.runner.batch_views([unplaced, ended])
     assert views == {} and h.batch.got == []
     for ref in (unplaced, ended):
-        for settled in (False, True):
-            assert GcpBatchRunner.batch_look(ref, views, settled=settled) is None
+        assert GcpBatchRunner.batch_look(ref, views) is None
 
 
 async def test_the_reads_for_one_look_overlap(tmp_path: Path) -> None:
@@ -211,10 +210,11 @@ async def test_two_handles_naming_one_job_cost_one_read(tmp_path: Path) -> None:
     assert h.batch.got == [name]
 
 
-async def test_an_ended_job_is_left_to_its_event_until_the_reconcile(
+async def test_the_look_reports_an_ended_job_and_a_missing_one(
     tmp_path: Path,
 ) -> None:
-    """The live sweep skips an ended job; only the settled look reports it."""
+    """The look reports a job that ended with no event seen, and one Batch no longer
+    has, so the reconcile wakes either row."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -222,12 +222,11 @@ async def test_an_ended_job_is_left_to_its_event_until_the_reconcile(
     name = h.job_name(spec.job_id, BatchPhase.AGENT)
     h.batch.set_state(name, "SUCCEEDED", at=h.now + timedelta(minutes=5))
     views = await h.runner.batch_views([handle.external_ref])
-    assert GcpBatchRunner.batch_look(handle.external_ref, views, settled=False) is None
-    assert GcpBatchRunner.batch_look(
-        handle.external_ref, views, settled=True
-    ) == BatchLook(False, h.now + timedelta(minutes=5))
+    assert GcpBatchRunner.batch_look(handle.external_ref, views) == BatchLook(
+        False, h.now + timedelta(minutes=5)
+    )
 
     del h.batch.jobs[name]
     views = await h.runner.batch_views([handle.external_ref])
-    missing = GcpBatchRunner.batch_look(handle.external_ref, views, settled=True)
+    missing = GcpBatchRunner.batch_look(handle.external_ref, views)
     assert missing == BatchLook(True, _typed(handle).agent.created_at)

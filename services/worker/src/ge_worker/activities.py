@@ -826,7 +826,7 @@ class JobActivities:
 
     async def sweep_batch_status(self) -> int:
         """Wake what changes with no event: lost access, post-reap local exits, deleted
-        rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
+        rows and held heads; the reconcile's look finds Batch status events."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
         # Review finding shown invalid: `wake` is one kind of work, signalling workflows
@@ -843,12 +843,11 @@ class JobActivities:
             woken += await self._wake(exited)
         with pass_lap("deleted"):
             woken += await self.wake_deleted_rows()
-        due = await self._service.mark_batch_looks(settled=False)
         with pass_lap("held"):
             heads = await self._service.held_heads()
         pass_count("held", len(heads))
         with pass_lap("wake"):
-            return woken + await self._wake(list(dict.fromkeys(due + heads)))
+            return woken + await self._wake(heads)
 
     async def wake_deleted_rows(self) -> int:
         """Wake open plugin and Task QA workflows whose row a delete removed, which
