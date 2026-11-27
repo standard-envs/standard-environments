@@ -1,4 +1,4 @@
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, hashKey, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,9 +8,11 @@ import { useLeaderboardComparison } from "./leaderboard-group-bar";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { API_BASE_URL } from "@/lib/api-base";
 import { BenchmarkCacheProvider, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import type { CacheEntry } from "@/lib/benchmark-cache/protocol";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
@@ -18,10 +20,31 @@ import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { ID, page, row, saved, settings } from "./leaderboard-model-groups.test-support";
 
+const ports = vi.hoisted(() => ({
+  replica: undefined as unknown,
+  restore: undefined as ((key: string) => Promise<CacheEntry | undefined>) | undefined,
+}));
+
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }),
 }));
+
+/** Drive stored Standard pages through the same Zero subscription boundary as production. */
+vi.mock("@/lib/zero-reads", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return {
+    ...original,
+    useZeroReadClient: /** Deliver the test's connected replica when the scene needs one. */ () => ports.replica,
+    zeroReadQueries: {
+      ...original.zeroReadQueries,
+      leaderboards: {
+        ...original.zeroReadQueries.leaderboards,
+        page: /** Hand the page selection directly to the replica test port. */ (args: unknown) => args,
+      },
+    },
+  };
+});
 
 /** Keep the real cache provider ready while its browser persistence port stays in memory. */
 vi.mock("@/lib/benchmark-cache/client", () => ({
@@ -34,8 +57,8 @@ vi.mock("@/lib/benchmark-cache/client", () => ({
     constructor(readonly scope: string) {}
     /** Open the cache without reporting an identity change. */
     async open() { return false; }
-    /** Report no saved entry so the real query makes its initial request. */
-    async get() { return undefined; }
+    /** Restore the saved entry only when a scene supplies one. */
+    async get(key: string) { return ports.restore?.(key); }
     /** Accept cache writes without retaining page data in the test port. */
     async put() {}
     /** Advance the cache generation when the provider invalidates it. */
@@ -196,7 +219,10 @@ afterEach(() => {
   cleanup();
   focusManager.setFocused(undefined);
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  ports.replica = undefined;
+  ports.restore = undefined;
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
@@ -235,6 +261,42 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
   });
   expect(reads.filter((read) => read === UNRELATED_PATH), "UNRELATED_CACHEABLE_GETS").toHaveLength(0);
   expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
+});
+
+it("refreshes the Standard selector when a stored page arrives before cache restore", /** A recently cached group list cannot mask a newer stored page. */ async () => {
+  const [savedGroup] = standardGroups.groups;
+  const name = "Current Standard comparison";
+  const summaryKey = hashKey([...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"]);
+  const cached = Promise.withResolvers<CacheEntry>();
+  const calculation = Math.floor(Date.now() / 1000);
+  ports.restore = /** Hold only the summary snapshot while Zero supplies the page. */ async (key) =>
+    key === summaryKey ? cached.promise : undefined;
+  ports.replica = pageReplica(/** The newer Standard page is already in the replica on entry. */ (args) => pageRow(args, {
+    calculation,
+    items: standardPage.items.map(/** Make the stored result distinguishable from any REST fallback. */ (item) => ({ ...item, mean_score: 0.73 })),
+  }));
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const summary = vi.fn(/** Answer the current saved comparison. */ () =>
+    jsonResponse({ ...standardGroups, groups: [{ ...savedGroup, name }] }));
+  vi.stubGlobal("fetch", /** Serve the summary at the HTTP boundary. */ async (input: RequestInfo | URL) =>
+    new URL(String(input), "http://localhost").pathname.endsWith("/leaderboard/groups/summary")
+      ? summary() : jsonResponse(standardPage));
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  try {
+    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
+    expect(summary).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => {
+      cached.resolve({ key: summaryKey, value: standardGroups, updatedAt: Date.now() - 2_000, epoch: 1 });
+    });
+  }
+
+  await waitFor(() => {
+    const select = screen.queryByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
+    expect(select?.selectedOptions[0]?.textContent, "RESTORED_STANDARD_SELECTOR").toBe(name);
+  });
+  expect(summary).toHaveBeenCalledTimes(1);
 });
 
 it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {
@@ -342,6 +404,8 @@ it("refreshes the summary and open editor after consecutive page-only rebuilds",
   }
 });
 
+// Review finding (test utility callbacks need docstrings) shown invalid: inline act, waitFor
+// and clock callbacks follow this suite's idiom. Named helpers and the test contract are documented.
 it("shows fresh Standard metadata after a page wake crosses an older read", /** A completed page must refresh the selector even with a cached summary read in flight. */ async () => {
   const [group] = standardGroups.groups;
   const freshName = "Rebuilt Standard comparison";

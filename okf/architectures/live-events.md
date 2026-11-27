@@ -488,6 +488,8 @@ reads apply the current grant and refuse a removed reader. Private definition sa
 no open `comparison_definition` or `leaderboard` notice from the save itself.
 When a completed page changes, its Standard or Model reader lets earlier metadata requests
 settle before reading that page's summary and any open Model editor's choices again.
+A stored page that arrives during cache restore marks just its pending summary stale,
+so enabling that read fetches once instead of restoring an older group list.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in

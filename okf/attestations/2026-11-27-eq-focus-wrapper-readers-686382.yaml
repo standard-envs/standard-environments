@@ -160,3 +160,15 @@
   kind: reread
   status: pass
   method: "Read the comparison subject and sharing passages against the recipient downgrade write, exact custom detail refresh, and existing Standard save authorization. The retry continues to use the existing comparison read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T20:00:13.818216Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison event and stored-page passages against the per-key reread during browser cache restore. The exact pending metadata query is marked stale locally so it fetches once when enabled."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-27T20:00:13.818216Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison event and stored-page passages against the per-key reread during browser cache restore. The exact pending metadata query is marked stale locally so it fetches once when enabled."

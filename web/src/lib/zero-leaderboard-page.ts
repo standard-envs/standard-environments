@@ -319,10 +319,17 @@ export function useRefreshComparisonMetadata(changedAt: number, summaryKey: Quer
     if (!changedAt) return;
     const [summary, settings] = JSON.parse(keys) as [QueryKey, QueryKey | null];
     let active = true;
-    const summaryFilter = { queryKey: summary, exact: true, type: "active" } as const;
-    void afterCurrentQueryReads(client, summaryFilter, /** Update the active summary without invalidating the browser cache. */ async () => {
-      if (active) await client.refetchQueries(summaryFilter, { cancelRefetch: false });
-    });
+    const summaryFilter = { queryKey: summary, exact: true };
+    const summaryQuery = client.getQueryCache().find(summaryFilter);
+    if (summaryQuery && !summaryQuery.isActive()) {
+      // The stored page can arrive during cache restore. Mark only this summary stale so enabling it fetches once.
+      summaryQuery.invalidate();
+    } else {
+      const activeSummary = { ...summaryFilter, type: "active" } as const;
+      void afterCurrentQueryReads(client, activeSummary, /** Update the active summary without invalidating the browser cache. */ async () => {
+        if (active) await client.refetchQueries(activeSummary, { cancelRefetch: false });
+      });
+    }
     if (settings) {
       const settingsFilter = { queryKey: settings, exact: true };
       void afterCurrentQueryReads(client, settingsFilter, /** Refetch an open editor and mark closed choices stale. */ async () => {
