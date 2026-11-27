@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import suppress
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -90,6 +91,8 @@ _REFUSED_START = frozenset(
         RPCStatusCode.PERMISSION_DENIED,
     }
 )
+WAKE_WORKFLOW_DEADLINE_SECONDS = 10.0
+logger = logging.getLogger(__name__)
 
 
 def images_workflow_id(dataset: str, *, force: bool = False) -> str:
@@ -277,26 +280,39 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             raise
 
     async def wake_workflow(self, *, workflow_id: str) -> None:
-        """Signal a workflow after its source row commits; no open run is a no-op."""
-        client = await self._client()
+        """Signal a deleted row's workflow; reconcile retries a failed wake."""
         retry_wait = 1.0
-        while True:
-            try:
-                await client.get_workflow_handle(workflow_id).signal("wake")
-                return
-            except RPCError as exc:
-                if exc.status == RPCStatusCode.NOT_FOUND:
-                    return
-                if exc.status not in {
-                    RPCStatusCode.ABORTED,
-                    RPCStatusCode.DEADLINE_EXCEEDED,
-                    RPCStatusCode.INTERNAL,
-                    RPCStatusCode.RESOURCE_EXHAUSTED,
-                    RPCStatusCode.UNAVAILABLE,
-                }:
-                    raise
-                await asyncio.sleep(retry_wait)
-                retry_wait *= 2
+        try:
+            async with asyncio.timeout(WAKE_WORKFLOW_DEADLINE_SECONDS):
+                while True:
+                    try:
+                        client = await self._client()
+                        await client.get_workflow_handle(workflow_id).signal("wake")
+                        return
+                    except RPCError as exc:
+                        if exc.status == RPCStatusCode.NOT_FOUND:
+                            return
+                        if exc.status not in {
+                            RPCStatusCode.ABORTED,
+                            RPCStatusCode.DEADLINE_EXCEEDED,
+                            RPCStatusCode.INTERNAL,
+                            RPCStatusCode.RESOURCE_EXHAUSTED,
+                            RPCStatusCode.UNAVAILABLE,
+                        }:
+                            logger.warning(
+                                "Temporal workflow wake failed (status=%s); reconcile will retry workflow_id=%s",
+                                exc.status,
+                                workflow_id,
+                            )
+                            return
+                        await asyncio.sleep(retry_wait)
+                        retry_wait *= 2
+        except TimeoutError:
+            logger.warning(
+                "Temporal workflow wake exceeded its %.1fs deadline; reconcile will retry workflow_id=%s",
+                WAKE_WORKFLOW_DEADLINE_SECONDS,
+                workflow_id,
+            )
 
     async def sync_catalog(self) -> SyncedCatalog:
         """The catalog is read where the dataset worker runs (beast), which also

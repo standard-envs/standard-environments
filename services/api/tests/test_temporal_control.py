@@ -683,3 +683,76 @@ async def test_wake_retries_a_temporal_unavailable_failure_with_backoff(
 
     assert calls == 2
     assert waits == [1.0]
+
+
+async def test_persistent_temporal_unavailable_wake_yields_to_reconcile(
+    monkeypatch, caplog
+) -> None:
+    """A persistent transient failure yields to the shared reconcile."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    calls: list[tuple[str, str]] = []
+
+    class Handle:
+        """Fail each signal as during a sustained Temporal outage."""
+
+        async def signal(self, name: str) -> None:
+            """Record the signal and answer with an unavailable status."""
+            calls.append((workflow_id, name))
+            raise RPCError("temporarily unavailable", RPCStatusCode.UNAVAILABLE, b"")
+
+    class Recording:
+        """Return the failure handle for the exact workflow requested."""
+
+        def get_workflow_handle(self, selected_id: str) -> Handle:
+            """Record no other workflow than the deleted row's workflow."""
+            assert selected_id == workflow_id
+            return Handle()
+
+    workflow_id = "plugin-run/9a7a9f26-e2ec-4db8-90e0-f1e5d1c33ee0"
+    monkeypatch.setattr(
+        temporal_control, "WAKE_WORKFLOW_DEADLINE_SECONDS", 0.01, raising=False
+    )
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=Recording(),  # type: ignore[arg-type]
+    )
+
+    await asyncio.wait_for(control.wake_workflow(workflow_id=workflow_id), timeout=0.5)
+
+    assert calls == [(workflow_id, "wake")]
+    assert workflow_id in caplog.text and "reconcile" in caplog.text
+
+
+async def test_nonretryable_temporal_wake_yields_to_reconcile(caplog) -> None:
+    """A failed post-commit wake does not turn a completed delete into an error."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    calls: list[tuple[str, str]] = []
+
+    class Handle:
+        """Fail the signal with a terminal Temporal status."""
+
+        async def signal(self, name: str) -> None:
+            """Record the workflow wake and reject it as unauthorized."""
+            calls.append((workflow_id, name))
+            raise RPCError("permission denied", RPCStatusCode.PERMISSION_DENIED, b"")
+
+    class Recording:
+        """Return the failure handle for the requested workflow."""
+
+        def get_workflow_handle(self, selected_id: str) -> Handle:
+            """Return no handle for any workflow other than the deleted row."""
+            assert selected_id == workflow_id
+            return Handle()
+
+    workflow_id = "plugin-run/9a7a9f26-e2ec-4db8-90e0-f1e5d1c33ee0"
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=Recording(),  # type: ignore[arg-type]
+    )
+
+    await control.wake_workflow(workflow_id=workflow_id)
+
+    assert calls == [(workflow_id, "wake")]
+    assert workflow_id in caplog.text and "reconcile" in caplog.text
