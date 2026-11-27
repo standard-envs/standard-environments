@@ -1,0 +1,111 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:06.316024Z"
+  kind: reread
+  status: pass
+  method: "Read the register_completed_rounds line-field entry, the housekeeping row-list sentence, the control-queue table row and the new Round registry section against workflows/round_registry.py (REGISTRY_GAP, ask signal, continue-as-new, RESTART_SAFE housekeeping activity), round_registry_ask.py, the after_commit and after_rollback hooks in db/session.py, completed_rounds.py's two mark writers (ask on rowcount), TemporalDatasetWorkflowClient.start_round_registry, config.py's round_registry_workflow_id suffix, the starter wiring in the API, worker serve and serve_scores, orchestrator and CLI, and schedules.py (row removed). Line 454's list of derived ids was read and left as it was; it already omits the catalog search and gateway cleanup ids."
+  details: "The five-minute round-registry reconcile row is gone; a marking commit asks RoundRegistryWorkflow (round-registry.<deployment>, control queue), which waits 5 minutes, runs the housekeeping activity's register_completed_rounds pass, runs once more for an ask during a pass and ends otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:07.271273Z"
+  kind: reread
+  status: pass
+  method: "Read the Completed rounds have stored ids paragraph and the eligible_round_trials reader list against completed_rounds.mark_round_registry and mark_every_round_registry (request_round_registry when the insert wrote rows), register_completed_rounds and RoundRegistryWorkflow's 5-minute gap and ask loop. The re-key sentence ending before then each five-minute round-registry pass did was re-read and kept, since it describes history."
+  details: "No timer runs the round registry sweep: a commit that wrote a mark asks the deployment's RoundRegistryWorkflow, so a round's stored id lands within 5 minutes of the mark and an idle deployment runs no pass; a lost ask leaves its marks for the next mark's pass or the score worker's start pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:08.234935Z"
+  kind: reread
+  status: pass
+  method: "Read the control-worker startup paragraph's housekeeping row list and the score-projection sentence naming the sweep against schedules.housekeeping (round-registry row removed) and worker main._worker's control workflows (RoundRegistryWorkflow added)."
+  details: "The startup paragraph no longer lists a five-minute round-registry row and says a marking commit asks the control queue's RoundRegistryWorkflow; the score-projection sentence says the marking commit asks for the sweep's next pass."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:09.198908Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed (the round registry sweep is asked at mark commit instead of every five minutes). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none hit. The rest of the survey was not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:10.149254Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because temporal-orchestration.md changed (the round-registry row is replaced by RoundRegistryWorkflow on the control queue). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none hit. The rest of the note was not read."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:11.112066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py changed (TemporalSettings gains round_registry_workflow_id, suffixed with the deployment like the other singleton ids). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; no note names the round registry, and the workflow_id, starter and five minute hits are a dataset pipeline run id, a campaign's starter, request clock-skew bounds, backoffs, key caches and usage-stamp windows, none about this change. The rest of each note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:12.074116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py (round_registry_workflow_id) and temporal_control.py (start_round_registry beside the other control-queue starters) changed. Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none names the round registry, and its two five minute hits are Slack request skew and Zero's read-only tokens. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:13.047882Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because ge_core/config.py (round_registry_workflow_id) and the API main.py (the lifespan sets and clears the round registry starter) changed. Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none hit. The rest of the note was not read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:14.004095Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because the API main.py changed (its lifespan sets the round registry starter beside the gateway cleanup one and clears it at shutdown). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none names the round registry, and the starter and five minute hits are a Task QA session's starter, a helper process starter, usage-stamp windows, JWKS caching and an ask backoff, none about this change. The rest of each note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:14.004095Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because the API main.py changed (its lifespan sets the round registry starter beside the gateway cleanup one and clears it at shutdown). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none names the round registry, and the starter and five minute hits are a Task QA session's starter, a helper process starter, usage-stamp windows, JWKS caching and an ask backoff, none about this change. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:22:14.004095Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because the API main.py changed (its lifespan sets the round registry starter beside the gateway cleanup one and clears it at shutdown). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none names the round registry, and the starter and five minute hits are a Task QA session's starter, a helper process starter, usage-stamp windows, JWKS caching and an ask backoff, none about this change. The rest of each note was not read."

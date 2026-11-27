@@ -1943,8 +1943,8 @@ neither (`requestErrorDetail`, 2026-10-10). The launched line counts what starte
 and says "Nothing launched" when none did; a task whose regrade is already queued or
 running is left out of the plan, and a plan with nothing else is refused (2026-10-10).
 
-Completed rounds have stored ids (2026-10-08). The worker's `round-registry` sweep
-runs every five minutes and reads rounds from the same eligible-trial query
+Completed rounds have stored ids (2026-10-08). The round registry sweep reads rounds
+from the same eligible-trial query
 (`eligible_round_trials`), so the registry and the page agree on every round. It
 registers only the datasets that hold a row in `round_registry_marks` (2026-11-27); a
 sweep with no marks reads the marks and nothing else (the one-day re-key moved to worker
@@ -1960,7 +1960,13 @@ publish writes its own mark after its members flush, because a release that reus
 rows no run is on queues no family, while the runs of an older version still complete its
 round. The worker's start pass marks every dataset with tasks once (marks of workers
 starting together coalesce, so a restart costs one pass), and the migration seeded one
-mark per dataset with tasks. The sweep deletes exactly the mark ids it read in each dataset's
+mark per dataset with tasks. Since 2026-11-27 no timer runs the sweep: a commit that wrote
+a mark asks the deployment's one `RoundRegistryWorkflow`, which runs it 5 minutes later
+and once more when a mark arrived during that pass (temporal-orchestration.md, Round
+registry), so a round's stored id lands within 5 minutes of the mark, as it did under the
+five-minute row, and an idle deployment runs no pass. A failed ask is retried, and an ask
+lost with its process leaves its marks for the next mark's pass or the score worker's
+start pass. The sweep deletes exactly the mark ids it read in each dataset's
 own transaction, committed with that dataset's rounds (one array bind, since asyncpg
 binds at most 32,767 parameters), so a mark written meanwhile waits for the next
 sweep, a dataset that fails keeps its marks, and marks of a dataset with no tasks are
@@ -2501,7 +2507,7 @@ projection). Readers:
 (`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
 and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
 into a scope's rounds (the dataset leaderboard, the private leaderboard and its saved
-comparisons, Run scores and the `round-registry` sweep). A stored row counts only when the
+comparisons, Run scores and the round registry sweep). A stored row counts only when the
 trial and its lineage root both fall in the scope. Since 2026-11-18 a trial that is its own
 root passes the root check without a second read of the scope's trials, and Postgres looks
 up a regrade's root in one hashed read of them. The check's cost now grows with the scope's

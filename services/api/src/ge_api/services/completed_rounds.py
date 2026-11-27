@@ -34,6 +34,7 @@ from ge_api.services.evaluation_config import (
     round_identity_digest,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.round_registry_ask import request_round_registry
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
@@ -93,11 +94,13 @@ async def mark_round_registry(
         .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
         .where(in_arrays((fork.org, fork.name), orgs, names))
     )
-    await session.execute(
+    marked = await session.execute(
         sa.insert(RoundRegistryMark).from_select(
             ["dataset_id"], sa.union(direct, via_fork)
         )
     )
+    if marked.rowcount:  # type: ignore[attr-defined]
+        request_round_registry(session)
 
 
 async def mark_every_round_registry(session: AsyncSession) -> None:
@@ -106,11 +109,13 @@ async def mark_every_round_registry(session: AsyncSession) -> None:
     # Review: "marks are never deduplicated" was shown invalid: the sweep groups a
     # dataset's marks and deletes every id it read, and a unique key would drop a mark
     # that lands during a sweep.
-    await session.execute(
+    marked = await session.execute(
         sa.insert(RoundRegistryMark).from_select(
             ["dataset_id"], sa.select(CanonicalDatasetTask.dataset_id).distinct()
         )
     )
+    if marked.rowcount:  # type: ignore[attr-defined]
+        request_round_registry(session)
 
 
 async def register_completed_rounds(session: AsyncSession) -> int:

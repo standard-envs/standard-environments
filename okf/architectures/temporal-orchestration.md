@@ -430,7 +430,7 @@ producer and connection lifecycle are described in [Live events](live-events.md)
 |---|---|---|
 | `ge-runs.<deployment>` | workflows and activities for `shared` lanes (gcpbatch) | any worker of that deployment |
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
-| `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows, gateway cleanup workflow and their activities | one process per deployment (control lease) |
+| `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows, gateway cleanup workflow, round registry workflow and their activities | one process per deployment (control lease) |
 | `ge-scores.<deployment>` | the score drain workflow and its pass | the `score-worker` container on the main VM, or any process serving `scores` |
 | `ge-finish.<deployment>` | `job_terminalize` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
 | `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
@@ -571,8 +571,9 @@ keeps, and every other row's line is unchanged.
   and `wake_ms`. Until 2026-11-27 the sweep also ran the Batch look, and its line carried
   `live`, `listed`, `due`, `batch_rows_ms`, `batch_list_ms` and `batch_marks_ms`, which
   now appear only on the reconcile's line.
-- `register_completed_rounds`: `datasets` (marked datasets registered) and `rounds`
-  (complete rounds checked), both 0 on a sweep with no marks, then `datasets_ms` (reading
+- `register_completed_rounds` (since 2026-11-27 a `RoundRegistryWorkflow` pass calls the
+  activity, not a row; see Round registry): `datasets` (marked datasets registered) and
+  `rounds` (complete rounds checked), both 0 on a pass with no marks, then `datasets_ms` (reading
   the marks and
   each marked dataset's task count) and, summed over the datasets, `lock_ms`, `rounds_ms`
   (the complete-round aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
@@ -617,13 +618,12 @@ default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
 harness-version freeze pins the newest npm release, the trigger renewal
 (`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
-7 days), the review-runner relaunch (`review-runner-relaunch`, every 5 minutes, only while the
-review-runner App's settings are set), which runs `relaunch_review_runners` to start a review job
-whose `queued` delivery GitHub lost, retire runners their ended jobs left, and delete review VMs
-left with no runner (`okf/architectures/review-runners.md`), and the round registry
-(`round-registry`, every 5 minutes), which
-runs `register_completed_rounds` to give each complete community round of a dataset a change
-marked a stored id (run-outcome-classification.md). The compute usage, display preparation and CLI listing
+7 days), and the review-runner relaunch (`review-runner-relaunch`, every 5 minutes, only while
+the review-runner App's settings are set), which runs `relaunch_review_runners` to start a review
+job whose `queued` delivery GitHub lost, retire runners their ended jobs left, and delete review
+VMs left with no runner (`okf/architectures/review-runners.md`). The round registry has no row
+since 2026-11-27: a commit that marks a dataset asks `RoundRegistryWorkflow` for a pass (see
+Round registry). The compute usage, display preparation and CLI listing
 consumers have no row since PR 35a (2026-11-17): each ask's own insert sends its consumer's
 notice, the consumer drains what waits at start and after a reconnect, retries a failed pass on a
 backoff that doubles with no ceiling, and the next ask ends a long wait. The gateway-sync
@@ -937,3 +937,7 @@ heartbeat, not by this timeout.
 `GatewayCleanupWorkflow` (id `gateway-cleanup.<deployment>`, control queue, started with `USE_EXISTING` and an `ask` signal) cleans what finished runs and revoked logins leave on the gateway and in the store. Its activity `gateway_cleanup_pass` (`JobService.run_gateway_cleanup`) reads pages of 50 rows (`RELEASE_PAGE`, a chunk size, not a cap) until a page does nothing, in this order: the judge routes of finished jobs ended, job keys revoked (a finished run's; a running job keeps its key after its login's revoke, and so its login's entry), plugin-run and conversation keys revoked (ended routes only), login entries deleted (`sweep_stale_login_models`), revoked log contexts purged (`purge_revoked_job_log_contexts`). Keys go before entries, so an entry is deleted only after the keys that named it are released. A refused version is skipped for the rest of the pass, so rows behind it can still be cleaned. The activity returns refusals by stored route key, mint, login registration or redaction context. The workflow gives each version a 30 s first retry and doubles that version's delay on another refusal. An ask runs new eligible work along with due versions and preserves later deadlines. The activity request sends each known version once, in either the waiting or due set. A deadline alone selects due versions and stale login entries that those key releases unblock. A due version that is locked stays pending for another ask. Each deadline belongs to one deployment's cleanup workflow. The workflow ends when no refusal or ask remains and continues as new on the server's suggestion, carrying pending asks and deadlines. Histories on the previous activity contract replay their old passes and waits before adopting versioned retry at a live pass. A write that leaves gateway work asks once its outermost transaction commits: `request_gateway_cleanup` marks the session, the `after_commit` hook in `db/session.py` starts the workflow, and a rollback clears the mark. The writers are `JobService.finish` and `release_gateway` (only for a job with a key route or a judge route), a plugin route's release, and a credential's refresh, key replacement and revocation. A live probe's rejection revokes on its own connection and starts the workflow directly (`start_gateway_cleanup`) once that commits, since its request then rolls back. A failed start is logged and retried on a doubling wait, and each process's start pass and each orphan reconcile ask once more, so an ask lost with its process is made up at the next one. The per-tick budget, the in-memory backoff map and the housekeeping rows that did this on a timer are gone; the persisted `release_attempts` and `release_error` and the one-time ERROR escalation stay, so the counter survives a restart.
 
 `AnalyzeBoardFollowWorkflow` (id `analyze-follow-{kind}-{owner}`) was removed on 2026-11-12: the rebuild pass recalculates what a scored trial touched itself, under a `score` mark. No worker registers the type or its `analyze_follow_pass` activity and nothing starts a new one. An execution open across that release cannot progress, and a cancel would never be taken, since no worker can run it. Worker startup ends it: `ensure_reconcile` terminates every running execution on its control queue whose type is listed in `_RETIRED_WORKFLOWS` (`ge_worker/schedules.py`), beside the retired Schedules it deletes, and another deployment's queue is left alone. The next workflow type to be removed is a row in that tuple. Nothing is lost with a follow: a board's pending rebuild is its mark row, which the rebuild pass reads. `okf/architectures/analyze-board.md` has the rules.
+
+## Round registry
+
+`RoundRegistryWorkflow` (id `round-registry.<deployment>`, control queue, started with `USE_EXISTING` and an `ask` signal) gives each complete community round of a marked dataset a stored id (run-outcome-classification.md). It replaced the five-minute `round-registry` reconcile row on 2026-11-27. Each pass waits `REGISTRY_GAP` (5 minutes, the row's old cadence, so no deployment runs more passes than before and an idle one runs none), then runs the `housekeeping` activity with `register_completed_rounds`, so the pass logs the same line and fields as the row did. The workflow runs one more pass when an ask arrived during a pass, ends when none did, and continues as new on the server's suggestion, since each ask adds history. A failed pass is retried by `RESTART_SAFE` (5 s, doubling to 2 minutes, only on failure); a dataset that failed keeps its marks. A commit that writes a mark asks once its outermost transaction commits: `mark_round_registry` (each family the score drain or a commit projects) and `mark_every_round_registry` (the score worker's start-up pass) call `request_round_registry` when they inserted a mark, the `after_commit` hook in `db/session.py` starts the workflow (`start_round_registry`), and a rollback clears the ask. The API, every job worker scope, the score worker and the dataset worker set the starter; the CLI records the ask and runs one pass in its own process when the command ends. A failed start is logged and retried on a doubling wait. The marks are the outbox: an ask lost with its process leaves its marks, which the next mark's pass reads, and the score worker's start-up pass marks every dataset and asks.

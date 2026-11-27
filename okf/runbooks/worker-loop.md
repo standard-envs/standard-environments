@@ -417,9 +417,11 @@ workflow, so an import started there before the split finishes. All of it runs o
 namespace, and on the control queue it starts the one `reconcile.<deployment>` workflow (or hands the
 running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
-disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
-`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
-which records the complete community rounds of each dataset a change marked under stored ids) and starts the dispatcher. The API
+disables, and the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
+`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables) and starts the dispatcher. Since
+2026-11-27 no row records completed rounds: a commit that marks a dataset asks the control
+queue's `RoundRegistryWorkflow`, which the control worker serves (temporal-orchestration.md,
+Round registry). The API
 starts each repository import's `RepoImportWorkflow` on the import queue, which reads the import's
 task folders one activity each (`okf/architectures/repo-imports.md`); the control worker only
 finishes imports started on the control queue before the split. Before polling any queue it checks schema currency and
@@ -1700,9 +1702,10 @@ column queues them for the start-up pass. The outgoing release still serves betw
 Migrate and Deploy, and a commit it makes for a seeded family projects that family with
 its own code and deletes the seeded row, so after a Deploy whose migration seeds the queue,
 run `score-projection-check` and `--requeue --family` each family it names. The runs table, every leaderboard and the
-`round-registry` sweep read these tables; the drain marks each dataset of every family it
+round registry sweep read these tables; the drain marks each dataset of every family it
 projects or skips for the sweep, and a dataset's publish marks itself; the sweep registers
-only marked datasets. Round membership also turns on
+only marked datasets, and the commit that marks asks for the sweep's next pass. Round
+membership also turns on
 visibility inputs (task publicity and state, `owner_only`, drafts), and each queues its family:
 the `tasks` triggers watch `visibility` and `state` and the `trials` triggers `owner_only`
 since 20261027, a job's `owner_only` is set before its first trial, and a draft's runs leave

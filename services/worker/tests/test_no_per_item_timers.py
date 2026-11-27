@@ -47,6 +47,9 @@ ALLOWED = {
     "workflows/catalog_search.py:CatalogSearchIndexWorkflow.run": (
         "one builder's gap after a catalog change, so a burst shares one snapshot"
     ),
+    "workflows/round_registry.py:RoundRegistryWorkflow.run": (
+        "one registrar's gap after a marking commit, so a burst of marks shares a pass"
+    ),
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"
     ),

@@ -46,6 +46,7 @@ from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.review_runners import runner_settings
+from ge_api.services.round_registry_ask import set_round_registry_starter
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
@@ -110,6 +111,7 @@ from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
 from ge_worker.workflows.reconcile import ReconcileWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
 from ge_worker.workflows.retry import STEP_RETRY
+from ge_worker.workflows.round_registry import RoundRegistryWorkflow
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 
@@ -467,6 +469,9 @@ async def serve(settings: WorkerSettings) -> None:
         set_gateway_cleanup_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_gateway_cleanup
         )
+        set_round_registry_starter(
+            TemporalDatasetWorkflowClient(temporal, client=client).start_round_registry
+        )
         activities = JobActivities(
             service,
             client,
@@ -557,6 +562,7 @@ async def serve(settings: WorkerSettings) -> None:
         # A failed start holds neither the lease nor the flocks it took.
         set_score_drain_starter(None)
         set_gateway_cleanup_starter(None)
+        set_round_registry_starter(None)
         if listener is not None:
             await listener.close()
         if lease is not None:
@@ -848,6 +854,7 @@ async def serve(settings: WorkerSettings) -> None:
     finally:
         set_score_drain_starter(None)
         set_gateway_cleanup_starter(None)
+        set_round_registry_starter(None)
         if not listener.closed:
             await listener.close()
         await service.close()
@@ -890,6 +897,10 @@ async def serve_scores(
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
         )
+        # A family it projects marks its datasets, and that commit asks for a pass.
+        set_round_registry_starter(
+            TemporalDatasetWorkflowClient(temporal, client=client).start_round_registry
+        )
         logger.info("score worker starting queue=%s", queue)
         async with _score_worker(client, queue, settings, sessionmaker):
             # No re-key here: this worker keys no trial, and with no drain starter its
@@ -908,6 +919,7 @@ async def serve_scores(
                 )
     finally:
         set_rebuild_starter(None)
+        set_round_registry_starter(None)
         await stop_beside()
         await dispose_engine()
         logger.info("score worker stopped")
@@ -1036,6 +1048,7 @@ def _worker(
                 AnalyzeBoardRebuildWorkflow,
                 CatalogSearchIndexWorkflow,
                 GatewayCleanupWorkflow,
+                RoundRegistryWorkflow,
                 HousekeepingWorkflow,
                 ReconcileWorkflow,
                 PreparationAwaiterWorkflow,
