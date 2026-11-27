@@ -135,7 +135,8 @@ projection has failed (`scores_stale`), and it holds `task_keys`. Any other stat
 the page live as before, so a marked board never plans a round from old rows. `task_keys`
 is a serialized field of `BenchmarkLeaderboardPage` (the task ids its rows were scored
 over, every build sets it); `backfill_board_sections` marks and rebuilds a group page
-stored without it, once. The gap never reads an attempt's `completion_seconds`, the one
+stored without it, once. A dataset group or model setup page gets it at its next build
+and has no backfill, as nothing reads it there. The gap never reads an attempt's `completion_seconds`, the one
 field the stored page fills and the completion read's live build leaves empty. The
 dataset and model-group completion reads still build live.
 

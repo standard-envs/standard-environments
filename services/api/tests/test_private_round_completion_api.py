@@ -35,6 +35,8 @@ from ge_core.ports.identity import Principal, Role
 
 #: A statement only the live group build sends, so a read that ran it was not stored.
 LIVE_GROUP_BUILD = "group_filtered_evidence"
+#: A table only the stored read touches, so a read without the live build used it.
+STORED_PAGE_TABLE = "analyze_group_stats"
 
 #: The digest a 0.156.1 attempt of the same model stores under; the CLI is identity.
 NEWER_DIGEST = "sha256:" + "6" * 64
@@ -668,6 +670,7 @@ async def test_a_stored_group_page_answers_round_completion_without_a_live_build
 
     assert response.status_code == 200, response.text
     assert not [s for s in statements if LIVE_GROUP_BUILD in s]
+    assert [s for s in statements if STORED_PAGE_TABLE in s]
 
 
 async def _gap_both_ways(client, session, fake_catalogs, monkeypatch, *, settle=None):

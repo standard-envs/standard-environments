@@ -4731,6 +4731,9 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
             "Zero or on the `leaderboard:` live subject."
         ),
     )
+    # Review finding (first-push review, 2026-11-27: exclude this from the payload) does
+    # not hold: `_keep_page` stores `model_dump_json`, so an excluded field is never
+    # stored, and production's legacy group has 7 task keys that no evidence names.
     task_keys: list[str] = Field(
         default_factory=list,
         description="The task keys the rows were scored over, for round completion.",
