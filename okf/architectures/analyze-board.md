@@ -277,8 +277,8 @@ the commit (see "Marks and the rebuild"). The writers:
   trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
   so across several families it waits for the drain, which marks its boards there; until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass, which first marks every dataset once for the round registry) project queued
-  families and mark the same way. Both first drop, in one
+  start-up pass, which marks every dataset once for the round registry after its families)
+  project queued families and mark the same way. Both first drop, in one
   pass over the whole queue, the rows of every family with only family-wide rows and no
   trial, Harbor job or stored trial or job outcome.
   `skip_unscored` checks under each family's projection lock. It marks a new benchmark's

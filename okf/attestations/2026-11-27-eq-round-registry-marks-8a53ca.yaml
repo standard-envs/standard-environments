@@ -2,9 +2,9 @@
   by: "claude/round-registry-marks"
   at: "2026-11-27T00:50:09.382656Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the 'A run is scored' bullet and the sentence on drain_queued and project_queued (the start-up pass) against score_projection._project_and_mark (mark_round_registry called after project_changes, inside the family's savepoint, before the dequeue) and score_projection._project_queued (mark_every_round_registry at its head, before backfill_stored_inputs). The rest of the note was not read."
-  details: "The score drain's per-family step also marks the datasets pinning the family for the round registry, and the start-up pass first marks every dataset once."
+  details: "The score drain's per-family step also marks the datasets pinning the family for the round registry, and the start-up pass first marks every dataset once.\nRetraction: Retracts the 00:50:09 stamp: it described mark_every_round_registry at the head of _project_queued, before backfill_stored_inputs, and f3af31c751 moved it to just after _project_families.\nRetracted: the stamp said the start-up pass first marks every dataset; it marks them after the families it projects."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/round-registry-marks"
   at: "2026-11-27T00:50:10.240559Z"
@@ -82,3 +82,10 @@
   status: pass
   method: "Read the register_completed_rounds housekeeping-line field list and the round-registry registry-row sentence against completed_rounds.register_completed_rounds and pass_timing (the re-key laps first and counts trials on every sweep; a sweep with no marks lays only the re-key and datasets laps, with datasets and rounds counting 0). The rest of the note was not read."
   details: "trials counts the re-key's rows on every sweep, datasets counts the marked datasets registered and rounds the complete rounds checked, both 0 on a sweep with no marks, and the round-registry row registers the datasets a change marked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T02:11:25.200624Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on drain_queued and project_queued (the start-up pass) against score_projection._project_queued, where _project_families runs first and mark_every_round_registry follows it (lines 1700-1712), and against score_projection._project_and_mark, which marks after project_changes inside the family's savepoint. The rest of the note was not read."
+  details: "The start-up pass marks every dataset once for the round registry after it has projected its queued families, not before."
