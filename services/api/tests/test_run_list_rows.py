@@ -1278,13 +1278,9 @@ async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
 ) -> None:
     """Two runs rewritten in one store each drop the key and part the other keeps, and
     each keeps the other's: a delete matches whole rows, never column by column."""
-    benchmark, tasks = await _benchmark(session, 2)
-    group = await _group(session, benchmark, tasks)
-    runs = [(await _graded_trial(session, group, task))[0].job_id for task in tasks]
-    await session.flush()
-    factory = worker_sessions(session)
-    await drain_queued(factory)
-    await stored.drain_run_asks(factory)
+    first, _, factory = await _drained_run(session)
+    second, _, _ = await _drained_run(session)
+    runs = [first.job_id, second.job_id]
     calculate = stored.calculate_runs
     pair = [f"dataset:{uuid4()}" for _ in runs]
     dropped: dict[UUID, str] = {}
