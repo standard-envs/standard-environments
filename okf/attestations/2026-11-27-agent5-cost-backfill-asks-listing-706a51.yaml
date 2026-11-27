@@ -1,0 +1,28 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/agent5-cost-backfill-asks-listing"
+  at: "2026-11-27T16:20:42.711968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for cost authority, zero cost, score refresh, projection and listing; no passage governing the changed trial trigger needed an edit. The remaining text was not reread."
+  details: "Dependency of an edited outcome or benchmark note; no direct source behavior changed here."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent5-cost-backfill-asks-listing"
+  at: "2026-11-27T16:20:42.711968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for cost authority, zero cost, score refresh, projection and listing; no passage governing the changed trial trigger needed an edit. The remaining text was not reread."
+  details: "Dependency of an edited outcome or benchmark note; no direct source behavior changed here."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent5-cost-backfill-asks-listing"
+  at: "2026-11-27T16:20:42.711968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for cost authority, zero cost, score refresh, projection and listing; no passage governing the changed trial trigger needed an edit. The remaining text was not reread."
+  details: "Dependency of an edited outcome or benchmark note; no direct source behavior changed here."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent5-cost-backfill-asks-listing"
+  at: "2026-11-27T16:20:43.746068Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched score refresh, projection and listing, and read the drain and commit-listener passages against the unchanged ask flow; the rest of the note was not reread."
+  details: "The existing score and listing flow is unchanged; a trial authority change now enters it."

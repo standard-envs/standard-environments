@@ -931,6 +931,52 @@ async def test_a_start_up_pass_stopped_before_its_marks_leaves_the_family_queued
     assert [row.failed_at for row in await _queued(session, task)] == [None]
 
 
+async def test_cost_authority_migration_preserves_other_score_triggers(isolated_engine):
+    """The watch round-trip keeps prior trial fields and the benchmark queue rule."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261127_score_cost_authority.py"
+        )
+    )
+
+    def round_trip(connection):
+        """Restore only the prior trials watch, then put the new one back."""
+        trigger = sa.text(
+            "SELECT pg_get_triggerdef(oid) FROM pg_trigger"
+            " WHERE tgname = 'score_refresh_update'"
+            " AND tgrelid = CAST(:table AS regclass)"
+        )
+        queue = sa.text(
+            "SELECT pg_get_functiondef('queue_score_refresh()'::regprocedure)"
+        )
+        before_trial = connection.scalar(trigger, {"table": "trials"})
+        before_benchmark = connection.scalar(trigger, {"table": "custom_benchmarks"})
+        before_queue = connection.scalar(queue)
+        assert "cost_measurement_source" in before_trial
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["downgrade"]()
+            without = connection.scalar(trigger, {"table": "trials"})
+            assert "cost_measurement_source" not in without
+            assert "harbor_payload" in without and "owner_only" in without
+            revision["upgrade"]()
+        assert connection.scalar(trigger, {"table": "trials"}) == before_trial
+        assert (
+            connection.scalar(trigger, {"table": "custom_benchmarks"})
+            == before_benchmark
+        )
+        assert connection.scalar(queue) == before_queue
+
+    async with isolated_engine.begin() as connection:
+        await connection.run_sync(round_trip)
+
+
 async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_engine):
     """The old loop's failed families move into the queue, still failed, before its
     state table goes, so they read as stale until the start-up pass projects them."""

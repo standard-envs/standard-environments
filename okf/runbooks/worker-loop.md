@@ -12,6 +12,7 @@ tags:
 timestamp: "2026-10-12T11:52:40.731656+00:00"
 status: stable
 sources:
+  - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
   - "okf/architectures/run-submission.md"
@@ -1603,7 +1604,9 @@ reward map's inputs (`canonical_dataset_tasks`, `dataset_pipeline_runs`,
 `dataset_pipeline_definitions`) queue the jobs that ran each member task or a fork made
 from it, so a task joining a mapped dataset after it was graded is re-projected at once
 (79 such memberships existed by then); a member nobody ran queues nothing. An UPDATE appends only
-when a column the projection reads changed, so lease and progress writes add nothing. A
+when a watched score or consumer input changed, so lease and progress writes add nothing.
+The `trials` watch includes `cost_measurement_source`: a source-only correction queues
+the same family and job, while an unchanged source queues nothing. A
 `before_commit` listener on SQLAlchemy's `Session` (`ge_api/db/session.py`, calling
 `project_on_commit` -> `project_pending`) flushes pending writes, reads the families
 queued for `txid_current_if_assigned()` in one statement (matching none when no

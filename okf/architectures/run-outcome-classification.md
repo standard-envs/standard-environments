@@ -12,6 +12,7 @@ tags:
 timestamp: "2026-10-12T12:58:57.515593+00:00"
 status: stable
 sources:
+  - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - resource: "web/src/components/benchmark-freshness.tsx"
   - resource: "web/src/lib/benchmark-cache/client.ts"
   - resource: "web/src/lib/benchmark-cache/protocol.ts"
@@ -1619,6 +1620,8 @@ responses without summaries. Deferred rows say "Loading trial details…" until 
 failed reads offer Retry instead of treating pending evidence as unavailable.
 Trial details and run totals share measured-cost authority: positive historical
 costs are recorded, while zero is recorded only from explicit ATIF final metrics.
+A trial's cost-authority change queues its family's score drain and listing pass, even
+when its numeric cost and token counts stay the same; a no-op update queues nothing.
 Run totals read that cost for all their jobs at once (`retained_trial_cost_totals`),
 and read those jobs' void trials (`void_trials_by_job`) and the regrades that replaced
 them (`regraded_no_answers`, `regraded_unrecorded`) the same way, each with its ids as
