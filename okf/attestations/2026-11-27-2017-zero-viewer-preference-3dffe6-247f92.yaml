@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane5"
+  at: "2026-11-27T21:55:50.544008Z"
+  kind: reread
+  status: pass
+  method: "Read the edited REST grant passage against viewer_run_grants, the preference-index migration and RunListPart model; compared before and after EXPLAIN ANALYZE on the local 10x fixture; did not re-read the rest."
+  details: "A partial preference-key index serves the candidate read; authorization results remain unchanged."

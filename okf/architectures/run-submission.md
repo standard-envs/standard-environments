@@ -3889,7 +3889,8 @@ parent, not from the asked runs.
 (none for a visitor, two statements for a signed-in account, none for an operator). One
 `viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
 including sources without a stored run row; candidate ids come from live rows and preference
-parts. Source keys open parts only, while `keys` open run rows; the page is the
+parts. A partial index on preference-bearing part keys supports those candidate reads.
+Source keys open parts only, while `keys` open run rows; the page is the
 runs that hold a key or are a live share, filtered and sorted on the stored columns and
 `run_list_keys`, and one statement lays each run's unlocked parts over its row
 (`assemble_run`). The owner part is laid over the reader's own runs and, for an operator,

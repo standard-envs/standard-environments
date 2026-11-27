@@ -101,7 +101,14 @@ class RunListPart(Base):
     since a filtering reader shares rows, never columns (`run_list_rows.PARTS`)."""
 
     __tablename__ = "run_list_parts"
-    __table_args__ = (sa.Index("ix_run_list_parts_key", "key", "job_id"),)
+    __table_args__ = (
+        sa.Index("ix_run_list_parts_key", "key", "job_id"),
+        sa.Index(
+            "ix_run_list_parts_preference_key",
+            "key",
+            postgresql_where=sa.text("has_preference IS TRUE"),
+        ),
+    )
 
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
