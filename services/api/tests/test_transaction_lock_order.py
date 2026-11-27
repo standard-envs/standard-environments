@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     Campaign,
     CampaignTask,
+    CanonicalDatasetPublication,
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
@@ -1279,6 +1280,16 @@ async def test_a_publish_whose_drain_follows_a_campaign_marks_its_boards_first(
         original(session, dataset_id)
 
     monkeypatch.setattr(harbor_dataset_publish, "mark_dataset_round_registry", grading)
+    marked: list[bool] = []
+    mark_boards_of = harbor_dataset_publish.mark_dataset_boards
+
+    async def marking(session, dataset_id) -> None:
+        """Record whether the marked id is a published dataset, then mark its boards."""
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
+        marked.append(publication is not None)
+        await mark_boards_of(session, dataset_id)
+
+    monkeypatch.setattr(harbor_dataset_publish, "mark_dataset_boards", marking)
     fixture = write_unique_fixture(tmp_path / "dataset", uuid4().hex[:12])
     publisher = PostgresDatasetPublisher(
         principal=admin_principal("publisher"),
@@ -1292,6 +1303,8 @@ async def test_a_publish_whose_drain_follows_a_campaign_marks_its_boards_first(
     assert report.status == "accepted"
     # Claimed until the publish's deferred follow moved it, after the board marks.
     assert await _tile_state(factory, world) == "finished"
+    # The deferred marks ran once, on the dataset this publish wrote.
+    assert marked == [True]
 
 
 async def test_a_removal_whose_drain_follows_a_campaign_marks_its_boards_first(
