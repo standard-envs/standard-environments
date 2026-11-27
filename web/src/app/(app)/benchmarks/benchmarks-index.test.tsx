@@ -765,6 +765,20 @@ describe("BenchmarksPage", () => {
         roundKey: { config_digest: progress.configuration.digest, round_pool: "community", round_number: roundNumber },
       };
     };
+    /** Delivers a `leaderboard:<dataset>` wake to the page, which re-reads with the read mock's answer. */
+    const deliverWake = async (client: QueryClient) => {
+      const leaderboardKey = ["datasets", identityStore.PRESETS.contributor.userId, APEX_AGENTS.id, "leaderboard"];
+      // Queued, then delivered inside act, so the re-read reaches the page before the test asserts.
+      const callbacks: Array<() => void> = [];
+      notifyManager.setScheduler((callback) => callbacks.push(callback));
+      try {
+        await act(() => client.invalidateQueries({ queryKey: leaderboardKey }, { cancelRefetch: false }));
+      } finally {
+        notifyManager.setScheduler(defaultScheduler);
+      }
+      expect(callbacks).not.toHaveLength(0);
+      act(() => { for (const callback of callbacks.splice(0)) callback(); });
+    };
     /** A `leaderboard:<dataset>` wake whose re-read puts round 2 first among two incomplete rounds;
      *  with `heldCovered`, a read naming round 1's key gets round 1 second, as the API answers. */
     const reorderingWake = async ({ read, client }: Awaited<ReturnType<typeof showRound>>, heldCovered?: number) => {
@@ -781,17 +795,7 @@ describe("BenchmarksPage", () => {
           },
         };
       });
-      const leaderboardKey = ["datasets", identityStore.PRESETS.contributor.userId, APEX_AGENTS.id, "leaderboard"];
-      // Queued, then delivered inside act, so the re-read reaches the page before the test asserts.
-      const callbacks: Array<() => void> = [];
-      notifyManager.setScheduler((callback) => callbacks.push(callback));
-      try {
-        await act(() => client.invalidateQueries({ queryKey: leaderboardKey }, { cancelRefetch: false }));
-      } finally {
-        notifyManager.setScheduler(defaultScheduler);
-      }
-      expect(callbacks).not.toHaveLength(0);
-      act(() => { for (const callback of callbacks.splice(0)) callback(); });
+      await deliverWake(client);
     };
 
     it("shows completion as the round's primary action beside its progress", async () => {
@@ -1058,6 +1062,85 @@ describe("BenchmarksPage", () => {
       // Done releases the round, as after a launch, and offers the round the wake put first.
       await user.click(within(round).getByRole("button", { name: "Done" }));
       expect(await screen.findByRole("button", { name: "Complete this round (2 tasks)" })).toBeInTheDocument();
+    });
+
+    it("keeps a failed launch's error on its held round until Done", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:failed"));
+      let fail!: (error: Error) => void;
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockImplementation(
+        () => new Promise((_resolve, reject) => { fail = reject; }),
+      );
+      const page = await showRound(user, keyedProgress(1, 236));
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+
+      await reorderingWake(page, 236);
+      await act(async () => fail(new Error("The run service is unavailable.")));
+
+      const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+      expect(await within(round).findByRole("alert")).toHaveTextContent("The run service is unavailable.");
+      expect(round).toHaveTextContent("236/240 tasks complete · 4 remaining");
+      // Done releases the round and offers the round the wake put first.
+      await user.click(within(round).getByRole("button", { name: "Done" }));
+      expect(await screen.findByRole("button", { name: "Complete this round (2 tasks)" })).toBeInTheDocument();
+    });
+
+    it("keeps a launch's status when a wake finds its round complete", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:completed"));
+      vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      const page = await showRound(user, keyedProgress(1, 236));
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await user.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
+      await within(screen.getByRole("region", { name: "Incomplete benchmark round" })).findByRole("status");
+
+      // Round 1 is no longer incomplete, so a read naming its key gets round 2 alone.
+      page.read.mockResolvedValue({
+        total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+        incompleteRoundTotal: 1, incompleteRoundOffset: 0,
+        nearestIncompleteRound: keyedProgress(2, 238),
+      });
+      await deliverWake(page.client);
+
+      const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+      expect(within(round).getByRole("status")).toHaveTextContent("Launched 4 re-runs for this round.");
+      expect(within(round).getByRole("link", { name: "Open run group" })).toHaveAttribute(
+        "href",
+        `/benchmarks/${APEX_AGENTS.id}?view=runs&group=11111111-1111-4111-8111-111111111111`,
+      );
+      await user.click(within(round).getByRole("button", { name: "Done" }));
+      expect(await screen.findByRole("button", { name: "Complete this round (2 tasks)" })).toBeInTheDocument();
+    });
+
+    it("releases a held round when the viewer pages to another incomplete round", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:paged-away"));
+      vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+      // Two incomplete rounds; each read answers the round at the place it asks for.
+      mockLeaderboard().mockImplementation(async (_id, _signal, query) => {
+        const offset = query?.incompleteOffset ?? 0;
+        return {
+          total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+          incompleteRoundTotal: 2, incompleteRoundOffset: offset,
+          nearestIncompleteRound: offset === 0 ? keyedProgress(1, 236) : keyedProgress(2, 230),
+        };
+      });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      await screen.findByRole("group", { name: "Confirm round completion" });
+
+      const pager = screen.getByRole("navigation", { name: "Incomplete round pages" });
+      await user.click(within(pager).getByRole("button", { name: "Next incomplete round" }));
+
+      expect(await screen.findByRole("button", { name: "Complete this round (10 tasks)" })).toBeInTheDocument();
+      const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+      expect(round).toHaveTextContent("230/240 tasks complete · 10 remaining");
+      expect(within(round).queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
     });
 
     it("names the owner's keys when the plan replays a gateway run on no credential", async () => {

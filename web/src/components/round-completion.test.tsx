@@ -313,6 +313,45 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(screen.getByRole("button", { name: "Complete this round (1 task)" })).toBeInTheDocument();
   });
 
+  it("keeps an open confirm when a re-read finds its round complete", /** The held copy stays until Cancel once the row moves past its round. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 2, regrades: [],
+      requests: [{ idempotency_key: "complete-round:row-completed", selection: { mode: "subset", task_ids: [TASK, "t2"] } }],
+    });
+    const { rerender } = mount(incompleteRowRounds([row({ covered_tasks: 2 })], (_row, roundNumber) => standard(roundNumber)));
+    await user.click(screen.getByRole("button", { name: "Complete this round (2 tasks)" }));
+    await screen.findByRole("group", { name: "Confirm round completion" });
+
+    // Round 1 is complete, so the row's one incomplete round is now round 2.
+    const moved = row({ completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 3 });
+    rerender(incompleteRowRounds([moved], (_row, roundNumber) => standard(roundNumber)));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(within(round).getByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
+    expect(round).toHaveTextContent("2/4 tasks complete · 2 remaining");
+    await user.click(within(round).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("3/4 tasks complete · 1 remaining");
+  });
+
+  it("releases a held round when the viewer pages to another round", /** Paging away from an open confirm shows the picked round with no confirm. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:row-paged", selection: { mode: "subset", task_ids: [TASK] } }],
+    });
+    mount(reorderedRows().after);
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    await screen.findByRole("group", { name: "Confirm round completion" });
+
+    await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(round).toHaveTextContent("2/4 tasks complete · 2 remaining");
+    expect(within(round).getByRole("button", { name: "Complete this round (2 tasks)" })).toBeInTheDocument();
+    expect(within(round).queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+  });
+
   it("keeps an exact round's one CLI version without a choice", /** An exact setup keeps its CLI, so the confirm shows no select. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({

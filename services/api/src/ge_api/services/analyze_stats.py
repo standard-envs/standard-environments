@@ -3499,7 +3499,10 @@ async def mark_family_boards(
             with drain_board_lap("mark_write"):
                 await mark_boards(session, marked, why, changes)
             if why == SCORE and kind.kind == "dataset":
-                # Imported here because live_changes imports this module as it loads.
+                # Review finding shown invalid: live_changes imports this module as it
+                # loads, so the import runs at call time, as identity.py and
+                # analyses.py do for the same wake. Moving the wake or its helper out
+                # would change every caller and no behavior.
                 from ge_api.services.live_changes import notify_leaderboard_pages
 
                 # A held score builds no header, but the page's closest incomplete
