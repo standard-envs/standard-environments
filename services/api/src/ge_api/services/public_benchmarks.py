@@ -338,8 +338,10 @@ async def _fingerprints(
         ]
         for number, chunk in chunks.items()
     }
-    # Trial evidence backfills queue a score drain, which advances each affected job's
-    # outcome timestamp and asks for this pass, even when its score rows are unchanged.
+    # Review finding (trial evidence does not reach the listing) shown invalid:
+    # trial evidence backfills queue a score drain, which advances each affected
+    # job's outcome timestamp and asks for this pass, even when its score rows are
+    # unchanged.
     job_columns = tuple(
         column for column in RUN_JOB_COLUMNS if column.key != "harbor_job_config"
     )
