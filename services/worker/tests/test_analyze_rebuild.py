@@ -24,6 +24,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
+from workflow_timeline import timeline
 
 from ge_api.services import pass_timing, public_benchmarks
 from ge_api.services.analyze_rebuild import LISTING, RebuildPass
@@ -35,7 +36,6 @@ from ge_worker.workflows.analyze_rebuild import (
     AnalyzeBoardRebuildWorkflow,
     AnalyzeRebuildInput,
 )
-from ge_worker.workflows.retry import FIRST_FAILURE_WAIT
 
 QUEUE = "analyze-rebuild-test"
 #: Events at which the local server suggests continuing as new.
@@ -57,7 +57,6 @@ class Passes:
         self.failures = failures
         self.calls: list[AnalyzeRebuildInput] = []
         self.runs: list[str | None] = []
-        self.started: list[float] = []
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
@@ -68,7 +67,6 @@ class Passes:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls.append(request)
         self.runs.append(activity.info().workflow_run_id)
-        self.started.append(activity.info().started_time.timestamp())
         self.arrived.set()
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
@@ -79,12 +77,6 @@ class Passes:
         if answer is STEP_FAILED:
             raise ApplicationError("a rebuild step failed", non_retryable=True)
         return answer
-
-    def waits(self) -> list[float]:
-        """Seconds between one pass's start and the next, on the workflow's clock."""
-        return [
-            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
-        ]
 
 
 @asynccontextmanager
@@ -307,9 +299,11 @@ async def test_a_pass_that_runs_out_of_tries_with_no_ask_waits_and_runs_again() 
     and passes again, and that clean pass ends it."""
     passes = Passes([], failures=3)
     async with _running(passes) as client:
-        await (await _start(client, str(uuid4()))).result()
+        handle = await _start(client, str(uuid4()))
+        await handle.result()
+        steps = await timeline(client, handle.id)
     assert len(passes.calls) == 4
-    assert passes.waits()[2] == FIRST_FAILURE_WAIT.total_seconds()
+    assert steps == [*["pass", "30", "fired"], *["pass", "30", "fired"]]
 
 
 async def test_a_pass_whose_step_failed_waits_and_runs_again() -> None:
@@ -317,9 +311,11 @@ async def test_a_pass_whose_step_failed_waits_and_runs_again() -> None:
     the pass after the wait rebuilds it, and that clean pass ends the run."""
     passes = Passes([STEP_FAILED, False])
     async with _running(passes) as client:
-        await (await _start(client, str(uuid4()))).result()
+        handle = await _start(client, str(uuid4()))
+        await handle.result()
+        steps = await timeline(client, handle.id)
     assert len(passes.calls) == 2
-    assert passes.waits() == [FIRST_FAILURE_WAIT.total_seconds()]
+    assert steps == [*["pass", "30", "fired"], *["pass", "30", "fired"]]
 
 
 async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -> None:
@@ -327,8 +323,16 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
     it waits 30 s again, not 120 s."""
     passes = Passes([STEP_FAILED, STEP_FAILED, True, STEP_FAILED, False])
     async with _running(passes) as client:
-        await (await _start(client, str(uuid4()))).result()
-    assert passes.waits() == [30, 60, 30, 30]
+        handle = await _start(client, str(uuid4()))
+        await handle.result()
+        steps = await timeline(client, handle.id)
+    assert steps == [
+        *["pass", "30", "fired"],
+        *["pass", "60", "fired"],
+        *["pass", "30", "fired"],
+        *["pass", "30", "fired"],
+        *["pass", "30", "fired"],
+    ]
 
 
 async def test_cancelling_the_run_during_a_pass_ends_it() -> None:
@@ -405,9 +409,16 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
     ):
         handle = await _start(env.client, str(uuid4()))
         await handle.result(follow_runs=True)
+        steps = await timeline(env.client, handle.id)
     assert len(set(passes.runs)) == 2
     assert [call.failed_passes for call in passes.calls] == [0, 0, 2, 2]
-    assert passes.waits() == [30, 60, 120]
+    assert steps == [
+        *["pass", "30", "fired"],
+        *["pass", "60", "fired"],
+        "continued",
+        *["pass", "120", "fired"],
+        *["pass", "30", "fired"],
+    ]
 
 
 async def test_a_run_that_failed_before_the_change_replays() -> None:

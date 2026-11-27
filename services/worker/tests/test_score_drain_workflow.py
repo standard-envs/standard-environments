@@ -31,6 +31,7 @@ from temporalio.worker import (
     Worker,
     WorkflowInboundInterceptor,
 )
+from workflow_timeline import timeline
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
@@ -38,7 +39,7 @@ from ge_worker import main as worker_main
 from ge_worker import score_drain
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows import score_drain as drain_workflow
-from ge_worker.workflows.retry import FIRST_FAILURE_WAIT, THREE_ATTEMPTS
+from ge_worker.workflows.retry import THREE_ATTEMPTS
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 
 SETTINGS = TemporalSettings(score_task_queue="score-drain-test")
@@ -56,7 +57,6 @@ class Passes:
         self.failures = failures
         self.calls = 0
         self.runs: list[str | None] = []
-        self.started: list[float] = []
         self.heartbeat_timeouts: list[timedelta | None] = []
         #: Commits landing after a pass's last read, one per pass, as the gap has them.
         self.commits: list[Callable[[], Awaitable[object]]] = []
@@ -69,7 +69,6 @@ class Passes:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls += 1
         self.runs.append(activity.info().workflow_run_id)
-        self.started.append(activity.info().started_time.timestamp())
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         self.arrived.set()
         await self.gate.wait()
@@ -82,12 +81,6 @@ class Passes:
         if answer is FAILED:
             raise ApplicationError("the pass ran out of tries", non_retryable=True)
         return answer
-
-    def waits(self) -> list[float]:
-        """Seconds between one pass's start and the next, on the workflow's clock."""
-        return [
-            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
-        ]
 
 
 @asynccontextmanager
@@ -234,8 +227,9 @@ async def test_a_pass_out_of_tries_waits_and_runs_again() -> None:
     async with _running(passes) as client:
         drain = await _ask(client)
         await _result(drain)
+        steps = await timeline(client, drain.id)
     assert passes.calls == THREE_ATTEMPTS.maximum_attempts + 1
-    assert passes.waits()[-1] == FIRST_FAILURE_WAIT.total_seconds()
+    assert steps == ["pass", "30", "fired", "pass"]
 
 
 async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -> None:
@@ -245,7 +239,11 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
     async with _running(passes) as client:
         drain = await _ask(client)
         await _result(drain)
-    assert passes.waits() == [30, 60, 0, 30]
+        steps = await timeline(client, drain.id)
+    assert steps == [
+        *["pass", "30", "fired", "pass", "60", "fired"],
+        *["pass", "pass", "30", "fired", "pass"],
+    ]
 
 
 async def test_cancelling_the_drain_during_a_pass_ends_it() -> None:
@@ -295,7 +293,15 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
     async with _running(passes, workflow_runner=UnsandboxedWorkflowRunner()) as client:
         drain = await _ask(client)
         await _result(drain)
-    assert passes.waits() == [30, 60, 120]
+        steps = await timeline(client, drain.id)
+    # Review finding (the continued position depends on the history length) shown
+    # invalid: the hand-over is pinned before the doubled wait on purpose, since a later
+    # one leaves this list unchanged for a run that drops the carried count.
+    assert steps == [
+        *["pass", "30", "fired", "pass", "60", "fired"],
+        "continued",
+        *["pass", "120", "fired", "pass"],
+    ]
     assert len(set(passes.runs)) == 2
 
 

@@ -1426,7 +1426,7 @@ which the 5-minute pass below then recovered. From
 2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
 (`analyze-rebuild-ask`), and every read above asked as well. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
-share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
+share one run. The first ask runs at once. After each clean pass the run stays open for `REBUILD_GAP`
 (30 s), so asks arriving together (runs' ends, a removal) share the next pass, and an owed
 mark or an ask that arrived by then runs it. Each ask is one history event and adds no pass, so the run continues as new
 when Temporal suggests it or once its history passes 1,000 events (checked before each pass), and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),

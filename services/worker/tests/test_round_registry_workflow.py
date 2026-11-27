@@ -17,6 +17,7 @@ from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 from temporalio.exceptions import CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
+from workflow_timeline import timeline
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
@@ -37,7 +38,6 @@ class _Passes:
         """Break *failures* attempts; let passes through until the gate is cleared."""
         self.methods: list[str] = []
         self.runs: list[str | None] = []
-        self.started: list[float] = []
         self.failures = failures
         self.during: dict[int, Callable[[], Awaitable[object]]] = {}
         self.gate = asyncio.Event()
@@ -50,7 +50,6 @@ class _Passes:
         otherwise run this pass's step, if it has one."""
         self.methods.append(method)
         self.runs.append(activity.info().workflow_run_id)
-        self.started.append(activity.info().started_time.timestamp())
         self.arrived.set()
         await self.gate.wait()
         if self.failures:
@@ -58,12 +57,6 @@ class _Passes:
             raise RuntimeError("a dataset failed and kept its marks")
         if step := self.during.pop(len(self.methods), None):
             await step()
-
-    def waits(self) -> list[float]:
-        """Seconds between one pass's start and the next, on the workflow's clock."""
-        return [
-            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
-        ]
 
 
 @asynccontextmanager
@@ -97,23 +90,6 @@ async def _ask(client: Client) -> WorkflowHandle[Any, Any]:
 async def _finished(registrar: WorkflowHandle[Any, Any]) -> None:
     """Wait for the deployment's registrar to end, across any continue-as-new."""
     await registrar.result(follow_runs=True)
-
-
-async def _timeline(registrar: WorkflowHandle[Any, Any]) -> list[str]:
-    """Each timer's start (its seconds), end ("fired" or "cancelled") and each pass, in
-    history order, so dispatch delay cannot move a step and overlapping timers show."""
-    steps: list[str] = []
-    for event in (await registrar.fetch_history()).events:
-        if event.HasField("timer_started_event_attributes"):
-            fire = event.timer_started_event_attributes.start_to_fire_timeout
-            steps.append(str(round(fire.ToTimedelta().total_seconds())))
-        elif event.HasField("timer_fired_event_attributes"):
-            steps.append("fired")
-        elif event.HasField("timer_canceled_event_attributes"):
-            steps.append("cancelled")
-        elif event.HasField("activity_task_scheduled_event_attributes"):
-            steps.append("pass")
-    return steps
 
 
 async def test_one_ask_runs_the_round_sweep_once_and_the_workflow_ends() -> None:
@@ -157,7 +133,7 @@ async def test_each_pass_waits_the_gap_after_the_ask_that_earned_it() -> None:
         passes.during[1] = lambda: _ask(env.client)
         registrar = await _ask(env.client)
         await _finished(registrar)
-        steps = await _timeline(registrar)
+        steps = await timeline(env.client, registrar.id)
     assert steps == ["300", "fired", "pass", "300", "fired", "pass"]
 
 
@@ -214,8 +190,19 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
     )
     passes = _Passes(failures=3)
     async with _running(passes, workflow_runner=UnsandboxedWorkflowRunner()) as env:
-        await _finished(await _ask(env.client))
-    assert passes.waits() == [330, 360, 420]
+        registrar = await _ask(env.client)
+        await _finished(registrar)
+        steps = await timeline(env.client, registrar.id)
+    # Review finding (the continued position depends on the history length) shown
+    # invalid: the hand-over is pinned before the doubled wait on purpose, since a later
+    # one leaves this list unchanged for a run that drops the carried count.
+    assert steps == [
+        *["300", "fired", "pass", "30", "fired"],
+        "continued",
+        *["300", "fired", "pass", "60", "fired"],
+        *["300", "fired", "pass", "120", "fired"],
+        *["300", "fired", "pass"],
+    ]
     assert len(set(passes.runs)) == 2
 
 
@@ -232,7 +219,7 @@ async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
         await env.sleep(timedelta(seconds=10))
         await _ask(env.client)
         await _finished(registrar)
-        steps = await _timeline(registrar)
+        steps = await timeline(env.client, registrar.id)
     # Review finding (Devin) shown invalid: the workflow task that takes the ask
     # cancels the failure wait's timer as its timeout exits, then starts the next gap,
     # and history records one task's commands in the order they were issued.
@@ -257,7 +244,7 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
         passes.during[3] = mark_then_break_the_next_pass
         registrar = await _ask(env.client)
         await _finished(registrar)
-        steps = await _timeline(registrar)
+        steps = await timeline(env.client, registrar.id)
     assert steps == [
         *["300", "fired", "pass", "30", "fired"],
         *["300", "fired", "pass", "60", "fired"],
