@@ -357,7 +357,8 @@ sign-in hid the failed lookup and the command exited 0. Since 2026-11-27 a keych
 that holds no Claude sign-in falls back to the file as a failed lookup does, where before it
 kept the file's sign-in from being imported. `security -w` prints an entry holding a
 non-ASCII byte as hex digits, which the import now decodes before parsing; before, such an
-entry was reported `not valid JSON`. An `expiresAt` that Python's `datetime` cannot hold,
+entry was reported `not valid JSON`. An entry `security` finds but prints empty is reported
+`not valid JSON` unless the file yields a sign-in; before, it counted as absent. An `expiresAt` that Python's `datetime` cannot hold,
 such as NaN or one far out of range, leaves the sign-in without an expiry, where before the
 error stopped the whole import. The summary's `discovered` count leaves out what
 could not be read, which it counts on its own `unreadable` line; before, `discovered`

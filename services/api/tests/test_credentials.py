@@ -681,6 +681,7 @@ LOCKED = ("unreadable", LOCKED_KEYCHAIN, "keychain")
         ),
         (HEX_KEYCHAIN_ENTRY, "", 0, "", [KEYCHAIN_SIGN_IN]),
         (b'{"mcpOAuth": {}}', "", 0, FAKE_CLAUDE_CODE_CREDENTIALS, [FILE_SIGN_IN]),
+        (b" \n", "", 0, "", [("unreadable", "not valid JSON", "keychain")]),
     ],
     ids=[
         "not utf-8",
@@ -691,6 +692,7 @@ LOCKED = ("unreadable", LOCKED_KEYCHAIN, "keychain")
         "entry over file",
         "printed as hex",
         "entry without sign-in",
+        "empty entry",
     ],
 )
 def test_claude_discovery_reads_the_keychain_entry_then_the_file(

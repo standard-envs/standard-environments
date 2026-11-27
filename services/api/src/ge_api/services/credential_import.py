@@ -181,7 +181,7 @@ def _keychain_blob() -> bytes | None:
     # `security -w` prints a value holding a non-ASCII byte as hex digits instead.
     if re.fullmatch(rb"(?:[0-9a-fA-F]{2})+", printed):
         return bytes.fromhex(printed.decode("ascii"))
-    return printed or None
+    return printed
 
 
 def _parse(blob: str) -> dict[str, object]:
@@ -272,7 +272,9 @@ def _discover_claude() -> list[Discovered | Unreadable]:
     failed: list[Discovered | Unreadable] = []
     try:
         blob = _keychain_blob()
-        found = _claude_sign_in(_decode(blob), keychain_source) if blob else None
+        found = (
+            None if blob is None else _claude_sign_in(_decode(blob), keychain_source)
+        )
     except ValueError as exc:
         found, failed = None, [_claude_unreadable(keychain_source, str(exc))]
     if found is not None:
