@@ -481,7 +481,9 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
 
 
 async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    session: AsyncSession,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One reconcile pass wakes a deleted-row workflow after its delete signal fails."""
     from temporalio.service import RPCError, RPCStatusCode
@@ -492,6 +494,7 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
         Analysis(
             analysis_id=analysis_id,
             target_kind="run_group",
+            group_id=held.first.group_id,
             producer="run-analysis@0.4.0",
             agent="codex",
             status="queued",
