@@ -49,7 +49,7 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_parts, analyze_stats, custom_benchmark_leaderboard
-from ge_api.services.analyze_parts import MARK, built_boards, marks_of
+from ge_api.services.analyze_parts import BOARD_PART, MARK, built_boards, marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked, rebuild_owner
 from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.custom_benchmarks import set_member_order
@@ -575,8 +575,6 @@ async def test_start_up_pass_rebuilds_group_pages_stored_before_task_keys(
 ):
     """A group page stored without `task_keys` is marked and rebuilt with them, once;
     a page that has them is left alone."""
-    from ge_api.services.analyze_parts import BOARD_PART
-
     await _saved(client, session)
     backfill = analyze_stats.backfill_board_sections
     paged = AnalyzeGroupStats.page.is_not(None)

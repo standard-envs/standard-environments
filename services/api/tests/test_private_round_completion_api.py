@@ -29,7 +29,6 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import round_completion
 from ge_api.services.analyze_parts import DATA, mark_boards
 from ge_api.services.analyze_rebuild import rebuild_all_marked
-from ge_api.services.custom_benchmarks import owned_detail
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user, drain_score_queue, statement_log, worker_sessions
 from ge_core.ports.identity import Principal, Role
@@ -678,7 +677,6 @@ async def _gap_both_ways(client, session, fake_catalogs, monkeypatch, *, settle=
     group_id = await _stored_group(client, session, benchmark)
     row = await _unfinished_row(client, benchmark, group_id)
     principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
-    owned = (await owned_detail(session, principal, benchmark.benchmark_id)).benchmark
     seen = []
     real = round_completion._row_gap
 
@@ -694,7 +692,7 @@ async def _gap_both_ways(client, session, fake_catalogs, monkeypatch, *, settle=
         return await round_completion.private_round_gap(
             session,
             principal,
-            owned,
+            benchmark,
             configuration_id=row["configuration_id"],
             round_number=1,
             group_id=UUID(group_id),

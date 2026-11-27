@@ -1040,8 +1040,8 @@ async def _row_gap(
     missing_offset: int,
     admitted_models: HarnessModels | None = None,
 ) -> RoundGap:
-    """The matching row's next round on a live `page`, offered only while that round
-    is partly covered and every missing task has a current task that can count."""
+    """The matching row's next round on a whole `page`, offered only while it is partly
+    covered and every missing task has a current task that can count."""
     row = next((row for row in page.scored_rows if matches(row)), None)
     in_round = (
         [e for e in row.evidence if e.round_number == round_number]
