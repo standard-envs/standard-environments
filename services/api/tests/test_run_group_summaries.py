@@ -14,14 +14,28 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
 from statement_columns import statement_columns
-from test_custom_benchmark_rounds_api import _slot_revision
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    OWNER,
+    STRANGER,
+    _slot_revision,
+)
+from test_custom_benchmark_rounds_api import (
+    _benchmark as _custom_benchmark,
+)
+from test_custom_benchmark_rounds_api import (
+    _group as _custom_group,
+)
 from test_group_void_rerun import (
     _RECORD_DIGEST,
     _RECORD_DOCUMENT,
     _api_trial,
     _group_with_voids,
     _rerun,
+    _shared_job,
 )
+from test_run_audience_keys import VIEWERS
+from test_run_list_rows import _both_reads
 
 from ge_api.db.tables import (
     GcpZoneStockout,
@@ -36,12 +50,18 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import draft_deletion
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.results import _ingest_rewards
-from ge_api.services.run_groups import _run_group_reads
+from ge_api.services.run_groups import (
+    _run_group_reads,
+    read_run_group,
+)
+from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, drain_group_asks, worker_sessions
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
+from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -185,6 +205,162 @@ async def test_a_stored_row_reads_exactly_what_the_calculator_gives(
 
     assert stored.model_dump(mode="json") == calculated.model_dump(mode="json")
     assert "children" not in (await _row(session, group_id)).summary
+
+
+async def test_a_shared_reader_gets_no_values_derived_from_an_owner_only_trial(
+    session, users
+) -> None:
+    """A group share does not widen any reader's view of its trials."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    task = tasks[0]
+    task.visibility = TaskVisibility.BENCHMARK
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    group = await _custom_group(
+        session, benchmark, tasks, attempts=2, submitted_by=USER
+    )
+    job, trials, _voids, _slots = await _shared_job(
+        session, group, task, rewards=(0.99, 0.1), voids=0
+    )
+    hidden, visible = trials
+    hidden.owner_only = True
+    for trial, tokens in ((hidden, 90), (visible, 5)):
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "_ge_retained_metrics": {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": tokens,
+                "prompt_tokens_covered_trajectories": 1,
+            },
+        }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+
+    owner_live_run, owner_stored_run = await _both_reads(
+        session, VIEWERS["benchmark owner"], job.job_id
+    )
+    assert owner_stored_run == owner_live_run
+    assert owner_live_run["best_reward"] == 0.99
+    owner_principal = VIEWERS["benchmark owner"]
+    assert owner_principal is not None
+    owner_live_group = await read_run_group(session, group.group_id, owner_principal)
+    assert owner_live_group.children[0].outcomes.scored == 2
+    assert owner_live_group.retained_metrics.known_prompt_tokens == 95
+    await summaries.store_run_group(session, group, owner_live_group)
+    shared_row = await _row(session, group.group_id)
+    assert shared_row.summary["attempts"]["complete_count"] is None
+    assert shared_row.summary["attempts"]["scored_count"] is None
+    assert shared_row.summary["trial_data_visible"] is False
+    assert shared_row.detail["children"][0]["outcomes"] is None
+    assert shared_row.detail["children"][0]["void_trials"] == []
+    owner_stored_group = await summaries.read_stored_run_group(
+        session, group.group_id, owner_principal
+    )
+    assert owner_stored_group.children[0].outcomes.scored == 2
+    assert owner_stored_group.retained_metrics.known_prompt_tokens == 95
+    for name in ("benchmark grantee", "grant-less account"):
+        live_run, stored_run = await _both_reads(session, VIEWERS[name], job.job_id)
+        assert stored_run == live_run, name
+        assert live_run["best_reward"] == 0.1, name
+        principal = VIEWERS[name]
+        assert principal is not None
+        live_group = await read_run_group(session, group.group_id, principal)
+        stored_group = await summaries.read_stored_run_group(
+            session, group.group_id, principal
+        )
+        for read in (live_group, stored_group):
+            assert read.attempts.complete_count is None, name
+            assert read.attempts.scored_count is None, name
+            assert read.attempts.total_count == 2, name
+            assert read.children[0].outcomes is None, name
+            assert read.children[0].void_trials == [], name
+            assert read.leaderboard_unrecorded == [], name
+            assert read.retained_metrics is None, name
+            assert read.cost_usd is None, name
+            assert read.harbor_aggregates == [], name
+
+
+async def test_a_hidden_regrade_replacement_withholds_the_shared_group_row(
+    session, users
+) -> None:
+    """A regrade outside the group can make an otherwise public row unsafe to share."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    task = tasks[0]
+    task.visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(
+        session, benchmark, tasks, attempts=1, submitted_by=USER
+    )
+    _job, trials, _voids, _slots = await _shared_job(
+        session, group, task, rewards=(0.7,), voids=0
+    )
+    source = trials[0]
+    owner = VIEWERS["benchmark owner"]
+    reader = VIEWERS["benchmark grantee"]
+    assert owner is not None and reader is not None
+
+    await summaries.store_run_group(
+        session, group, await read_run_group(session, group.group_id, owner)
+    )
+    assert (await _row(session, group.group_id)).summary["attempts"][
+        "scored_count"
+    ] == 1
+
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=source.trial_id,
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=replacement.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    hidden = _api_trial(replacement.job_id, task, 8, void=False)
+    hidden.owner_only = True
+    session.add(hidden)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=hidden.trial_id,
+            dimension="reward",
+            value=0.8,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.flush()
+
+    await summaries.store_run_group(
+        session, group, await read_run_group(session, group.group_id, owner)
+    )
+    shared_row = await _row(session, group.group_id)
+    assert shared_row.summary["attempts"]["scored_count"] is None
+    assert shared_row.summary["trial_data_visible"] is False
+    assert shared_row.detail["children"][0]["outcomes"] is None
+    live = await read_run_group(session, group.group_id, reader)
+    assert live.attempts.scored_count is None
 
 
 async def test_a_launch_writes_its_row_with_no_pass(client, session, users) -> None:

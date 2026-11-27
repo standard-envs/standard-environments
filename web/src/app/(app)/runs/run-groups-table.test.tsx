@@ -86,6 +86,21 @@ it("counts scored refusals beside no answers", async () => {
   expect(screen.getByText("2 refusal")).toBeInTheDocument();
 });
 
+it("uses the missing-value marker when trial results are withheld", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([groupWire({
+    trial_data_visible: false,
+    attempts: { complete_count: 1, scored_count: 1, void_count: 0, unscored_count: 0, total_count: 24 },
+  })])));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  const panel = document.querySelector("[data-group-panel]");
+  expect(panel).not.toBeNull();
+  expect(within(panel as HTMLElement).getByText("—")).toBeInTheDocument();
+  expect(screen.queryByText("1 of 24 attempts complete")).toBeNull();
+  expect(screen.queryByText("1 scored")).toBeNull();
+  expect(screen.queryByText("1 no answer")).toBeNull();
+});
+
 it("names the owner with a role label and never prints the account id", async () => {
   namesAre({ "dev-admin": { name: "Ada Lovelace", role: "admin" } });
   vi.stubGlobal(

@@ -4,8 +4,8 @@ import { FourRowScroll } from "@/components/four-row-scroll";
 import type { TrialOutcomeCounts, VoidTrial } from "@/data/run-groups-client";
 
 /** The non-empty outcome classes of a task or job, e.g. "3 scored · 2 void". */
-export function outcomeSummary(counts: TrialOutcomeCounts | undefined): string {
-  if (counts === undefined) return "";
+export function outcomeSummary(counts: TrialOutcomeCounts | null | undefined): string {
+  if (counts == null) return "";
   return (["scored", "void", "unscored", "failed"] as const)
     .filter((key) => counts[key] > 0)
     .map((key) => `${counts[key]} ${key}`)

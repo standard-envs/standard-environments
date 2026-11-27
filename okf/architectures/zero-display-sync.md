@@ -277,6 +277,18 @@ Release floors (2026-11-16): a withheld run stays closed until the replica holds
 
 What Zero does not give a viewer (2026-11-15, read in `run_list_rows.py`, `publication.json` and `queries.ts`): `runs.*` return the stored `row` with authorized preference parts, but never the part bodies. `row.trial_rewards` holds only the trials every reader of the run reads (a public task's trial of an unpurged run). A trial only some keys read is missing for exactly those readers: its submitter (`user:`), a benchmark owner or grantee or a live-share reader (`bench:`, `bench_owner:`, `live:`), and an operator (`audience:evidence`) for the trials of a non-public or purged run that are not owner-only. The owner part (`external_ref`, env selectors, refused env names and count, skill overlay, model load settings) never comes through Zero, for the run's submitter or an admin. `search_text` is not published, so `runs.list` and `runs.active` cannot search text, and `runScope` takes a dataset, custom benchmark, task or `grouped` but no task family, so "every version of a task" is REST's alone. Nothing here widens what a viewer reads; each is a value REST shows and Zero does not.
 
+Run group trial data (2026-11-27) stays in the shared row only when every reader granted
+the group list can open every contributing trial, including successful, unpurged external
+replacement regrades. Otherwise `run_group_summaries` stores `trial_data_visible: false`
+and removes trial outcomes, errors, ids, usage, costs, retained metrics, Harbor aggregates,
+leaderboard reasons and newer task-version ids from both `summary` and `detail`. The
+`/sync/authorize` group grants do not change. The Runs list shows the table's empty-value
+marker for a shared projection that withholds trial-derived values; direct REST reads keep
+the submitting owner's full values, while other REST readers are checked against their own
+trial access. A row without the marker
+fails closed in the web reader, and the version 5 worker shape refills old rows. This
+applies to Docker, GKE and GCP Batch groups.
+
 ## When Zero gives the Runs page no answer
 
 The list and the in-flight strip read REST whenever no replica is mounted or on its way, and wait on one that is for at most the deadline in the table below (2026-11-16), so a failed, skewed or revoked client sends the page to REST until the provider mounts a new one. A signed-out request never reaches the page: the app layout calls `authenticatedIdentity()` (`web/src/app/(app)/layout.tsx:17`, imported at `:12`), which redirects to sign-in without a session (`web/src/lib/auth-session.ts:28`). `useRuns` and `useActiveRuns` (`web/src/data/runs-hooks.ts`) send a list to REST when the replica gave no window and is not pending (`viaRest` in each). An authorized preference part gives the viewer's own preference to Zero windows; search keeps REST's preference until its next re-read.

@@ -57,8 +57,10 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
     Trial,
     TrialReward,
+    User,
     UserCredential,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.schemas import (
     JudgeSelectorsRead,
     RunGroupAttemptsRead,
@@ -128,7 +130,7 @@ from ge_api.services.trial_policy import (
     leaderboard_counted_trial,
     outcome_class,
 )
-from ge_api.services.visibility import runnable_to
+from ge_api.services.visibility import runnable_to, trial_visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
@@ -175,7 +177,7 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import is_self_hosted_model
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -1492,7 +1494,7 @@ async def read_run_group(
         session, (group,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    return (await _run_group_reads(session, (group,)))[0]
+    return (await _run_group_reads(session, (group,), principal=principal))[0]
 
 
 class RunGroupForbidden(RuntimeError):
@@ -1525,7 +1527,7 @@ async def read_run_groups(
         if group is None or group_id not in readable:
             raise RunGroupNotFound(f"no run group {group_id}")
         groups.append(group)
-    return await _run_group_reads(session, tuple(groups))
+    return await _run_group_reads(session, tuple(groups), principal=principal)
 
 
 async def comparison_group_count(session: AsyncSession, comparison_id: UUID) -> int:
@@ -2030,8 +2032,215 @@ def group_list_visibility(principal: Principal) -> list[sa.ColumnElement[bool]]:
     return filters
 
 
+async def _can_list_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> bool:
+    """Whether *principal* is in the group-list audience for one row."""
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    RunGroup.group_id == group_id, *group_list_visibility(principal)
+                )
+            )
+        )
+    )
+
+
+async def _group_list_audience(
+    session: AsyncSession, group: RunGroup
+) -> list[Principal]:
+    """The principals who can receive this group through a Zero source list."""
+    candidate_ids = {group.submitted_by}
+    if not group.owner_only:
+        candidate_ids.update(
+            await session.scalars(
+                sa.select(User.user_id).where(
+                    User.is_active.is_(True),
+                    User.role.in_((Role.ADMIN, Role.DEV)),
+                )
+            )
+        )
+        if group.custom_benchmark_id is not None:
+            owner_id = await session.scalar(
+                sa.select(CustomBenchmark.owner_id).where(
+                    CustomBenchmark.benchmark_id == group.custom_benchmark_id
+                )
+            )
+            if owner_id is not None:
+                candidate_ids.add(owner_id)
+            candidate_ids.update(
+                await session.scalars(
+                    sa.select(CustomBenchmarkShare.user_id).where(
+                        CustomBenchmarkShare.benchmark_id == group.custom_benchmark_id
+                    )
+                )
+            )
+
+    users = list(
+        await session.scalars(
+            sa.select(User).where(
+                User.user_id.in_(candidate_ids), User.is_active.is_(True)
+            )
+        )
+    )
+    by_id = {user.user_id: user for user in users}
+    candidates = [
+        Principal(
+            user_id=user_id,
+            role=by_id[user_id].role if user_id in by_id else Role.CONTRIBUTOR,
+        )
+        for user_id in candidate_ids
+    ]
+    owner = next(p for p in candidates if p.user_id == group.submitted_by)
+    if group.owner_only:
+        return [owner]
+
+    readers = [owner]
+    for principal in candidates:
+        if principal.user_id != group.submitted_by and await _can_list_group(
+            session, group.group_id, principal
+        ):
+            readers.append(principal)
+
+    # Dataset lists go to owners and operators; only public custom benchmarks add
+    # generic contributors through `shared_group`.
+    if group.custom_benchmark_id is not None:
+        public_reader = Principal(
+            user_id=f"run-group-audience-{uuid4()}", role=Role.CONTRIBUTOR
+        )
+        if await _can_list_group(session, group.group_id, public_reader):
+            readers.append(public_reader)
+    return readers
+
+
+async def _contributing_trial_ids(
+    session: AsyncSession, group_ids: Sequence[UUID]
+) -> dict[UUID, set[UUID]]:
+    """The trials behind group outcomes, including successful external regrades."""
+    if not group_ids:
+        return {}
+    sources = (
+        sa.select(
+            RunGroupAttemptExecution.group_id.label("group_id"),
+            Trial.trial_id.label("trial_id"),
+        )
+        .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
+        .where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        .distinct()
+        .subquery()
+    )
+    replacement = sa.orm.aliased(JobSubmission)
+    replacement_trial = sa.orm.aliased(Trial)
+    regrades = (
+        sa.select(sources.c.group_id, replacement_trial.trial_id)
+        .join(
+            replacement,
+            sa.and_(
+                replacement.retry_of_trial_id == sources.c.trial_id,
+                replacement.replaces_grade,
+            ),
+        )
+        .join(replacement_trial, replacement_trial.job_id == replacement.job_id)
+        .where(
+            replacement.status == RunStatus.SUCCEEDED,
+            replacement.purged_at.is_(None),
+            complete_grade(replacement_trial),
+        )
+    )
+    rows = await session.execute(
+        sa.union(sa.select(sources.c.group_id, sources.c.trial_id), regrades)
+    )
+    by_group = {group_id: set() for group_id in group_ids}
+    for group_id, trial_id in rows:
+        by_group.setdefault(group_id, set()).add(trial_id)
+    return by_group
+
+
+async def _has_hidden_trial(
+    session: AsyncSession, trial_ids: set[UUID], principal: Principal
+) -> bool:
+    """Whether any contributing trial is unreadable to *principal*."""
+    if not trial_ids:
+        return False
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    Trial.trial_id.in_(trial_ids), ~trial_visible_to(principal)
+                )
+            )
+        )
+    )
+
+
+async def trial_data_visible_to_group_list(
+    session: AsyncSession,
+    group: RunGroup,
+    *,
+    principal: Principal | None = None,
+    trial_ids: set[UUID] | None = None,
+) -> bool:
+    """Whether a principal, or every Zero list reader, can open all contributing
+    trials.
+    """
+    if trial_ids is None:
+        trial_ids = (await _contributing_trial_ids(session, [group.group_id])).get(
+            group.group_id, set()
+        )
+    if not trial_ids:
+        return True
+    readers = (
+        [principal]
+        if principal is not None
+        else await _group_list_audience(session, group)
+    )
+    for reader in readers:
+        if await _has_hidden_trial(session, trial_ids, reader):
+            return False
+    return True
+
+
+def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
+    """Remove every outcome, error, usage and aggregate value derived from trials."""
+    counts = {
+        name: None
+        for name in (
+            "complete_count",
+            "scored_count",
+            "void_count",
+            "unscored_count",
+            "failed_count",
+            "no_answer_count",
+            "refusal_count",
+        )
+    }
+    return read.model_copy(
+        update={
+            "trial_data_visible": False,
+            "root_error": None,
+            "root_error_trial_id": None,
+            "children": [
+                child.model_copy(
+                    update={"error": None, "outcomes": None, "void_trials": []}
+                )
+                for child in read.children
+            ],
+            "attempts": read.attempts.model_copy(update=counts),
+            "leaderboard_unrecorded": [],
+            "retained_metrics": None,
+            "cost_usd": None,
+            "harbor_aggregates": [],
+        }
+    )
+
+
 async def _run_group_reads(
-    session: AsyncSession, groups: tuple[RunGroup, ...]
+    session: AsyncSession,
+    groups: tuple[RunGroup, ...],
+    *,
+    principal: Principal | None = None,
+    shared_row: bool = False,
 ) -> list[RunGroupRead]:
     """Batch the requested groups' current state and retained metrics."""
     if not groups:
@@ -2660,7 +2869,7 @@ async def _run_group_reads(
         for group_id, child in root_failures.items()
         if child is not None and child.error_job_id is not None
     }
-    return [
+    reads = [
         RunGroupRead(
             group_id=group.group_id,
             dataset_id=group.dataset_id,
@@ -2691,6 +2900,7 @@ async def _run_group_reads(
             cancel_requested_at=group.cancel_requested_at,
             paused_at=group.paused_at,
             environment=group.environment,
+            trial_data_visible=True,
             max_concurrency=group.max_concurrency,
             root_error=(
                 failure.read.error
@@ -2737,6 +2947,28 @@ async def _run_group_reads(
         )
         for group in groups
     ]
+    if principal is None and not shared_row:
+        return reads
+
+    trial_ids_by_group = await _contributing_trial_ids(session, group_ids)
+    for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
+        if (
+            principal is not None
+            and not shared_row
+            and principal.user_id == group.submitted_by
+        ):
+            visible = True
+        else:
+            visible = await trial_data_visible_to_group_list(
+                session,
+                group,
+                principal=principal if not shared_row else None,
+                trial_ids=trial_ids_by_group.get(group.group_id, set()),
+            )
+        reads[index] = read.model_copy(update={"trial_data_visible": visible})
+        if not visible:
+            reads[index] = withhold_trial_derived_data(reads[index])
+    return reads
 
 
 def _task_child_status(statuses: list[RunStatus]) -> RunStatus:

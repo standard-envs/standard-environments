@@ -2173,6 +2173,7 @@ describe("BenchmarkDetail runs tab", () => {
           submittedBy: "dev-contributor",
           createdAt: "2026-08-31T15:00:00Z",
           environment: "docker",
+          trialDataVisible: true,
           targets: [{ harness: "grok-build", modelName: "openrouter/acme/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
           children: [],
           progress: {

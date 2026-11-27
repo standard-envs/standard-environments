@@ -127,7 +127,7 @@ const childWireSchema = z.object({
   stage: sandboxStageSchema.nullable().optional().default(null),
   phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
   // Optional so an API one release behind still parses.
-  outcomes: outcomeCountsWireSchema.optional().default(NO_OUTCOMES),
+  outcomes: outcomeCountsWireSchema.nullable().optional().default(NO_OUTCOMES),
   void_trials: z.array(voidTrialWireSchema).optional().default([]),
 });
 
@@ -174,6 +174,7 @@ export const groupWireSchema = z.object({
   cancel_requested_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   paused_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   environment: z.string(),
+  trial_data_visible: z.boolean().optional().default(false),
   root_error: z.string().nullable().default(null),
   root_error_trial_id: z.string().uuid().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
@@ -192,13 +193,13 @@ export const groupWireSchema = z.object({
   children: z.array(childWireSchema),
   progress: progressWireSchema,
   attempts: z.object({
-    complete_count: z.number().int().nonnegative(),
-    scored_count: z.number().int().nonnegative(),
-    void_count: z.number().int().nonnegative(),
-    unscored_count: z.number().int().nonnegative(),
-    failed_count: z.number().int().nonnegative().optional().default(0),
-    no_answer_count: z.number().int().nonnegative().optional().default(0),
-    refusal_count: z.number().int().nonnegative().optional().default(0),
+    complete_count: z.number().int().nonnegative().nullable(),
+    scored_count: z.number().int().nonnegative().nullable(),
+    void_count: z.number().int().nonnegative().nullable(),
+    unscored_count: z.number().int().nonnegative().nullable(),
+    failed_count: z.number().int().nonnegative().nullable().optional().default(0),
+    no_answer_count: z.number().int().nonnegative().nullable().optional().default(0),
+    refusal_count: z.number().int().nonnegative().nullable().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
   leaderboard_unrecorded: z.array(unrecordedReasonCountWireSchema).default([]),
@@ -366,7 +367,7 @@ export interface RunGroupChild {
   readonly phase?: SandboxPhase | null;
   readonly error?: string | null;
   /** The task's trials by outcome, net of reruns. */
-  readonly outcomes?: TrialOutcomeCounts;
+  readonly outcomes?: TrialOutcomeCounts | null;
   /** The task's void trials not yet rerun. */
   readonly voidTrials?: readonly VoidTrial[];
 }
@@ -471,6 +472,8 @@ export interface RunGroup {
   /** Set while paused: queued trials and retries wait until a resume. */
   readonly pausedAt?: string | null;
   readonly environment: string;
+  /** False when the read withholds values the viewer cannot derive from every trial. */
+  readonly trialDataVisible: boolean;
   readonly rootError?: string | null;
   // Review (2026-11-19), shown invalid: a leading issue number is this file's
   // doc-comment idiom (`/** 458: …` below), which Code rule 1 says to match.
@@ -494,16 +497,16 @@ export interface RunGroup {
   readonly children: readonly RunGroupChild[];
   readonly progress: RunGroupProgress;
   readonly attempts: {
-    readonly completeCount: number;
-    readonly scoredCount: number;
-    readonly voidCount: number;
-    readonly unscoredCount: number;
+    readonly completeCount: number | null;
+    readonly scoredCount: number | null;
+    readonly voidCount: number | null;
+    readonly unscoredCount: number | null;
     /** Attempts that failed before scoring (166); distinct from void. */
-    readonly failedCount: number;
+    readonly failedCount: number | null;
     /** Scored zeros the verifier never judged: no agent output (166). */
-    readonly noAnswerCount: number;
+    readonly noAnswerCount: number | null;
     /** Scored attempts whose model refused the task. */
-    readonly refusalCount: number;
+    readonly refusalCount: number | null;
     readonly totalCount: number;
   };
   /** Scored trials no leaderboard can record, by reason, most trials first. */
@@ -548,7 +551,7 @@ export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts"
   // `progress` folds each task's current executions into one status (cancelled outranks succeeded),
   // so completed trials and retried slots, whose earlier attempts stay in the lineage, are read separately.
   const retried = group.children.some((child) => child.currentJobId !== null && child.currentJobId !== child.jobId);
-  return retried || group.attempts.completeCount > 0 || p.cancelledCount === 0
+  return retried || (group.attempts.completeCount ?? 0) > 0 || p.cancelledCount === 0
     || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
 }
 
@@ -730,9 +733,41 @@ export interface SubmitRunGroupInput {
   };
 }
 
+function withholdTrialData(group: RunGroup): RunGroup {
+  return {
+    ...group,
+    trialDataVisible: false,
+    rootError: null,
+    rootErrorTrialId: null,
+    children: group.children.map((child) => ({
+      ...child,
+      error: null,
+      outcomes: null,
+      voidTrials: [],
+    })),
+    attempts: {
+      ...group.attempts,
+      completeCount: null,
+      scoredCount: null,
+      voidCount: null,
+      unscoredCount: null,
+      failedCount: null,
+      noAnswerCount: null,
+      refusalCount: null,
+    },
+    leaderboardUnrecorded: [],
+    retainedMetrics: null,
+    costUsd: null,
+    harborAggregates: [],
+    ...(group.summaryFacts
+      ? { summaryFacts: { ...group.summaryFacts, hasAnalyzableSlots: false } }
+      : {}),
+  };
+}
+
 /** Map a run group's wire fields to its UI representation. */
 export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
-  return {
+  const group: RunGroup = {
     groupId: wire.group_id,
     datasetId: wire.dataset_id,
     customBenchmarkId: wire.custom_benchmark_id,
@@ -751,6 +786,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     cancelRequestedAt: wire.cancel_requested_at,
     pausedAt: wire.paused_at,
     environment: wire.environment,
+    trialDataVisible: wire.trial_data_visible,
     rootError: wire.root_error,
     rootErrorTrialId: wire.root_error_trial_id,
     maxConcurrency: wire.max_concurrency,
@@ -838,6 +874,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
         }
       : null,
   };
+  return group.trialDataVisible ? group : withholdTrialData(group);
 }
 
 const storedSummarySchema = z.object({
@@ -876,12 +913,17 @@ function agedStockout(stockout: NonNullable<z.infer<typeof storedSummarySchema>[
 }
 
 /** The part of a stored campaign group row the campaign page reads. */
-const storedNewerSchema = z.object({ newer_version_task_ids: newerVersionTaskIdsWireSchema });
+const storedNewerSchema = z.object({
+  trial_data_visible: z.boolean().optional().default(false),
+  newer_version_task_ids: newerVersionTaskIdsWireSchema,
+});
 
 /** The newer task versions a stored group row names; none when it stores none. */
 export function storedNewerVersions(summary: unknown): readonly string[] {
   const stored = storedNewerSchema.safeParse(summary);
-  return stored.success ? stored.data.newer_version_task_ids : [];
+  return stored.success && stored.data.trial_data_visible
+    ? stored.data.newer_version_task_ids
+    : [];
 }
 
 /** A group from its stored Zero row as of *now* (ms): no children, the stockout aged as REST
@@ -897,9 +939,13 @@ export function fromStoredSummary(summary: unknown, now: number): RunGroup | nul
     stockout: stockout && agedStockout(stockout, now),
   });
   if (!wire.success) return null;
+  const group = fromWire(wire.data);
   return {
-    ...fromWire(wire.data),
-    summaryFacts: { hasNonterminalChild: has_nonterminal_child, hasAnalyzableSlots: has_analyzable_slots },
+    ...group,
+    summaryFacts: {
+      hasNonterminalChild: has_nonterminal_child,
+      hasAnalyzableSlots: group.trialDataVisible && has_analyzable_slots,
+    },
   };
 }
 

@@ -3712,6 +3712,20 @@ production's worst zone reaches 154 groups, and 3 have open work. `run_group_tas
 asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
 the group stays, and the stored child drops its draft revision label.
 
+Before storing a shared row, `store_run_group` checks every source trial and every successful,
+unpurged external replacement regrade against the readers `group_list_visibility` grants.
+If any reader cannot open any contributing trial, the one shared row sets
+`trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
+outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbor aggregates,
+leaderboard-unrecorded reasons and newer task-version ids. The Zero grant stays at the group
+list level; the row itself is safe for every reader. Live REST group reads apply the same
+trial visibility rule per reader, while the submitting owner keeps full values on direct
+group REST reads. The shared list row is deliberately universal, so an owner sees
+the table's empty-value marker on the Runs list when another group-list reader cannot open
+a contributing trial. `CALCULATION_VERSION` 5 refills the existing rows; a stored row without
+the marker fails closed in the web reader while the worker recalculates it.
+This applies to Docker, GKE and GCP Batch groups.
+
 A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
 its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
 `CALCULATION_VERSION` 4), as an empty list until a slot settles failed or void. Both writers

@@ -641,23 +641,29 @@ function GroupRow({
                   ? `${group.selectedTaskCount} selected tasks · historical total not retained`
                   : `${group.selectedTaskCount} of ${group.totalTaskCount} selected tasks`}
               </span>
-              <span>
-                {group.attempts.completeCount} of {group.attempts.totalCount} attempts complete
-              </span>
-              <div className="flex flex-wrap gap-1">
-                <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
-                {group.attempts.noAnswerCount > 0 ? (
-                  <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
-                ) : null}
-                {group.attempts.refusalCount > 0 ? (
-                  <Chip tone="warn">{group.attempts.refusalCount} refusal</Chip>
-                ) : null}
-                {group.attempts.failedCount > 0 ? (
-                  <Chip tone="err">{group.attempts.failedCount} failed</Chip>
-                ) : null}
-                <Chip tone="warn">{group.attempts.voidCount} void</Chip>
-                <Chip>{group.attempts.unscoredCount} unscored</Chip>
-              </div>
+              {group.trialDataVisible ? (
+                <>
+                  <span>
+                    {group.attempts.completeCount} of {group.attempts.totalCount} attempts complete
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
+                    {(group.attempts.noAnswerCount ?? 0) > 0 ? (
+                      <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
+                    ) : null}
+                    {(group.attempts.refusalCount ?? 0) > 0 ? (
+                      <Chip tone="warn">{group.attempts.refusalCount} refusal</Chip>
+                    ) : null}
+                    {(group.attempts.failedCount ?? 0) > 0 ? (
+                      <Chip tone="err">{group.attempts.failedCount} failed</Chip>
+                    ) : null}
+                    <Chip tone="warn">{group.attempts.voidCount} void</Chip>
+                    <Chip>{group.attempts.unscoredCount} unscored</Chip>
+                  </div>
+                </>
+              ) : (
+                <span>—</span>
+              )}
               <LeaderboardUnrecordedNotice reasons={group.leaderboardUnrecorded ?? []} />
               {group.rootError == null ? null : (
                 <p
@@ -1030,7 +1036,7 @@ function GroupRow({
                   {latest.error.message}
                 </span>
               ) : null}
-              {onSelect && group.attempts.scoredCount > 0 ? (
+              {onSelect && (group.attempts.scoredCount ?? 0) > 0 ? (
                 addingJudge ? (
                   <AddJudgePanel
                     devUserId={devUserId}

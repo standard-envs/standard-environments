@@ -21,6 +21,7 @@ import {
   rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
+  storedNewerVersions,
   submitComparison,
   submitRunGroup,
   type RunGroup,
@@ -684,6 +685,7 @@ function groupWire(extra: Record<string, unknown> = {}) {
       submitted_by: "dev-contributor",
       created_at: "2026-09-23T12:00:00Z",
       environment: "docker",
+      trial_data_visible: true,
       targets: [
         { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
       ],
@@ -1140,7 +1142,7 @@ function storedSummary(stockout: unknown = null) {
   const summary: Record<string, unknown> = { ...groupWire({ stockout: null }) };
   delete summary.children;
   delete summary.harbor_aggregates;
-  return { ...summary, stockout, has_nonterminal_child: true, has_analyzable_slots: false };
+  return { ...summary, trial_data_visible: true, stockout, has_nonterminal_child: true, has_analyzable_slots: false };
 }
 
 it("reads a stored row as the list item REST returns, with its collapsed facts and no children", () => {
@@ -1165,6 +1167,70 @@ it("ages a stored stockout's marks on the reader's clock as the API's stockout_r
 it("gives REST the read when a stored row will not parse", () => {
   expect(fromStoredSummary({ ...storedSummary(), progress: "broken" }, 0)).toBeNull();
   expect(fromStoredSummary({ group_id: GROUP_ID }, 0)).toBeNull();
+});
+
+it("fails closed on stored trial values without the shared privacy marker", () => {
+  const summary: Record<string, unknown> = {
+    ...storedSummary(),
+    attempts: {
+      complete_count: 1,
+      scored_count: 1,
+      void_count: 0,
+      unscored_count: 0,
+      failed_count: 0,
+      no_answer_count: 0,
+      refusal_count: 0,
+      total_count: 1,
+    },
+    cost_usd: 1.25,
+    root_error: "private failure",
+    root_error_trial_id: TASK_ID,
+    newer_version_task_ids: [TASK_ID],
+  };
+  delete summary.trial_data_visible;
+
+  const stored = fromStoredSummary(summary, 0);
+
+  expect(stored?.trialDataVisible).toBe(false);
+  expect(stored?.attempts).toEqual({
+    completeCount: null,
+    scoredCount: null,
+    voidCount: null,
+    unscoredCount: null,
+    failedCount: null,
+    noAnswerCount: null,
+    refusalCount: null,
+    totalCount: 1,
+  });
+  expect(stored?.costUsd).toBeNull();
+  expect(stored?.rootError).toBeNull();
+  expect(stored?.rootErrorTrialId).toBeNull();
+  expect(stored?.summaryFacts?.hasAnalyzableSlots).toBe(false);
+  expect(storedNewerVersions(summary)).toEqual([]);
+});
+
+it("withholds trial values from an explicitly unsafe Zero row", () => {
+  const stored = fromStoredSummary({
+    ...storedSummary(),
+    trial_data_visible: false,
+    attempts: {
+      complete_count: 1,
+      scored_count: 1,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+    cost_usd: 1.25,
+    newer_version_task_ids: [TASK_ID],
+  }, 0);
+
+  expect(stored?.trialDataVisible).toBe(false);
+  expect(stored?.attempts.scoredCount).toBeNull();
+  expect(stored?.costUsd).toBeNull();
+  expect(storedNewerVersions({
+    trial_data_visible: false,
+    newer_version_task_ids: [TASK_ID],
+  })).toEqual([]);
 });
 
 it("reads the failed execution's trial id only as the UUID the API declares", () => {
