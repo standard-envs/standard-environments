@@ -45,11 +45,14 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.schemas import (
+    LeaderboardComparisonGroup,
+    LeaderboardGroupTaskChoice,
+)
 from ge_api.services import analyze_parts
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.analyze_stats import (
     mark_family_boards,
-    mark_saved_groups,
     rebuild_benchmark,
 )
 from ge_api.services.custom_benchmark_run_scores import (
@@ -58,7 +61,7 @@ from ge_api.services.custom_benchmark_run_scores import (
 )
 from ge_api.services.dataset_leaderboard import eligible_round_trials
 from ge_api.services.group_owners import benchmark_owner
-from ge_api.services.leaderboard_groups import saved_groups
+from ge_api.services.leaderboard_groups import saved_groups, stored_definition
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.testing import (
     as_user,
@@ -298,13 +301,23 @@ def _covers(comparison_id: UUID, name: str, run_id: UUID, task_id: UUID) -> dict
 
 
 async def _save_comparisons(session, benchmark, definitions: list[dict]) -> None:
-    """Replace the benchmark's saved groups by inserting rows directly, without the
-    task_families that stored_definition adds."""
+    """Replace the benchmark's saved groups, each row built the way the save builds it
+    through stored_definition, so it carries task_families."""
     owner = benchmark_owner(benchmark)
     await session.execute(sa.delete(LeaderboardGroup).where(owner.holds()))
+    groups = [LeaderboardComparisonGroup.model_validate(item) for item in definitions]
+    task_ids = {task_id for group in groups for task_id in group.task_ids}
+    choices = [
+        LeaderboardGroupTaskChoice(
+            task_id=task.task_id, task_name=task.name, org=task.org, versions=[]
+        )
+        for task in await session.scalars(
+            sa.select(Task).where(Task.task_id.in_(list(task_ids)))
+        )
+    ]
     session.add_all(
-        owner.row(UUID(item["group_id"]), index, item)
-        for index, item in enumerate(definitions)
+        owner.row(group.group_id, index, stored_definition(group, choices))
+        for index, group in enumerate(groups)
     )
     await session.flush()
 
@@ -345,7 +358,9 @@ async def _group_rows(session, benchmark_id, group_id):
     return (
         await session.execute(
             sa.select(
-                AnalyzeGroupStats.board_id, AnalyzeGroupStats.run_group_ids
+                AnalyzeGroupStats.board_id,
+                AnalyzeGroupStats.partition_id,
+                AnalyzeGroupStats.run_group_ids,
             ).where(
                 AnalyzeGroupStats.benchmark_id == benchmark_id,
                 AnalyzeGroupStats.group_id == group_id,
@@ -414,12 +429,12 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     await _remove_member(client, benchmark_id, member_ids, removed_id)
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
-    # The built row sits at the loud group's first round pool, not at "", so the
-    # lookup reads every partition; the removal leaves one blank row.
+    # The built row sits at the loud group's partition id, a digest of its group id, not
+    # at ""; the removal leaves one blank row, so the lookup reads every partition.
     after = await _group_rows(session, benchmark_id, loud_id)
     assert [list(row.run_group_ids) for row in after] == [[]]
+    assert [row.partition_id for row in after] == [""]
     found = after[0]
-    session.info["score_projector"] = False  # the harness's drain is no part of a read
     session.add(ScoreRefreshQueue(task_org=queued_org, task_name=queued_name))
     await session.flush()
     quiet = await _rounds(client, page, group_id=str(second_id))
@@ -479,9 +494,6 @@ async def test_a_task_filtered_comparison_with_no_run_list_skips_a_disjoint_run(
     await _save_through_route(
         client, benchmark, [legacy.model_dump(mode="json"), narrow]
     )
-    await session.flush()
-    await mark_saved_groups(session, benchmark, {narrow_id, legacy_id})
-    await session.flush()
     benchmark_id = benchmark.benchmark_id
     overlap_id, disjoint_id = overlap.group_id, disjoint.group_id
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
