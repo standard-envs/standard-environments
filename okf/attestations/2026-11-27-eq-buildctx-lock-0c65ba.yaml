@@ -43,3 +43,10 @@
   status: pass
   method: "Read the Locks bullet (line 974) against ingest.ingest_dataset on 6a1b885e1f: _store_build_context (put_dir only, no row) runs before lock_batch(0); lock_batch(0) runs only when selected is non-empty (selected = entries[:limit]), so --limit 0 takes no lock while _ingest_build_context's _upsert_part_component and the extra_images interns still run; with tasks selected they run after the first batch's identity and org locks (test_a_same_org_lock_is_free_while_the_build_context_uploads); lock_batch locks each batch's identities then orgs, repair-only batches included."
   details: "The Locks bullet now says a run that selects no task (--limit 0) takes no lock and records its build context row and extra images without one; with tasks selected those rows follow the first batch's locks, and the archive uploads before any lock."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T03:48:01.722918Z"
+  kind: reread
+  status: pass
+  method: "Read the Locks bullet (line 974) against ingest.ingest_dataset on b071ed5846: _store_build_context runs only when record_images and not dry_run; lock_batch(0) runs only when selected is non-empty; _ingest_build_context runs only when record_images and returns None without an uploaded context, and ImageCache is enabled=not dry_run, so a --limit 0 run writes the context row and extra images, unlocked, only without --no-images and --dry-run."
+  details: "The Locks bullet now says --no-images or --dry-run skips the zero-task run's build-context row and extra images; otherwise that run records them without a lock."
