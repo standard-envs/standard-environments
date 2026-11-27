@@ -3,6 +3,7 @@ refuses a keyed run, or the row still holds a reward no longer everyone's."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -32,7 +33,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.jobs import REPLACE_GRADING
-from ge_api.services import run_list_reads, sync_reads
+from ge_api.services import run_list_reads, run_visibility, sync_reads
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_visibility import (
     job_visible_to,
@@ -308,15 +309,49 @@ async def _store_runs_without_asks(
     await session.flush()
 
 
-async def _withheld_trial_reads(session) -> dict[str, int]:
-    """The `trials` tuples `withheld_runs` reads for each viewer in `VIEWERS`, counted
-    by `pg_stat_xact_user_tables` over this transaction."""
+async def _asked_preference_trial_bound(session) -> int:
+    """Count each asked preference part's own regrade, source and lineage trials."""
+    return await session.scalar(
+        sa.text(
+            """WITH RECURSIVE parts AS (
+                SELECT part.job_id AS part_job, part.part, part.key
+                FROM run_list_parts part
+                WHERE part.has_preference AND EXISTS (
+                    SELECT 1 FROM run_list_asks ask WHERE ask.job_id = part.job_id
+                )
+            ), lineage(part_job, part, key, job_id) AS (
+                SELECT part_job, part, key, part_job FROM parts
+                UNION
+                SELECT lineage.part_job, lineage.part, lineage.key, parent.job_id
+                FROM lineage JOIN job_submissions job ON job.job_id = lineage.job_id
+                LEFT JOIN trials source ON source.trial_id = job.retry_of_trial_id
+                LEFT JOIN trials regrade ON regrade.job_id = job.job_id
+                LEFT JOIN trial_grades grade ON grade.grade_trial_id = regrade.trial_id
+                    AND grade.run_trial_id != grade.grade_trial_id
+                LEFT JOIN trials graded ON graded.trial_id = grade.run_trial_id
+                JOIN job_submissions parent ON parent.job_id IN (
+                    job.retry_of_job_id, job.source_agent_job_id,
+                    source.job_id, graded.job_id
+                )
+            )
+            SELECT count(*) FROM lineage JOIN trials
+              ON trials.job_id = lineage.job_id"""
+        )
+    )
+
+
+async def _withheld_trial_reads(
+    session, source: UUID, regrade: UUID, *, analyze_grades: bool
+) -> dict[str, tuple[int, int]]:
+    """Each viewer's trial reads without and with the stale-preference rule."""
     await session.execute(
         sa.text(
             "ANALYZE trials, trial_rewards, job_submissions, jobs, run_list_asks, "
             "run_list_rows, run_list_keys, run_list_parts"
         )
     )
+    if analyze_grades:
+        await session.execute(sa.text("ANALYZE trial_grades"))
     counted = sa.text(
         "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) "
         "FROM pg_stat_xact_user_tables WHERE relname = 'trials'"
@@ -324,18 +359,62 @@ async def _withheld_trial_reads(session) -> dict[str, int]:
     reads = {}
     for name, principal in VIEWERS.items():
         keys = await viewer_run_keys(session, principal)
-        live = await viewer_run_extras(session, principal)
+        live, preference_keys = await viewer_run_grants(session, principal)
+        if name == "benchmark grantee":
+            key = f"live:{source}"
+            assert key in preference_keys and key not in keys and source not in live
+            assert (
+                await session.scalar(
+                    sa.select(RunListPart.job_id).where(
+                        RunListPart.job_id == regrade,
+                        RunListPart.key == key,
+                        RunListPart.has_preference,
+                    )
+                )
+                == regrade
+            )
+            assert (
+                regrade in live
+                or await session.scalar(
+                    sa.select(RunListKey.job_id).where(
+                        RunListKey.job_id == regrade, RunListKey.key.in_(keys)
+                    )
+                )
+                == regrade
+            )
+        with patch.object(run_visibility, "stale_preference", return_value=sa.false()):
+            before = await session.scalar(counted)
+            assert (
+                set(
+                    await session.scalars(
+                        withheld_runs(principal, keys, live, preference_keys)
+                    )
+                )
+                == set()
+            )
+            without = await session.scalar(counted) - before
         before = await session.scalar(counted)
-        assert set(await session.scalars(withheld_runs(principal, keys, live))) == set()
-        reads[name] = await session.scalar(counted) - before
+        assert (
+            set(
+                await session.scalars(
+                    withheld_runs(principal, keys, live, preference_keys)
+                )
+            )
+            == set()
+        )
+        reads[name] = without, await session.scalar(counted) - before
     return reads
 
 
+@pytest.mark.parametrize(
+    "analyze_grades", [False, True], ids=["stale-grades", "analyzed-grades"]
+)
 async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
-    session, users
+    session, users, analyze_grades
 ) -> None:
-    """With 150 stored runs asked, adding stored runs that have no ask leaves each
-    viewer's reads of `trials` unchanged. The rule is read per asked run."""
+    """K_asked is 20: four asked preference parts each reach five trials; every
+    viewer's extra reads stay within that bound as unrelated trials grow."""
+    source, _source_trial, regrade = await _shared_regrade_without_source_row(session)
     task = await _runs_of_a_new_task(session, 150)
     await _answer_asks(session)
     task.title = "Renamed"
@@ -343,16 +422,41 @@ async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
     assert len(await _asked(session)) == 150
 
     await _store_runs_without_asks(session, task, 100, "Renamed twice")
-    few = await _withheld_trial_reads(session)
+    session.add(RunListAsk(job_id=regrade.job_id))
+    await session.flush()
+    few_bound = await _asked_preference_trial_bound(session)
+    few = await _withheld_trial_reads(
+        session, source.job_id, regrade.job_id, analyze_grades=analyze_grades
+    )
     await _store_runs_without_asks(session, task, 600, "Renamed thrice")
-    many = await _withheld_trial_reads(session)
+    session.add(RunListAsk(job_id=regrade.job_id))
+    await session.flush()
+    many_bound = await _asked_preference_trial_bound(session)
+    many = await _withheld_trial_reads(
+        session, source.job_id, regrade.job_id, analyze_grades=analyze_grades
+    )
 
-    assert len(await _asked(session)) == 150
-    assert few["visitor"] > 0
-    # Review finding (exact equality is plan-fragile) shown invalid: each asked run's
-    # reads are fixed by its own index entries, so growth with the table is the
-    # regression, and a tolerance would let a few extra reads per added run pass.
-    assert many == few
+    await _store_runs_without_asks(session, task, 1800, "Renamed four times")
+    session.add(RunListAsk(job_id=regrade.job_id))
+    await session.flush()
+    third_bound = await _asked_preference_trial_bound(session)
+    third = await _withheld_trial_reads(
+        session, source.job_id, regrade.job_id, analyze_grades=analyze_grades
+    )
+
+    assert len(await _asked(session)) == 151
+    assert all(
+        few[name][0] > 0 for name in ("visitor", "benchmark grantee", "benchmark owner")
+    )
+    assert few_bound == many_bound == third_bound == 20
+    for bound, measurements in (
+        (few_bound, few),
+        (many_bound, many),
+        (third_bound, third),
+    ):
+        for name in ("visitor", "benchmark grantee", "benchmark owner"):
+            without, with_rule = measurements[name]
+            assert with_rule - without <= bound, (name, bound, without, with_rule)
 
 
 async def test_with_no_asks_nothing_is_withheld(session, users) -> None:
@@ -591,10 +695,8 @@ async def test_a_preference_live_key_does_not_require_the_sources_list_row(
     )
 
 
-async def test_stale_live_preference_is_withheld_without_a_source_row(
-    session, users
-) -> None:
-    """A live preference grant withholds a regrade when its source trial closes."""
+async def _shared_regrade_without_source_row(session):
+    """A real shared regrade with its preference stored but its source row missing."""
     jobs, _source_benchmark, successor = await _corpus(
         session, include_unapproved_skill2env_cases=False
     )
@@ -651,6 +753,35 @@ async def test_stale_live_preference_is_withheld_without_a_source_row(
         sa.delete(RunListRow).where(RunListRow.job_id == source.job_id)
     )
     await session.flush()
+    return source, source_trial, regrade
+
+
+async def test_a_preference_only_grant_unlocks_only_the_written_preference(
+    session, users
+) -> None:
+    """A source-only grant on a real regrade exposes no rewards or other fields."""
+    source, _, regrade = await _shared_regrade_without_source_row(session)
+    keys = await viewer_run_keys(session, GRANTEE)
+    live, preferences = await viewer_run_grants(session, GRANTEE)
+    key = f"live:{source.job_id}"
+    assert key in preferences and key not in keys and source.job_id not in live
+    only_preference = run_list_reads.Viewer(GRANTEE, [], [], [key])
+    selected = (
+        sa.select(RunListRow.job_id)
+        .where(RunListRow.job_id == regrade.job_id)
+        .subquery()
+    )
+    bodies = await session.scalar(
+        sa.select(run_list_reads._unlocked(selected, only_preference))
+    )
+    assert bodies and all(set(body) == {"human_preference"} for body in bodies)
+
+
+async def test_stale_live_preference_is_withheld_without_a_source_row(
+    session, users
+) -> None:
+    """A live preference grant withholds a regrade when its source trial closes."""
+    source, source_trial, regrade = await _shared_regrade_without_source_row(session)
     key = f"live:{source.job_id}"
     assert (
         await session.scalar(

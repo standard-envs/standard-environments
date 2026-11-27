@@ -669,11 +669,11 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
 describe("a search the replica keeps live", () => {
   const listed = [{ jobId: rowId(1), status: "running", canRetryAgent: false }, { jobId: rowId(2), status: "running" }];
 
-  /** Search overlays the preference authorized by the replica on the REST row. */
-  it("updates a search row's viewer preference from the authorized live part", async () => {
-    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ ...listed[0], humanPreference: readPreference(1) }]));
+  /** A decision can reach REST's live read before the stored replica catches up. */
+  it("keeps the live REST preference while the search replica has the old vote", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ ...listed[0], humanPreference: readPreference(2) }]));
     replica.connected = true;
-    replica.byIds = [{ ...stored(1, "running"), preferenceParts: [{ preference: { human_preference: wirePreference(2) } }] }];
+    replica.byIds = [{ ...stored(1, "running"), preferenceParts: [{ preference: { human_preference: wirePreference(1) } }] }];
     const { Wrapper } = liveWrapper();
     const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
     await settle();

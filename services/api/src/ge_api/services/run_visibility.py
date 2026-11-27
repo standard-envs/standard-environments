@@ -529,8 +529,8 @@ def withheld_runs(
     live: Sequence[UUID],
     preference_keys: Sequence[str] = (),
 ) -> sa.Select:
-    """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
-    pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
+    """Asked runs withheld until the pass: a refused run, a narrowed reward, or an
+    unlocked preference whose source the reader can no longer read."""
     # Review finding (no production caller) shown invalid: Zero's authorization and
     # stored REST pages both call this rule via readable_run_lists and run_list_reads.
     # Review finding (`keyed` used twice) shown invalid: both uses predate the lateral,
@@ -580,19 +580,37 @@ def stale_preference(
     """An unlocked preference part whose source the reader can no longer read."""
     part = aliased(RunListPart, name="preference_part")
     regrade = aliased(Trial, name="preference_regrade")
+    # OFFSET 0 keeps each lookup tied to this part and regrade rather than scanning
+    # every trial or grade when the planner has stale cardinality estimates.
+    regrades = (
+        sa.select(regrade.trial_id)
+        .where(regrade.job_id == part.job_id)
+        .correlate(part)
+        .offset(0)
+        .lateral("preference_regrades")
+    )
+    grades = (
+        sa.select(TrialGrade.run_trial_id)
+        .where(
+            TrialGrade.grade_trial_id == regrades.c.trial_id,
+            TrialGrade.run_trial_id != TrialGrade.grade_trial_id,
+        )
+        .correlate(regrades)
+        .offset(0)
+        .lateral("preference_grades")
+    )
     held = [*keys, *(f"live:{job_id}" for job_id in live)]
     readable = trial_visible_to(principal) if principal else public_task_trial_clause()
     return sa.exists(
         sa.select(1)
         .select_from(part)
-        .join(regrade, regrade.job_id == part.job_id)
-        .join(TrialGrade, TrialGrade.grade_trial_id == regrade.trial_id)
-        .join(Trial, Trial.trial_id == TrialGrade.run_trial_id)
+        .join(regrades, sa.true())
+        .join(grades, sa.true())
+        .join(Trial, Trial.trial_id == grades.c.run_trial_id)
         .where(
             part.job_id == RunListRow.job_id,
             part.has_preference.is_(True),
             part.key == sa.any_(text_array(held)),
-            TrialGrade.run_trial_id != TrialGrade.grade_trial_id,
             readable.is_not(True),
         )
         .correlate(RunListRow)

@@ -78,6 +78,8 @@ class Viewer(NamedTuple):
     def part_keys(self) -> list[str]:
         """The keys a part is stored under that this reader holds, and a `live:` key for
         each live share."""
+        # Review finding (preference-only key unlocks other fields) shown invalid:
+        # the real regrade writer's source-only part holds only human_preference.
         prefixes = tuple(prefix for part in PARTS for prefix in part.keys)
         return [
             *(key for key in self.keys if key.startswith(prefixes)),

@@ -145,3 +145,10 @@
   status: unknown
   method: "Dependency-only: Searched the Skill2Env note for migration, schema and backfill, including its retirement and generated-origin passages; did not re-read the rest."
   details: "Run-part preference tests do not change Skill2Env behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/lane5"
+  at: "2026-11-27T15:28:27.584093Z"
+  kind: reread
+  status: pass
+  method: "Read the shared lineage and stored-key paragraphs against benchmark_access.shared_job and the shared-job walk tests; did not re-read the rest of the note."
+  details: "The fenced source-trial lookup keeps the same shared lineage and pinned-version visibility decisions."

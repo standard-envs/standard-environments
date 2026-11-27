@@ -208,7 +208,7 @@ function useRunWindow(answer: ReturnType<typeof useZeroRunList>, offset: number,
   }, [rows, shownOffset, held]);
 }
 
-/** A search's REST page with the replica's row laid over each run it holds; REST's retry permission is kept.
+/** A search's REST page with the replica's row laid over each run it holds; REST's retry permission and preference are kept.
  *  A run the replica *delivered* once and no longer holds is withdrawn and leaves; one it never delivered keeps REST's row. */
 function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[], delivered: ReadonlySet<string>): RunPage {
   const held = new Set(live.map((row) => row.jobId));
@@ -219,7 +219,7 @@ function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[], delivered: Rea
   // Review (#1993), kept under SEC-1993's option B: a run `runs.byIds` never delivered may be lagging or withheld yet readable,
   // so REST's row stays, and `useRuns` re-reads REST when a complete answer's omitted ids change, which drops a revoked run.
   const kept = rest.items.filter((run) => held.has(run.jobId) || !delivered.has(run.jobId));
-  return { ...rest, total: rest.total - (rest.items.length - kept.length), items: kept.map((run) => { const fresh = byId.get(run.jobId); return fresh ? { ...fresh, canRetryAgent: run.canRetryAgent } : run; }) };
+  return { ...rest, total: rest.total - (rest.items.length - kept.length), items: kept.map((run) => { const fresh = byId.get(run.jobId); return fresh ? { ...fresh, canRetryAgent: run.canRetryAgent, humanPreference: run.humanPreference } : run; }) };
 }
 
 /** Re-read REST's search page once each time a complete `runs.byIds` answer leaves out a different set of the page's ids, so `run_read` drops
