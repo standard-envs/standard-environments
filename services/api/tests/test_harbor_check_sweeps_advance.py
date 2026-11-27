@@ -606,7 +606,6 @@ async def test_cancel_sweep_does_not_deadlock_with_concurrent_job_completion(
             )
             assert locked is not None
             await cancel_started.wait()
-            await asyncio.sleep(0.15)
             moved = await advance_harbor_check_sweep(
                 ws, api_app.state.services, job_id, sweep_id=sweep_id
             )
