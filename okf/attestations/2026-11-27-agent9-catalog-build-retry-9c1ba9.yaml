@@ -1,0 +1,18 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/catalog-build-retry"
+  at: "2026-11-27T19:13:15.397554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it lists catalog-search-index.md, which this PR changes, among its sources. Searched the note for retry, retries, catalog, search, rebuild, build_gap and ONE_ATTEMPT and read lines 1-22, 53-62 and 170-182: it says nothing about how a build is retried. The rest of the note and its covered code were not read."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/catalog-build-retry"
+  at: "2026-11-27T19:13:16.384603Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it covers workflows/*.py and this PR changes retry.py and catalog_search.py. Read the whole note against those two files: it states no retry policy for the catalog build, and its statement that a restart loses no workflow progress is consistent with them. No other covered source was read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/catalog-build-retry"
+  at: "2026-11-27T19:13:17.338116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it covers retry.py. Searched for ONE_ATTEMPT, RESTART_EXEMPT, RESTART_SAFE, wait_after_failure, catalog, doubl, restart-safe and retry policy; read lines 210-255 and lines 929-943 up to 600 characters each. The rule at lines 239-242 that each capped policy is named in RESTART_EXEMPT holds with catalog_search_build added. The rest of the note was not read."
