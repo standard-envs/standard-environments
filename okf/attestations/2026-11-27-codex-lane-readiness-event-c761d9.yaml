@@ -156,3 +156,10 @@
   status: pass
   method: "Reread the judge picker paragraph against the workbench panel portal, DocsDock workspace inert rule and command palette layer. Other sections were not reread."
   details: "The judge panel shares workspace stacking and documentation inert rules, below both shell dialogs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T21:08:40.633613Z"
+  kind: reread
+  status: pass
+  method: "Compared the rebased lane-readiness picker and trigger sections against both migrations, the shared listener, and useExecutionLanes. Checked that the leaderboard wake paragraphs are unchanged from #2875. Other sections were not reread."
+  details: "The readiness revision follows the dataset rounds wake revision. The listener scopes readiness to its deployment and forwards leaderboard subjects as before."
