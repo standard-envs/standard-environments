@@ -211,11 +211,12 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.
 - Lane pickers read readiness on open and on a `lane_readiness` notice. They re-read once
   when the stream first confirms the subject to cover any change since the picker opened.
-  Window focus alone starts no read. The benchmark launcher has a Recheck readiness button
-  and re-reads on submit. The API checks the selected lane before launch.
+  Window focus alone starts no read. The benchmark launcher, task and draft workbenches,
+  and grading retry have a Recheck readiness button. The benchmark launcher re-reads on submit.
+  The API checks the selected lane before launch.
 - GCP Batch reads the selected policy's last stored runner image check. The API probes the
-  Docker daemon on a Local Docker readiness read and at submission. A daemon change sends
-  no notice, so reopen the picker or choose Recheck readiness in the benchmark launcher.
+  Docker daemon on a Local Docker readiness read and at submission. Choose Recheck readiness
+  after a Docker daemon change to refresh the picker before submitting.
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
   re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
   on `scores`, which re-reads both because a drain can add a completed round. The two

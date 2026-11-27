@@ -660,6 +660,10 @@ export function Workbench({
               lanes={lanes}
               lanesLoading={executionLanes.isPending}
               lanesError={executionLanes.error}
+              readinessRecheck={{
+                disabled: executionLanes.isFetching,
+                onRecheck: () => void executionLanes.refetch(),
+              }}
               judgeCredentialId={judgeCredentialId}
               onPickJudgeCredential={setJudgeCredentialId}
               judgeBackend={judgeBackend}

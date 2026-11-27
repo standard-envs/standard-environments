@@ -2993,9 +2993,10 @@ probe failures still block launch.
 admission spends capacity. Direct jobs, replacements, and grader-only runs use
 the same hold. The launcher allows selection and says "prepares automatically".
 Lane pickers read on open and refresh when the current deployment's Batch check
-or runner policy changes. The benchmark launcher also has Recheck readiness and
-reads again on submit. A Docker daemon change has no notice. The API checks the
-selected lane when work is submitted. Job progress reports `preparing_runner`.
+or runner policy changes. The benchmark launcher, task and draft workbenches, and
+grading retry have Recheck readiness for a Docker daemon change. The benchmark
+launcher reads again on submit. The API checks the selected lane when work is
+submitted. Job progress reports `preparing_runner`.
 The stage parser maps unknown API strings to `null`; Job, Run and RunGroupChild
 expose that nullable stage, while `SandboxStage` names known tone-map keys.
 A missing stage uses the status tone.

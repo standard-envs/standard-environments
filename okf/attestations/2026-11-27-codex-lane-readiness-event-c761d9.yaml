@@ -38,3 +38,51 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Checked the temporal-orchestration source reference and searched for runner readiness. Only the picker wake was added. Did not reread the capacity model and admission sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:21:21.999487Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraphs and guide summaries against the existing readiness query, the shared Recheck readiness button and its launcher, workbench and grader callers. The remaining sections were not reread."
+  details: "Saved and draft workbenches and grading retry can recheck on demand, just like the benchmark launcher."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:21:21.999487Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraphs and guide summaries against the existing readiness query, the shared Recheck readiness button and its launcher, workbench and grader callers. The remaining sections were not reread."
+  details: "Saved and draft workbenches and grading retry can recheck on demand, just like the benchmark launcher."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:21:21.999487Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraphs and guide summaries against the existing readiness query, the shared Recheck readiness button and its launcher, workbench and grader callers. The remaining sections were not reread."
+  details: "Saved and draft workbenches and grading retry can recheck on demand, just like the benchmark launcher."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:23:47.349508Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench and grading retry descriptions against EmptyRun and TrialGradingRetryControl, which pass the readiness query refetch to the shared button. Other sections were not reread."
+  details: "Set up a run and grading retry have a Recheck readiness action."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:23:47.349508Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench and grading retry descriptions against EmptyRun and TrialGradingRetryControl, which pass the readiness query refetch to the shared button. Other sections were not reread."
+  details: "Set up a run and grading retry have a Recheck readiness action."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:23:48.381022Z"
+  kind: reread
+  status: pass
+  method: "Read the Web pages removal paragraph against the saved workbench. Generated tasks still use the ordinary private task workbench and its shared Run setup. Did not reread API and tooling sections."
+  details: "The workbench readiness action does not depend on how a task was authored."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:25:04.018581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-outcome-classification source reference and searched grading retry and lane readiness terms. The recheck button affects lane status, not scoring. The scoring survey was not reread."

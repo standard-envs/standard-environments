@@ -50,6 +50,39 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("workbench run actions", () => {
+  it("rechecks lane readiness in the saved workbench", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const task: Task = {
+      id: taskId, org: "acme", name: "docker-task", version: "1",
+      digest: `sha256:${"a".repeat(64)}`, title: "Docker task",
+      instruction: "Complete the task.", domain: "finance", state: "accepted",
+      harborVersion: "1.4", contributorId: "dev-contributor",
+      updatedAt: "2026-09-02T12:00:00Z", apps: [], gate: [], gatePassed: false,
+      authorRunStatus: "not_applicable", provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task, criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    stubAgentRoster({ items: [] });
+    const docker = { ...LANES[0], label: "Local Docker", acceptsDrafts: true, reason: null };
+    const readiness = vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness)
+      .mockResolvedValueOnce({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] })
+      .mockResolvedValue({ lanes: [docker] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><Workbench taskId={taskId} /></QueryClientProvider>);
+
+    const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+    await lanes.findByRole("option", { name: /daemon stopped/ });
+    await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+    await lanes.findByRole("option", { name: docker.description });
+    expect(readiness).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";

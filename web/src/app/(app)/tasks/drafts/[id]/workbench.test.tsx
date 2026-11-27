@@ -555,6 +555,24 @@ describe("DraftWorkbench saving a private fork", () => {
 });
 
 describe("DraftWorkbench", () => {
+  it("rechecks lane readiness in the draft workbench", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+    const docker = {
+      provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+      acceptsDrafts: true, ready: true, reason: null,
+    };
+    const readiness = vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness")
+      .mockResolvedValueOnce({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] })
+      .mockResolvedValue({ lanes: [docker] });
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+    await lanes.findByRole("option", { name: /daemon stopped/ });
+    await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+    await lanes.findByRole("option", { name: docker.description });
+    expect(readiness).toHaveBeenCalledTimes(2);
+  });
+
   it("hides a lane that refuses draft subjects from the run-on select (229d)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
     vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({

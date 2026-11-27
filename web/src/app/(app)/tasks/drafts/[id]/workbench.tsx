@@ -493,6 +493,12 @@ function DraftRunControls({
         lanes={(executionLanes.data?.lanes ?? []).filter(
           (lane) => lane.acceptsDrafts,
         )}
+        lanesLoading={executionLanes.isPending}
+        lanesError={executionLanes.error}
+        readinessRecheck={{
+          disabled: executionLanes.isFetching,
+          onRecheck: () => void executionLanes.refetch(),
+        }}
         judgeCredentialId={judgeCredentialId}
         onPickJudgeCredential={setJudgeCredentialId}
         judgeBackend={judgeBackend}

@@ -12,7 +12,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
+import { JudgeControls, LaneReadinessRecheck, useJudgeSetup } from "@/components/run-setup";
 import {
   fetchJob,
   isActiveStatus,
@@ -121,8 +121,8 @@ export function TrialGradingRetryControl({
       : stateStatus;
   const active = isActiveStatus(replacementStatus);
   // Readiness probes the daemon and Batch, so only a regradable trial asks (Codex).
-  const lanes =
-    useExecutionLanes(devUserId, state.data?.retryable === true).data?.lanes ?? [];
+  const executionLanes = useExecutionLanes(devUserId, state.data?.retryable === true);
+  const lanes = executionLanes.data?.lanes ?? [];
   // The job whose finish still owes a trial-wide refresh: set when a retry is
   // queued or seen active, cleared once its terminal state has been consumed.
   const watched = useRef<string | null>(null);
@@ -347,6 +347,13 @@ export function TrialGradingRetryControl({
             </option>
           ))}
         </select>
+      ) : null}
+      <LaneReadinessRecheck
+        disabled={executionLanes.isFetching || retry.isPending}
+        onRecheck={() => void executionLanes.refetch()}
+      />
+      {executionLanes.error ? (
+        <HeaderNote tone="err" text={executionLanes.error.message} />
       ) : null}
       {repeats ? null : (
         <Button

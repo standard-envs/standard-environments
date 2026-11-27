@@ -1157,6 +1157,20 @@ export interface ExecutionLaneOption {
   readonly sizesBootDisk?: boolean;
 }
 
+interface LaneReadinessRecheckProps {
+  readonly disabled: boolean;
+  readonly onRecheck: () => void;
+}
+
+/** Let a picker read the latest lane status on demand. */
+export function LaneReadinessRecheck({ disabled, onRecheck }: LaneReadinessRecheckProps) {
+  return (
+    <Button type="button" size="sm" className="w-fit" disabled={disabled} onClick={onRecheck}>
+      Recheck readiness
+    </Button>
+  );
+}
+
 /** Keep single-task agent, grading and execution choices visible before launch. */
 export function EmptyRun({
   picker,
@@ -1176,6 +1190,7 @@ export function EmptyRun({
   lanes,
   lanesLoading,
   lanesError,
+  readinessRecheck,
   judgeCredentialId,
   onPickJudgeCredential,
   judgeBackend,
@@ -1230,6 +1245,7 @@ export function EmptyRun({
    *  empty then too, and that must not read as "no unready lanes". */
   lanesLoading?: boolean;
   lanesError?: Error | null;
+  readinessRecheck?: LaneReadinessRecheckProps;
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
   judgeBackend: string;
@@ -1380,6 +1396,7 @@ export function EmptyRun({
                 ))}
               </select>
             </label>
+            {readinessRecheck ? <LaneReadinessRecheck {...readinessRecheck} /> : null}
             {selectedLane?.sizesBootDisk && onPickSandboxDiskGb ? (
               <label className="grid min-w-0 gap-1 text-xs text-muted">
                 boot disk (GB)

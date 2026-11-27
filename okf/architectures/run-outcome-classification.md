@@ -252,6 +252,7 @@ while their tab is selected; credential-redaction protections still apply. A
 grading-retry control sits in the run toolbar beside the agent and model
 chips, offering "Retry grading" when the server marks the trial's grading
 failure retryable and naming why not otherwise.
+Its lane picker has Recheck readiness to refresh the available lanes before retrying.
 
 A trial whose agent phase left no output shows, in place of that reason,
 **Use latest version** for that trial's task alone when `GET /trials/{id}`

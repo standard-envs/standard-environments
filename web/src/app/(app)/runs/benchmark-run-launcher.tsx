@@ -10,6 +10,7 @@ import { findStudioLoadModel } from "@/lib/self-hosted";
 import { AgentSelector } from "@/components/agent-selector";
 import {
   JudgeControls,
+  LaneReadinessRecheck,
   pickedRowRefusal,
   resolveRunTargetRefusal,
   useDelistedTargetConfirmation,
@@ -1233,15 +1234,10 @@ function BenchmarkRunLauncherIntent({
         </div>
       </div>
       <div className="mb-3">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
+        <LaneReadinessRecheck
           disabled={laneReadiness.isFetching || isSubmitting}
-          onClick={() => void laneReadiness.refetch()}
-        >
-          Recheck readiness
-        </Button>
+          onRecheck={() => void laneReadiness.refetch()}
+        />
       </div>
 
       {laneRefusal ? <p className="mb-2 font-mono text-[11px] text-warn">{laneRefusal}</p> : null}

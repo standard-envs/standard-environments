@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -209,6 +209,25 @@ it("disables a lane that is unavailable and cannot prepare", async () => {
   const gcp = [...select.querySelectorAll("option")].find((o) => o.value === "gcpbatch");
   expect(gcp?.disabled).toBe(true);
   expect(gcp?.textContent).toBe("GCP Batch — unavailable: no project");
+});
+
+it("rechecks lane readiness before a grading retry", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!String(url).endsWith("/run-groups/readiness")) return Response.json(retryState([]));
+    reads += 1;
+    const docker = LANES.lanes[0];
+    return Response.json({
+      lanes: [reads === 1 ? { ...docker, ready: false, reason: "daemon stopped" } : docker],
+    });
+  }));
+  mount();
+
+  const lanes = within(await screen.findByRole("combobox", { name: "Lane to grade on" }));
+  expect(lanes.getByRole("option", { name: /daemon stopped/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+  expect(await lanes.findByRole("option", { name: "Local Docker" })).toBeEnabled();
+  expect(reads).toBe(2);
 });
 
 it("grades on the chosen lane", async () => {
