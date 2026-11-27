@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -108,14 +109,56 @@ describe("run group reads wait for their run group's changes", () => {
     expect(streamSubjects()).toEqual([]);
   });
 
-  it("reads lane readiness once on open and again on window focus, never on a timer", async () => {
-    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] } as unknown as api.RunGroupLaneReadiness);
+  it("leaves lane readiness alone on repeated window focus", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
     const { Wrapper } = liveWrapper();
-    renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(1);
-    await act(async () => { window.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(1); });
+    try {
+      for (let visit = 0; visit < 5; visit += 1) {
+        await act(async () => {
+          focusManager.setFocused(false);
+          await vi.advanceTimersByTimeAsync(120_000);
+          focusManager.setFocused(true);
+          await vi.advanceTimersByTimeAsync(1);
+        });
+      }
+    } finally {
+      view.unmount();
+      focusManager.setFocused(undefined);
+    }
+    console.info(`lane readiness browser counts: open=1, additional reads across five focus cycles=${fetch.mock.calls.length - 1}`);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rereads lane readiness on a committed readiness notice", async () => {
+    const lane = {
+      provider: "gcpbatch", label: "GCP Batch", description: "private VM pair",
+      acceptsDrafts: true, sizesBootDisk: true, canPrepare: false,
+    };
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness")
+      .mockResolvedValueOnce({ lanes: [{ ...lane, ready: false, reason: "not ready: no check recorded" }] })
+      .mockResolvedValue({ lanes: [{ ...lane, ready: true, reason: null }] });
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.lanes[0].ready).toBe(false);
+    expect(streamSubjects()).toContain("lane_readiness");
+    await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { emitChange(["lane_readiness"]); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(view.result.current.data?.lanes[0].ready).toBe(true);
+  });
+
+  it("leaves a disabled readiness picker unsubscribed", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useExecutionLanes("dev-contributor", false), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(streamSubjects()).toEqual([]);
   });
 });
 
