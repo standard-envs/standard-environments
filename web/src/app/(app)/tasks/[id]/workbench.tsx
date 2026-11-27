@@ -26,7 +26,8 @@ import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 
 import { ForkOriginChip } from "@/components/fork-origin-chip";
 import { ForkUpdateButton } from "@/components/fork-update";
@@ -56,6 +57,7 @@ import { fetchTrialTraces } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import { useIdentity } from "@/lib/identity";
+import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
@@ -632,7 +634,12 @@ export function Workbench({
                     <TrialGradingRetryControl
                       trialId={retainedTrial}
                       devUserId={identity.userId}
-                      judgePickerToolbar={gradingToolbar}
+                      renderJudgePicker={/** Mount the picker and its refusal in the workbench panel. */ ({ picker, onEscape, refusal }) => (
+                        <WorkbenchJudgePanel toolbar={gradingToolbar} onEscape={onEscape}>
+                          {picker}
+                          {refusal ? <p role="status" className="px-3 pb-3 text-xs text-err">{refusal}</p> : null}
+                        </WorkbenchJudgePanel>
+                      )}
                     />
                   ) : null}
                 </div>
@@ -735,6 +742,68 @@ export function Workbench({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** Keep the anchored picker scrollable within the viewport when the run pane clips. */
+function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
+  toolbar: RefObject<HTMLDivElement | null>;
+  onEscape: () => void;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  useRestoreFocus();
+  useLayoutEffect(/** Track the toolbar's bounds and viewport while the panel is open. */ () => {
+    const anchor = toolbar.current;
+    const element = panel.current;
+    if (!anchor || !element) return;
+    /** Align below the toolbar while reserving room to scroll on a short screen. */
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const margin = 8;
+      const width = Math.min(box.width, 560, clientWidth - 2 * margin);
+      const left = Math.max(margin, Math.min(box.right - width, clientWidth - width - margin));
+      const top = Math.max(margin, Math.min(box.bottom + 4, clientHeight / 2));
+      // Review finding (6878If) shown invalid. This viewport bound preserves access
+      // to every control through scrolling.
+      Object.assign(element.style, {
+        top: `${top}px`, left: `${left}px`, width: `${width}px`,
+        maxHeight: `${clientHeight - top - margin}px`,
+      });
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(anchor);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [toolbar]);
+  useEffect(/** Start keyboard navigation inside the open panel. */ () => {
+    panel.current?.focus({ preventScroll: true });
+  }, []);
+  const workspace = document.querySelector("[data-docs-workspace]");
+  if (!workspace) return null;
+  return createPortal(
+    <div
+      ref={panel}
+      aria-label="Grading judge panel"
+      role="region"
+      tabIndex={-1}
+      className="fixed z-20 overflow-y-auto rounded-[var(--radius)] border border-border bg-panel shadow-lg"
+      onKeyDown={/** Close on Escape without also dismissing an enclosing surface. */ (event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onEscape();
+      }}
+    >
+      {children}
+    </div>,
+    workspace,
   );
 }
 

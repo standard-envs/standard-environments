@@ -8,8 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -42,7 +41,6 @@ import {
   retryTrialGrading,
   type TrialAttemptFailure,
 } from "@/data/trial-stream";
-import { useRestoreFocus } from "@/lib/modal-focus";
 import { cn } from "@/lib/utils";
 
 const NO_JUDGE_HINT =
@@ -86,14 +84,19 @@ function FailureNote({
   );
 }
 
+/** Offer a grading retry and let the caller place its judge picker. */
 export function TrialGradingRetryControl({
   trialId,
   devUserId,
-  judgePickerToolbar,
+  renderJudgePicker,
 }: {
   trialId: string;
   devUserId: string;
-  judgePickerToolbar?: RefObject<HTMLDivElement | null>;
+  renderJudgePicker?: (options: {
+    picker: ReactNode;
+    onEscape: () => void;
+    refusal: string | undefined;
+  }) => ReactNode;
 }) {
   const queryClient = useQueryClient();
   const [pickingJudge, setPickingJudge] = useState(false);
@@ -316,11 +319,12 @@ export function TrialGradingRetryControl({
       devUserId={devUserId}
       pending={retry.isPending}
       submitDisabled={blockedLane}
-      className={judgePickerToolbar ? "border-0" : undefined}
+      className={renderJudgePicker ? "border-0" : undefined}
       onSubmit={submitRetry}
       onCancel={() => setPickingJudge(false)}
     />
   ) : null;
+  const renderOpenJudgePicker = judgeSwitchable && judgePicker && renderJudgePicker;
   return (
     <>
       {replacement}
@@ -398,83 +402,23 @@ export function TrialGradingRetryControl({
           >
             Change judge
           </Button>
-          {judgePicker && judgePickerToolbar ? (
-            <WorkbenchJudgePanel
-              toolbar={judgePickerToolbar}
-              onEscape={/** Keep a pending grading submission visible. */ () => {
-                if (!retry.isPending) setPickingJudge(false);
-              }}
-            >
-              {judgePicker}
-              {retry.error ? <p role="status" className="px-3 pb-3 text-xs text-err">{retry.error.message}</p> : null}
-            </WorkbenchJudgePanel>
-          ) : judgePicker}
+          {renderOpenJudgePicker
+            ? renderOpenJudgePicker({
+                picker: judgePicker,
+                refusal: retry.error?.message,
+                onEscape: /** Keep a pending grading submission visible. */ () => {
+                  if (!retry.isPending) setPickingJudge(false);
+                },
+              })
+            : judgePicker}
         </span>
       ) : repeats ? (
         <HeaderNote tone="faint" text={SELF_HOSTED_HINT} />
       ) : null}
-      {retry.error ? <HeaderNote tone="err" text={retry.error.message} /> : null}
+      {retry.error && !renderOpenJudgePicker ? (
+        <HeaderNote tone="err" text={retry.error.message} />
+      ) : null}
     </>
-  );
-}
-
-/** Keep the anchored picker scrollable within the viewport when the run pane clips. */
-function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
-  toolbar: RefObject<HTMLDivElement | null>;
-  onEscape: () => void;
-  children: ReactNode;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-  useRestoreFocus();
-  useLayoutEffect(/** Track the toolbar's bounds and viewport while the panel is open. */ () => {
-    const anchor = toolbar.current;
-    const element = panel.current;
-    if (!anchor || !element) return;
-    /** Align below the toolbar while reserving room to scroll on a short screen. */
-    const place = () => {
-      const box = anchor.getBoundingClientRect();
-      const { clientWidth, clientHeight } = document.documentElement;
-      const margin = 8;
-      const width = Math.min(box.width, 560, clientWidth - 2 * margin);
-      const left = Math.max(margin, Math.min(box.right - width, clientWidth - width - margin));
-      const top = Math.max(margin, Math.min(box.bottom + 4, clientHeight / 2));
-      Object.assign(element.style, {
-        top: `${top}px`, left: `${left}px`, width: `${width}px`,
-        maxHeight: `${clientHeight - top - margin}px`,
-      });
-    };
-    place();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-    observer?.observe(anchor);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-    };
-  }, [toolbar]);
-  useEffect(/** Start keyboard navigation inside the open panel. */ () => {
-    panel.current?.focus({ preventScroll: true });
-  }, []);
-  const workspace = document.querySelector("[data-docs-workspace]");
-  if (!workspace) return null;
-  return createPortal(
-    <div
-      ref={panel}
-      aria-label="Grading judge panel"
-      role="region"
-      tabIndex={-1}
-      className="fixed z-20 overflow-y-auto rounded-[var(--radius)] border border-border bg-panel shadow-lg"
-      onKeyDown={/** Close on Escape without also dismissing an enclosing surface. */ (event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        onEscape();
-      }}
-    >
-      {children}
-    </div>,
-    workspace,
   );
 }
 

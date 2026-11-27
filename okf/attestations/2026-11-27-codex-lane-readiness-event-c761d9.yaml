@@ -163,3 +163,17 @@
   status: pass
   method: "Compared the rebased lane-readiness picker and trigger sections against both migrations, the shared listener, and useExecutionLanes. Checked that the leaderboard wake paragraphs are unchanged from #2875. Other sections were not reread."
   details: "The readiness revision follows the dataset rounds wake revision. The listener scopes readiness to its deployment and forwards leaderboard subjects as before."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T21:35:21.280225Z"
+  kind: reread
+  status: pass
+  method: "Reread the workbench change-judge and retry passages against the saved workbench panel, shared retry control and narrow DocsDock. Other sections were not reread."
+  details: "The saved workbench places the picker and shows the refusal once. It appears in the panel while open and in the toolbar after closing."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T21:35:21.280225Z"
+  kind: reread
+  status: pass
+  method: "Reread the workbench change-judge and retry passages against the saved workbench panel, shared retry control and narrow DocsDock. Other sections were not reread."
+  details: "The saved workbench places the picker and shows the refusal once. It appears in the panel while open and in the toolbar after closing."
