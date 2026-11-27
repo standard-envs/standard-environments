@@ -100,6 +100,9 @@ async def test_projection_write_uses_key_index(session):
     plan = "\n".join(explain.plan)
     print(f"PROJECTION_INDEX_PLAN\n{plan}", flush=True)
     assert "Seq Scan on projection_index_probe" not in plan
+    index_cond = next((line for line in explain.plan if "Index Cond:" in line), "")
+    print(f"INDEX_CONDITION_WITNESS={index_cond}", flush=True)
+    assert "trial_id =" in index_cond and "metric_key =" in index_cond
     assert (
         "Index Scan using projection_index_probe_pkey on projection_index_probe" in plan
     )
@@ -2079,9 +2082,15 @@ async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
 ):
     """Reprojection updates and removes changed rows while keeping sibling rows."""
     _benchmark_row, task, group = await _family(session)
-    _first_job, first = await _trial(session, group, task, reward=0.5)
+    first_job, first = await _trial(session, group, task, reward=0.5)
     _second_job, second = await _trial(session, group, task, reward=0.75)
     await project_family(session, task.org, task.name)
+    job_reward = sa.select(JobOutcome.best_display_reward).where(
+        JobOutcome.job_id == first_job.job_id,
+        JobOutcome.task_org == task.org,
+        JobOutcome.task_name == task.name,
+    )
+    assert await session.scalar(job_reward) == 0.5
     sibling_at = await session.scalar(
         sa.select(TrialOutcome.projected_at).where(
             TrialOutcome.trial_id == second.trial_id
@@ -2094,6 +2103,8 @@ async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
     await project_family(session, task.org, task.name)
     assert (await _outcome(session, first)).score_reward == 0.25
     assert (await _outcome(session, second)).score_reward == 0.75
+    print("TRIAL_REWARD_UPDATE_CONFIRMED", flush=True)
+    assert await session.scalar(job_reward) == 0.25
     await session.delete(reward)
     await session.flush()
     await project_family(session, task.org, task.name)
@@ -2101,4 +2112,5 @@ async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
     assert await projection_differences(session, [(task.org, task.name)]) == ([], 0)
     assert await session.get(TrialGrade, first.trial_id) is None
     assert (await _outcome(session, first)).score_reward is None
+    assert await session.scalar(job_reward) is None
     assert (await _outcome(session, second)).projected_at == sibling_at
