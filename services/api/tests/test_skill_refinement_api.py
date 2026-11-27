@@ -3626,11 +3626,18 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
         )
 
 
+@pytest.mark.parametrize(
+    ("field", "column"),
+    [
+        ("credential_id", "agent_credential_id"),
+        ("judge_credential_id", "judge_credential_id"),
+    ],
+)
 async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one(
-    client, session, bundle_storage, refinement
+    client, session, bundle_storage, refinement, field, column
 ):
-    """A comparison whose arms named a since-revoked key reruns both arms on the
-    launcher's replacement, and the approved request records it (PR 2846 follow-up)."""
+    """A comparison whose arms named a since-revoked agent or judge key reruns both arms
+    on the launcher's replacement, and its first launch still replays (PR 2846)."""
     import sqlalchemy as sa
     from test_custom_benchmarks_api import _create
 
@@ -3671,24 +3678,23 @@ async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revok
     )
     await session.commit()
     named = await store_key("qa_named")
+    request = {
+        "custom_benchmark_id": benchmark["benchmark_id"],
+        "idempotency_key": str(uuid4()),
+        "qa_proposal_id": str(proposal.proposal_id),
+        "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
+        "runs": [
+            {
+                "agents": ["nop"],
+                "sandbox": {"provider": "docker"},
+                field: named,
+                "skill_overlay_id": proposal.experiment[key],
+            }
+            for key in ["committed_overlay_id", "edited_overlay_id"]
+        ],
+    }
     first = await client.post(
-        "/run-groups/comparisons",
-        headers=as_user(ADMIN),
-        json={
-            "custom_benchmark_id": benchmark["benchmark_id"],
-            "idempotency_key": str(uuid4()),
-            "qa_proposal_id": str(proposal.proposal_id),
-            "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
-            "runs": [
-                {
-                    "agents": ["nop"],
-                    "sandbox": {"provider": "docker"},
-                    "credential_id": named,
-                    "skill_overlay_id": proposal.experiment[key],
-                }
-                for key in ["committed_overlay_id", "edited_overlay_id"]
-            ],
-        },
+        "/run-groups/comparisons", headers=as_user(ADMIN), json=request
     )
     assert first.status_code == 202, first.text
     groups = first.json()["groups"]
@@ -3726,9 +3732,15 @@ async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revok
         for group_id in proposal.result["group_ids"]
     ]
     assert all(group is not None for group in reran)
-    assert [str(group.agent_credential_id) for group in reran if group] == [spare] * 2
-    approved = proposal.experiment["approved_request"]["runs"]
-    assert [arm["credential_id"] for arm in approved] == [spare, spare]
+    assert [str(getattr(group, column)) for group in reran if group] == [spare] * 2
+    effective = dict(proposal.result)
+    replayed = await client.post(
+        "/run-groups/comparisons", headers=as_user(ADMIN), json=request
+    )
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["comparison_id"] == first.json()["comparison_id"]
+    await session.refresh(proposal)
+    assert proposal.result == effective
 
 
 @pytest.mark.parametrize("action", ["rollback-clear", "rollback-restore"])

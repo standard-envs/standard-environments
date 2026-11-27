@@ -26,3 +26,17 @@
   status: pass
   method: "Reread the controlled comparison rerun paragraph (lines 1414-1419) against routers/run_group_reruns.py (validate_experiment rerun=True before submit_comparison) and validate_experiment. Did not reread the rest of the note."
   details: "Added: a key the rerun replaced passes the approved-request match, linking task-qa-comparisons.md."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/2819-rerun-followup"
+  at: "2026-11-27T06:52:34.616752Z"
+  kind: reread
+  status: pass
+  method: "Reread the approved-request match paragraph against validate_experiment (task_qa_proposals.py, now storing the matched request) and POST /run-groups/comparisons, which calls validate_experiment(rerun=False) before submit_comparison's idempotent replay; red on c7146416a (409) and green after in test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one for agent and judge keys."
+  details: "Changed: the stored approved request keeps the approved keys, so a resent first launch still replays; each rerun group's launch_request holds the keys it ran on (#2868 review)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-followup"
+  at: "2026-11-27T06:52:36.337392Z"
+  kind: reread
+  status: pass
+  method: "Reread the Run again paragraph's Task QA sentence (line 3620) against validate_experiment and the comparisons route (validate_experiment rerun=False before the idempotent replay); the rest of the paragraph was reread for this PR's first push and is unchanged."
+  details: "Changed: a Task QA rerun keeps the approved request as it was, so a resent first launch still replays (#2868 review)."
