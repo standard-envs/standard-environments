@@ -472,8 +472,8 @@ async def get_round_completion(
     round_key = None
     if round_pool is not None or round_number is not None:
         if round_pool is None or round_number is None:
-            # Review finding answered (2026-11-27): manual 422 uses string detail,
-            # as on this router's group write and group leaderboard routes.
+            # Review finding (string 422 detail) shown invalid:
+            # This router's group write and leaderboard routes use string detail too.
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="round_pool and round_number must be supplied together",
