@@ -270,7 +270,8 @@ class GatewayLoginModel(Base):
     output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
-    #: One request fee, in USD, last sent on this entry. Null where no fee applies.
+    #: One request fee, in USD, last sent on this entry. Null is an unrecorded
+    #: rate; zero is fee-free.
     request_cost: Mapped[float | None] = mapped_column(sa.Float)
     #: Whether the entry carries LiteLLM cache markers (provider row, probe 2026-10-18).
     cache_markers: Mapped[bool] = mapped_column(

@@ -141,8 +141,7 @@ def normalize_cheaperinference_catalog(
                 context_length=item.context_length,
                 input_modalities=("text",),
                 output_modalities=("text",),
-                # Token and cache rates, plus media unit prices. No per-request
-                # rate is published, so request_usd stays unset.
+                # No per-request rate is published, so request_usd stays unset.
                 price=ModelPrice(
                     input_usd_per_token=_per_token(item.pricing.input_per_million)
                     or Decimal(0),
