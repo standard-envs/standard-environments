@@ -312,10 +312,12 @@ while it split the guide's path in two. It finds those tests with `git ls-files`
 included) rather than the selector's own `web/src` and `web/scripts` scan, so a selector that stops
 scanning a folder fails it too, and it always counts those two guide tests as manifest readers, so
 one that stops spelling the name out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`
-and `test_*.py`) runs it whenever a web or Python test changes, because no other suite names that
-test; the selector reads those rows for test files and OKF notes too, which no row matched before.
-Since 2026-11-27 it also fails when a Python test that calls `load_seed_guides()` or names the
-manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. Before then, an
+and `services/api/tests/test_*.py`) runs it whenever a web or API test changes, because no other
+suite names that test; the selector reads those rows for test files and OKF notes too, which no row
+matched before. Since 2026-11-27 it also fails when an API test that calls `load_seed_guides()` or
+names the manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. A
+Python test outside `services/api/tests` that reads a guide is not checked, so a test edit in
+another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
 edit to a guide alone ran none of its Python checks. The four tests that load every guide
 (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
 `docs_seed/*.json`, and `test_credentials.py` and `test_custom_benchmark_rounds_api.py` spell their

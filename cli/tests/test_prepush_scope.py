@@ -1613,7 +1613,7 @@ def test_a_web_test_naming_a_changed_files_folder_reads_it(
 def test_a_web_test_edit_selects_the_seed_reader_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An edited or new web or Python test runs the seed-reader guard, since a reader
+    """An edited or new web or API test runs the seed-reader guard, since a reader
     that stops naming its guide, or a new one, is named by no other suite."""
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     guard = "cli/tests/test_seed_guide_readers.py"

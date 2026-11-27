@@ -1,4 +1,4 @@
-"""Every web and Python test reading a seeded guide file runs when a push edits it."""
+"""Every web and API test reading a seeded guide file runs when a push edits it."""
 
 import subprocess
 from pathlib import Path
@@ -73,16 +73,14 @@ def test_a_seed_file_edit_selects_every_web_test_that_names_it(
 def test_a_seed_file_edit_selects_every_python_test_that_reads_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A Python test naming the manifest or a guide (from `docs_seed` on), or loading
+    """An API test naming the manifest or a guide (from `docs_seed` on), or loading
     every guide through `load_seed_guides`, runs when a push edits only that file."""
     monkeypatch.chdir(ROOT)
-    # The row's pattern has no slash, so the selector matches it to a test's basename.
+    # The API's own tests, where the loader and guides live, as the guard's row names.
     texts = {
         test: text
-        for test, text in _listed("*.py").items()
+        for test, text in _listed("services/api/tests/*.py").items()
         if Path(test).name.startswith("test_")
-        # This guard spells the call below and lists guides by name, never content.
-        and ROOT / test != Path(__file__).resolve()
     }
     loaders = {test for test, text in texts.items() if "load_seed_guides()" in text}
     seeds = _seeds()
