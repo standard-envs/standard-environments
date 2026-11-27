@@ -31,3 +31,43 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because live-events.md changed. Searched the note for leaderboard, window focus, regains focus, stored_dataset_rounds, rounds header and live event; it says nothing about the dataset leaderboard's subscriptions. The rest was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:05.158572Z"
+  kind: reread
+  status: pass
+  method: "Reread the round 1 additions at 60325bcd27: the heartbeat sentence against failed() in web/src/lib/live-events.tsx; the four writers against profile.py, apply_workos_profile in identity.py, store_analysis, file_plugin_result, analysis_deletion.py, the re-key and _register_dataset in completed_rounds.py, results.py and reasoning_effort_backfill.py; the repeat, lookup and index sentences against notify_leaderboard_pages, record_observed_efforts and the stored round rows' indexes; the held-score sentences against the marks branch, project_pending and _dequeue in score_projection.py, score_state.py's queue read, useDatasetLeaderboard, cacheableKey, observeInvalidation and invalidate in provider.tsx, the route in routers/datasets.py and the start of dataset_leaderboard(). They match for a score that changes one task family; a change spanning families waits for the drain, which the 'ordinary score' wording leaves out. Postgres collapsing duplicate subjects in a transaction was not re-tested. Not measured: the mid-run lag, tab fan-out, recompute and lookup cost. The rest of the note was not read."
+  details: "The writers that wake the dataset leaderboard, mounted-only retry, and the mid-run lag."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:06.113209Z"
+  kind: reread
+  status: pass
+  method: "Reread the three added sentences at 60325bcd27 against the effort writers (ingest and replay in results.py, reasoning_effort_backfill.py, the worker-start re-key in completed_rounds.py), the new-round wake in _register_dataset, the Analyze button's roundId gate in benchmarks-index.tsx, and the report wakes in analyses.py, plugin_results.py and analysis_deletion.py. They match. The rest of the note was not read."
+  details: "Effort, new-round and report writes wake the dataset leaderboard."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:07.094246Z"
+  kind: reread
+  status: pass
+  method: "Reread the added sentence at 60325bcd27 against results.py: ingest_job_result wakes once after the trials with the digests that gained a level, dropping a refused trial's with its savepoint, and the replay path wakes once from _backfill_replayed_usage and returns. The rest of the note was not read."
+  details: "Ingest wakes the dataset leaderboards of configurations that gained an effort level."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:08.056083Z"
+  kind: reread
+  status: pass
+  method: "Reread the added sentence at 60325bcd27 against the benchmarks-open-a-benchmark-p block and source_refs in docs_seed/benchmarks.json: the paragraph says an open leaderboard refreshes itself when its dataset's rounds are rebuilt, and live-events.md is a source ref. The rest of the note was not read."
+  details: "The Benchmarks guide's open-leaderboard refresh sentence."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:09.018196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md gained a sentence on ingest waking dataset leaderboards. Searched the note for leaderboard, effort, re-key, round id, ready report and ingest_job_result: no body line names a leaderboard, and the re-key log sentence under register_completed_rounds, read against _rekey_recent_trials_at_start in the worker's main.py, still holds. The rest was not read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:09.962392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md gained sentences on dataset leaderboard wakes. Searched the note for leaderboard, wake, effort, backfill, re-key, round id, ready report and ingest_job_result: none appears, and its reference is to the reward contract, which this change does not touch. The rest was not read."
