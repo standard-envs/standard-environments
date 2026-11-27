@@ -212,7 +212,7 @@ async def test_another_owners_going_run_on_a_shared_task_holds_the_board(
     await session.flush()
     await drain_score_queue(session)
     [whole] = await _boards(session, benchmark)
-    assert whole.computed_at > held.computed_at
+    assert whole.computed_at > overlap.computed_at
 
 
 async def test_a_failure_awaiting_its_automatic_retry_holds_the_board(session, users):
