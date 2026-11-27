@@ -463,7 +463,11 @@ async def _latest(
             .join(ValidityGateRun, ValidityGateRun.job_id == HarborCheckRun.job_id)
             .join(JobSubmission, JobSubmission.job_id == HarborCheckRun.job_id)
             .where(_subject_filter(task_id, draft_revision_id))
-            .order_by(HarborCheckRun.created_at.desc(), HarborCheckRun.job_id)
+            .order_by(
+                HarborCheckRun.active.desc(),
+                HarborCheckRun.created_at.desc(),
+                HarborCheckRun.job_id.desc(),
+            )
             .limit(1)
         )
     ).one_or_none()

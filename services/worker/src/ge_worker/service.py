@@ -45,7 +45,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, cast, overload
+from typing import TYPE_CHECKING, Any, cast, overload
 from uuid import UUID
 
 import httpx
@@ -253,6 +253,10 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
+
+if TYPE_CHECKING:
+    from ge_api.services.harbor_check_sweeps import SweepRuntime
+    from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -8318,7 +8322,7 @@ class JobService:
         async with self._sessionmaker() as session:
             return await register_completed_rounds(session)
 
-    async def _harness_registry(self) -> Any:
+    async def _harness_registry(self) -> HarnessRegistryView:
         """Load or rebuild the shared harness registry snapshot for sweep checks."""
         from ge_api.services.harness_registry_rows import (
             PostgresRegistrySnapshots,
@@ -8337,7 +8341,7 @@ class JobService:
             store, lock, seed=self._services.settings.registry.smoke_proof_seed
         )
 
-    async def _harbor_sweep_runtime(self):
+    async def _harbor_sweep_runtime(self) -> SweepRuntime:
         """Construct the typed runtime collaborators shared by sweep advances."""
         from ge_api.services.harbor_check_sweeps import SweepRuntime
 

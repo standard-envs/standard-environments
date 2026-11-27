@@ -1015,3 +1015,181 @@ async def test_start_refusal_redacts_hidden_unapproved_task_name(
     )
     assert response.status_code == 409, response.text
     assert hidden_name not in response.json()["detail"]
+
+
+async def test_enqueue_harbor_checks_adopts_older_active_check_behind_newer_failed_row(
+    session, users, api_app, monkeypatch
+) -> None:
+    """_latest prefers the active check over a newer failed row so press adopts it."""
+    from datetime import timedelta
+
+    from ge_api.db.tables import ValidityGateRun
+    from ge_api.services.gate import GATE_KIND
+    from ge_api.services.harbor_checks import enqueue_harbor_checks, own_checker_pick
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    _, tasks = await _custom_benchmark(
+        session, users["contributor"], "older-active", count=1
+    )
+    task = tasks[0]
+    t0 = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(minutes=5)
+    older_job_id = uuid4()
+    newer_job_id = uuid4()
+    for jid, status, ts, active, recorded in (
+        (older_job_id, RunStatus.PENDING, t0, True, None),
+        (newer_job_id, RunStatus.FAILED, t1, False, t1),
+    ):
+        session.add(
+            JobSubmission(
+                job_id=jid,
+                kind=GATE_KIND,
+                submitted_by=users["contributor"],
+                status=status,
+                environment="docker",
+                harbor_job_config={},
+            )
+        )
+        await session.flush()
+        session.add(
+            ValidityGateRun(
+                job_id=jid,
+                task_id=task.task_id,
+                digest=task.digest,
+                rung=None,
+                oracle_authorized=True,
+            )
+        )
+        await session.flush()
+        session.add(
+            HarborCheckRun(
+                job_id=jid,
+                task_id=task.task_id,
+                active=active,
+                agent="claude-code",
+                model="claude-sonnet-5-5",
+                harbor_version="0.25.0",
+                passed=False if recorded else None,
+                recorded_at=recorded,
+                created_at=ts,
+            )
+        )
+        await session.flush()
+
+    from ge_api.services.harbor_check_sweeps import _subject
+
+    pick = await own_checker_pick(session, users["contributor"])
+    res = await enqueue_harbor_checks(
+        session,
+        _subject(task),
+        submitted_by=users["contributor"],
+        pressed_by=users["contributor"],
+        meter=api_app.state.services.meter,
+        environment="docker",
+        admit=lambda _gw: _return_async(({}, {})),
+        pick=pick,
+        estimated_usd=0.05,
+    )
+    assert res.created is False
+    assert res.job.job_id == older_job_id
+
+
+async def test_fresh_subset_sweep_enqueues_only_selected_tasks_and_refuses_foreign_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A fresh subset sweep queues only the selected subset and refuses non-members."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _admin_pick(session, users["admin"])
+    await _claude(session, users["contributor"])
+    dataset_id, ds_tasks = await _benchmark(session, count=3)
+    bm_id, bm_tasks = await _custom_benchmark(
+        session, users["contributor"], "subset-only", count=3
+    )
+    _, foreign_tasks = await _custom_benchmark(
+        session, users["contributor"], "foreign-only", count=1
+    )
+    await session.commit()
+
+    bad_ds = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={
+            "selection": {
+                "mode": "subset",
+                "task_ids": [
+                    str(ds_tasks[1].task_id),
+                    str(foreign_tasks[0].task_id),
+                ],
+            }
+        },
+    )
+    assert bad_ds.status_code == 409, bad_ds.text
+
+    good_ds = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(ds_tasks[1].task_id)],
+            }
+        },
+    )
+    assert good_ds.status_code == 202, good_ds.text
+    ds_body = good_ds.json()
+    assert [t["task_id"] for t in ds_body["tasks"]] == [str(ds_tasks[1].task_id)]
+    ds_sweep = await session.get(HarborCheckSweep, ds_body["sweep_id"])
+    assert ds_sweep is not None and ds_sweep.task_ids == [ds_tasks[1].task_id]
+
+    ds_job_id = UUID(ds_body["tasks"][0]["job_id"])
+    await record_harbor_checks(
+        session, ds_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+    moved_ds = await advance_harbor_check_sweep(
+        session, api_app.state.services, ds_job_id
+    )
+    assert moved_ds == 0
+    await session.refresh(ds_sweep)
+    assert ds_sweep.status == "done"
+
+    await session.execute(
+        sa.update(PluginSettings)
+        .where(PluginSettings.plugin == "harbor-checks")
+        .values(launch="everyone")
+    )
+    await session.commit()
+
+    bad_custom = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={
+            "selection": {
+                "mode": "subset",
+                "task_ids": [
+                    str(bm_tasks[1].task_id),
+                    str(foreign_tasks[0].task_id),
+                ],
+            }
+        },
+    )
+    assert bad_custom.status_code == 409, bad_custom.text
+
+    good_custom = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(bm_tasks[2].task_id)],
+            }
+        },
+    )
+    assert good_custom.status_code == 202, good_custom.text
+    bm_body = good_custom.json()
+    assert [t["task_id"] for t in bm_body["tasks"]] == [str(bm_tasks[2].task_id)]
+    bm_sweep = await session.get(HarborCheckSweep, bm_body["sweep_id"])
+    assert bm_sweep is not None and bm_sweep.task_ids == [bm_tasks[2].task_id]
+    assert len(await _jobs(session)) == 2
