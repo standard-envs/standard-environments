@@ -57,10 +57,8 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
     Trial,
     TrialReward,
-    User,
     UserCredential,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.schemas import (
     JudgeSelectorsRead,
     RunGroupAttemptsRead,
@@ -177,7 +175,7 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import is_self_hosted_model
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -2047,71 +2045,11 @@ async def _can_list_group(
     )
 
 
-async def _group_list_audience(
-    session: AsyncSession, group: RunGroup
-) -> list[Principal]:
-    """The principals who can receive this group through a Zero source list."""
-    candidate_ids = {group.submitted_by}
-    if not group.owner_only:
-        candidate_ids.update(
-            await session.scalars(
-                sa.select(User.user_id).where(
-                    User.is_active.is_(True),
-                    User.role.in_((Role.ADMIN, Role.DEV)),
-                )
-            )
-        )
-        if group.custom_benchmark_id is not None:
-            owner_id = await session.scalar(
-                sa.select(CustomBenchmark.owner_id).where(
-                    CustomBenchmark.benchmark_id == group.custom_benchmark_id
-                )
-            )
-            if owner_id is not None:
-                candidate_ids.add(owner_id)
-            candidate_ids.update(
-                await session.scalars(
-                    sa.select(CustomBenchmarkShare.user_id).where(
-                        CustomBenchmarkShare.benchmark_id == group.custom_benchmark_id
-                    )
-                )
-            )
-
-    users = list(
-        await session.scalars(
-            sa.select(User).where(
-                User.user_id.in_(candidate_ids), User.is_active.is_(True)
-            )
-        )
-    )
-    by_id = {user.user_id: user for user in users}
-    candidates = [
-        Principal(
-            user_id=user_id,
-            role=by_id[user_id].role if user_id in by_id else Role.CONTRIBUTOR,
-        )
-        for user_id in candidate_ids
-    ]
-    owner = next(p for p in candidates if p.user_id == group.submitted_by)
-    if group.owner_only:
-        return [owner]
-
-    readers = [owner]
-    for principal in candidates:
-        if principal.user_id != group.submitted_by and await _can_list_group(
-            session, group.group_id, principal
-        ):
-            readers.append(principal)
-
-    # Dataset lists go to owners and operators; only public custom benchmarks add
-    # generic contributors through `shared_group`.
-    if group.custom_benchmark_id is not None:
-        public_reader = Principal(
-            user_id=f"run-group-audience-{uuid4()}", role=Role.CONTRIBUTOR
-        )
-        if await _can_list_group(session, group.group_id, public_reader):
-            readers.append(public_reader)
-    return readers
+def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None]:
+    """Return one identity-free reader: an operator for datasets,
+    or the benchmark's read-share context.
+    """
+    return None, group.custom_benchmark_id
 
 
 async def _contributing_trial_ids(
@@ -2151,14 +2089,18 @@ async def _contributing_trial_ids(
     rows = await session.execute(
         sa.union(sa.select(sources.c.group_id, sources.c.trial_id), regrades)
     )
-    by_group = {group_id: set() for group_id in group_ids}
+    by_group: dict[UUID, set[UUID]] = {group_id: set() for group_id in group_ids}
     for group_id, trial_id in rows:
         by_group.setdefault(group_id, set()).add(trial_id)
     return by_group
 
 
 async def _has_hidden_trial(
-    session: AsyncSession, trial_ids: set[UUID], principal: Principal
+    session: AsyncSession,
+    trial_ids: set[UUID],
+    principal: Principal | None,
+    *,
+    benchmark_id: UUID | None = None,
 ) -> bool:
     """Whether any contributing trial is unreadable to *principal*."""
     if not trial_ids:
@@ -2167,7 +2109,8 @@ async def _has_hidden_trial(
         await session.scalar(
             sa.select(
                 sa.exists().where(
-                    Trial.trial_id.in_(trial_ids), ~trial_visible_to(principal)
+                    Trial.trial_id.in_(trial_ids),
+                    ~trial_visible_to(principal, benchmark_id=benchmark_id),
                 )
             )
         )
@@ -2182,33 +2125,36 @@ async def trial_data_visible_to_group_list(
     trial_ids: set[UUID] | None = None,
 ) -> bool:
     """Whether a principal, or every Zero list reader, can open all contributing
-    trials.
+    trials; the shared row uses one identity-free reader for its whole audience.
     """
+    if principal is None and group.owner_only:
+        return True
     if trial_ids is None:
         trial_ids = (await _contributing_trial_ids(session, [group.group_id])).get(
             group.group_id, set()
         )
     if not trial_ids:
         return True
-    readers = (
-        [principal]
-        if principal is not None
-        else await _group_list_audience(session, group)
+    if principal is not None:
+        return not await _has_hidden_trial(session, trial_ids, principal)
+    audience, benchmark_id = _group_list_audience(group)
+    return not await _has_hidden_trial(
+        session, trial_ids, audience, benchmark_id=benchmark_id
     )
-    for reader in readers:
-        if await _has_hidden_trial(session, trial_ids, reader):
-            return False
-    return True
 
 
 def group_trial_data_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
     """Whether *principal* can open each trial behind this group's stored values."""
-    sources = sa.select(Trial.trial_id).join(
-        RunGroupAttemptExecution,
-        RunGroupAttemptExecution.job_id == Trial.job_id,
-    ).where(RunGroupAttemptExecution.group_id == group.group_id)
+    sources = (
+        sa.select(Trial.trial_id)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == Trial.job_id,
+        )
+        .where(RunGroupAttemptExecution.group_id == group.group_id)
+    )
     source_trial = sa.orm.aliased(Trial)
     replacement = sa.orm.aliased(JobSubmission)
     replacement_trial = sa.orm.aliased(Trial)

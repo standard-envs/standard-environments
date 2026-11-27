@@ -36,24 +36,17 @@ WHERE returned.parent_task_id = task_key
 """
 
 
-# New visibility inputs that can change the stored row after a share or privacy update.
+# Visibility inputs that can change the shared row without a user-specific grant.
 ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("custom_benchmark_shares", _BENCHMARK_GROUPS, ()),
     (
         "custom_benchmarks",
         _BENCHMARK_GROUPS,
         (
-            "owner_id",
             "visibility",
             "published_at",
             "archived_at",
             "deletion_started_at",
         ),
-    ),
-    (
-        "users",
-        "SELECT g.group_id FROM run_groups g WHERE g.owner_only IS FALSE",
-        ("role", "is_active"),
     ),
 )
 
@@ -86,8 +79,8 @@ _JOB_SUBMISSIONS_ASKED_BEFORE = (
     "retained_output_ref",
 )
 ASK_COLUMNS = {
-    "trials": (*_TRIALS_ASKED_BEFORE, "owner_only", "submitted_by", "task_id"),
-    "job_submissions": (*_JOB_SUBMISSIONS_ASKED_BEFORE, "submitted_by"),
+    "trials": (*_TRIALS_ASKED_BEFORE, "owner_only", "task_id"),
+    "job_submissions": _JOB_SUBMISSIONS_ASKED_BEFORE,
 }
 
 
@@ -135,24 +128,6 @@ def _task_ask_functions() -> None:
         WHEN ((OLD.visibility, OLD.state, OLD.generated_origin)
           IS DISTINCT FROM (NEW.visibility, NEW.state, NEW.generated_origin))
         EXECUTE FUNCTION run_group_ask_task_update()"""
-    )
-    op.execute(
-        """CREATE FUNCTION run_group_ask_task_share() RETURNS trigger
-        LANGUAGE plpgsql AS $$
-        BEGIN
-            IF TG_OP = 'DELETE' THEN
-                PERFORM ask_run_groups_for_task(OLD.task_id);
-            ELSE
-                PERFORM ask_run_groups_for_task(NEW.task_id);
-            END IF;
-            RETURN NULL;
-        END;
-        $$"""
-    )
-    op.execute(
-        """CREATE TRIGGER run_group_ask_task_share
-        AFTER INSERT OR DELETE ON task_shares FOR EACH ROW
-        EXECUTE FUNCTION run_group_ask_task_share()"""
     )
     op.execute(
         """CREATE FUNCTION run_group_ask_benchmark_task() RETURNS trigger
@@ -223,40 +198,9 @@ def _replace_update_ask(table: str, columns: Sequence[str]) -> None:
 
 
 def upgrade() -> None:
-    """Add the Zero marker and ask the bounded summary worker on privacy changes."""
+    """Add the Zero marker and ask for group-level visibility changes."""
     op.add_column("run_group_summaries", sa.Column("trial_data_visible", sa.Boolean()))
-    op.execute(
-        """CREATE FUNCTION run_group_ask_custom_benchmark_shares() RETURNS trigger
-        LANGUAGE plpgsql AS $$
-        BEGIN
-            IF TG_OP = 'DELETE' THEN
-                INSERT INTO run_group_summary_asks (group_id)
-                SELECT DISTINCT g.group_id FROM run_groups g
-                JOIN ask_old_rows r ON r.benchmark_id = g.custom_benchmark_id;
-            ELSE
-                INSERT INTO run_group_summary_asks (group_id)
-                SELECT DISTINCT g.group_id FROM run_groups g
-                JOIN ask_new_rows r ON r.benchmark_id = g.custom_benchmark_id;
-            END IF;
-            RETURN NULL;
-        END;
-        $$"""
-    )
-    op.execute(
-        """CREATE TRIGGER run_group_ask_custom_benchmark_share_insert
-            AFTER INSERT ON custom_benchmark_shares
-            REFERENCING NEW TABLE AS ask_new_rows
-            FOR EACH STATEMENT EXECUTE FUNCTION
-            run_group_ask_custom_benchmark_shares()"""
-    )
-    op.execute(
-        """CREATE TRIGGER run_group_ask_custom_benchmark_share_delete
-            AFTER DELETE ON custom_benchmark_shares
-            REFERENCING OLD TABLE AS ask_old_rows
-            FOR EACH STATEMENT EXECUTE FUNCTION
-            run_group_ask_custom_benchmark_shares()"""
-    )
-    for table, groups, columns in ASK_TABLES[1:]:
+    for table, groups, columns in ASK_TABLES:
         op.execute(_update_function(table, groups))
         old = ", ".join(f"OLD.{column}" for column in columns)
         new = ", ".join(f"NEW.{column}" for column in columns)
@@ -271,29 +215,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore the prior update asks and remove the marker and share triggers."""
+    """Restore prior update asks and remove the Zero marker."""
     op.execute("DROP TRIGGER run_group_ask_task_return ON task_run_returns")
     op.execute("DROP FUNCTION run_group_ask_task_return()")
     op.execute("DROP TRIGGER run_group_ask_benchmark_task ON custom_benchmark_tasks")
     op.execute("DROP FUNCTION run_group_ask_benchmark_task()")
-    op.execute("DROP TRIGGER run_group_ask_task_share ON task_shares")
-    op.execute("DROP FUNCTION run_group_ask_task_share()")
     op.execute("DROP TRIGGER run_group_ask_task_update ON tasks")
     op.execute("DROP FUNCTION run_group_ask_task_update()")
     op.execute("DROP FUNCTION ask_run_groups_for_task(uuid)")
-    op.execute("DROP TRIGGER run_group_ask_update ON users")
-    op.execute("DROP FUNCTION run_group_ask_update_users()")
     op.execute("DROP TRIGGER run_group_ask_update ON custom_benchmarks")
     op.execute("DROP FUNCTION run_group_ask_update_custom_benchmarks()")
-    op.execute(
-        "DROP TRIGGER run_group_ask_custom_benchmark_share_delete "
-        "ON custom_benchmark_shares"
-    )
-    op.execute(
-        "DROP TRIGGER run_group_ask_custom_benchmark_share_insert "
-        "ON custom_benchmark_shares"
-    )
-    op.execute("DROP FUNCTION run_group_ask_custom_benchmark_shares()")
     _replace_update_ask("trials", _TRIALS_ASKED_BEFORE)
     _replace_update_ask("job_submissions", _JOB_SUBMISSIONS_ASKED_BEFORE)
     op.drop_column("run_group_summaries", "trial_data_visible")

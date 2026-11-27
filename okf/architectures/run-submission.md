@@ -3713,18 +3713,25 @@ asks too: a draft runs in its base task's slot, so deleting the draft removes th
 the group stays, and the stored child drops its draft revision label.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
-unpurged external replacement regrade against the readers `group_list_visibility` grants.
-If any reader cannot open any contributing trial, the one shared row sets
+unpurged external replacement regrade with one query against the least-privileged audience
+context. Owner-only groups need no check because only their submitter reads them. Dataset
+groups use an identity-free operator context; public custom benchmarks use a contributor
+with no grants; private custom benchmarks use only that benchmark's read-share context.
+Each context still excludes owner-only trial evidence and private skill-job evidence. A
+private benchmark share reaches only its current members and shared run lineage. If any
+trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
 outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbor aggregates,
 leaderboard-unrecorded reasons and newer task-version ids. The Zero grant stays at the group
 list level; the row itself is safe for every reader. Live REST group reads apply the same
 trial visibility rule per reader, while the submitting owner keeps full values on direct
-group REST reads. The shared list row is deliberately universal, so an owner sees
-the table's empty-value marker on the Runs list when another group-list reader cannot open
-a contributing trial. `CALCULATION_VERSION` 5 refills the existing rows; a stored row without
-the marker fails closed in the web reader while the worker recalculates it.
-This applies to Docker, GKE and GCP Batch groups.
+group REST reads. The shared list row is deliberately universal, so an owner can see the
+table's empty-value marker even when they personally can open every contributing trial.
+`CALCULATION_VERSION` 5 refills the existing rows; a stored row without the marker fails
+closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
+and account-role changes do not ask for a new row; task visibility, task state, benchmark
+visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
+groups.
 
 A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
 its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,

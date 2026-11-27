@@ -130,9 +130,11 @@ def may_run_task(principal: Principal, task: Task) -> bool:
     )
 
 
-def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
-    return _task_access(principal, benchmark_edit=False)
+def visible_to(
+    principal: Principal | None, *, benchmark_id: Any | None = None
+) -> sa.ColumnElement[bool]:
+    """Return task access for *principal*, or an identity-free benchmark audience."""
+    return _task_access(principal, benchmark_edit=False, benchmark_id=benchmark_id)
 
 
 def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
@@ -142,13 +144,27 @@ def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
 
 
 def _task_access(
-    principal: Principal | None, *, benchmark_edit: bool
+    principal: Principal | None,
+    *,
+    benchmark_edit: bool,
+    benchmark_id: Any | None = None,
 ) -> sa.ColumnElement[bool]:
     """Combine existing task access with the required benchmark grant level."""
     # Generated imports commit their private task and origin in one transaction.
     # Other sessions cannot read the intermediate row; triggers guard publication.
     if principal is None:
-        return Task.visibility == TaskVisibility.BENCHMARK
+        if benchmark_id is None:
+            return Task.visibility == TaskVisibility.BENCHMARK
+        return sa.or_(
+            Task.visibility == TaskVisibility.BENCHMARK,
+            sa.and_(
+                Task.visibility == TaskVisibility.LISTED,
+                Task.state == ReviewState.ACCEPTED,
+            ),
+            public_member(),
+            _scoped_benchmark_member(benchmark_id, Task.task_id),
+            returned_fork(),
+        )
     if principal.is_admin:
         # Stated once, here, rather than as a fourth branch at every call site.
         # An admin who cannot see an unreviewed task cannot moderate one.
@@ -169,13 +185,36 @@ def _task_access(
             )
         ),
     )
-    return sa.or_(
+    readable = [
         own,
         curated,
         published,
         shared,
         shared_task(principal, edit=benchmark_edit),
         public_member(),
-        # Reading only: a returned run's page links here, but the fork stays unrunnable.
-        sa.false() if benchmark_edit else returned_fork(),
+    ]
+    if benchmark_id is not None:
+        readable.append(_scoped_benchmark_member(benchmark_id, Task.task_id))
+    # Reading only: a returned run's page links here, but the fork stays unrunnable.
+    readable.append(sa.false() if benchmark_edit else returned_fork())
+    return sa.or_(*readable)
+
+
+def _scoped_benchmark_member(benchmark_id: Any, task_id: Any) -> sa.ColumnElement[bool]:
+    """Match a private benchmark read context without assigning it an account id."""
+    return (
+        sa.select(1)
+        .select_from(CustomBenchmarkTask)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(
+            CustomBenchmarkTask.task_id == task_id,
+            CustomBenchmark.benchmark_id == benchmark_id,
+            ~public_benchmark(),
+            ~unapproved_origin(CustomBenchmarkTask.task_id),
+        )
+        .correlate_except(CustomBenchmarkTask, CustomBenchmark)
+        .exists()
     )

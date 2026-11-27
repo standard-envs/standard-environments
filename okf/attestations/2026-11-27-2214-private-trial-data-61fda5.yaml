@@ -40,3 +40,66 @@
   status: unknown
   method: "Dependency-only: Dependency-only for the Runs guide JSON change: searched the Initial guides section for guide maintenance, sources and docs-seed test references; these contracts are unchanged, and the rest of this note was not re-read."
   details: "Runs guide adds the trial-derived value visibility and submitter details required by the existing guide authoring rules."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:53:04.097809Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group audience passages and the changed Custom benchmarks paragraph against run_groups.py, visibility.py, task_access.py and benchmark_access.py. The Campaigns claim and benchmark share/REST distinctions were checked against the stored-row and caller-specific read paths; only these sections, not the remainder of each note."
+  details: "T79 #2214: one identity-free least-privileged audience check per group; owner_only groups skip it, datasets use a synthetic operator, public custom benchmarks use a no-grant contributor, and private custom benchmarks use only that benchmark's synthetic read-share context. A failing contributing or replacement trial withholds trial-derived fields from shared live and stored rows; extra individual grants do not widen the row. Share-list, owner and account-role changes do not ask for rebuilds."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:53:04.097809Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group audience passages and the changed Custom benchmarks paragraph against run_groups.py, visibility.py, task_access.py and benchmark_access.py. The Campaigns claim and benchmark share/REST distinctions were checked against the stored-row and caller-specific read paths; only these sections, not the remainder of each note."
+  details: "T79 #2214: one identity-free least-privileged audience check per group; owner_only groups skip it, datasets use a synthetic operator, public custom benchmarks use a no-grant contributor, and private custom benchmarks use only that benchmark's synthetic read-share context. A failing contributing or replacement trial withholds trial-derived fields from shared live and stored rows; extra individual grants do not widen the row. Share-list, owner and account-role changes do not ask for rebuilds."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:53:04.097809Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group audience passages and the changed Custom benchmarks paragraph against run_groups.py, visibility.py, task_access.py and benchmark_access.py. The Campaigns claim and benchmark share/REST distinctions were checked against the stored-row and caller-specific read paths; only these sections, not the remainder of each note."
+  details: "T79 #2214: one identity-free least-privileged audience check per group; owner_only groups skip it, datasets use a synthetic operator, public custom benchmarks use a no-grant contributor, and private custom benchmarks use only that benchmark's synthetic read-share context. A failing contributing or replacement trial withholds trial-derived fields from shared live and stored rows; extra individual grants do not widen the row. Share-list, owner and account-role changes do not ask for rebuilds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:53:04.097809Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group audience passages and the changed Custom benchmarks paragraph against run_groups.py, visibility.py, task_access.py and benchmark_access.py. The Campaigns claim and benchmark share/REST distinctions were checked against the stored-row and caller-specific read paths; only these sections, not the remainder of each note."
+  details: "T79 #2214: one identity-free least-privileged audience check per group; owner_only groups skip it, datasets use a synthetic operator, public custom benchmarks use a no-grant contributor, and private custom benchmarks use only that benchmark's synthetic read-share context. A failing contributing or replacement trial withholds trial-derived fields from shared live and stored rows; extra individual grants do not widen the row. Share-list, owner and account-role changes do not ask for rebuilds."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:53:05.773686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env note for owner-only, trial visibility, trial_evidence_allowed, trial_visible_to and stored group summary; its hits describe retained deletion and existing owner-only rules, and it does not decide the shared-summary audience rule. Searched Documentation authoring for guide sources, maintenance and docs-seed tests; those contracts remain unchanged. The rest of both notes was not re-read."
+  details: "The service helper file and the Runs guide source map to these notes, but their existing claims and documentation workflow do not change; no claim about synthetic group-summary audiences or a revised guide source is present to update."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:53:05.773686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env note for owner-only, trial visibility, trial_evidence_allowed, trial_visible_to and stored group summary; its hits describe retained deletion and existing owner-only rules, and it does not decide the shared-summary audience rule. Searched Documentation authoring for guide sources, maintenance and docs-seed tests; those contracts remain unchanged. The rest of both notes was not re-read."
+  details: "The service helper file and the Runs guide source map to these notes, but their existing claims and documentation workflow do not change; no claim about synthetic group-summary audiences or a revised guide source is present to update."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:55:40.056822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched Analyze's benchmark-share stored-board queue passages, benchmark-builder's run-group references, and RandomBench's score-source description. The custom-benchmark note adds a separate run-group summary audience rule; Analyze refresh triggers, benchmark-builder behavior and the RandomBench live-score method are unchanged. The rest of these notes was not re-read."
+  details: "The linked concepts surfaced because the Custom benchmarks note changed. Their own described contracts remain unchanged by T79 #2214."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:55:40.056822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched Analyze's benchmark-share stored-board queue passages, benchmark-builder's run-group references, and RandomBench's score-source description. The custom-benchmark note adds a separate run-group summary audience rule; Analyze refresh triggers, benchmark-builder behavior and the RandomBench live-score method are unchanged. The rest of these notes was not re-read."
+  details: "The linked concepts surfaced because the Custom benchmarks note changed. Their own described contracts remain unchanged by T79 #2214."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/lane6"
+  at: "2026-11-27T07:55:40.056822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched Analyze's benchmark-share stored-board queue passages, benchmark-builder's run-group references, and RandomBench's score-source description. The custom-benchmark note adds a separate run-group summary audience rule; Analyze refresh triggers, benchmark-builder behavior and the RandomBench live-score method are unchanged. The rest of these notes was not re-read."
+  details: "The linked concepts surfaced because the Custom benchmarks note changed. Their own described contracts remain unchanged by T79 #2214."

@@ -59,6 +59,7 @@ from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import (
     _run_group_reads,
     read_run_group,
+    trial_data_visible_to_group_list,
 )
 from ge_api.services.score_projection import project_family
 from ge_api.services.sync_reads import (
@@ -222,7 +223,7 @@ async def test_a_stored_row_reads_exactly_what_the_calculator_gives(
 async def test_a_new_benchmark_reader_cannot_read_stale_trial_data(
     session, users
 ) -> None:
-    """A new sharee waits for a safe summary while the owner keeps the full read."""
+    """A safe shared row stays withheld when a new sharee arrives."""
     benchmark, tasks = await _custom_benchmark(session, count=1)
     benchmark.owner_id = ADMIN
     (await session.get(User, "dev-dev")).role = Role.CONTRIBUTOR
@@ -238,7 +239,7 @@ async def test_a_new_benchmark_reader_cannot_read_stale_trial_data(
     await drain_group_asks(session)
     assert (await _row(session, group.group_id)).summary["attempts"][
         "scored_count"
-    ] == 1
+    ] is None
 
     session.add(
         CustomBenchmarkShare(
@@ -274,19 +275,78 @@ async def test_a_new_benchmark_reader_cannot_read_stale_trial_data(
     assert listed[0].attempts.scored_count is None
     assert owner.attempts.scored_count == 1
     assert SyncResource(kind="run_group_withheld", id=group.group_id) in allowed
-    assert await _asked(session, group.group_id) == 1
-
-    await drain_group_asks(session)
+    assert await _asked(session, group.group_id) == 0
 
     row = await _row(session, group.group_id)
     assert row.summary["attempts"]["scored_count"] is None
     assert row.detail["children"][0]["outcomes"] is None
 
 
-async def test_a_shared_reader_gets_no_values_derived_from_an_owner_only_trial(
+async def test_a_private_benchmark_share_keeps_common_trial_values_visible(
     session, users
 ) -> None:
-    """A group share does not widen any reader's view of its trials."""
+    """The owner and a read-share holder both open ordinary private-task trials."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    task = tasks[0]
+    task.visibility = TaskVisibility.PRIVATE
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    _job, trials, _voids, _slots = await _shared_job(
+        session, group, task, rewards=(0.99,), voids=0
+    )
+    trials[0].submitted_by = OWNER
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+    [full] = await _run_group_reads(session, (group,))
+    await summaries.store_run_group(session, group, full)
+    await drain_group_asks(session)
+
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    grantee = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    owner_read = await read_run_group(session, group.group_id, owner)
+    grantee_read = await read_run_group(session, group.group_id, grantee)
+    row = await _row(session, group.group_id)
+
+    assert row.trial_data_visible is True
+    assert owner_read.attempts.scored_count == 1
+    assert grantee_read.attempts.scored_count == 1
+    assert await _asked(session, group.group_id) == 0
+
+
+async def test_a_dataset_group_withholds_owner_only_trials_from_operators(
+    client, session, users
+) -> None:
+    """A dataset group row is safe for admins who cannot open its owner-only trial."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="dataset-owner-only-trial"
+    )
+    trials[0].owner_only = True
+    await session.flush()
+    group = await session.get(RunGroup, group_id)
+    [full] = await _run_group_reads(session, (group,))
+    await summaries.store_run_group(session, group, full)
+    await drain_group_asks(session)
+
+    operator = Principal(user_id=ADMIN, role=Role.ADMIN)
+    live = await read_run_group(session, group_id, operator)
+    stored = await summaries.read_stored_run_group(session, group_id, operator)
+    row = await _row(session, group_id)
+
+    assert row.trial_data_visible is False
+    assert live.attempts.scored_count is None
+    assert stored.attempts.scored_count is None
+
+
+async def test_a_public_benchmark_reader_gets_no_values_from_an_owner_only_trial(
+    session, users
+) -> None:
+    """Public benchmark membership does not make owner-only evidence readable."""
     benchmark, tasks = await _custom_benchmark(session, count=1)
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
@@ -364,6 +424,71 @@ async def test_a_shared_reader_gets_no_values_derived_from_an_owner_only_trial(
             assert read.retained_metrics is None, name
             assert read.cost_usd is None, name
             assert read.harbor_aggregates == [], name
+
+
+async def test_group_list_visibility_uses_one_query_regardless_of_share_count(
+    session, users
+) -> None:
+    """The shared-row audience check uses one synthetic reader, not each sharee."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    _job, trials, _voids, _slots = await _shared_job(
+        session, group, tasks[0], rewards=(0.99,), voids=0
+    )
+    await drain_group_asks(session)
+
+    sharee_ids = [f"summary-sharee-{uuid4().hex}" for _ in range(4)]
+    session.add_all(
+        User(user_id=user_id, role=Role.CONTRIBUTOR) for user_id in sharee_ids
+    )
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=user_id,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+        for user_id in sharee_ids[:1]
+    )
+    await session.flush()
+    trial_ids = {trials[0].trial_id}
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Count audience reads without including fixture writes."""
+        if statement.lstrip().startswith(("SELECT", "WITH")):
+            statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        one_share = await trial_data_visible_to_group_list(
+            session, group, trial_ids=trial_ids
+        )
+        one_share_queries = len(statements)
+        statements.clear()
+        session.add_all(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=user_id,
+                granted_by=OWNER,
+                can_edit=False,
+            )
+            for user_id in sharee_ids[1:]
+        )
+        await session.flush()
+        many_shares = await trial_data_visible_to_group_list(
+            session, group, trial_ids=trial_ids
+        )
+        many_share_queries = len(statements)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+    assert one_share is True
+    assert many_shares is True
+    assert one_share_queries == many_share_queries == 1
+    assert await _asked(session, group.group_id) == 0
 
 
 async def test_a_hidden_regrade_replacement_withholds_the_shared_group_row(
@@ -462,28 +587,76 @@ async def test_a_hidden_regrade_replacement_withholds_the_shared_group_row(
 async def test_a_task_visibility_change_asks_for_run_group_summary(
     session, users
 ) -> None:
-    """Publishing a task queues summaries that were hidden from group readers."""
+    """Publishing a regrade's successor task reveals it to a public audience."""
     benchmark, tasks = await _custom_benchmark(session, count=1)
     task = tasks[0]
-    task.visibility = TaskVisibility.PRIVATE
-    group = await _custom_group(session, benchmark, tasks, submitted_by=STRANGER)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    task.visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
     _job, trials, _voids, _slots = await _shared_job(
         session, group, task, rewards=(0.99,), voids=0
     )
-    for trial in trials:
-        trial.submitted_by = OWNER
+    private_task = Task(
+        org=task.org,
+        name=f"private-regrade-{uuid4().hex}",
+        version=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="Private regrade task",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(private_task)
+    await session.flush()
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=private_task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=trials[0].trial_id,
+        grading_purpose=REPLACE_GRADING,
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=replacement.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    regrade_trial = _api_trial(replacement.job_id, private_task, 8, void=False)
+    regrade_trial.submitted_by = OWNER
+    session.add(regrade_trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=regrade_trial.trial_id,
+            dimension="reward",
+            value=0.8,
+            status=RewardStatus.SCORED,
+        )
+    )
     await session.flush()
 
-    admin = VIEWERS["operator"]
-    assert admin is not None
     await summaries.store_run_group(
-        session, group, await read_run_group(session, group.group_id, admin)
+        session,
+        group,
+        await read_run_group(
+            session, group.group_id, Principal(user_id=ADMIN, role=Role.ADMIN)
+        ),
     )
     await drain_group_asks(session)
     assert (await _row(session, group.group_id)).trial_data_visible is False
 
-    task.state = ReviewState.ACCEPTED
-    task.visibility = TaskVisibility.BENCHMARK
+    private_task.state = ReviewState.ACCEPTED
+    private_task.visibility = TaskVisibility.LISTED
     await session.flush()
     assert await _asked(session, group.group_id) == 1
 
@@ -491,7 +664,7 @@ async def test_a_task_visibility_change_asks_for_run_group_summary(
 
     row = await _row(session, group.group_id)
     assert row.trial_data_visible is True
-    assert row.summary["attempts"]["scored_count"] == 1
+    assert row.summary["attempts"]["scored_count"] is not None
 
 
 async def test_a_launch_writes_its_row_with_no_pass(client, session, users) -> None:
