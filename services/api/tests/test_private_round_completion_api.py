@@ -840,7 +840,7 @@ async def test_a_stored_group_lists_its_task_keys_in_saved_order(
     client, session, users, fake_catalogs
 ) -> None:
     """A group saved in descending id order, against its members' ascending one, stores
-    its task keys as saved, the order a round's missing tasks are listed in."""
+    its task keys as saved, and the round gap lists the missing tasks in that order."""
     benchmark, tasks, *_ = await _private_source(
         client, session, fake_catalogs, count=1
     )
@@ -878,6 +878,20 @@ async def test_a_stored_group_lists_its_task_keys_in_saved_order(
     )
 
     assert page["task_keys"] == saved
+    row = await _unfinished_row(client, benchmark, group_id)
+    gap = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/round-gap",
+        params={
+            "configuration_id": row["configuration_id"],
+            "round_number": 1,
+            "group_id": group_id,
+        },
+        headers=as_user(USER),
+    )
+    assert gap.status_code == 200, gap.text
+    assert [task["task_id"] for task in gap.json()["missing_tasks"]] == [
+        task_id for task_id in saved if task_id != str(tasks[0].task_id)
+    ]
 
 
 async def _gap_both_ways(

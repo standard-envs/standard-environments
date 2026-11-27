@@ -1181,8 +1181,8 @@ async def group_page(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
     aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
-    # In saved order, which the stored task_keys keep: every build then lists a round's
-    # missing tasks the same way.
+    # In saved order, for custom and dataset groups alike, so the keys, a round's
+    # missing tasks and each row's evidence come out in the same order on every build.
     families = {
         chosen_families[task_id]: aliases[chosen_families[task_id]]
         for task_id in group.task_ids

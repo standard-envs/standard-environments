@@ -1026,7 +1026,8 @@ viewer who cannot see that version is granted no page id and reads live, on the 
 and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
 `page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
 page fills and the completion read's live build leaves empty. The dataset and model-group
-completion reads still build live.
+completion reads still build live. Custom and dataset groups are both scored by `group_page`,
+so every row of either lists evidence in the group's saved task order.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
