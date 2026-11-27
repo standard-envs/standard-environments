@@ -1685,15 +1685,6 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue the start-up families (sentinels, receipts, refusal labels, retained usage)
     then project every queue row, backfill pages; returns families done."""
-    # Every dataset is marked once for the round registry: a change an older process
-    # wrote queued its family but marked no dataset, and this pass is what recovers it.
-    # Review: "each restart re-registers every dataset" was shown invalid: marks of
-    # workers starting together coalesce into one pass, replacing twelve passes an hour.
-    from ge_api.services.completed_rounds import mark_every_round_registry
-
-    async with sessions() as session:
-        await mark_every_round_registry(session)
-        await session.commit()
     # The stored inputs outcomes projected before them lack come from the stored rows,
     # a few hundred at a time, without a re-projection. First: each step below commits
     # queue rows its commit projects, which may start a rebuild or follow reading them.
@@ -1707,6 +1698,15 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)
+    # Every dataset is marked once for the round registry: a change an older process
+    # wrote queued its family but marked no dataset, and this pass is what recovers it.
+    # Review: "each restart re-registers every dataset" was shown invalid: marks of
+    # workers starting together coalesce into one pass, replacing twelve passes an hour.
+    from ge_api.services.completed_rounds import mark_every_round_registry
+
+    async with sessions() as session:
+        await mark_every_round_registry(session)
+        await session.commit()
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (

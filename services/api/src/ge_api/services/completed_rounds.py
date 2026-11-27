@@ -119,19 +119,17 @@ async def register_completed_rounds(session: AsyncSession) -> int:
         ).all()
         if not marks:
             return 0
-        task_counts = dict(
-            (
-                await session.execute(
-                    sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
-                    .where(
-                        CanonicalDatasetTask.dataset_id.in_(
-                            [dataset_id for dataset_id, _ in marks]
-                        )
-                    )
-                    .group_by(CanonicalDatasetTask.dataset_id)
+        counted = await session.execute(
+            sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
+            .where(
+                CanonicalDatasetTask.dataset_id.in_(
+                    [dataset_id for dataset_id, _ in marks]
                 )
-            ).tuples()
+            )
+            .group_by(CanonicalDatasetTask.dataset_id)
         )
+        # Not dict(counted): a Result has .keys(), so dict() would subscript it.
+        task_counts = {dataset_id: count for dataset_id, count in counted.tuples()}
     changed = 0
     failed: list[UUID] = []
     for dataset_id, mark_ids in marks:

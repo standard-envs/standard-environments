@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     CompletedRound,
     JobSubmission,
     RoundRegistryMark,
+    ScoreRefreshQueue,
     Task,
     TaskRunReturn,
 )
@@ -295,6 +296,7 @@ async def test_a_failing_dataset_keeps_its_marks_while_the_others_register(
 
 async def test_the_marks_of_a_dataset_with_no_tasks_are_dropped(
     session,
+    users,
 ) -> None:
     """A dataset with nothing pinned has no rounds, so its marks must not stay."""
     empty = await _publication(session, name="empty", seed="e", task_count=0)
@@ -311,6 +313,8 @@ async def test_the_start_pass_marks_every_dataset(
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
     """The worker's start pass recovers a change an older process marked nothing for."""
+    # That older process dequeued its families, so no drain is left to write a mark.
+    await session.execute(sa.delete(ScoreRefreshQueue))
     assert await _marked(session) == []
 
     await project_queued(worker_sessions(session))
