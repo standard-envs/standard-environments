@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    CustomBenchmark,
     ScoreRefreshQueue,
     Task,
     TaskEnvironmentImage,
@@ -19,9 +21,12 @@ from ge_api.db.tables import (
 )
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.lock_order import lock_families
+from ge_api.services.task_access import public_benchmark
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
 
 
 class ForkRunReturnMissing(LookupError):
@@ -115,12 +120,122 @@ async def return_runs(
     # Commit, then revalidate: whichever of this and an image re-import commits second
     # removes the other's stale return, so a row gone by the read below is refused.
     await session.commit()
+    # Review finding (a row kept after a failed recheck) shown invalid: the row stays
+    # only if an image re-import commits between this return's image check and its
+    # commit, and then this recheck fails. The failure is logged with the row's state,
+    # and the fork's next image repair rechecks it; a refused return never gets here.
     await revalidate_returns(session, [fork_task_id])
     await session.commit()
     row = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
     if row is None:
         raise ForkRunReturnRefused(_IMAGES_DIFFER)
     return row
+
+
+async def _returned_after_failure(
+    session: AsyncSession, fork_task_id: UUID
+) -> bool | None:
+    """Roll back a return that refused or failed, then say whether the fork is still
+    returned; None when the database cannot say, and that read failure is logged."""
+    try:
+        await session.rollback()
+        row = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
+    except Exception:
+        logger.exception(
+            "dropped fork %s: its return state could not be read", fork_task_id
+        )
+        # A failed read aborts the transaction, so the next fork needs a rollback here.
+        try:
+            await session.rollback()
+        except Exception:
+            logger.exception(
+                "dropped fork %s: the rollback after its failed read also failed",
+                fork_task_id,
+            )
+        return None
+    return row is not None
+
+
+async def return_removed_forks(
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    benchmark_id: UUID,
+    task_ids: Iterable[UUID],
+) -> None:
+    """Return each fork an admin's saved member edit dropped from a live published
+    benchmark; a refusal or failure is logged and the other forks still return."""
+    # A publish can commit between a contributor's save and the gate below, so only
+    # an admin's save may return runs.
+    if not principal.is_admin:
+        return
+    # A return publishes the fork's runs, so an edit to an unpublished, archived or
+    # deleting benchmark leaves them for POST /forks/{id}/return-runs.
+    try:
+        published = await session.scalar(
+            sa.select(CustomBenchmark.benchmark_id).where(
+                CustomBenchmark.benchmark_id == benchmark_id, public_benchmark()
+            )
+        )
+        if published is None:
+            return
+        forks = list(
+            await session.scalars(
+                sa.select(Task.task_id)
+                .where(
+                    Task.task_id == sa.any_(uuid_array(task_ids)),
+                    Task.forked_from_digest.is_not(None),
+                )
+                .order_by(Task.task_id)
+            )
+        )
+    except Exception:
+        # The member edit has already committed, so a failed check must not fail it.
+        try:
+            await session.rollback()
+        except Exception:
+            logger.exception(
+                "dropped forks of benchmark %s: the rollback after its failed check "
+                "also failed",
+                benchmark_id,
+            )
+        logger.exception("dropped forks of benchmark %s kept their runs", benchmark_id)
+        return
+    for fork_task_id in forks:
+        try:
+            # Review finding (one return per dropped fork) shown invalid: each return
+            # runs after the member edit commits, one fork at a time. No measurement
+            # shows a cost, and the Evidence rules need a baseline before any change.
+            await return_runs(session, principal, storage, fork_task_id)
+        except ForkRunReturnRefused as refused:
+            returned = await _returned_after_failure(session, fork_task_id)
+            if returned is False:
+                logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
+            else:
+                _log_failed_return(fork_task_id, returned)
+        except Exception:
+            # The member edit has already committed, so one fork must not fail it.
+            _log_failed_return(
+                fork_task_id, await _returned_after_failure(session, fork_task_id)
+            )
+
+
+def _log_failed_return(fork_task_id: UUID, returned: bool | None) -> None:
+    """Log what a failed or refused return left: returned, kept, or unknown."""
+    if returned is None:
+        logger.exception(
+            "dropped fork %s kept or lost its runs after an error; its return "
+            "state is unknown",
+            fork_task_id,
+        )
+    elif returned:
+        logger.exception(
+            "dropped fork %s stays returned after an error; the fork's next "
+            "image repair rechecks it",
+            fork_task_id,
+        )
+    else:
+        logger.exception("dropped fork %s kept its runs after an error", fork_task_id)
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:

@@ -28,6 +28,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     LiveRelays,
+    Storage,
 )
 from ge_api.routers.follow_origin_http import (
     FOLLOW_ORIGIN_ERRORS,
@@ -125,6 +126,7 @@ from ge_api.services.follow_origin import (
     FollowOriginRefused,
     write_benchmark_follow_origin,
 )
+from ge_api.services.fork_run_returns import return_removed_forks
 from ge_api.services.fork_updates import behind_forks, has_behind_forks
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.leaderboard_sort import parse_sort
@@ -687,6 +689,7 @@ async def order_benchmark_tasks(
     body: CustomBenchmarkOrder,
     principal: Contributor,
     session: DbSession,
+    storage: Storage,
 ) -> CustomBenchmarkRead:
     """Saves a member order, dropping omitted members.
     409 if the members changed since the client read them."""
@@ -702,7 +705,12 @@ async def order_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(row, principal)
+    # Read before the returns; a refused or failed return's rollback expires the row.
+    response = benchmark_read(row, principal)
+    dropped = set(body.expected_task_ids) - set(body.task_ids)
+    if dropped:
+        await return_removed_forks(session, principal, storage, benchmark_id, dropped)
+    return response
 
 
 class AppendOwnedTasks(BaseModel):
