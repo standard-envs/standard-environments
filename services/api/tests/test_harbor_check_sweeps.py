@@ -2443,3 +2443,36 @@ async def test_concurrent_advance_harbor_check_sweep_enqueues_next_task_once(
         assert len(sweep_row.job_ids) == 2
         jobs = list(await verify.scalars(sa.select(JobSubmission)))
         assert len(jobs) == 2
+
+
+async def test_sweep_response_sets_can_cancel_only_for_presser_or_admin(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Only the presser or an admin receives can_cancel=True on a sweep response."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(
+        session, users["contributor"], "cancel-flag", count=2
+    )
+    await _claude(session, users["admin"])
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    assert started.json()["can_cancel"] is True
+
+    owner_read = await client.get(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+    )
+    assert owner_read.status_code == 200, owner_read.text
+    assert owner_read.json()["can_cancel"] is False
+
+    owner_cancel = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks/cancel",
+        headers=as_user(users["contributor"]),
+    )
+    assert owner_cancel.status_code == 403, owner_cancel.text

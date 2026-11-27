@@ -36,6 +36,7 @@ const sweepSchema = z.object({
   sweep_id: z.string(),
   status: sweepStatusSchema,
   stop_reason: z.string().nullable(),
+  can_cancel: z.boolean(),
   tasks: z.array(taskSchema),
 });
 
@@ -53,6 +54,7 @@ export type HarborCheckSweep = {
   readonly sweepId: string;
   readonly status: HarborCheckSweepStatus;
   readonly stopReason: string | null;
+  readonly canCancel: boolean;
   readonly tasks: readonly HarborCheckSweepTask[];
 };
 
@@ -76,6 +78,7 @@ function fromWire(payload: unknown): HarborCheckSweep {
     sweepId: sweep.sweep_id,
     status: sweep.status,
     stopReason: sweep.stop_reason,
+    canCancel: sweep.can_cancel,
     tasks: sweep.tasks.map((task) => ({
       taskId: task.task_id,
       name: task.name,

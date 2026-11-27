@@ -71,6 +71,7 @@ from ge_api.services.harbor_check_sweeps import (
     SweepTaskState,
     _custom_tasks,
     _dataset_tasks,
+    can_cancel_sweep,
     cancel_harbor_check_sweep,
     latest_sweep,
     start_harbor_check_sweep,
@@ -586,6 +587,7 @@ class HarborCheckSweepRead(BaseModel):
     sweep_id: UUID
     status: SweepStatus
     stop_reason: str | None
+    can_cancel: bool
     tasks: list[HarborCheckSweepTaskRead]
 
 
@@ -612,6 +614,7 @@ async def _sweep_body(
         sweep_id=sweep.sweep_id,
         status=cast(SweepStatus, sweep.status),
         stop_reason=visible_stop_reason(sweep, principal),
+        can_cancel=can_cancel_sweep(sweep, principal),
         tasks=[
             HarborCheckSweepTaskRead(
                 task_id=view.task_id,
@@ -762,6 +765,7 @@ async def cancel_dataset_harbor_checks(
             sweep_id=sweep.sweep_id,
             status=cast(SweepStatus, sweep.status),
             stop_reason=visible_stop_reason(sweep, principal),
+            can_cancel=can_cancel_sweep(sweep, principal),
             tasks=[],
         )
     return await _sweep_body(session, sweep, principal)
@@ -860,6 +864,7 @@ async def cancel_custom_harbor_checks(
             sweep_id=sweep.sweep_id,
             status=cast(SweepStatus, sweep.status),
             stop_reason=visible_stop_reason(sweep, principal),
+            can_cancel=can_cancel_sweep(sweep, principal),
             tasks=[],
         )
     return await _sweep_body(session, sweep, principal)

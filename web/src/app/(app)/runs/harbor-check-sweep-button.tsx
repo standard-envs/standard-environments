@@ -102,7 +102,7 @@ export function HarborCheckSweepControl({
         >
           {press.isPending ? "Starting Harbor checks…" : "Run Harbor Checks"}
         </Button>
-        {current?.status === "running" ? (
+        {current?.status === "running" && current.canCancel ? (
           <Button
             type="button"
             variant="ghost"

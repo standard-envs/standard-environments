@@ -14,11 +14,12 @@ import {
 const source = { kind: "dataset" as const, id: "dataset-1" };
 
 /** Build a stub Harbor checks sweep payload for control tests. */
-function sweep(status: string, state: string) {
+function sweep(status: string, state: string, canCancel = true) {
   return {
     sweep_id: "sweep-1",
     status,
     stop_reason: null,
+    can_cancel: canCancel,
     tasks: [
       {
         task_id: "task-1",
@@ -120,6 +121,7 @@ describe("Harbor checks sweep refresh", () => {
           sweep_id: "sweep-elsewhere",
           status: "done",
           stop_reason: null,
+          can_cancel: true,
           tasks: [
             {
               task_id: "task-a",
@@ -226,5 +228,26 @@ describe("Harbor checks sweep refresh", () => {
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
       selection: { mode: "subset", task_ids: ["task-a", "task-b"] },
     });
+  });
+
+  it("hides Cancel Harbor checks when the viewer cannot cancel the running sweep", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(sweep("running", "running", false))),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HarborCheckSweepControl
+          source={{ kind: "custom", id: "bm-1" }}
+          devUserId="dev-viewer"
+          selection={{ mode: "all" }}
+          disabled={false}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("task-0 · running")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Harbor checks" })).toBeNull();
   });
 });

@@ -905,6 +905,11 @@ def _can_cancel_job(job: JobSubmission, principal: Principal) -> bool:
     return pressed_by == principal.user_id
 
 
+def can_cancel_sweep(sweep: HarborCheckSweep, principal: Principal) -> bool:
+    """True when *principal* pressed *sweep* or is an admin."""
+    return sweep.pressed_by == principal.user_id or principal.is_admin
+
+
 async def cancel_harbor_check_sweep(
     session: AsyncSession,
     principal: Principal,
@@ -913,7 +918,7 @@ async def cancel_harbor_check_sweep(
     """Stop enqueueing and cancel the in-flight job without holding both row locks."""
     from ge_api.services.jobs import request_job_cancellation
 
-    if sweep.pressed_by != principal.user_id and not principal.is_admin:
+    if not can_cancel_sweep(sweep, principal):
         raise HarborSweepForbidden("only the presser or an admin can cancel this sweep")
     job_id = await session.scalar(
         sa.update(HarborCheckSweep)

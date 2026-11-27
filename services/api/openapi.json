@@ -13807,6 +13807,10 @@
       "HarborCheckSweepRead": {
         "description": "The sweep the benchmark page lists.",
         "properties": {
+          "can_cancel": {
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "running",
@@ -13845,6 +13849,7 @@
           "sweep_id",
           "status",
           "stop_reason",
+          "can_cancel",
           "tasks"
         ],
         "title": "HarborCheckSweepRead",
