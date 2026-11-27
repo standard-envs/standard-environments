@@ -633,6 +633,8 @@ async def _rewrite_members(
     ]:
         session.expunge(stale)
     if dropped:
+        # Review finding (6875fU) shown invalid: this import runs after module
+        # initialization, as the notice in analyses.py does.
         from ge_api.services.live_changes import notify_comparison_definition
 
         benchmark = await session.get_one(CustomBenchmark, benchmark_id)
