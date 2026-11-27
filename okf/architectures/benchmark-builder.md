@@ -126,6 +126,7 @@ the card names them, so what a list needs does not rest on the agent's reason.
 | `refused`, `replaced` | A later list exists; `latest` names it. |
 | `refused`, `name_taken` | The owner has a live benchmark of that name. Nothing is written. |
 | `refused`, `archived` or `deleted` | The benchmark cannot take edits. |
+| `refused`, `published` | The benchmark is published. Nothing is written; `detail` says it changes on its page. |
 | `refused`, `nothing_left` | No task on the list can be added, so nothing is written; `picks` says why. |
 | `conflict` | The members moved on the page. Nothing is written. |
 
@@ -183,6 +184,9 @@ tab.
   is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.
+- A build on a published benchmark is refused before any write, admins' included, because a
+  published benchmark changes on its page, not in chat. This holds in every builder chat on every
+  harness, since the broker tool enforces it and none of it reads the lane (`BuilderTools._target`).
 - The agent picks public catalog tasks only, for admins too.
 - An admin sets who may use the builder in Settings → Plugins: Everyone, Admins only (what it is
   until an admin saves it) or Off. On Everyone each user's chats run on their own saved pick, and

@@ -52,6 +52,7 @@ from ge_api.services.dataset_reads import list_publications
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.forks import ForkRefused, fork_for_user, fork_names
 from ge_api.services.score_projection import project_before_locks
+from ge_api.services.task_access import is_published
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
@@ -755,6 +756,12 @@ class BuilderTools:
             return _refused("deleted")
         if benchmark.archived_at or benchmark.deletion_started_at:
             return _refused("archived")
+        # Admins too: a chat writes only private benchmarks (`build_benchmark`'s note).
+        if is_published(benchmark):
+            return _refused(
+                "published",
+                detail="A published benchmark changes on its page, not in chat.",
+            )
         name = (await self._revised(lists, listing, built)).name
         if name != benchmark.name:
             taken = await self.db.scalar(
