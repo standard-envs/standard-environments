@@ -134,7 +134,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
   const openingSetups = useQuery({ ...openingQuery(ownerKind, benchmarkId, devUserId), refetchOnMount: false, refetchOnWindowFocus: false });
   const summaryQuery = useModelGroupSummary(ownerKind, benchmarkId, devUserId, audience, true, keepComparisonFocus);
-  const settingsKey = useMemo(() => [...ownerKey, "settings"], [ownerKey]);
+  const settingsKey = useMemo(/** Keep the editor choices keyed to the current owner. */ () => [...ownerKey, "settings"], [ownerKey]);
   // Only the editor pays for its choices, and it opens on an answer newer than the click;
   // swapping one open draft for another keeps `since`, as no new read follows that click.
   const settingsQuery = useBenchmarkQuery({

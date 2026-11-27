@@ -28,7 +28,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   keepComparisonFocus?: boolean;
 }) {
   const { sort, setSort } = useLeaderboardSort();
-  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, keepComparisonFocus });
+  const { settings, query, groupsQuery, retry, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, keepComparisonFocus });
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
   // A `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
   // leaving it unmarked would time the viewer's later revision pick, not the page.
@@ -41,7 +41,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
         {/* A removed group's recovery is in the group bar above. */}
         {!(groupId !== null && groupsQuery.data && !selectedGroup) && partitionId !== null && <button onClick={/** Recover a removed partition within the selected group. */ () => chooseComparison(effectiveGroupId)}>Show available partitions</button>}
-        <button onClick={/** Retry the selected leaderboard read. */ () => void query.refetch()}>Try again</button>
+        <button onClick={/** Retry the read responsible for the displayed error. */ () => void retry()}>Try again</button>
         {revision !== null || offset > 0 ? (
           <button className="ml-4" onClick={/** Return to the current revision and first page. */ () => { setRevision(null); setOffset(0); }}>Show current revision</button>
         ) : null}

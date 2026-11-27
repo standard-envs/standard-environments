@@ -148,3 +148,15 @@
   kind: reread
   status: pass
   method: "Read the comparison definition and completed page sections against the shared pending-query wait, the exact Standard and Model summary reads, and the open editor settings refresh. Verified the wait starts only on a page event and the existing definition subject still uses the same keyed invalidation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T19:52:59.339391Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison subject and sharing passages against the recipient downgrade write, exact custom detail refresh, and existing Standard save authorization. The retry continues to use the existing comparison read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T19:52:59.339391Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison subject and sharing passages against the recipient downgrade write, exact custom detail refresh, and existing Standard save authorization. The retry continues to use the existing comparison read."

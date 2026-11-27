@@ -27,6 +27,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/benchmark-cache/client", () => ({
   benchmarkFetch: /** Send production data requests through the test's HTTP boundary. */ (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
   setBenchmarkCache: /** Leave cache ownership with the real provider. */ () => {},
+  /** Stand in for browser persistence while the actual query provider subscribes. */
   BenchmarkCache: class {
     epoch = 1;
     /** Bind the fake cache to the provider's verified identity. */
@@ -281,7 +282,7 @@ it("enables group creation after the first member wakes an open empty setup", /*
   const summaries = modelReads(harness, "summary");
   expect(modelReads(harness, "page")).toBe(0);
 
-  harness.setSettings(settings({ settings_id: null, groups: [], task_ids: [ID], task_count: 1 }));
+  harness.setSettings(settings({ settings_id: null, groups: [], task_ids: [], task_count: 1 }));
   await settleChange([PRIVATE_SUBJECT]);
 
   await waitFor(() => expect(create, "FIRST_MEMBER_CREATE_ENABLED").toBeEnabled());

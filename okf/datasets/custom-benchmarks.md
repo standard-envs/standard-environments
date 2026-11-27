@@ -1566,7 +1566,8 @@ choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
 A saved comparison wakes the owner and current explicit recipients. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
-wakes the same reader and removes Model group editor access while keeping the read.
+wakes the same reader. Standard reloads the benchmark detail to disable its editing
+controls, and Model reloads its editable settings. A View grant keeps the reads.
 Adding or dropping members or updating their pinned versions wakes the same audience.
 An empty Model setup can then refresh its task count and enable Create model group.
 The public and operator views whose explicit grant the detail cannot identify retain

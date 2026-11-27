@@ -43,6 +43,8 @@ class _CommitRejected(RuntimeError):
 
 
 class _RejectingCommitSession(AsyncSession):
+    """Stand in for a write that fails and rolls back at commit."""
+
     async def commit(self) -> None:
         """Reject one explicitly armed commit after rolling back its transaction."""
         if self.info.pop("reject_commit", False):

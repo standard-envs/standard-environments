@@ -221,6 +221,27 @@ it("reports fetch errors with a retry action", async () => {
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 });
 
+it("retries the refused Standard summary instead of the disabled page", /** The visible retry repeats only the request that failed. */ async () => {
+  const summary = vi.fn(/** Refuse the group summary while the page stays disabled. */ () =>
+    new Response(JSON.stringify({ detail: "Comparison access refused" }), { status: 403 }));
+  const scores = vi.fn(/** Count a request to the disabled page. */ () =>
+    new Response(JSON.stringify(page())));
+  vi.stubGlobal("fetch", /** Separate the summary and page requests. */ async (url: string) =>
+    new URL(url, "http://localhost").pathname.endsWith("/leaderboard/groups/summary") ? summary() : scores());
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Comparison access refused");
+  expect(summary).toHaveBeenCalledTimes(1);
+  expect(scores).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+  await waitFor(() => expect({
+    summary: summary.mock.calls.length,
+    page: scores.mock.calls.length,
+  }, "STANDARD_REFUSAL_RETRY_REQUESTS").toEqual({ summary: 2, page: 0 }));
+});
+
 it("recovers to the current revision after a historical fetch fails", async () => {
   mount((url) => {
     if (url.includes(encodeURIComponent(OLD))) throw new Error("revision unavailable");

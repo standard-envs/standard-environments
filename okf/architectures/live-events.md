@@ -482,8 +482,9 @@ explicit grantees. Repeating the same owner and recipient in one transaction sen
 notice. A custom benchmark member add, drop or version repoint sends the same
 recipient-scoped wake even before the first Model group exists. Reordering alone sends
 none. Share deletion and Edit-to-View downgrade name the old recipient in the transaction
-that changes the grant. The stream delivers no definition or access data. The REST read
-applies the current grant and refuses a removed reader. Private definition saves send
+that changes the grant. An open custom comparison for a shared editor also rereads its
+exact benchmark detail key. The stream delivers no definition or access data. The REST
+reads apply the current grant and refuse a removed reader. Private definition saves send
 no open `comparison_definition` or `leaderboard` notice from the save itself.
 When a completed page changes, its Standard or Model reader lets earlier metadata requests
 settle before reading that page's summary and any open Model editor's choices again.
