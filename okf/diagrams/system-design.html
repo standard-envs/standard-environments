@@ -257,54 +257,55 @@ footer { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line)
           <text class="t" x="840" y="445">Content store</text>
           <text class="s" x="840" y="463">GCS · files by SHA-256</text>
 
+          <!-- data-arrow pairs each arrow with the labels that name it; the page tests read the pairing. -->
           <!-- HTTPS, launch, per-job key and "task + files in" are wider than the gap they label, so they sit on a group border. -->
           <!-- edges: coordination -->
-          <path class="edge" d="M208 92 H222 V68 H500 V86" marker-end="url(#arr)"/>
-          <text class="lbl" x="360" y="64" text-anchor="middle">imports</text>
-          <path class="edge" d="M208 176 H228 V117 H262" marker-end="url(#arr)"/>
-          <text class="lbl" x="242" y="111" text-anchor="middle">HTTPS</text>
-          <path class="edge" d="M264 261 H240 V204 H210" marker-end="url(#arr)"/>
-          <text class="lbl" x="228" y="219" text-anchor="middle">live</text>
-          <path class="edge" d="M400 117 H428" marker-end="url(#arr)"/>
-          <text class="lbl" x="416" y="110" text-anchor="middle">calls</text>
-          <path class="edge" d="M570 117 H608" marker-end="url(#arr)"/>
-          <text class="lbl" x="590" y="110" text-anchor="middle">starts</text>
-          <path class="edge" d="M678 146 V230" marker-end="url(#arr)"/>
-          <text class="lbl" x="686" y="192">task queues</text>
-          <path class="edge" d="M630 146 V170 H590 V318 H230 V448 H210" marker-end="url(#arr)"/>
-          <text class="lbl" x="470" y="312" text-anchor="middle">dataset workflows</text>
-          <path class="edge" d="M746 240 H772 V99 H826" marker-end="url(#arr)"/>
-          <text class="lbl" x="789" y="93" text-anchor="middle">plugins</text>
-          <path class="edge" d="M332 420 V292" marker-end="url(#arr)"/>
-          <text class="lbl" x="340" y="364">replicates</text>
+          <path class="edge" data-arrow="imports" d="M208 92 H222 V68 H500 V86" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="imports" x="360" y="64" text-anchor="middle">imports</text>
+          <path class="edge" data-arrow="https" d="M208 176 H228 V117 H262" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="https" x="242" y="111" text-anchor="middle">HTTPS</text>
+          <path class="edge" data-arrow="live" d="M264 261 H240 V204 H210" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="live" x="228" y="219" text-anchor="middle">live</text>
+          <path class="edge" data-arrow="calls" d="M400 117 H428" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="calls" x="416" y="110" text-anchor="middle">calls</text>
+          <path class="edge" data-arrow="starts" d="M570 117 H608" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="starts" x="590" y="110" text-anchor="middle">starts</text>
+          <path class="edge" data-arrow="task-queues" d="M678 146 V230" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="task-queues" x="686" y="192">task queues</text>
+          <path class="edge" data-arrow="dataset-workflows" d="M630 146 V170 H590 V318 H230 V448 H210" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="dataset-workflows" x="470" y="312" text-anchor="middle">dataset workflows</text>
+          <path class="edge" data-arrow="plugins" d="M746 240 H772 V99 H826" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="plugins" x="789" y="93" text-anchor="middle">plugins</text>
+          <path class="edge" data-arrow="replicates" d="M332 420 V292" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="replicates" x="340" y="364">replicates</text>
 
           <!-- edges: one trial's path -->
-          <path class="edge run" d="M746 254 H790 V189 H826" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="804" y="182" text-anchor="middle">launch</text>
-          <path class="edge run" d="M812 299 H778 V286 H748" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="786" y="313" text-anchor="middle">events</text>
-          <text class="lbl run" x="786" y="325" text-anchor="middle">Pub/Sub</text>
-          <path class="edge run" d="M678 290 V366 H404 V418" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="536" y="361" text-anchor="middle">ingest: one outcome per trial</text>
-          <path class="edge run" d="M918 328 V418" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="926" y="350">task + files in</text>
-          <text class="lbl run" x="926" y="362">results out</text>
-          <path class="edge run" d="M1010 208 H1034 V450 H1010" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
-          <text class="lbl run" x="1042" y="396">task in,</text>
-          <text class="lbl run" x="1042" y="408">run folder out</text>
+          <path class="edge run" data-arrow="launch" d="M746 254 H790 V189 H826" marker-end="url(#arr-run)"/>
+          <text class="lbl run" data-arrow="launch" x="804" y="182" text-anchor="middle">launch</text>
+          <path class="edge run" data-arrow="events" d="M812 299 H778 V286 H748" marker-end="url(#arr-run)"/>
+          <text class="lbl run" data-arrow="events" x="786" y="313" text-anchor="middle">events</text>
+          <text class="lbl run" data-arrow="events" x="786" y="325" text-anchor="middle">Pub/Sub</text>
+          <path class="edge run" data-arrow="ingest" d="M678 290 V366 H404 V418" marker-end="url(#arr-run)"/>
+          <text class="lbl run" data-arrow="ingest" x="536" y="361" text-anchor="middle">ingest: one outcome per trial</text>
+          <path class="edge run" data-arrow="trial-files" d="M918 328 V418" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
+          <text class="lbl run" data-arrow="trial-files" x="926" y="350">task + files in</text>
+          <text class="lbl run" data-arrow="trial-files" x="926" y="362">results out</text>
+          <path class="edge run" data-arrow="trial-folder" d="M1010 208 H1034 V450 H1010" marker-start="url(#arr-run)" marker-end="url(#arr-run)"/>
+          <text class="lbl run" data-arrow="trial-folder" x="1042" y="396">task in,</text>
+          <text class="lbl run" data-arrow="trial-folder" x="1042" y="408">run folder out</text>
 
           <!-- edges: models -->
-          <path class="edge" d="M1010 300 H1078 V206 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1056" y="294" text-anchor="middle">judge</text>
-          <path class="edge" d="M1008 178 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1051" y="193" text-anchor="middle">per-job key</text>
-          <path class="edge" d="M1008 171 H1048 V99 H1092" marker-end="url(#arr)"/>
-          <text class="lbl" x="1016" y="141" text-anchor="end">own key or</text>
-          <text class="lbl" x="1016" y="153" text-anchor="end">subscription</text>
-          <path class="edge" d="M1176 162 V128" marker-end="url(#arr)"/>
-          <text class="lbl" x="1184" y="149">routes</text>
-          <path class="edge" d="M1176 216 V270" marker-end="url(#arr)"/>
-          <text class="lbl" x="1184" y="247">relay</text>
+          <path class="edge" data-arrow="judge" d="M1010 300 H1078 V206 H1092" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="judge" x="1056" y="294" text-anchor="middle">judge</text>
+          <path class="edge" data-arrow="per-job-key" d="M1008 178 H1092" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="per-job-key" x="1051" y="193" text-anchor="middle">per-job key</text>
+          <path class="edge" data-arrow="own-key" d="M1008 171 H1048 V99 H1092" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="own-key" x="1016" y="141" text-anchor="end">own key or</text>
+          <text class="lbl" data-arrow="own-key" x="1016" y="153" text-anchor="end">subscription</text>
+          <path class="edge" data-arrow="routes" d="M1176 162 V128" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="routes" x="1184" y="149">routes</text>
+          <path class="edge" data-arrow="relay" d="M1176 216 V270" marker-end="url(#arr)"/>
+          <text class="lbl" data-arrow="relay" x="1184" y="247">relay</text>
         </svg>
       </div>
       <div class="legend">
