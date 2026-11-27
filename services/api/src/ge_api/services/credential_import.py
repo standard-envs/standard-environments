@@ -17,7 +17,8 @@ Three sources, each discovered rather than assumed, each skipped with a reason
 when absent:
 
 * **Codex** -- `~/.codex-platform/auth.json`, the platform's own login
-  (ADR-0008), never the laptop CLI's `~/.codex`. Imported whole, because that
+  (ADR-0008); the laptop CLI's `~/.codex` gives only an API key, which no
+  refresh revokes. A sign-in is imported whole, because that
   is the unit Harbor's codex agent consumes (codex.py:1301) and the unit the apex tasks'
   `[verifier.env]` declares as `CODEX_AUTH_JSON_B64`. Splitting out the access
   token would produce something neither consumer accepts.
@@ -81,6 +82,8 @@ CLAUDE_CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
 #: The platform's own Codex login (ADR-0008); the laptop CLI's next refresh of
 #: `~/.codex` would revoke an imported copy of that one.
 CODEX_AUTH_FILE = Path.home() / ".codex-platform" / "auth.json"
+#: The laptop CLI's own file, read for an API key only, which no refresh revokes.
+CODEX_KEY_FILE = Path.home() / ".codex" / "auth.json"
 
 #: Provider key variables worth sweeping up under `--include-env` (R27: users
 #: supply provider keys for LiteLLM alongside their OAuth credentials).
@@ -208,20 +211,25 @@ def _discover_claude() -> list[Discovered]:
     ]
 
 
-def _discover_codex() -> list[Discovered]:
-    """The sign-in and key in `~/.codex-platform/auth.json`; none when it is unreadable,
+def _read_codex(path: Path) -> tuple[str, dict[str, object]] | None:
+    """A Codex auth.json's text and object; none when it is missing or unreadable,
     including JSON nested past the parser's limit."""
-    if not CODEX_AUTH_FILE.exists():
-        return []
-    blob = CODEX_AUTH_FILE.read_text()
+    if not path.exists():
+        return None
+    blob = path.read_text()
     try:
         parsed = json.loads(blob)
     except (ValueError, RecursionError):
-        return []
-    if not isinstance(parsed, dict):
-        return []
+        return None
+    return (blob, parsed) if isinstance(parsed, dict) else None
 
+
+def _discover_codex() -> list[Discovered]:
+    """The sign-in in `~/.codex-platform/auth.json`, and an API key from that file or
+    else the laptop CLI's `~/.codex/auth.json`."""
     discovered: list[Discovered] = []
+    platform = _read_codex(CODEX_AUTH_FILE)
+    blob, parsed = platform or ("", {})
     mode = parsed.get("auth_mode")
     tokens = parsed.get("tokens")
     if isinstance(tokens, dict):
@@ -240,17 +248,22 @@ def _discover_codex() -> list[Discovered]:
                 source=str(CODEX_AUTH_FILE),
             )
         )
-    api_key = parsed.get("OPENAI_API_KEY")
-    if isinstance(api_key, str) and api_key:
-        discovered.append(
-            Discovered(
-                provider=CredentialProvider.OPENAI,
-                kind=CredentialKind.API_KEY,
-                secret=api_key,
-                label="codex auth.json OPENAI_API_KEY",
-                source=str(CODEX_AUTH_FILE),
+    for path, read in (
+        (CODEX_AUTH_FILE, platform),
+        (CODEX_KEY_FILE, _read_codex(CODEX_KEY_FILE)),
+    ):
+        api_key = read[1].get("OPENAI_API_KEY") if read else None
+        if isinstance(api_key, str) and api_key:
+            discovered.append(
+                Discovered(
+                    provider=CredentialProvider.OPENAI,
+                    kind=CredentialKind.API_KEY,
+                    secret=api_key,
+                    label="codex auth.json OPENAI_API_KEY",
+                    source=str(path),
+                )
             )
-        )
+            break
     return discovered
 
 

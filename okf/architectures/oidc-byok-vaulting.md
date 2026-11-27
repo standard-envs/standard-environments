@@ -338,7 +338,10 @@ requirement. Since 2026-11-26 the web catalog's Codex sign-in hint names
 `~/.codex-platform/auth.json` from a separate codex login, as the Grok hint names a separate
 grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI refreshes.
 Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.json` too
-(`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before. An expired access token on a refreshable sign-in reports
+(`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before.
+When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
+(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in. When the
+platform file is missing, the import prints a line naming it. An expired access token on a refreshable sign-in reports
 `expiring_soon` until use refreshes it; other expired credentials remain expired. Since 2026-10-23 a sign-in saved without an expiry records its access
 token's own (`register_credential` reads it with the row's `expiry`), so a fresh sign-in
 is not refreshed at once. Since 2026-11-21 the file's own expiry (`_row_expiry`, the

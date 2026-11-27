@@ -311,9 +311,15 @@ them. `cli/tests/test_seed_guide_readers.py` fails when a web test names the man
 while it split the guide's path in two. It finds those tests with `git ls-files` (untracked files
 included) rather than the selector's own `web/src` and `web/scripts` scan, so a selector that stops
 scanning a folder fails it too, and it always counts those two guide tests as manifest readers, so
-one that stops spelling the name out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`)
-runs it whenever a web test changes, because no Python suite names a web test; the selector reads
-those rows for test files and OKF notes too, which no row matched before. Only the file's own folder counts,
+one that stops spelling the name out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`
+and `test_*.py`) runs it whenever a web or Python test changes, because no other suite names that
+test; the selector reads those rows for test files and OKF notes too, which no row matched before.
+Since 2026-11-27 it also fails when a Python test that calls `load_seed_guides()` or names the
+manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. Before then, an
+edit to a guide alone ran none of its Python checks. The four tests that load every guide
+(`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
+`docs_seed/*.json`, and `test_credentials.py` and `test_custom_benchmark_rounds_api.py` spell their
+guide's path whole. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs
 one more test. They run on their own, with no lint of files nobody changed, and

@@ -1262,11 +1262,7 @@ async def test_rounds_with_no_pass_are_built_live(client, session, users) -> Non
 
 def test_run_scores_guide_names_the_coverage_fallback() -> None:
     """The Run scores guide says a reader coverage excludes is served live."""
-    seed = (
-        Path(__file__).resolve().parents[1]
-        / "src"
-        / "ge_api"
-        / "docs_seed"
-        / "custom-benchmarks.json"
-    )
-    assert "when that coverage excludes the reader" in seed.read_text()
+    # Spelled whole, so an edit to the guide selects this test.
+    seed = "services/api/src/ge_api/docs_seed/custom-benchmarks.json"
+    text = (Path(__file__).resolve().parents[3] / seed).read_text()
+    assert "when that coverage excludes the reader" in text

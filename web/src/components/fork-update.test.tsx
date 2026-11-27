@@ -235,9 +235,9 @@ it("rereads the update after a refusal, keeping only the copies it still offers"
   expect(plans).toHaveBeenCalledTimes(2);
 });
 
-it("sends the copies shown kept at the click, before the mutation's options catch up", async () => {
+it("sends the copies shown kept at the click, before the mutation's options catch up", /** Click Update before useMutation takes the reread plan's options. */ async () => {
   const newer: ForkUpdatePlan = { fromVersion: 1, toVersion: 3, files: [{ path: "tests/test.sh", source: "origin" }] };
-  let reread: (plan: ForkUpdatePlan) => void = () => undefined;
+  let reread: (plan: ForkUpdatePlan) => void = /** Replaced by the held reread's resolve. */ () => undefined;
   vi.spyOn(forkApi, "fetchForkUpdatePlan")
     .mockResolvedValueOnce(PLAN)
     .mockReturnValueOnce(new Promise(/** Hold the reread until the test releases it. */ (resolve) => { reread = resolve; }));
@@ -252,7 +252,7 @@ it("sends the copies shown kept at the click, before the mutation's options catc
   await within(dialog).findByRole("alert");
   // useMutation applies each render's options in an effect, so hold them back to click in that gap.
   const options = vi.spyOn(MutationObserver.prototype, "setOptions").mockImplementation(/** Skip the update. */ () => undefined);
-  await act(async () => reread(newer));
+  await act(/** Release the held reread with the newer plan. */ async () => reread(newer));
   fireEvent.click(within(dialog).getByRole("button", { name: "Update to v3" }));
   options.mockRestore();
 

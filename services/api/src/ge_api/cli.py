@@ -137,7 +137,7 @@ from ge_api.services.cost_metrics_backfill import (
     backfill_cache_write_tokens,
     backfill_cost_metrics,
 )
-from ge_api.services.credential_import import import_credentials
+from ge_api.services.credential_import import CODEX_AUTH_FILE, import_credentials
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -1467,9 +1467,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Import credentials already on this machine into the vault.",
         description=(
             "One-time migration, not a runtime fallback. Reads Claude Code's "
-            "OAuth bundle (login keychain, or ~/.claude/.credentials.json) and "
-            "~/.codex/auth.json, and registers them against a user. Idempotent "
-            "by fingerprint, so running it twice reports already-present "
+            "OAuth bundle (login keychain, or ~/.claude/.credentials.json), the "
+            "platform's own Codex login in ~/.codex-platform/auth.json, and an API "
+            "key from ~/.codex/auth.json, and registers them against a user. "
+            "Idempotent by fingerprint, so running it twice reports already-present "
             "rather than duplicating. After this, the vault is the only path a "
             "run reads a credential through."
         ),
@@ -5249,6 +5250,12 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
         print(line)
         if outcome.detail and outcome.status in {"refused", "already-present"}:
             print(f"      {outcome.detail}")
+    if not CODEX_AUTH_FILE.exists():
+        # A found Claude credential would otherwise hide that no Codex sign-in came in.
+        print(
+            f"\nno Codex sign-in: {CODEX_AUTH_FILE} is missing; create it with "
+            "the platform login CONTRIBUTING.md shows"
+        )
     # A refusal is a non-zero exit: the scrubber refusing a credential means a
     # run that would have used it will now fail, and a green exit would hide
     # that behind a wall of successful lines.

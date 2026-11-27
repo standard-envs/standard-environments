@@ -277,7 +277,8 @@ export function ForkUpdateDialog({
             <Button
               variant="primary"
               disabled={apply.isPending}
-              onClick={() => void apply.mutateAsync({ plan, kept: [...keep] }).catch(() => undefined)}
+              onClick={/** Save the plan and kept conflicts this render shows. */ () =>
+                void apply.mutateAsync({ plan, kept: [...keep] }).catch(/** The dialog's alert shows the refusal. */ () => undefined)}
             >
               {apply.isPending ? "Updating…" : `Update to v${plan.toVersion}`}
             </Button>

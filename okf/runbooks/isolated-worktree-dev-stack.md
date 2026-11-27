@@ -491,7 +491,10 @@ CODEX_HOME="$HOME/.codex-platform" codex -c 'cli_auth_credentials_store="file"' 
 
 then import `~/.codex-platform/auth.json` on the credentials page, or with
 `ge-ingest credentials import`, which reads that file and never `~/.codex`. The
-laptop CLI keeps `~/.codex` and never rotates the platform's token.
+laptop CLI keeps `~/.codex` and never rotates the platform's token. Delete
+`~/.codex-platform` once its `auth.json` is imported, since a Codex run in that
+home would refresh and sign the imported copy out. Before signing in again,
+delete the folder if it is still there.
 
 An imported Claude Code token has the same failure with no refresh path at
 all: `ge-ingest credentials import` takes `claudeAiOauth.accessToken`, which
