@@ -225,9 +225,10 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   nobody scanned the 550 stored round rows. It took 19.8 ms on a cold first run and 1.6 ms
   on each of two warm runs. The configuration lookup's cost is not measured. A dataset whose
   stored rounds do not yet hold that account or configuration gets no wake. A backfill call
-  that raises sends none either, so the levels it committed show at the dataset's next event
-  or on a reload. A run whose only failures are trial reads still finishes, sends its wake
-  and then exits 1.
+  that raises before its closing commit sends none either, so the levels it committed show at
+  the dataset's next event or on a reload. One that raises after that commit has already sent
+  its wake. A run whose only failures are trial reads still finishes, sends its wake and then
+  exits 1.
   A public job scored while its run is still going writes a held score mark on the header
   and asks no build. Its `score_refresh_queue` row is inserted and deleted in the scoring
   transaction, so an ordinary score never shows the family as updating and the page does not
