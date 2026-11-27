@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from test_dataset_reads_api import (
     _complete_round,
     _digest,
+    _member,
     _publication,
     _run,
     _score,
@@ -594,13 +595,24 @@ async def test_a_withdrawn_return_marks_its_round_incomplete(
 async def _two_pinned_families_queued(
     session: AsyncSession, datasets: dict[str, UUID]
 ) -> None:
-    """Settle the fixture's marks, then queue one family each dataset pins, so a single
-    skip call holds two families."""
+    """Pin (org-a, one) in alpha, (org-b, two) in beta and the crossed (org-a, two) in a
+    third dataset; settle the marks, then queue the first two families."""
+    third = await _publication(session, name="gamma", seed="g", task_count=1)
+    pins = [
+        (datasets["alpha"], "org-a", "one"),
+        (datasets["beta"], "org-b", "two"),
+        (third, "org-a", "two"),
+    ]
+    for ordinal, (dataset_id, org, name) in enumerate(pins):
+        task = await _member(
+            session, dataset_id, ordinal=10 + ordinal, seed=f"x{ordinal}"
+        )
+        task.org, task.name = org, name
+    await session.flush()
     await _sweep(session)
     assert await _marked(session) == []
-    for dataset_id in datasets.values():
-        [task, *_] = await _first_alpha_tasks(session, dataset_id)
-        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    for _, org, name in pins[:2]:
+        session.add(ScoreRefreshQueue(task_org=org, task_name=name))
     await session.flush()
 
 
@@ -608,7 +620,8 @@ async def test_two_skipped_families_mark_both_their_datasets_in_the_drain(
     session,
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
-    """The drain skips two unscored families together and marks the dataset of each."""
+    """The drain skips two unscored families together and marks the dataset of each, not
+    the one that pins their crossed pair."""
     await _two_pinned_families_queued(session, two_publications)
 
     await drain_score_queue(session)
@@ -620,7 +633,8 @@ async def test_two_skipped_families_mark_both_their_datasets_in_the_skip(
     session,
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
-    """The start pass's skip takes the same two families and marks the same datasets."""
+    """The start pass's skip takes the same two families and marks the same datasets,
+    not the one that pins their crossed pair."""
     await _two_pinned_families_queued(session, two_publications)
     queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
 
