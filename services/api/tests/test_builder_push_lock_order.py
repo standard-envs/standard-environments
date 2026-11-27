@@ -780,8 +780,8 @@ async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write
     picks,
     keeps,
 ):
-    """An admin's two-chunk build and an owner's adding or keep-only one leave a
-    published benchmark as it was and say it changes on its page."""
+    """A published benchmark's chat build, an admin's or its owner's, writes nothing
+    and answers that the benchmark changes on its page."""
     # One pick per call, so two picks take two calls.
     monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
     factory = await _committed(api_app, isolated_engine, monkeypatch)

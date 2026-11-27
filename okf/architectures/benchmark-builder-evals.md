@@ -50,7 +50,7 @@ rather than as a zero. `RewardFileNotFoundError` is not retried automatically, a
 
 `services/api/tests/test_benchmark_builder_eval_world.py` freezes a catalog from real rows and holds
 both sides to the same answers for every filter, form refusal and the build outcomes the world reaches:
-it has no deletes, archives, task versions or taken names, so those refusals cannot arise there.
+it has no deletes, archives, publishes, task versions or taken names, so those refusals cannot arise there.
 
 ## The frozen catalog
 

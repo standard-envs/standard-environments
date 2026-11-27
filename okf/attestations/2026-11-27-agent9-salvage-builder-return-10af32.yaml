@@ -1,0 +1,18 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/agent9-salvage-builder-return"
+  at: "2026-11-27T21:16:09.481173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-builder.md changed (one results row and one rules bullet for the chat build's published-benchmark refusal). Searched both notes for 'benchmark-builder.md', 'published benchmark', build refusals and 'chat build': only the source citations matched. The rest of neither note was read."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/agent9-salvage-builder-return"
+  at: "2026-11-27T21:16:09.481173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-builder.md changed (one results row and one rules bullet for the chat build's published-benchmark refusal). Searched both notes for 'benchmark-builder.md', 'published benchmark', build refusals and 'chat build': only the source citations matched. The rest of neither note was read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent9-salvage-builder-return"
+  at: "2026-11-27T21:16:10.737633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/custom-benchmarks.json gained one sentence inside the existing block custom-benchmarks-return-runs-admin. Searched the note for that file, docs_seed and a build refusal: it covers the docs_seed globs and makes no claim about this block's text. No loader, schema or media changed. The rest of the note was not read."

@@ -184,7 +184,7 @@ tab.
   is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.
-- A build on a published benchmark is refused before any write, admins' included, because a
+- A build on a published benchmark is refused before any write, for admins too, because a
   published benchmark changes on its page, not in chat. This holds in every builder chat on every
   harness, since the broker tool enforces it and none of it reads the lane (`BuilderTools._target`).
 - The agent picks public catalog tasks only, for admins too.

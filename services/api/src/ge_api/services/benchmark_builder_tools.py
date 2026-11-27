@@ -756,7 +756,7 @@ class BuilderTools:
             return _refused("deleted")
         if benchmark.archived_at or benchmark.deletion_started_at:
             return _refused("archived")
-        # Admins too: a chat writes only private benchmarks (`build_benchmark`'s note).
+        # Admins included: a build writes only private benchmarks (`build_benchmark`).
         if is_published(benchmark):
             return _refused(
                 "published",
