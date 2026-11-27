@@ -237,7 +237,7 @@ export class LiveEvents {
   /** The mounted queries of this subscription that failed for a reason a retry can fix. */
   // Review note: a failed background refetch keeps its data but still sets `status: "error"`
   // (query-core 5.104.4's reducer), so it is retried here too. Test: "re-reads a read that
-  // failed on the server's next heartbeat". A query nobody mounts is skipped, as `invalidateQueries`
+  // failed on the server's next heartbeat". A query nobody mounts is skipped, as a retry
   // refetches only mounted ones. Test: "ignores a failed read nobody mounts".
   private failed(subscription: Subscription) {
     if (typeof subscription.key === "function") return [];
