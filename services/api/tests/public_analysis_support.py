@@ -152,6 +152,9 @@ async def _labelled(session, newest: int = 1, unrun: dict | None = None):
         benchmark.benchmark_id,
         published=True,
     )
+    # Publishing queues each member family. Drain that commit before a test writes
+    # projected metrics or marks the boards for its own change.
+    await drain_score_queue(session)
     listing = PublicBenchmark(
         benchmark_id=benchmark.benchmark_id, settings_id=settings.id, listed_by=ADMIN
     )

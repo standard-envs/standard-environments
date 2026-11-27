@@ -28,6 +28,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/src/ge_api/services/pass_timing.py"
+  - "services/api/tests/test_analyze_rebuild_driver.py"
   - "services/api/tests/test_rebuild_timing.py"
   - "scripts/time_board_rebuild.py"
   - "cli/tests/test_time_board_rebuild.py"
@@ -364,6 +365,9 @@ the commit (see "Marks and the rebuild"). The writers:
   pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A
   pass reads marks before definitions, so a mark it saw has its group in the list it builds.
   The workflow also continues as new once its own history passes `HISTORY_BOUND` (1,000 events, added 2026-11-23 after the 2026-11-20 incident), whatever the server suggests, so an ask cannot grow one run without end; its rule and tests are in `temporal-orchestration.md`.
+
+The synchronous test driver `rebuild_all_marked` follows a successful pass's `again`
+result. A failed pass leaves its marks pending and the driver moves to the next owner.
 
 `rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
 leaderboard as the benchmark owner and selects the trials it counts (`_selection`). It reads
@@ -1673,7 +1677,8 @@ implementation of a lap, and the score drain's `_lap` (`score_projection.py`) ca
 its own clock. A step that raises is still lapped, and a failed group or setup step is still
 swallowed and logged as before, so the pass's line shows the time the failed step spent.
 `scripts/time_board_rebuild.py` times a build of a 10 by 330 benchmark on a temporary local
-database and prints each case's line fields. It seeds with `seed_board_evidence`, which
+database and prints each case's line fields. Each sample calls `rebuild_owner` once.
+It seeds with `seed_board_evidence`, which
 runs `ANALYZE` on its `EVIDENCE_TABLES`, the five tables the projection reads, before it
 drains the score queue (2026-11-19), so they carry planner statistics when its timed
 passes run. It refuses any database URL that is not a local

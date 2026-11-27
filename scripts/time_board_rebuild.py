@@ -145,7 +145,8 @@ async def measure(
     from test_leaderboard_model_refresh import _settings
 
     from ge_api import testing
-    from ge_api.services.analyze_rebuild import rebuild_all_marked
+    from ge_api.services.analyze_rebuild import rebuild_owner
+    from ge_api.services.pass_timing import timed_pass
 
     engine = create_async_engine(url, poolclass=NullPool)
     sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
@@ -168,7 +169,9 @@ async def measure(
         async def one_pass() -> dict[str, str]:
             """Run one pass and return its line's fields."""
             lines.lines.clear()
-            await rebuild_all_marked(sessions)
+            with timed_pass("benchmark", benchmark_id) as tally:
+                rebuilt = await rebuild_owner(sessions, "benchmark", benchmark_id)
+                tally.counts["again"] = int(rebuilt.again)
             [line] = lines.lines
             return dict(part.split("=") for part in line.split()[2:])
 
