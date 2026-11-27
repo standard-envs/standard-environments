@@ -1,12 +1,16 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
+import { useLeaderboardComparison } from "./leaderboard-group-bar";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
-import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
+import { BenchmarkCacheProvider, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
-import { FakeSource, installFakeEventSource } from "@/lib/live-events.test-support";
+import { FakeSource, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { ID, page, row, saved, settings } from "./leaderboard-model-groups.test-support";
@@ -45,6 +49,7 @@ const OTHER_OWNER = "99999999-9999-4999-8999-999999999999";
 const PRIVATE_SUBJECT = `comparison_definition:${ID}:${VIEWER}`;
 const PUBLIC_SUBJECT = `comparison_definition:${ID}`;
 const LEADERBOARD_SUBJECT = `leaderboard:${ID}`;
+const UNRELATED_PATH = `/datasets/${OTHER_OWNER}/leaderboard/snapshot`;
 const EMPTY_SETTINGS = settings({ settings_id: null, groups: [], task_ids: [], task_count: 0, version: "empty" });
 const BOARD_STATUS = {
   board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null,
@@ -64,6 +69,27 @@ function jsonResponse(value: unknown, status = 200): Response {
 function summaryOf(value: ReturnType<typeof settings>) {
   const { settings_id, version, task_ids, groups, archived, editable, unavailable, task_count } = value;
   return { settings_id, version, task_ids, groups, archived, editable, unavailable, task_count };
+}
+
+/** Mount readers with the authenticated cache and the real live-event provider. */
+function mountCacheReaders(readers: ReactNode, viewer = VIEWER) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const identity = { userId: viewer, role: "contributor" as const, displayName: "Viewer", canReview: false };
+  installFakeEventSource();
+  return { client, ...render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={identity}>
+    <BenchmarkCacheProvider><LiveEventsProvider>{readers}</LiveEventsProvider></BenchmarkCacheProvider>
+  </IdentityProvider></QueryClientProvider>) };
+}
+
+/** Keep a Standard summary and an unrelated cacheable read mounted together. */
+function StandardCacheReaders() {
+  const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "dataset", devUserId: VIEWER });
+  const unrelated = useBenchmarkQuery({
+    queryKey: ["datasets", VIEWER, OTHER_OWNER, "leaderboard", "snapshot"],
+    queryFn: /** Read a separate dataset's snapshot through the cache wrapper. */ async ({ signal }) =>
+      (await fetch(UNRELATED_PATH, { signal })).text(),
+  });
+  return <><output>{comparison.selectedGroup?.name}</output><output>{unrelated.data}</output></>;
 }
 
 /** Mount the real readers with a query client, authenticated cache provider and controllable HTTP state. */
@@ -113,20 +139,14 @@ function mountReaders({
     return jsonResponse({});
   };
   vi.stubGlobal("fetch", fetcher);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
-  const identity = { userId: viewer, role: "contributor" as const, displayName: "Viewer", canReview: false };
   localStorage.setItem(`ge.leaderboard-grouping:${viewer}:${ownerKind}:${ID}`, "models");
   if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_models_audience=public");
   const readers = <>
     <ModelGroupsLeaderboard benchmarkId={ID} devUserId={viewer} ownerKind={ownerKind} openingAudience={audience} />
     {includeAnalyze ? <BenchmarkAnalyze source={{ kind: ownerKind, id: ID }} /> : null}
   </>;
-  installFakeEventSource();
-  const rendered = render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={identity}>
-    <BenchmarkCacheProvider><LiveEventsProvider>{readers}</LiveEventsProvider></BenchmarkCacheProvider>
-  </IdentityProvider></QueryClientProvider>);
   return {
-    client, requests, ...rendered,
+    ...mountCacheReaders(readers, viewer), requests,
     /** Change the server's next summary and settings answers. */ setSettings(value: ReturnType<typeof settings>) { currentSettings = value; },
     /** Change the server's next aggregate page answer. */ setPage(value: Record<string, unknown>) { currentPage = value; },
     /** Refuse following reads as a revoked recipient. */ revoke() { revoked = true; },
@@ -171,6 +191,32 @@ afterEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+});
+
+it("re-reads only the matching Standard summary on a cache-ready definition wake", /** A keyed wake leaves another mounted cacheable query idle. */ async () => {
+  const path = `/datasets/${ID}/leaderboard/groups`;
+  const [group] = standardGroups.groups;
+  let name = group.name;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost").pathname;
+    reads.push(target);
+    if (target === path) return jsonResponse({ ...standardGroups, groups: [{ ...group, name }] });
+    if (target === UNRELATED_PATH) return new Response("Unrelated dataset");
+    return jsonResponse(standardPage);
+  });
+  mountCacheReaders(<StandardCacheReaders />);
+  await screen.findByText(name);
+  await screen.findByText("Unrelated dataset");
+  await waitFor(() => expect(streamSubjects()).toContain(PUBLIC_SUBJECT));
+  reads.length = 0;
+
+  name = "Renamed Standard comparison";
+  await settleChange([PUBLIC_SUBJECT]);
+
+  expect(await screen.findByText(name)).toBeInTheDocument();
+  expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
+  expect(reads.filter((read) => read === UNRELATED_PATH), "UNRELATED_CACHEABLE_GETS").toHaveLength(0);
 });
 
 it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {
@@ -221,7 +267,7 @@ it("enables group creation after the first member wakes an open empty setup", /*
   harness.setSettings(settings({ settings_id: null, groups: [], task_ids: [ID], task_count: 1 }));
   await settleChange([PRIVATE_SUBJECT]);
 
-  await waitFor(() => expect(create).toBeEnabled());
+  await waitFor(() => expect(create, "FIRST_MEMBER_CREATE_ENABLED").toBeEnabled());
   expect(modelReads(harness, "summary")).toBe(summaries + 1);
   expect(modelReads(harness, "page")).toBe(0);
 });
@@ -270,8 +316,8 @@ it("refreshes the summary and open editor after consecutive page-only rebuilds",
     await settleChange([LEADERBOARD_SUBJECT]);
 
     await waitFor(() => {
-      expect(harness.client.getQueryData([...ownerKey, "summary"])).toMatchObject({ version });
-      expect(harness.client.getQueryData([...ownerKey, "settings"])).toMatchObject({ version });
+      expect(harness.client.getQueryData([...ownerKey, "summary"]), "PAGE_ONLY_SUMMARY_VERSION").toMatchObject({ version });
+      expect(harness.client.getQueryData([...ownerKey, "settings"]), "PAGE_ONLY_SETTINGS_VERSION").toMatchObject({ version });
     });
     expect(modelReads(harness, "summary")).toBe(summaries + step);
     expect(modelReads(harness, "settings")).toBe(choices + step);

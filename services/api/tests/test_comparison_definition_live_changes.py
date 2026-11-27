@@ -414,7 +414,7 @@ async def test_first_fork_member_wakes_empty_model_setup(
             assert after.json()["task_count"] == 1
             assert await _membership_wakes(factory, heard) == [
                 _private_subject(benchmark_id, OWNER)
-            ]
+            ], "APPEND_MEMBERSHIP_WAKE"
 
 
 @pytest.mark.parametrize("drop", [True, False], ids=["drop", "reorder"])
@@ -459,7 +459,9 @@ async def test_member_order_wakes_only_when_a_member_is_dropped(
                 item["task"]["task_id"] for item in members.json()["items"]
             ] == asked
             expected = [_private_subject(benchmark_id, OWNER)] if drop else []
-            assert await _membership_wakes(factory, heard) == expected
+            assert await _membership_wakes(factory, heard) == expected, (
+                "DROP_MEMBERSHIP_WAKE" if drop else "REORDER_STAYS_QUIET"
+            )
 
 
 async def test_fork_update_wakes_each_repointed_benchmark_and_its_audience(
@@ -522,7 +524,7 @@ async def test_fork_update_wakes_each_repointed_benchmark_and_its_audience(
                     _private_subject(second_id, OWNER),
                     _private_subject(second_id, GRANTEE),
                 ]
-            )
+            ), "REPOINT_MEMBERSHIP_WAKE"
 
 
 @pytest.mark.parametrize("change", ["delete", "downgrade"])
