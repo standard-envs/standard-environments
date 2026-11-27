@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import ModelEndpoint
 from ge_api.services.endpoints import _invalidate_studio_lane_facts, effective_status
+from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.relay.plugin_protocol import (
@@ -98,20 +99,21 @@ async def decide(
         ],
         with_for_update=True,
     )
+    if request.op is PluginOp.LOGIN:
+        return accept()
     # Dated once the row is held, so a probe or refresh it waited behind is older.
     now = datetime.now(UTC)
-    if request.op in (PluginOp.LOGIN, PluginOp.PING):
-        if _owns_proxy(endpoint, request):
-            if (
-                endpoint.status is EndpointStatus.DISCONNECTED
-                and endpoint.relay_lapsed_at is not None
-            ):
-                endpoint.status = EndpointStatus.CONNECTED
-                endpoint.relay_lapsed_at = None
-            endpoint.last_seen_at = now
-            await session.flush()
-        return accept()
-    if request.op is PluginOp.NEW_PROXY:
+    was_connected = endpoint.status is EndpointStatus.CONNECTED
+    effective = effective_status(endpoint, now)
+    if request.op is PluginOp.PING and _owns_proxy(endpoint, request):
+        if (
+            endpoint.status is EndpointStatus.DISCONNECTED
+            and endpoint.relay_lapsed_at is not None
+        ):
+            endpoint.status = EndpointStatus.CONNECTED
+            endpoint.relay_lapsed_at = None
+        endpoint.last_seen_at = now
+    elif request.op is PluginOp.NEW_PROXY:
         if request.proxy_type != "tcp":
             return reject("only a tcp proxy is allowed")
         if endpoint.slot is None or request.remote_port != endpoint.slot.port:
@@ -123,10 +125,7 @@ async def decide(
             and endpoint.relay_run_id
             and request.run_id != endpoint.relay_run_id
         )
-        if (
-            new_session
-            or effective_status(endpoint, now) is not EndpointStatus.CONNECTED
-        ):
+        if new_session or effective is not EndpointStatus.CONNECTED:
             # What the server offers may have changed while it was away.
             endpoint.last_probe_at = None
             # Never back past a refresh that dated it later, as refresh_endpoint does.
@@ -137,12 +136,21 @@ async def decide(
         endpoint.relay_lapsed_at = None
         endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now
-        await session.flush()
-        return accept()
-    if request.op is PluginOp.CLOSE_PROXY and _owns_proxy(endpoint, request):
+    elif request.op is PluginOp.CLOSE_PROXY and _owns_proxy(endpoint, request):
         endpoint.status = EndpointStatus.DISCONNECTED
         endpoint.relay_lapsed_at = None
         endpoint.relay_run_id = None
         endpoint.last_seen_at = now
-        await session.flush()
+    else:
+        return accept()
+    await session.flush()
+    if (
+        was_connected
+        and effective is EndpointStatus.DISCONNECTED
+        and endpoint.status is EndpointStatus.CONNECTED
+    ):
+        # This recovery leaves the stored status unchanged before the sweep runs.
+        await session.execute(
+            sa.select(sa.func.pg_notify(LIVE_CHANNEL, f"endpoints:{endpoint.user_id}"))
+        )
     return accept()

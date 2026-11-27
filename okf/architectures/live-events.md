@@ -250,8 +250,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   the leaderboard for each open viewer on every re-read.
 - The endpoint list re-reads when an endpoint's stored status or probe changes. The shared
   one-minute reconcile records silent relay lapses after `RELAY_LIVE`, so the status
-  trigger emits `endpoints:<user>` even when no CloseProxy arrives. A heartbeat writes
-  `last_seen_at` without a notice unless it restores a relay marked as lapsed.
+  trigger emits `endpoints:<user>` even when no CloseProxy arrives. If a bound Ping or
+  proxy bind restores a relay before reconcile records the lapse, its transaction sends
+  the same subject. A heartbeat that keeps a relay connected sends no notice.
 - Job logs re-read when the job's status or stage changes, plus a Refresh logs button,
   until the job-log live tail lands.
 

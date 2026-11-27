@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
     ModelEndpoint,
+    RelaySlot,
     RunGroup,
     RunListRow,
     StoredDatasetRounds,
@@ -265,6 +266,8 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
             connector_secret_ref="file:lapsed",
             status=EndpointStatus.CONNECTED,
             last_seen_at=stale,
+            relay_run_id="lapsed-connector",
+            slot=RelaySlot(port=24000, assigned_at=stale),
         ),
         ModelEndpoint(
             user_id="other",
@@ -273,6 +276,8 @@ async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
             connector_secret_ref="file:fresh",
             status=EndpointStatus.CONNECTED,
             last_seen_at=now,
+            relay_run_id="fresh-connector",
+            slot=RelaySlot(port=24001, assigned_at=now),
         ),
         ModelEndpoint(
             user_id="other",

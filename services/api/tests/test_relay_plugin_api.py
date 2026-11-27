@@ -12,15 +12,20 @@ from uuid import UUID
 import httpx
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_endpoints_api import FakeServer
+from test_live_changes import _heard, _sent
 
+from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import ModelEndpoint
+from ge_api.deps import get_session
 from ge_api.services.endpoints import reconcile_relay_lapses
-from ge_api.testing import as_user
+from ge_api.testing import as_user, seed_dev_users
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import RelaySettings
 
 PLUGIN = "plugin-secret-xyz"
+RELAY_OWNER = "dev-contributor"
 
 
 def _fake_ca(tmp_path) -> str:
@@ -90,6 +95,31 @@ async def _registered(client: httpx.AsyncClient, user_id: str) -> tuple[str, str
         if line.startswith("user = ")
     )
     return user, token, body["connector"]["assigned_port"]
+
+
+@pytest.fixture
+async def lapsed_bound_relay(api_app, client, isolated_engine, monkeypatch):
+    """Bind a real relay in an isolated database whose HTTP requests commit."""
+    factory = async_sessionmaker(isolated_engine, autoflush=SESSION_AUTOFLUSH)
+    async with factory.begin() as seed:
+        await seed_dev_users(seed)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory)
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+
+    user, token, port = await _registered(client, RELAY_OWNER)
+    bind = _proxy_op(
+        "NewProxy", user, token, proxy_name="models", proxy_type="tcp", remote_port=port
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+        "reject"
+    ] is False
+    (row,) = (
+        await client.get("/settings/endpoints", headers=as_user(RELAY_OWNER))
+    ).json()
+    assert row["status"] == "connected"
+    async with factory() as writer:
+        await _backdate_heartbeat(writer, row["endpoint_id"], minutes=4)
+    return factory, user, token, port
 
 
 async def test_plugin_path_secret_gates_the_route(client: httpx.AsyncClient) -> None:
@@ -358,6 +388,59 @@ async def test_a_silent_connector_loss_reads_as_disconnected(
     assert (await client.post(plugin, json=owner)).json()["reject"] is False
     (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
     assert row["status"] == "connected"
+
+
+@pytest.mark.parametrize("op", ["Ping", "NewProxy"])
+async def test_a_relay_recovery_before_reconcile_wakes_its_owner(
+    client, isolated_engine, lapsed_bound_relay, op: str
+) -> None:
+    """A recovery wakes the owner once even if the stored status never changed."""
+    factory, user, token, port = lapsed_bound_relay
+    headers = as_user(RELAY_OWNER)
+    plugin = f"/relay/plugin/{PLUGIN}"
+    before = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert [row["status"] for row in before] == ["disconnected"]
+    ping = _proxy_op("Ping", user, token)
+    recovery = (
+        ping
+        if op == "Ping"
+        else _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name="models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+    )
+    async with _heard(isolated_engine) as heard, factory() as check:
+        assert (await client.post(plugin, json=recovery)).json()["reject"] is False
+        assert await _sent(check, heard) == [f"endpoints:{RELAY_OWNER}"]
+        after = (await client.get("/settings/endpoints", headers=headers)).json()
+        assert [row["status"] for row in after] == ["connected"]
+        assert (await client.post(plugin, json=ping)).json()["reject"] is False
+        assert await _sent(check, heard) == []
+
+
+@pytest.mark.parametrize("reconciled", [False, True], ids=["before", "after"])
+async def test_login_without_a_run_id_does_not_restore_a_lapsed_relay(
+    client, isolated_engine, lapsed_bound_relay, reconciled: bool
+) -> None:
+    """Login authenticates without making a stale proxy live or notifying its owner."""
+    factory, user, token, _ = lapsed_bound_relay
+    headers = as_user(RELAY_OWNER)
+    if reconciled:
+        async with factory.begin() as writer:
+            assert await reconcile_relay_lapses(writer, now=datetime.now(UTC)) == 1
+    (before,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    assert before["status"] == "disconnected"
+    login = _op("Login", user=user, metas={"token": token})
+    async with _heard(isolated_engine) as heard, factory() as check:
+        accepted = await client.post(f"/relay/plugin/{PLUGIN}", json=login)
+        assert accepted.json()["reject"] is False
+        (after,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        assert (after["status"], await _sent(check, heard)) == ("disconnected", [])
+        assert after["last_seen_at"] == before["last_seen_at"]
 
 
 @pytest.mark.parametrize("transition", ["close", "failed-probe"])
