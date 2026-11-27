@@ -300,6 +300,9 @@ async def test_a_graded_trial_marks_its_dataset_and_registers_its_round(
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
     """The drain marks the datasets of the family it projected, and only those."""
+    # The fixture's publishes queue both families; settle them so only this
+    # test's own marks remain.
+    await _sweep(session)
     alpha = two_publications["alpha"]
     await _complete_round(session, alpha, seed="graded", finished_at=FINISHED)
     await drain_score_queue(session)
@@ -404,6 +407,9 @@ async def test_a_returned_forks_trial_marks_the_dataset_of_its_parent(
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
     """A fork's runs count in its parent's family, so its drain marks that dataset."""
+    # The fixture's publishes queue both families; settle them so only this
+    # test's own marks remain.
+    await _sweep(session)
     alpha = two_publications["alpha"]
     [parent, *_] = await _first_alpha_tasks(session, alpha)
     fork = await _fork_of(session, parent)
@@ -423,6 +429,9 @@ async def test_a_mark_that_lands_during_a_sweep_survives_it(
     monkeypatch,
 ) -> None:
     """The sweep deletes the marks it read, so one written meanwhile waits its turn."""
+    # The fixture's publishes queue both families; settle them so only this
+    # test's own marks remain.
+    await _sweep(session)
     alpha = two_publications["alpha"]
     await _complete_round(session, alpha, seed="late", finished_at=FINISHED)
     await drain_score_queue(session)

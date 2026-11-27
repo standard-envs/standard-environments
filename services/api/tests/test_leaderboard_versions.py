@@ -368,6 +368,8 @@ async def test_a_round_registry_run_logs_each_step_and_what_it_read(
 ) -> None:
     """The round registry's housekeeping line adds the datasets and rounds it checked
     and each step's milliseconds."""
+    # The fixture's publishes queue both families; settle them so the sweep reads one.
+    await _register(session)
     old = await _first_alpha_tasks(session, two_publications["alpha"])
     await _complete_round(session, old, at=datetime.now(UTC))
     await drain_score_queue(session)
