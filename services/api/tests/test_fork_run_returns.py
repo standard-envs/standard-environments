@@ -1044,6 +1044,8 @@ async def test_a_contributors_removal_keeps_its_runs_when_an_admin_publishes_fir
     )
     assert created.status_code == 201, created.text
     fork = created.json()["forks"][0]
+    fork_task = await session.get(Task, UUID(fork["task_id"]))
+    await _scored(session, fork_task, seed="contributor-fork")
     benchmark_id = (await _create(client, user=READER))["benchmark_id"]
     appended = await client.post(
         f"/custom-benchmarks/{benchmark_id}/tasks/append",
@@ -1058,9 +1060,9 @@ async def test_a_contributors_removal_keeps_its_runs_when_an_admin_publishes_fir
         headers=as_user(READER),
     )
     assert dropped.status_code == 200, dropped.text
+    assert await _counted(session, library.dataset) == []
     returned = list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
     assert returned == []
-    assert await _counted(session, library.dataset) == []
 
 
 async def test_a_partial_save_by_an_admin_returns_only_the_dropped_fork(
@@ -1071,6 +1073,7 @@ async def test_a_partial_save_by_an_admin_returns_only_the_dropped_fork(
     kept = library.fork
     dropped = await _fork(session, library.parent, seed="dropped", name="source-fork-b")
     kept_id, dropped_id = kept.task_id, dropped.task_id
+    await _scored(session, dropped, seed="dropped-run")
     benchmark_id = await _published_with(client, kept, dropped)
 
     saved = await client.put(
@@ -1084,6 +1087,7 @@ async def test_a_partial_save_by_an_admin_returns_only_the_dropped_fork(
     assert saved.status_code == 200, saved.text
     returned = list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
     assert returned == [dropped_id]
+    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
 
 
 async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
@@ -1133,13 +1137,20 @@ async def test_a_refused_drop_of_a_returned_fork_is_logged_as_still_returned(
     fork_id = library.fork.task_id
     first = await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
     assert first.status_code == 200, first.text
+    benchmark_id = await _published_with(client, library.fork)
     image = await _image(session, "debian:12-slim", "9")
     session.add(TaskEnvironmentImage(task_id=fork_id, image_id=image.image_id))
     await session.flush()
     caplog.set_level("INFO", logger="ge_api.services.fork_run_returns")
 
-    kept = await _drop_members(client, session, CURATOR, library.fork)
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        headers=as_user(CURATOR),
+    )
+    assert dropped.status_code == 200, dropped.text
 
+    kept = list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
     assert kept == [fork_id]
     logged = [
         r.getMessage()
