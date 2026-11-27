@@ -46,7 +46,6 @@ from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subje
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
-from ge_api.services.stored_dataset_rounds import create_dataset_headers
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.testing import seed_dev_users
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -614,12 +613,11 @@ async def test_a_rounds_lap_wakes_a_dataset_no_group_compares(isolated_engine):
         await seed_dev_users(seed)
         dataset = await _publication(seed, name="pool", seed="p", task_count=1)
         await _member(seed, dataset, ordinal=0, seed="p")
-        await create_dataset_headers(seed, [dataset])
-        header = await seed.get(StoredDatasetRounds, dataset)
-        await analyze_parts.mark_boards(
-            seed, [header.board_id], analyze_parts.DEFINITION
-        )
         await seed.commit()
+    # A publish makes the unbuilt header and marks it, in a commit after the members'.
+    async with factory() as publish:
+        await analyze_stats.mark_dataset_boards(publish, dataset)
+        await publish.commit()
     woke = [f"leaderboard:{dataset}"]
 
     async def leaderboards(heard, writer) -> list[str]:
