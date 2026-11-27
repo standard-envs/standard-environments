@@ -976,9 +976,14 @@ async def test_uncommitted_supersede_blocks_gate_projection_until_commit(
         )
         await seed.commit()
 
+    recorder_pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
     async def _run_recorder() -> None:
         """Run record_gate_result and commit in an independent session."""
         async with factory() as recorder_session:
+            pid = await recorder_session.scalar(sa.select(sa.func.pg_backend_pid()))
+            assert pid is not None
+            recorder_pid.set_result(int(pid))
             await record_gate_result(
                 recorder_session,
                 job_id,
@@ -994,7 +999,24 @@ async def test_uncommitted_supersede_blocks_gate_projection_until_commit(
             .values(active=False)
         )
         recorder_task = asyncio.create_task(_run_recorder())
-        await asyncio.sleep(0.2)
+        for _ in range(200):
+            if recorder_task.done():
+                break
+            if recorder_pid.done():
+                async with factory() as probe:
+                    waiting = await probe.scalar(
+                        sa.text(
+                            "SELECT wait_event_type = 'Lock' FROM pg_stat_activity"
+                            " WHERE pid = :pid"
+                        ),
+                        {"pid": recorder_pid.result()},
+                    )
+                if waiting:
+                    break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("recorder neither completed nor waited on row lock")
+        assert not recorder_task.done()
         await superseder_session.commit()
     await asyncio.wait_for(recorder_task, timeout=10.0)
 

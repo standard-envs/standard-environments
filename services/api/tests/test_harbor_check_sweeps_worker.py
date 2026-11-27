@@ -1108,3 +1108,54 @@ async def test_unlocked_gate_upload_aborts_ack_when_owner_or_status_changes(
             )
             assert phase is None
             assert (tmp_path / str(jid)).is_dir()
+
+
+async def test_exhausted_terminalization_commits_gate_claim_before_gateway_release(
+    isolated_engine, api_app, tmp_path, monkeypatch
+) -> None:
+    """Exhausted terminalization commits Harbor/gate claims before releasing gateway."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_core.ports.runner import RunStatus
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    exhaust_job_id = uuid4()
+    run_id = "run-commit-before-release"
+    await _seed_local_gate_job(
+        factory,
+        tmp_path,
+        f"release-lockfree-{uuid4().hex[:8]}",
+        run_id,
+        ((exhaust_job_id, None, RunStatus.FAILED, 3, False),),
+    )
+    worker, _ = await _make_local_worker(factory, api_app, monkeypatch)
+    release_calls: list[UUID] = []
+
+    async def lock_checked_release(job: JobSubmission) -> bool:
+        """Verify HarborCheckRun and Task locks are released before gateway release."""
+        release_calls.append(job.job_id)
+        async with factory() as contender, contender.begin():
+            run = await contender.scalar(
+                sa.select(HarborCheckRun)
+                .where(HarborCheckRun.job_id == job.job_id)
+                .with_for_update(nowait=True)
+            )
+            assert run is not None
+            assert run.recorded_at is not None
+            assert run.active is False
+            task = await contender.scalar(
+                sa.select(Task)
+                .where(Task.task_id == run.task_id)
+                .with_for_update(nowait=True)
+            )
+            assert task is not None
+        return True
+
+    monkeypatch.setattr(worker, "_release_gateway_route", lock_checked_release)
+    await worker.terminalize(exhaust_job_id, run_id)
+
+    assert release_calls == [exhaust_job_id]
+    async with factory() as verify:
+        await _assert_local_ship(
+            verify, tmp_path, exhaust_job_id, RunStatus.FAILED, shipped=True
+        )

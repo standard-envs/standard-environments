@@ -821,7 +821,7 @@ async def record_gate_result(
         return await _gate_projection(session, subject)
 
     # Other paths clear `active` without `_locked_run_subject`, so read fresh
-    # and fence the projection write below on `active = True` with no row lock.
+    # here and serialize the gate projection on the active-row claim below.
     harbor_run = (
         await session.scalar(
             sa.select(HarborCheckRun)
@@ -1015,6 +1015,8 @@ async def record_gate_result(
         **values,
     }
     if harbor_run is not None:
+        # A conditional write claims the active row, and its row lock
+        # lasts only until this transaction commits.
         claimed_job_id = await session.scalar(
             sa.update(HarborCheckRun)
             .where(

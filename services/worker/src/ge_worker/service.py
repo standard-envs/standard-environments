@@ -5586,6 +5586,7 @@ class JobService:
         relocked, preuploaded = await self._upload_gate_unlocked(session, job)
         if relocked is None:
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
+        run_id = relocked.workflow_run_id
         error = relocked.last_error or error
         if relocked.kind == GATE_KIND and relocked.cancel_requested_at is None:
             try:
@@ -5612,6 +5613,14 @@ class JobService:
                     status=RunStatus.RUNNING,
                     error=f"gate bookkeeping failed: {type(exc).__name__}",
                 )
+            await session.commit()
+            relocked = await self._relock_owned(session, job_id, run_id)
+            if relocked is None or relocked.status not in (
+                RunStatus.PENDING,
+                RunStatus.RUNNING,
+            ):
+                await session.commit()
+                return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
         if relocked.failure_reason is None:
             # 445: never automatic (no relaunch spend); the operator may rerun it.
             relocked.failure_stage = retry_failure_stage(relocked)
