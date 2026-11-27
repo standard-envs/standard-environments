@@ -950,6 +950,25 @@ async def test_a_gateway_reasoning_change_rebuilds_the_public_run(session, users
     assert after == "model default: medium"
 
 
+async def test_a_cost_correction_rebuilds_the_public_run_before_scoring(session, users):
+    """A changed cost reaches the public run even when its authority stays the same."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    authority = trial.cost_measurement_source
+    trial.cost_usd = 0.75
+    await session.flush()
+    await refresh_listing(session, listing)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    assert trial.cost_measurement_source == authority
+    assert before == "$0.25"
+    assert after == "$0.75"
+
+
 async def test_a_public_run_moves_when_its_projection_is_unchanged(session, users):
     """A job start changes a public run without changing outcome business fields."""
     listing, _, tasks, _ = await _listed(session)

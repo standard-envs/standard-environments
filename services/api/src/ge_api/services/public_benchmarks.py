@@ -355,7 +355,7 @@ async def _fingerprints(
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_array(
-                        Trial.trial_id, Trial.cost_measurement_source
+                        Trial.trial_id, Trial.cost_measurement_source, Trial.cost_usd
                     ),
                     Trial.trial_id,
                 )
