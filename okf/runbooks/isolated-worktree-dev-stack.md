@@ -490,8 +490,11 @@ CODEX_HOME="$HOME/.codex-platform" codex -c 'cli_auth_credentials_store="file"' 
 ```
 
 then import `~/.codex-platform/auth.json` on the credentials page, or with
-`ge-ingest credentials import`, which reads that file and never `~/.codex`. The
-laptop CLI keeps `~/.codex` and never rotates the platform's token. Delete
+`ge-ingest credentials import`, which takes a sign-in only from that file and from
+`~/.codex/auth.json` only an API key. The command saves to `dev-contributor`
+(`GE_SECRETS__DEFAULT_USER_ID`), so pass `--as-user <user id>` when you sign in to
+the app as anyone else, such as through WorkOS. The laptop CLI keeps `~/.codex` and
+never rotates the platform's token. Delete
 `~/.codex-platform` once its `auth.json` is imported, since a Codex run in that
 home would refresh and sign the imported copy out. Before signing in again,
 delete the folder if it is still there.

@@ -340,7 +340,9 @@ grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI r
 Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.json` too
 (`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before.
 When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
-(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in. When no
+(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in. A file it
+cannot read, decode as UTF-8 or parse counts as absent, so the other file and the Claude
+credentials still import. When no
 Codex sign-in comes back, because the platform file is missing, unreadable or holds none, the
 import prints a line naming that file, and a run that finds nothing names all three files it
 read. An expired access token on a refreshable sign-in reports

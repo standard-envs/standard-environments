@@ -53,16 +53,14 @@ def test_a_seed_file_edit_selects_every_web_test_that_names_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A web test git lists naming the manifest or a guide (from `docs_seed` on) runs
-    when a push edits only that file; both guide tests always read the manifest."""
+    when a push edits only that file; both guide tests read every seed file."""
     monkeypatch.chdir(ROOT)
     texts = _listed("web/*.test.*")
     seeds = _seeds()
     unselected = {}
     for seed in seeds:
         name = seed.removeprefix(SEED)
-        readers = {test for test, text in texts.items() if name in text}
-        if name == "docs_seed.json":
-            readers |= GUIDE_TESTS
+        readers = {test for test, text in texts.items() if name in text} | GUIDE_TESTS
         if missed := readers - set(gate.web_readers([seed])):
             unselected[seed] = sorted(missed)
 

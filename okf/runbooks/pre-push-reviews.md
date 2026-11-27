@@ -310,8 +310,9 @@ them. `cli/tests/test_seed_guide_readers.py` fails when a web test names the man
 (from `docs_seed` on) and an edit to that file would not select it, as the Analyze board test did
 while it split the guide's path in two. It finds those tests with `git ls-files` (untracked files
 included) rather than the selector's own `web/src` and `web/scripts` scan, so a selector that stops
-scanning a folder fails it too, and it always counts those two guide tests as manifest readers, so
-one that stops spelling the name out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`
+scanning a folder fails it too, and it always counts those two guide tests as readers of the
+manifest and of every guide, so one that stops spelling the manifest or the `docs_seed/` folder
+out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`
 and `services/api/tests/test_*.py`) runs it whenever a web or API test changes, because no other
 suite names that test; the selector reads those rows for test files and OKF notes too, which no row
 matched before. Since 2026-11-27 it also fails when an API test that calls `load_seed_guides()` or

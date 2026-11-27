@@ -212,14 +212,12 @@ def _discover_claude() -> list[Discovered]:
 
 
 def _read_codex(path: Path) -> tuple[str, dict[str, object]] | None:
-    """A Codex auth.json's text and object; none when it is missing or unreadable,
-    including JSON nested past the parser's limit."""
-    if not path.exists():
-        return None
-    blob = path.read_text()
+    """A Codex auth.json's text and object; none when it is missing, unreadable, not
+    UTF-8 or not JSON, so one bad file never aborts the rest of the import."""
     try:
+        blob = path.read_text()
         parsed = json.loads(blob)
-    except (ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError):
         return None
     return (blob, parsed) if isinstance(parsed, dict) else None
 

@@ -448,6 +448,36 @@ def test_import_takes_an_api_key_but_no_sign_in_from_the_laptop_codex_file(
     assert found == [(CredentialKind.API_KEY, "sk-proj-laptop-key", str(shared))]
 
 
+@pytest.mark.parametrize(
+    ("broken", "how"),
+    [("platform", "not utf-8"), ("platform", "directory"), ("laptop", "not utf-8")],
+)
+def test_an_unreadable_codex_file_counts_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str, how: str
+) -> None:
+    """A Codex file that cannot be read or decoded counts as absent, so the other file's
+    API key still imports instead of the whole import aborting."""
+    from ge_api.services import credential_import
+
+    files = {name: tmp_path / name / "auth.json" for name in ("platform", "laptop")}
+    for name, path in files.items():
+        if name == broken and how == "directory":
+            path.mkdir(parents=True)
+            continue
+        path.parent.mkdir()
+        if name == broken:
+            path.write_bytes(b'{"OPENAI_API_KEY": "\xff"}')
+        else:
+            path.write_text(json.dumps({"OPENAI_API_KEY": f"sk-proj-{name}-key"}))
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", files["platform"])
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", files["laptop"])
+    good = "laptop" if broken == "platform" else "platform"
+
+    found = [(d.kind, d.secret, d.source) for d in credential_import._discover_codex()]
+
+    assert found == [(CredentialKind.API_KEY, f"sk-proj-{good}-key", str(files[good]))]
+
+
 def test_credentials_import_help_names_the_codex_files_it_reads(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

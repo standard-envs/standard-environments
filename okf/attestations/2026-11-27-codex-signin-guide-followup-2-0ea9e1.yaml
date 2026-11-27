@@ -220,3 +220,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: this round changed two credentials import messages in cli.py: the line naming ~/.codex-platform/auth.json now prints whenever no Codex sign-in came back (missing, unreadable or token-less file), and the 'looked in' line printed when nothing is found now names all three files from their constants. Searched each body for credentials import, looked in, no Codex sign-in, codex-platform, codex/auth.json and credential_import; the only hit was live-events.md:1069 (Task QA expiry marking during an import, unchanged). Not read beyond those hits."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:49:49.559702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round made credential_import._read_codex treat an unreadable, non-UTF-8 or unparseable Codex auth.json as absent instead of raising, so the other file and other credentials still import. Searched each body for credential_import, credentials import, codex/auth.json, codex-platform, read_text and unreadable; no hits. Not read beyond that search."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:49:49.559702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round made credential_import._read_codex treat an unreadable, non-UTF-8 or unparseable Codex auth.json as absent instead of raising, so the other file and other credentials still import. Searched each body for credential_import, credentials import, codex/auth.json, codex-platform, read_text and unreadable; no hits. Not read beyond that search."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T19:49:49.559702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round made credential_import._read_codex treat an unreadable, non-UTF-8 or unparseable Codex auth.json as absent instead of raising, so the other file and other credentials still import. Searched each body for credential_import, credentials import, codex/auth.json, codex-platform, read_text and unreadable; no hits. Not read beyond that search."
