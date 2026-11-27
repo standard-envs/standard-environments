@@ -592,23 +592,33 @@ async def test_a_withdrawn_return_marks_its_round_incomplete(
     assert stored.incomplete_since is not None
 
 
+async def _membership_checked(session: AsyncSession) -> None:
+    """Fire the membership triggers now; the test's rollback would never run them."""
+    triggers = (
+        "trg_canonical_dataset_membership_tasks, "
+        "trg_canonical_dataset_membership_publication"
+    )
+    await session.execute(sa.text(f"SET CONSTRAINTS {triggers} IMMEDIATE"))
+    await session.execute(sa.text(f"SET CONSTRAINTS {triggers} DEFERRED"))
+
+
 async def _two_pinned_families_queued(
     session: AsyncSession, datasets: dict[str, UUID]
 ) -> None:
     """Pin (org-a, one) in alpha, (org-b, two) in beta and the crossed (org-a, two) in a
     third dataset; settle the marks, then queue the first two families."""
     third = await _publication(session, name="gamma", seed="g", task_count=1)
+    await _member(session, third, ordinal=0, seed="g")
     pins = [
         (datasets["alpha"], "org-a", "one"),
         (datasets["beta"], "org-b", "two"),
         (third, "org-a", "two"),
     ]
-    for ordinal, (dataset_id, org, name) in enumerate(pins):
-        task = await _member(
-            session, dataset_id, ordinal=10 + ordinal, seed=f"x{ordinal}"
-        )
+    for dataset_id, org, name in pins:
+        [task, *_] = await _first_alpha_tasks(session, dataset_id)
         task.org, task.name = org, name
     await session.flush()
+    await _membership_checked(session)
     await _sweep(session)
     assert await _marked(session) == []
     for _, org, name in pins[:2]:
