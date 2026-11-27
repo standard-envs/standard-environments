@@ -668,6 +668,10 @@ def own_key_quote_bounds(
     """Per-trial tokens and the trial count for a stored own-key quote.
     When the count does not divide the allowance, one trial covers all of it."""
     trials = budget.trial_count
+    # Review finding shown invalid (2026-11-27): this fallback only covers a
+    # stored budget that omits trial_count. Reprice calls it from service.py,
+    # and a new job writes trial_count with the allowance. The stored agent
+    # list is unique harnesses and cannot recover a gateway target count.
     if trials is None:
         attempts = config.get("n_attempts")
         agents = config.get("agents")

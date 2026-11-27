@@ -837,10 +837,12 @@ async def activate_gateway(
     replaced = credential is not None and (
         credential.secret_ref != route.credential_secret_ref
     )
-    # A stale price, or a key replaced since it was priced, is admitted again.
+    # A stale price, an unrecorded fee, or a replaced key is admitted again.
+    # A stored zero stays fee-free and does not refresh for that reason.
     if (
         replaced
         or not route.request_cost_known
+        or route.request_cost is None
         or route.catalog_observed_at is None
         or not cheaperinference_price_is_fresh(route.catalog_observed_at)
     ):

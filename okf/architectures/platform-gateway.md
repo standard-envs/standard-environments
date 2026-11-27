@@ -454,8 +454,9 @@ unreleased. New jobs store `ge_own_key_budget` in the existing
 additional estimate and trial count. A campaign join replay returns its existing
 group, including a legacy pledge without that field. The worker closes its read transaction
 before fetching a fresh quote from the original account. The reprice reads
-the fresh catalog's request fee and that stored trial count, one fee per
-trial, through the same attempt helper as admission. It writes the fresh fee
+the fresh catalog's request fee and that stored trial count, the token bound
+plus one request fee per trial, through the same attempt helper as admission.
+Model calls inside a trial sit outside that bound. It writes the fresh fee
 onto `job_gateway_routes.request_cost` with the other refreshed prices. When that account lists an eligible model
 without a fresh price, admission can borrow its matching public OpenRouter rate.
 Before minting, the worker rechecks the route and credential and recomputes the
@@ -476,7 +477,9 @@ The activation reread includes the request fee in the route identity. A legacy j
 refresh only when each input, output, cache-read and cache-write
 price is no higher than its stored counterpart, and a fresh request fee
 refuses the refresh because the stored route has none; the existing estimate remains
-the upper bound checked against the same account ceiling before minting. If the
+the upper bound checked against the same account ceiling before minting. That bound
+is the token bound plus one request fee per trial; model calls inside a trial sit
+outside it. If the
 account listing returns a retryable error such as throttling or a timeout, the
 worker uses the existing gateway transport backoff and restores the unstarted
 launch attempt. Exhausting that budget records a retryable gateway transport
@@ -667,7 +670,8 @@ The login's gateway entry carries every available cache-read and
 cache-creation token rate. Admission budgets each trial with the direct
 OpenRouter attempt helper: the token allowance at the highest of the normal,
 cache-read and cache-write input rates, plus the output rate, plus one request
-fee. Cache prices remain optional because not every provider model publishes
+fee per trial. Model calls inside a trial sit outside that bound. Cache prices
+remain optional because not every provider model publishes
 them. The fee is `job_gateway_routes.request_cost`: zero means a fee-free quote,
 and NULL on a pre-deploy job means the fee is unknown. An unminted job with an
 unknown fee is refused unless an eligible held pledge is safely repriced. Plugin
@@ -677,7 +681,8 @@ its stored quote. They share the login entry with
 jobs on that model, so a later route with a different fee can still change the
 entry under an active key; fee isolation is a follow-up. An admitted zero is sent
 explicitly to clear a previous fee. A plugin or judge route created before fees
-were recorded refreshes before its next registration. The login entry sends that fee as LiteLLM's
+were recorded, or one whose stored request fee is still null, refreshes before
+its next registration. A stored zero stays fee-free. The login entry sends that fee as LiteLLM's
 `input_cost_per_request` and stores it on `gateway_login_models.request_cost`,
 so a changed fee rewrites the entry. A platform row's `input_cost_per_request`
 is read back into `ModelPrice.request_usd`. CheaperInference's catalog pricing

@@ -2535,6 +2535,7 @@ def _route_row(
         deployment_alias="ge-own-test-gpt-6-luna",
         input_cost_per_token=1e-6,
         output_cost_per_token=4e-6,
+        request_cost=0.0,
         request_cost_known=True,
         catalog_observed_at=datetime.now(UTC),
     )
@@ -2656,6 +2657,128 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
     assert route is not None and route.input_cost_per_token == 2e-6
     assert route.request_cost == pytest.approx(0.01)
     assert route.request_cost_known
+
+
+async def test_a_null_request_cost_is_priced_again_before_its_key_is_minted(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A stored null request fee refreshes before the key is minted, even when
+    the price is fresh and the key was not replaced."""
+    from ge_api.services.jobs import OwnKeyPrice
+    from ge_worker import plugin_runs as plugin_runs_module
+
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+        route.request_cost = None
+    asked: list[str] = []
+
+    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        """Today's price for the model the key serves."""
+        asked.append(model_id)
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=2e-6,
+            output_cost_per_token=8e-6,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=CatalogModel(
+                provider_model_id=model_id,
+                harbor_model_name=f"openai/{model_id}",
+                display_name=model_id,
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000002"),
+                    output_usd_per_token=Decimal("0.000008"),
+                    request_usd=Decimal("0.01"),
+                    observed_at=datetime.now(UTC),
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(plugin_runs_module, "admit_own_key_price", price)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+        catalogs=object(),  # type: ignore[arg-type]
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    assert asked == ["gpt-6-luna"]
+    ((registration,),) = [gateway.registered]
+    assert registration.input_cost_per_token == 2e-6
+    assert registration.input_cost_per_request == pytest.approx(0.01)
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.input_cost_per_token == 2e-6
+    assert route.request_cost == pytest.approx(0.01)
+    assert route.request_cost_known
+
+
+async def test_a_zero_request_cost_is_not_priced_again_at_launch(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A stored zero stays fee-free: a fresh price and an unchanged key do not
+    reprice it at launch."""
+    from ge_api.services.jobs import OwnKeyPrice
+    from ge_worker import plugin_runs as plugin_runs_module
+
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+        route.request_cost = 0.0
+    asked: list[str] = []
+
+    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        """A price that would show up if the zero were repriced."""
+        asked.append(model_id)
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=2e-6,
+            output_cost_per_token=8e-6,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=CatalogModel(
+                provider_model_id=model_id,
+                harbor_model_name=f"openai/{model_id}",
+                display_name=model_id,
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000002"),
+                    output_usd_per_token=Decimal("0.000008"),
+                    request_usd=Decimal("0.01"),
+                    observed_at=datetime.now(UTC),
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(plugin_runs_module, "admit_own_key_price", price)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+        catalogs=object(),  # type: ignore[arg-type]
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    assert asked == []
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.request_cost == 0.0
+    assert route.input_cost_per_token == 1e-6
 
 
 async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(

@@ -51,6 +51,10 @@ _PRICING_INFO_KEYS = (
     "output_cost_per_token",
     "cache_read_input_token_cost",
     "cache_creation_input_token_cost",
+    # Review finding answered (2026-11-27): this key stays in the tuple, and
+    # _model_info_applied compares every key. OpenRouter and CheaperInference
+    # drop None keys before send, so a payload that omits the fee does not match
+    # a read-back that still has the old fee, and the row rotates.
     "input_cost_per_request",
 )
 

@@ -104,8 +104,9 @@ submission and expired by the campaign's `fired_at` can be repriced. New jobs
 store estimate inputs in `ge_own_key_budget` inside the existing
 `harbor_job_config`, including the trial count. A pledge stored before that
 field still replays when a resubmit only adds it. At launch the worker fetches
-from the original account, recomputes the estimate with one fresh request fee
-per trial, and checks the account ceiling before minting. On acceptance it
+from the original account, recomputes the estimate from the token bound plus
+one fresh request fee per trial, and checks the account ceiling before minting.
+Model calls inside a trial sit outside that bound. On acceptance it
 stores the fresh route prices, that fee on `job_gateway_routes.request_cost`,
 and the revised estimate together.
 Each child of a multi-task pledge stays at or below its admitted estimate,
