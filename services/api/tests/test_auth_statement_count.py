@@ -34,6 +34,8 @@ PROVIDER = workos_provider(SETTINGS)
 def _label(statement: str) -> str:
     """A statement's verb and first table, naming the lock or function it calls."""
     text = " ".join(statement.split())
+    if "score_refresh_queue" in text and "txid_current_if_assigned" in text:
+        return "SELECT score_refresh_queue (txid_current_if_assigned)"
     for marker in ("pg_advisory_xact_lock_shared", "txid_current_if_assigned"):
         if marker in text:
             return marker
@@ -134,8 +136,7 @@ def log(isolated_engine):
     return logged
 
 
-AT_COMMIT_NO_ID = ["txid_current_if_assigned"]
-AT_COMMIT_WITH_ID = ["txid_current_if_assigned", "SELECT score_refresh_queue"]
+AT_COMMIT = ["SELECT score_refresh_queue (txid_current_if_assigned)"]
 
 
 @pytest.mark.parametrize("extra_identities", [0, 2])
@@ -164,7 +165,7 @@ async def test_one_authenticated_request_runs_the_listed_statements(
         "SELECT users FOR KEY SHARE",
         "pg_advisory_xact_lock_shared",
         "SELECT principal, tombstone and capabilities",
-        *AT_COMMIT_WITH_ID,
+        *AT_COMMIT,
     ]
     assert (
         'ORDER BY identities.provider COLLATE "C", identities.subject COLLATE "C"'
@@ -200,7 +201,7 @@ async def test_api_key_authentication_uses_one_checkout(
         "profile_complete": True,
     }
     assert connection_events == ["checkout", "begin"]
-    assert len(statements) == (8 if warm else 11)
+    assert len(statements) == (7 if warm else 10)
 
 
 async def _commit_statements(sessions, log, lock: str | None, end: str) -> list[str]:
@@ -225,16 +226,16 @@ async def _commit_statements(sessions, log, lock: str | None, end: str) -> list[
 @pytest.mark.parametrize(
     ("lock", "end", "expected"),
     [
-        (None, "commit", ["SELECT ?", *AT_COMMIT_NO_ID]),
+        (None, "commit", ["SELECT ?", *AT_COMMIT]),
         (
             "key share",
             "commit",
-            ["SELECT ?", "SELECT users FOR KEY SHARE", *AT_COMMIT_WITH_ID],
+            ["SELECT ?", "SELECT users FOR KEY SHARE", *AT_COMMIT],
         ),
         (
             "advisory",
             "commit",
-            ["SELECT ?", "pg_advisory_xact_lock_shared", *AT_COMMIT_NO_ID],
+            ["SELECT ?", "pg_advisory_xact_lock_shared", *AT_COMMIT],
         ),
         ("key share", "rollback", ["SELECT ?", "SELECT users FOR KEY SHARE"]),
     ],
@@ -242,6 +243,6 @@ async def _commit_statements(sessions, log, lock: str | None, end: str) -> list[
 async def test_the_commit_hook_on_a_transaction_that_wrote_nothing(
     alice, log, lock, end, expected
 ):
-    """A commit runs the score projection's id select, and its queue select when the
-    transaction holds an id; a rollback runs neither."""
+    """A commit runs one score-projection queue select whether or not the transaction
+    holds an id; a rollback runs none."""
     assert await _commit_statements(alice, log, lock, end) == expected

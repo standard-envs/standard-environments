@@ -1587,7 +1587,8 @@ The catalog test's seed (`test_leaderboard_model_catalog.py`) commits its queued
 before it saves a setup, as production's separate requests do. `worker_sessions` share the
 test's transaction id. The run-list `_answer_asks` (`test_run_withheld.py`) therefore
 re-stamps the test's queued rows with `xact_id` 0 before its worker pass, so a worker
-commit's `project_pending` leaves them to the drain. Production's worker runs in its own
+commit's `project_pending` (one select matching `txid_current_if_assigned()`, empty when no
+id is assigned) leaves them to the drain. Production's worker runs in its own
 transaction and never sees them as its own.
 
 ## The pass's timing line

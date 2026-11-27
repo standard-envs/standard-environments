@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/2221-score-commit-hook"
+  at: "2026-11-27T00:47:21.207179Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker-commit paragraph (lines 1587-1592) against score_projection.project_pending (lines 1010-1034, single SELECT matching txid_current_if_assigned()), project_on_commit, and test_auth_statement_count.py. The rest of the note was not read."
+  details: "Noted that project_pending reads the queue for txid_current_if_assigned() in one statement, returning none when no transaction id is assigned."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/2221-score-commit-hook"
+  at: "2026-11-27T00:47:22.858748Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored score projection paragraph (lines 1604-1609) against db/session.py (_project_scores), score_projection.project_on_commit, and score_projection.project_pending (single SELECT matching txid_current_if_assigned()). The rest of the note was not read."
+  details: "Clarified that project_pending reads the queued families for txid_current_if_assigned() in one statement before projecting at commit."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/2221-score-commit-hook"
+  at: "2026-11-27T00:47:24.515813Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched campaigns.md for txid, project_pending, project_on_commit, before_commit, and score_refresh_queue (0 matches), and checked lines 133-139 on score drains at commit; projection timing and locks did not change. The rest of the note was not read."

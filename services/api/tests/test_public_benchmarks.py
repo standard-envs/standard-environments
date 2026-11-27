@@ -77,6 +77,9 @@ async def _listed(session, rewards=REWARDS):
         benchmark.benchmark_id,
         published=True,
     )
+    # Review (#2854), shown invalid: #2831's publish trigger on custom_benchmarks
+    # enqueues member families into score_refresh_queue, so drain before returning.
+    await drain_score_queue(session)
     listing = PublicBenchmark(
         benchmark_id=benchmark.benchmark_id, settings_id=settings.id, listed_by=ADMIN
     )

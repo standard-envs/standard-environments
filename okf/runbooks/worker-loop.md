@@ -1603,7 +1603,9 @@ from it, so a task joining a mapped dataset after it was graded is re-projected 
 (79 such memberships existed by then); a member nobody ran queues nothing. An UPDATE appends only
 when a column the projection reads changed, so lease and progress writes add nothing. A
 `before_commit` listener on SQLAlchemy's `Session` (`ge_api/db/session.py`, calling
-`project_on_commit`) flushes pending writes, then projects those rows before the commit. Per family, in key order,
+`project_on_commit` -> `project_pending`) flushes pending writes, reads the families
+queued for `txid_current_if_assigned()` in one statement (matching none when no
+transaction id is assigned), then projects those rows before the commit. Per family, in key order,
 `lineage_jobs` walks the changed jobs' regrade, agent-retry and stored lineage, and
 `project_family` replaces only those jobs' `trial_outcomes`, `trial_grades`,
 `job_outcomes` and `trial_metric_values` under a per-family advisory lock, then deletes
