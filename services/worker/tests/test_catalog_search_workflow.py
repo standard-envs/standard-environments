@@ -199,25 +199,29 @@ async def test_the_failed_builds_in_a_row_survive_a_continue_as_new(
     assert len(set(builds.runs)) == 2
 
 
-async def test_a_build_cut_by_a_worker_restart_is_run_again() -> None:
+async def test_a_build_cut_by_a_worker_restart_is_run_again(monkeypatch) -> None:
     """A stopping worker cuts the build, which counts as a failed one, so the next
     worker builds again after the failure wait and the gap, and the workflow ends."""
+    # The first build starts on a held server clock, so its gap runs in real time.
+    monkeypatch.setattr(search_workflow, "BUILD_GAP", timedelta(seconds=0.01))
     builds = _Builds()
     builds.gate.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
+        # No cache, so no sticky queue holds a task for the worker that stopped.
         serving: dict[str, Any] = {
             "task_queue": _QUEUE,
             "workflows": [CatalogSearchIndexWorkflow],
             "activities": [builds.run],
+            "max_cached_workflows": 0,
+            "workflow_runner": UnsandboxedWorkflowRunner(),
         }
-        async with Worker(env.client, **serving):
-            handle = await _ask(env.client)
-            await env.sleep(search_workflow.BUILD_GAP)
-            async with asyncio.timeout(10):
+        async with asyncio.timeout(60):
+            async with Worker(env.client, **serving):
+                handle = await _ask(env.client)
                 await builds.arrived.wait()
-        builds.gate.set()
-        async with Worker(env.client, **serving):
-            await handle.result()
+            builds.gate.set()
+            async with Worker(env.client, **serving):
+                await handle.result()
     assert builds.calls == 2
     assert builds.waits()[0] >= 150
 
