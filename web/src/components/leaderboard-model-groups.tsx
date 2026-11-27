@@ -186,30 +186,19 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const shownAt = groupChangedAt(live.updatedAt, Math.max(restQuery.dataUpdatedAt, restQuery.errorUpdatedAt)), shownOwner = JSON.stringify(ownerKey);
   // The stored row taking over from REST's answer shows the same page, unless it was computed after the setup was read.
   const stored = live.updatedAt !== undefined;
-  const [shown, setShown] = useState({
-    owner: "", seen: 0, changedAt: 0, stored: false, summaryAt: 0, settingsAt: 0,
-    refreshSummary: false, refreshSettings: false,
-  });
+  const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0, stored: false });
   if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) {
     const sameOwner = shown.owner === shownOwner, takenOver = stored && !shown.stored && live.updatedAt! <= (summaryQuery.dataUpdatedAt || Infinity);
     const firstRow = (!sameOwner || !shown.seen) && noPage && stored;
     const changed = firstRow || !!(sameOwner && shown.seen && !takenOver);
-    // A definition event may have supplied the settings before its built page arrived.
-    setShown({
-      owner: shownOwner, seen: shownAt, stored, changedAt: changed ? shownAt : 0,
-      summaryAt: summaryQuery.dataUpdatedAt, settingsAt: settingsQuery.dataUpdatedAt,
-      refreshSummary: changed && (firstRow || shown.summaryAt === summaryQuery.dataUpdatedAt),
-      refreshSettings: changed && (firstRow || shown.settingsAt === settingsQuery.dataUpdatedAt),
-    });
+    setShown({ owner: shownOwner, seen: shownAt, stored, changedAt: changed ? shownAt : 0 });
   }
   const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSummary = summaryQuery.refetch;
   useEffect(/** Read the saved setup again when the shown page changes; an open editor re-reads its choices, a closed one on opening. */ () => {
     if (!changedAt) return;
-    if (shown.refreshSummary) void refetchSummary({ cancelRefetch: false });
-    if (shown.refreshSettings) {
-      void queryClient.invalidateQueries({ queryKey: settingsKey, exact: true }, { cancelRefetch: false });
-    }
-  }, [changedAt, refetchSummary, queryClient, settingsKey, shown.refreshSummary, shown.refreshSettings]);
+    void refetchSummary({ cancelRefetch: false });
+    void queryClient.invalidateQueries({ queryKey: settingsKey, exact: true }, { cancelRefetch: false });
+  }, [changedAt, refetchSummary, queryClient, settingsKey]);
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
   const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);

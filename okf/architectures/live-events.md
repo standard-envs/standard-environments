@@ -479,7 +479,9 @@ Community group. Saving the same definition sends no definition wake. A first sa
 send a wake before any page is built. A public dataset setup names the dataset. Personal
 dataset setups name their creator, and custom benchmarks name the owner and current
 explicit grantees. Repeating the same owner and recipient in one transaction sends one
-notice. Share deletion and Edit-to-View downgrade name the old recipient in the transaction
+notice. A custom benchmark member add, drop or version repoint sends the same
+recipient-scoped wake even before the first Model group exists. Reordering alone sends
+none. Share deletion and Edit-to-View downgrade name the old recipient in the transaction
 that changes the grant. The stream delivers no definition or access data. The REST read
 applies the current grant and refuses a removed reader. Private definition saves send
 no open `comparison_definition` or `leaderboard` notice from the save itself.

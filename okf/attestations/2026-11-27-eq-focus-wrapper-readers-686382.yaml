@@ -76,3 +76,63 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the benchmark and comparison references after updating custom-benchmarks.md. No selection decision, score or dataset input changes. Other sections not reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:11.892906Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison subject and membership sections against the append, drop and repoint writers and the batched share query. Confirmed reorder and identical writes send no notice."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:11.892906Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison subject and membership sections against the append, drop and repoint writers and the batched share query. Confirmed reorder and identical writes send no notice."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:12.803580Z"
+  kind: reread
+  status: pass
+  method: "Read the current and historical comparison refresh paragraphs against the recipient subject, empty Model summary, and successive stored or REST page refresh path. The historical selection and Zero authorization rules stay as written."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:13.710767Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides against the expanded custom benchmark sharing block. The block adds the member wake and first-task Create behavior without changing seed import or navigation."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:14.618760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read Live subjects after the comparison membership change. It does not change docs or docs_drafts events. Other sections not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:15.511648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the member/definition mark and repoint batch passages. The comparison metadata wake adds no mark, rebuild, score, or lock acquisition. Other sections not reread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:16.421499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the fork and member ordering passages against append_forks and set_member_order. The member-write wake leaves the builder's lock order and route behavior as written. Other sections not reread."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:53:17.325524Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the benchmark membership and evidence references after the reader wake changed. No corpus membership or evidence result changes. Other sections not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:54:38.029660Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the round conversion and Zero board passages after the comparison metadata refresh change. The campaign snapshot, claim and board rules stay as written. Other sections not reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-11-27T16:54:38.929875Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the prepared read and browser A/B scope after the live metadata change. Historical measurements and unverified boundaries stay as written. Other sections not reread."

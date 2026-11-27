@@ -1567,6 +1567,8 @@ score refresh errors retain the last result with its timestamp and a retry actio
 A saved comparison wakes the owner and current explicit recipients. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader and removes Model group editor access while keeping the read.
+Adding or dropping members or updating their pinned versions wakes the same audience.
+An empty Model setup can then refresh its task count and enable Create model group.
 The public and operator views whose explicit grant the detail cannot identify retain
 their focus refresh.
 A ranked configuration's Details shows its task grades by round with the header and

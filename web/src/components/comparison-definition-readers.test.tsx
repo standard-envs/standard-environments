@@ -8,7 +8,8 @@ import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource } from "@/lib/live-events.test-support";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
-import { ID, page, saved, settings } from "./leaderboard-model-groups.test-support";
+import { modelGroupKey } from "@/data/leaderboard-model-groups";
+import { ID, page, row, saved, settings } from "./leaderboard-model-groups.test-support";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
@@ -68,7 +69,7 @@ function summaryOf(value: ReturnType<typeof settings>) {
 /** Mount the real readers with a query client, authenticated cache provider and controllable HTTP state. */
 function mountReaders({
   initialSettings = settings(), viewer = VIEWER, ownerKind = "custom" as OwnerKind,
-  audience = "custom" as "custom" | "public", includeAnalyze = false, pageBuilding = false,
+  audience = "custom" as "custom" | "public", includeAnalyze = false, pageBuilding = false, initialPageReady,
 }: {
   initialSettings?: ReturnType<typeof settings>;
   viewer?: string;
@@ -76,6 +77,7 @@ function mountReaders({
   audience?: "custom" | "public";
   includeAnalyze?: boolean;
   pageBuilding?: boolean;
+  initialPageReady?: Promise<void>;
 } = {}) {
   let currentSettings = initialSettings;
   let currentPage: Record<string, unknown> = pageBuilding ? { ...page(), building: true } : page();
@@ -99,6 +101,7 @@ function mountReaders({
       return revoked ? jsonResponse({ detail: "Access revoked" }, 403) : jsonResponse(currentSettings);
     }
     if (path.endsWith("/leaderboard/model-groups")) {
+      if (initialPageReady) await initialPageReady;
       return revoked ? jsonResponse({ detail: "Access revoked" }, 403) : jsonResponse(currentPage);
     }
     if (path.endsWith("/leaderboard/groups/summary")) return jsonResponse({ archived: false, groups: [] });
@@ -208,6 +211,21 @@ it("shares one first-save summary read between Leaderboard and Analyze before a 
   await waitFor(() => expect(modelReads(harness, "page")).toBe(pagesAtBuild + 2));
 });
 
+it("enables group creation after the first member wakes an open empty setup", /** A membership wake can refresh the Create gate without a saved page. */ async () => {
+  const harness = mountReaders({ initialSettings: EMPTY_SETTINGS });
+  const create = await screen.findByRole("button", { name: "Create model group" });
+  expect(create).toBeDisabled();
+  const summaries = modelReads(harness, "summary");
+  expect(modelReads(harness, "page")).toBe(0);
+
+  harness.setSettings(settings({ settings_id: null, groups: [], task_ids: [ID], task_count: 1 }));
+  await settleChange([PRIVATE_SUBJECT]);
+
+  await waitFor(() => expect(create).toBeEnabled());
+  expect(modelReads(harness, "summary")).toBe(summaries + 1);
+  expect(modelReads(harness, "page")).toBe(0);
+});
+
 it.each(["rename", "remove"] as const)("re-reads editor settings once when another tab saves a %s", /** An open editor follows the same private definition event as its summary. */ async (change) => {
   const harness = mountReaders();
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -229,6 +247,35 @@ it("does not read editor settings when the editor is closed", /** Closed editors
 
   await settleChange([PRIVATE_SUBJECT]);
   expect(modelReads(harness, "settings")).toBe(settingsBefore);
+});
+
+it("refreshes the summary and open editor after consecutive page-only rebuilds", /** Each completed page can carry a change with no definition notice. */ async () => {
+  const initialPage = Promise.withResolvers<void>();
+  const harness = mountReaders({ initialPageReady: initialPage.promise });
+  await openEditor();
+  initialPage.resolve();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const summaries = modelReads(harness, "summary"), choices = modelReads(harness, "settings");
+  const ownerKey = modelGroupKey("custom", VIEWER, ID, "custom");
+  const now = Date.now.bind(Date);
+  let elapsed = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + elapsed);
+
+  for (const step of [1, 2]) {
+    elapsed = step * 1_000;
+    const name = `Rebuilt model ${step}`;
+    const version = `rebuild-${step}`;
+    harness.setSettings(settings({ version, groups: [{ ...saved, name }] }));
+    harness.setPage(page({ items: [row({ model_group_name: name })] }));
+    await settleChange([LEADERBOARD_SUBJECT]);
+
+    await waitFor(() => {
+      expect(harness.client.getQueryData([...ownerKey, "summary"])).toMatchObject({ version });
+      expect(harness.client.getQueryData([...ownerKey, "settings"])).toMatchObject({ version });
+    });
+    expect(modelReads(harness, "summary")).toBe(summaries + step);
+    expect(modelReads(harness, "settings")).toBe(choices + step);
+  }
 });
 
 it.each([

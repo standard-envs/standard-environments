@@ -81,8 +81,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   });
   // First and last groups cannot rely on a stored page to refresh the list.
   const summaryWake = enabled && revision === null;
-  // Review: the dataset guard applies to the public subject only.
-  // Current custom Standard and Analyze reads subscribe to the recipient subject below.
+  // Review finding (dataset guard hides the custom wake) shown invalid: the guard scopes
+  // the public subject only; both current custom readers subscribe to the recipient subject.
   useLiveSubjects([
     summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
     summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),

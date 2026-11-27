@@ -632,6 +632,11 @@ async def _rewrite_members(
         if isinstance(row, CustomBenchmarkTask) and row.benchmark_id == benchmark_id
     ]:
         session.expunge(stale)
+    if dropped:
+        from ge_api.services.live_changes import notify_comparison_definition
+
+        benchmark = await session.get_one(CustomBenchmark, benchmark_id)
+        await notify_comparison_definition(session, benchmark_id, benchmark=benchmark)
     return dropped
 
 
@@ -792,6 +797,12 @@ async def _append_members(
         )
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    if tasks:
+        from ge_api.services.live_changes import notify_comparison_definition
+
+        await notify_comparison_definition(
+            session, benchmark.benchmark_id, benchmark=benchmark
+        )
 
 
 async def _mark_member_boards(
@@ -912,11 +923,12 @@ async def repoint_members(
         follow_queued_jobs,
     )
     from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.live_changes import notify_comparison_definition
     from ge_api.services.score_projection import project_before_locks
 
-    moved = (
+    moved_benchmarks = (
         await session.scalars(
-            sa.select(CustomBenchmark.benchmark_id)
+            sa.select(CustomBenchmark)
             .join(
                 CustomBenchmarkTask,
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
@@ -931,8 +943,9 @@ async def repoint_members(
             .with_for_update(of=CustomBenchmark)
         )
     ).all()
-    if not moved:
+    if not moved_benchmarks:
         return
+    moved = [benchmark.benchmark_id for benchmark in moved_benchmarks]
     # Queued scores project first (`lock_order.STAGES`): their families, turns and
     # owners lock with the moved owners, so nothing below asks an earlier stage.
     projected, changed = await project_before_locks(session, moved, defer=True)
@@ -968,6 +981,7 @@ async def repoint_members(
     )
     await follow_new_versions(session, [(c, old.task_id) for c in campaigns])
     await follow_comparisons(session, projected)
+    await notify_comparison_definition(session, benchmarks=moved_benchmarks)
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

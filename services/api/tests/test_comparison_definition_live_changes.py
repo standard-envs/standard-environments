@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,15 +15,17 @@ from fastapi import FastAPI, HTTPException, Request
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _digest
+from test_fork_origin import NEW_BENCHMARK, _origin_version
 
 from ge_api.db.tables import CustomBenchmarkTask, Task, User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.deps import get_current_user, get_session
-from ge_api.routers import custom_benchmarks, leaderboard_model_groups
+from ge_api.deps import get_current_user, get_object_storage, get_session
+from ge_api.routers import custom_benchmarks, forks, leaderboard_model_groups
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, readable_subjects
 from ge_api.testing import as_user, seed_dev_users
 from ge_core.ports.identity import Role
+from ge_core.ports.storage import ObjectStorage
 
 GRANTEE = "comparison-definition-grantee"
 GRANTEE_EMAIL = "comparison-grantee@example.test"
@@ -77,7 +80,10 @@ async def _seed_benchmark(
 
 
 def _app(
-    factory: async_sessionmaker[AsyncSession], *, reject_write_commits: bool = False
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    reject_write_commits: bool = False,
+    storage: ObjectStorage | None = None,
 ) -> FastAPI:
     """Mount the real comparison routes with database-backed principals and sessions."""
     app = FastAPI()
@@ -96,6 +102,14 @@ def _app(
         return principal
 
     app.dependency_overrides[get_current_user] = current_user
+    if storage is not None:
+        app.include_router(forks.router)
+
+        def fork_storage() -> ObjectStorage:
+            """Use the same store that holds the committed origin's bundle."""
+            return storage
+
+        app.dependency_overrides[get_object_storage] = fork_storage
     if reject_write_commits:
 
         async def rejecting_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -132,6 +146,7 @@ async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
         heard: asyncio.Queue[str] = asyncio.Queue()
 
         def receive(_connection, _pid, _channel: str, payload: str) -> None:
+            """Queue the notification payload for the test to read."""
             heard.put_nowait(payload)
 
         await raw.add_listener(LIVE_CHANNEL, receive)
@@ -327,6 +342,187 @@ async def test_first_empty_model_setup_notifies_and_its_noop_does_not(isolated_e
             subject.startswith("comparison_definition:")
             for subject in await _sent(factory, heard)
         )
+
+
+async def _create_membership_benchmark(
+    client: httpx.AsyncClient, tasks: Sequence[Task] = ()
+) -> UUID:
+    """Create an owner benchmark with exact task references through the API."""
+    response = await client.post(
+        "/custom-benchmarks",
+        headers=as_user(OWNER),
+        json={
+            **NEW_BENCHMARK,
+            "name": "Member set",
+            "tasks": [
+                {"task_id": str(task.task_id), "digest": task.digest} for task in tasks
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return UUID(response.json()["benchmark_id"])
+
+
+async def _membership_wakes(
+    factory: async_sessionmaker[AsyncSession], heard: asyncio.Queue[str]
+) -> list[str]:
+    """Select comparison notifications from the committed membership transaction."""
+    return [
+        subject
+        for subject in await _sent(factory, heard)
+        if subject.startswith("comparison_definition:")
+    ]
+
+
+async def test_first_fork_member_wakes_empty_model_setup(
+    isolated_engine, bundle_storage: ObjectStorage, tmp_path: Path
+):
+    """The real fork route wakes its owner before any saved Model page can do so."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        await seed_dev_users(session)
+        parent = await _origin_version(session, bundle_storage, tmp_path / "origin")
+        await session.commit()
+    app = _app(factory, storage=bundle_storage)
+    headers = as_user(OWNER)
+
+    async with _client(app) as client:
+        benchmark_id = await _create_membership_benchmark(client)
+        summary_path = (
+            f"/custom-benchmarks/{benchmark_id}/leaderboard/model-groups/summary"
+        )
+        before = await client.get(summary_path, headers=headers)
+        assert before.status_code == 200, before.text
+        assert before.json()["settings_id"] is None
+        assert before.json()["task_count"] == 0
+
+        async with _heard(isolated_engine) as heard:
+            forked = await client.post(
+                "/forks",
+                headers=headers,
+                json={
+                    "task_ids": [str(parent.task_id)],
+                    "benchmark_id": str(benchmark_id),
+                },
+            )
+            assert forked.status_code == 201, forked.text
+            after = await client.get(summary_path, headers=headers)
+            assert after.status_code == 200, after.text
+            assert after.json()["settings_id"] is None
+            assert after.json()["task_count"] == 1
+            assert await _membership_wakes(factory, heard) == [
+                _private_subject(benchmark_id, OWNER)
+            ]
+
+
+@pytest.mark.parametrize("drop", [True, False], ids=["drop", "reorder"])
+async def test_member_order_wakes_only_when_a_member_is_dropped(
+    isolated_engine, bundle_storage: ObjectStorage, tmp_path: Path, drop: bool
+):
+    """A real PUT removes or reorders members, waking only on the removal."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        await seed_dev_users(session)
+        tasks = [
+            await _origin_version(
+                session,
+                bundle_storage,
+                tmp_path / name,
+                name=f"acme/{name}",
+                pusher=OWNER,
+            )
+            for name in ("first", "second")
+        ]
+        await session.commit()
+    app = _app(factory)
+    headers = as_user(OWNER)
+
+    async with _client(app) as client:
+        benchmark_id = await _create_membership_benchmark(client, tasks)
+        path = f"/custom-benchmarks/{benchmark_id}/tasks"
+        before = [str(task.task_id) for task in tasks]
+        asked = before[1:] if drop else before[::-1]
+        async with _heard(isolated_engine) as heard:
+            saved = await client.put(
+                path,
+                headers=headers,
+                json={"task_ids": asked, "expected_task_ids": before},
+            )
+            assert saved.status_code == 200, saved.text
+            members = await client.get(path, headers=headers)
+            assert members.status_code == 200, members.text
+            assert [
+                item["task"]["task_id"] for item in members.json()["items"]
+            ] == asked
+            expected = [_private_subject(benchmark_id, OWNER)] if drop else []
+            assert await _membership_wakes(factory, heard) == expected
+
+
+async def test_fork_update_wakes_each_repointed_benchmark_and_its_audience(
+    isolated_engine, bundle_storage: ObjectStorage, tmp_path: Path
+):
+    """An update moves both pins and wakes each benchmark's own audience."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        await seed_dev_users(session)
+        session.add(User(user_id=GRANTEE, role=Role.CONTRIBUTOR, email=GRANTEE_EMAIL))
+        parent = await _origin_version(session, bundle_storage, tmp_path / "v1")
+        await session.commit()
+    app = _app(factory, storage=bundle_storage)
+    headers = as_user(OWNER)
+
+    async with _client(app) as client:
+        forked = await client.post(
+            "/forks",
+            headers=headers,
+            json={"task_ids": [str(parent.task_id)], "new_benchmark": NEW_BENCHMARK},
+        )
+        assert forked.status_code == 201, forked.text
+        fork_id = forked.json()["forks"][0]["task_id"]
+        benchmark_id = UUID(forked.json()["benchmark"]["benchmark_id"])
+        async with factory() as session:
+            old_fork = await session.get_one(Task, UUID(fork_id))
+            newer = await _origin_version(
+                session, bundle_storage, tmp_path / "v2", text="Updated instructions."
+            )
+            assert newer.version == 2
+            await session.commit()
+        second_id = await _create_membership_benchmark(client, [old_fork])
+        granted = await client.put(
+            f"/custom-benchmarks/{second_id}/shares",
+            headers=headers,
+            json={"email": GRANTEE_EMAIL, "can_edit": False},
+        )
+        assert granted.status_code == 204, granted.text
+
+        async with _heard(isolated_engine) as heard:
+            updated = await client.post(
+                f"/forks/{fork_id}/update", headers=headers, json={"to_version": 2}
+            )
+            assert updated.status_code == 201, updated.text
+            updated_id = updated.json()["task_id"]
+            assert updated_id != fork_id
+            for moved_id in (benchmark_id, second_id):
+                members = await client.get(
+                    f"/custom-benchmarks/{moved_id}/tasks", headers=headers
+                )
+                assert members.status_code == 200, members.text
+                assert [
+                    item["task"]["task_id"] for item in members.json()["items"]
+                ] == [updated_id]
+            assert sorted(await _membership_wakes(factory, heard)) == sorted(
+                [
+                    _private_subject(benchmark_id, OWNER),
+                    _private_subject(second_id, OWNER),
+                    _private_subject(second_id, GRANTEE),
+                ]
+            )
 
 
 @pytest.mark.parametrize("change", ["delete", "downgrade"])

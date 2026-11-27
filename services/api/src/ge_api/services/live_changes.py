@@ -125,29 +125,35 @@ async def notify_leaderboard_pages(
 
 async def notify_comparison_definition(
     session: AsyncSession,
-    owner_id: UUID,
+    owner_id: UUID | None = None,
     *,
     public: bool = False,
     recipients: Iterable[str] = (),
     benchmark: CustomBenchmark | None = None,
+    benchmarks: Iterable[CustomBenchmark] = (),
 ) -> None:
-    """Queue a definition wake for its public dataset or explicit account audience;
+    """Queue wakes for a public dataset or the affected owners and their recipients;
     Postgres folds identical notices within the caller's transaction."""
-    subject = f"comparison_definition:{owner_id}"
     if public:
-        subjects = [subject]
+        subjects = [f"comparison_definition:{owner_id}"] if owner_id is not None else []
     else:
-        audience = set(recipients)
-        if benchmark is not None:
-            audience.add(benchmark.owner_id)
-            audience.update(
-                await session.scalars(
-                    sa.select(CustomBenchmarkShare.user_id).where(
-                        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
-                    )
-                )
+        rows = (benchmark, *benchmarks) if benchmark is not None else benchmarks
+        audiences = {row.benchmark_id: {row.owner_id} for row in rows}
+        if audiences:
+            shares = await session.execute(
+                sa.select(
+                    CustomBenchmarkShare.benchmark_id, CustomBenchmarkShare.user_id
+                ).where(CustomBenchmarkShare.benchmark_id.in_(audiences))
             )
-        subjects = [f"{subject}:{recipient}" for recipient in sorted(audience)]
+            for benchmark_id, user_id in shares:
+                audiences[benchmark_id].add(user_id)
+        if owner_id is not None:
+            audiences.setdefault(owner_id, set()).update(recipients)
+        subjects = [
+            f"comparison_definition:{benchmark_id}:{user_id}"
+            for benchmark_id, users in sorted(audiences.items())
+            for user_id in sorted(users)
+        ]
     if subjects:
         changes = (
             sa.func.unnest(sa.cast(subjects, sa.ARRAY(sa.Text)))
