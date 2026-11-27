@@ -503,8 +503,8 @@ def withheld_runs(
     )
     reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
     refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
-    # One lateral row per asked run; as a plain filter Postgres may hash the rule over
-    # every trial. Its EXISTS clauses `.correlate(RunListRow)` since it has no FROM.
+    # `limit(1)` keeps Postgres from pulling this lateral up into a filter, where it may
+    # hash the rule over every trial. It has no FROM, so its EXISTS clauses correlate.
     rule = (
         sa.select(sa.or_(refused, narrowed_row()).label("withheld"))
         .correlate(RunListRow, JobSubmission)
@@ -553,6 +553,8 @@ def narrowed_row() -> sa.ColumnElement[bool]:
     purged = sa.exists().where(ran.job_id == Trial.job_id, ran.purged_at.is_not(None))
     # `run_list_rows._readers` is None, so the row holds the reward, only while this is.
     everyone_reads = sa.and_(public_task_trial_clause(), ~purged)
+    # Review finding (`hidden_reward` needs `.correlate(RunListRow)`) shown invalid: it
+    # names no `RunListRow` column, and `shown` correlates itself, so no FROM is added.
     hidden_reward = sa.exists().where(Trial.trial_id.in_(shown), ~everyone_reads)
     # A part's reward is stale once `run_list_rows._readers` drops its part: share and
     # evidence parts on an owner-only trial, share and submitter parts on a purge.
