@@ -1,0 +1,6 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T22:47:39.684165Z"
+  kind: reread
+  status: pass
+  method: "Re-read the dispatcher, Sweep registry, and batch-status removal section against schedules.py, ReconcileWorkflow, and reconcile_relay_lapses; the relay-lapses row remains one of six unconditional rows and the remote-lane reconcile remains the batched recovery."
