@@ -1289,6 +1289,59 @@ async def test_a_dropped_connection_at_the_gate_still_saves_the_admin_edit(
     assert returned == []
 
 
+async def test_a_failed_check_whose_rollback_also_fails_still_saves_the_admin_edit(
+    api_app, client, committed, monkeypatch
+) -> None:
+    """The gate read raises and so does the rollback after it: the save still answers
+    200, the member edit stays stored, and nothing is returned."""
+    factory, fork = committed.factory, committed.fork
+    benchmark_id = await _published_with(client, fork)
+    real_return_removed_forks = fork_run_returns.return_removed_forks
+
+    def broken_check():
+        """The gate's publication query fails before it reaches the database."""
+        raise RuntimeError("database read timed out")
+
+    async def broken_rollback():
+        """The rollback after the failed check fails too."""
+        raise RuntimeError("database connection lost")
+
+    async def fail_then_return(session, principal, storage, benchmark, task_ids):
+        """Make this request's rollback raise, then run the real return."""
+        monkeypatch.setattr(session, "rollback", broken_rollback)
+        await real_return_removed_forks(
+            session, principal, storage, benchmark, task_ids
+        )
+
+    monkeypatch.setattr(fork_run_returns, "public_benchmark", broken_check)
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.return_removed_forks", fail_then_return
+    )
+    # Errors come back as a status, so a failed save fails at the 200 assertion.
+    answering = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=answering, base_url="http://testserver"
+    ) as http:
+        saved = await http.put(
+            f"/custom-benchmarks/{benchmark_id}/tasks",
+            json={"task_ids": [], "expected_task_ids": [str(fork.task_id)]},
+            headers=as_user(CURATOR),
+        )
+
+    assert saved.status_code == 200, saved.text
+    async with factory() as fresh:
+        left = list(
+            await fresh.scalars(
+                sa.select(CustomBenchmarkTask.task_id).where(
+                    CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+                )
+            )
+        )
+        returned = list(await fresh.scalars(sa.select(TaskRunReturn.fork_task_id)))
+    assert left == []
+    assert returned == []
+
+
 async def test_a_refused_drop_of_a_returned_fork_is_logged_as_still_returned(
     client, session, library, caplog
 ) -> None:
