@@ -896,3 +896,62 @@ async def test_sweep_wide_admission_refusal_stops_sweep_once_without_retrial(
     assert sweep is not None
     assert sweep.status == "stopped"
     assert sweep.stop_reason == "gcpbatch refused at submit: missing estate"
+
+
+async def test_switching_admins_to_everyone_stops_sweep_on_other_admins_key(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Switching Admins to Everyone stops a sweep still billing another user's key."""
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings
+    from ge_api.services.harbor_checks import PICK_PLUGIN, record_harbor_checks
+    from ge_core.ports.identity import Role
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    other_admin_id = f"admin-two-{uuid4().hex[:8]}"
+    session.add(User(user_id=other_admin_id, role=Role.ADMIN, display_name="Admin Two"))
+    await session.flush()
+
+    shared_cred = await _claude(session, other_admin_id, pick=False)
+    await _claude(session, users["admin"])
+    assert shared_cred.credential_id is not None
+
+    settings_row = PluginSettings(
+        plugin=PICK_PLUGIN,
+        launch=PluginLaunch.ADMINS.value,
+        agent="claude-code",
+        model="anthropic/claude-sonnet-5-5",
+        picked_model="claude-sonnet-5-5",
+        credential_id=shared_cred.credential_id,
+        agent_options={},
+    )
+    session.add(settings_row)
+    dataset_id, _ = await _benchmark(session, count=2)
+    await session.commit()
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    settings_row.launch = PluginLaunch.EVERYONE.value
+    await session.commit()
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None
+    assert sweep.status == "stopped"
+    assert sweep.stop_reason is not None
+    assert "personal" in sweep.stop_reason.lower()
+    assert len(await _jobs(session)) == 1

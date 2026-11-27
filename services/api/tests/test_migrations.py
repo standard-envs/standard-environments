@@ -6954,7 +6954,7 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                     ),
                     {"older": older_job},
                 ).one()
-                assert older_state[0] == "cancelled"
+                assert older_state[0] == "pending"
                 assert older_state[1] is not None
         finally:
             engine.dispose()

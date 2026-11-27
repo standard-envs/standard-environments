@@ -28,10 +28,15 @@ BEGIN
     IF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;
     IF r.task_id IS NOT NULL THEN
         FOR sweep_source_id IN
-            SELECT DISTINCT s.source_id
+            SELECT s.source_id
             FROM harbor_check_sweeps s
             WHERE s.status = 'running'
               AND s.task_ids @> ARRAY[r.task_id]
+            UNION
+            SELECT s.source_id
+            FROM harbor_check_sweeps s
+            WHERE s.status = 'cancelled'
+              AND s.current_job_id = r.job_id
         LOOP
             PERFORM pg_notify(
                 'ge_live_changes', 'harbor_sweep:' || sweep_source_id::text

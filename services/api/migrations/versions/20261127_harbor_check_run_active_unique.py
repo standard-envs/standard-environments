@@ -73,12 +73,7 @@ WHERE h.job_id = ranked.job_id
     op.execute(
         """
 UPDATE job_submissions j
-SET status = CASE WHEN j.status = 'pending' THEN 'cancelled' ELSE j.status END,
-    finished_at = CASE
-        WHEN j.status = 'pending' THEN COALESCE(j.finished_at, NOW())
-        ELSE j.finished_at
-    END,
-    cancel_requested_at = COALESCE(j.cancel_requested_at, NOW())
+SET cancel_requested_at = COALESCE(j.cancel_requested_at, NOW())
 FROM harbor_check_runs h
 WHERE j.job_id = h.job_id
   AND h.active IS FALSE

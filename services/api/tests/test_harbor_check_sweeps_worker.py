@@ -743,16 +743,49 @@ async def test_reconcile_bounds_ready_sweeps_by_page_size(
         assert job is not None
         job.status = RunStatus.FAILED
         sweeps.append(sweep)
-    await session.flush()
+    await session.commit()
 
-    first_pass = await reconcile_harbor_check_sweeps(
-        session, api_app.state.services, page_size=2
+    failing_sweep_id = sweeps[0].sweep_id
+    real_advance = advance_harbor_check_sweep
+
+    async def fail_first(
+        s, services, ended_job_id, *, sweep_id=None, runtime=None
+    ) -> int:
+        """Fail advancing the oldest sweep so later pages must still be visited."""
+        if sweep_id == failing_sweep_id:
+            raise RuntimeError("transient oldest-sweep failure")
+        return await real_advance(
+            s, services, ended_job_id, sweep_id=sweep_id, runtime=runtime
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.advance_harbor_check_sweep",
+        fail_first,
     )
-    assert first_pass == 2
-    second_pass = await reconcile_harbor_check_sweeps(
-        session, api_app.state.services, page_size=2
+    page_sizes: list[int] = []
+    real_execute = session.execute
+
+    async def spy_execute(statement, *args, **kwargs):
+        """Record any LIMIT clauses applied to ready-sweep queries."""
+        if "harbor_check_sweeps" in str(statement):
+            limit_clause = getattr(statement, "_limit_clause", None)
+            if limit_clause is not None and hasattr(limit_clause, "value"):
+                page_sizes.append(limit_clause.value)
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy_execute)
+    moved = await reconcile_harbor_check_sweeps(
+        session,
+        api_app.state.services,
+        session_factory=api_app.state.sessionmaker,
+        page_size=2,
     )
-    assert second_pass == 1
-    for sweep in sweeps:
-        refreshed = await session.get(HarborCheckSweep, sweep.sweep_id)
-        assert refreshed is not None and refreshed.next_index == 1
+    assert moved == 2
+    assert page_sizes == [2, 2, 2]
+    async with api_app.state.sessionmaker() as verify:
+        s0 = await verify.get(HarborCheckSweep, sweeps[0].sweep_id)
+        s1 = await verify.get(HarborCheckSweep, sweeps[1].sweep_id)
+        s2 = await verify.get(HarborCheckSweep, sweeps[2].sweep_id)
+        assert s0 is not None and s0.next_index == 0
+        assert s1 is not None and s1.next_index == 1
+        assert s2 is not None and s2.next_index == 1

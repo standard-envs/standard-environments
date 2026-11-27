@@ -404,12 +404,16 @@ async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Pri
                 "an admin withdrew the credential this sweep was queued with"
             )
         return presser
+    if sweep.submitted_by != sweep.pressed_by:
+        raise _SweepStop(
+            "Harbor checks switched to personal credentials since this sweep began"
+        )
     credential = (
         await session.get(UserCredential, sweep.credential_id)
         if sweep.credential_id is not None
         else None
     )
-    if credential is None or credential.user_id != sweep.submitted_by:
+    if credential is None or credential.user_id != sweep.pressed_by:
         raise _SweepStop(
             "the credential this sweep was queued with is no longer available"
         )
@@ -680,17 +684,6 @@ async def reconcile_harbor_check_sweeps(
     if deployed is not None:
         filters.append(JobSubmission.deployment == deployed)
         cancel_filters.append(JobSubmission.deployment == deployed)
-    rows = (
-        await session.execute(
-            sa.select(HarborCheckSweep.sweep_id, HarborCheckSweep.current_job_id)
-            .join(
-                JobSubmission, JobSubmission.job_id == HarborCheckSweep.current_job_id
-            )
-            .where(*filters)
-            .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
-            .limit(effective_page_size)
-        )
-    ).all()
 
     moved = 0
     after: tuple[datetime, UUID] | None = None
@@ -728,41 +721,70 @@ async def reconcile_harbor_check_sweeps(
             break
         after = (page_rows[-1][1], page_rows[-1][2])
 
-    if not rows:
-        return moved
-
-    resolved_runtime = runtime or (
-        await runtime_factory() if runtime_factory is not None else SweepRuntime()
-    )
-    if session_factory is None:
-        for sweep_id, job_id in rows:
-            moved += await advance_harbor_check_sweep(
-                session,
-                services,
-                job_id,
-                sweep_id=sweep_id,
-                runtime=resolved_runtime,
+    resolved_runtime: SweepRuntime | None = None
+    ready_after: tuple[datetime, UUID] | None = None
+    while True:
+        ready_filters = list(filters)
+        if ready_after is not None:
+            ready_filters.append(
+                sa.tuple_(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
+                > ready_after
             )
-        return moved
-
-    for sweep_id, job_id in rows:
-        async with session_factory() as sweep_session:
-            try:
-                advanced = await advance_harbor_check_sweep(
-                    sweep_session,
+        rows = (
+            await session.execute(
+                sa.select(
+                    HarborCheckSweep.sweep_id,
+                    HarborCheckSweep.current_job_id,
+                    HarborCheckSweep.created_at,
+                )
+                .join(
+                    JobSubmission,
+                    JobSubmission.job_id == HarborCheckSweep.current_job_id,
+                )
+                .where(*ready_filters)
+                .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
+                .limit(effective_page_size)
+            )
+        ).all()
+        if not rows:
+            break
+        if resolved_runtime is None:
+            resolved_runtime = runtime or (
+                await runtime_factory()
+                if runtime_factory is not None
+                else SweepRuntime()
+            )
+        if session_factory is None:
+            for sweep_id, job_id, _ in rows:
+                moved += await advance_harbor_check_sweep(
+                    session,
                     services,
                     job_id,
                     sweep_id=sweep_id,
                     runtime=resolved_runtime,
                 )
-                await sweep_session.commit()
-            except Exception:  # noqa: BLE001 -- keep isolated sweeps advancing
-                logger.exception(
-                    "Harbor checks sweep reconcile failed for %s", sweep_id
-                )
-                await sweep_session.rollback()
-            else:
-                moved += advanced
+        else:
+            for sweep_id, job_id, _ in rows:
+                async with session_factory() as sweep_session:
+                    try:
+                        advanced = await advance_harbor_check_sweep(
+                            sweep_session,
+                            services,
+                            job_id,
+                            sweep_id=sweep_id,
+                            runtime=resolved_runtime,
+                        )
+                        await sweep_session.commit()
+                    except Exception:  # noqa: BLE001 -- keep isolated sweeps advancing
+                        logger.exception(
+                            "Harbor checks sweep reconcile failed for %s", sweep_id
+                        )
+                        await sweep_session.rollback()
+                    else:
+                        moved += advanced
+        if len(rows) < effective_page_size:
+            break
+        ready_after = (rows[-1][2], rows[-1][0])
     return moved
 
 

@@ -391,3 +391,80 @@ async def test_external_check_does_not_notify_finished_sweeps(
 
     assert f"harbor_sweep:{finished.source_id}" not in heard
     assert f"harbor_sweep:{ext.source_id}" in heard
+
+
+async def test_cancelled_sweep_notifies_when_its_inflight_check_finishes(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Cancelling a sweep still wakes when its in-flight Harbor check finishes."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.harbor_check_sweeps import (
+        cancel_harbor_check_sweep,
+        start_harbor_check_sweep,
+    )
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"cancel-live-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="CancelLive"))
+        await seed.flush()
+        await _claude(seed, owner)
+        task = Task(
+            task_id=uuid4(),
+            org="clive-org",
+            name=f"clive-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"clive-{uuid4()}"),
+            archive_digest=_digest(f"clive-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Cancel live",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Cancel Live BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([task, bm])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as s:
+        sweep = await start_harbor_check_sweep(
+            s,
+            api_app.state.services,
+            principal,
+            source=SweepSource("custom", bm.benchmark_id),
+            tasks=[task],
+            estimated_usd=0.10,
+        )
+        await s.commit()
+        assert sweep.current_job_id is not None
+        inflight_job_id = sweep.current_job_id
+        await cancel_harbor_check_sweep(s, principal, sweep)
+
+    heard: list[str] = []
+    async with isolated_engine.connect() as listener_conn:
+        raw = (await listener_conn.get_raw_connection()).driver_connection
+        await raw.add_listener(
+            "ge_live_changes", lambda _c, _p, _ch, payload: heard.append(payload)
+        )
+        async with factory() as rec:
+            await record_harbor_checks(
+                rec, inflight_job_id, run_status=RunStatus.CANCELLED, output_dir=None
+            )
+            await rec.commit()
+        await listener_conn.execute(sa.text("SELECT 1"))
+
+    assert f"harbor_sweep:{sweep.source_id}" in heard
