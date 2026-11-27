@@ -28,6 +28,7 @@ from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+from workflow_timeline import timeline
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
@@ -43,7 +44,7 @@ from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.service import GatewayCleanupRefused, JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.gateway_cleanup import GatewayCleanupWorkflow
-from ge_worker.workflows.retry import FIRST_FAILURE_WAIT, THREE_ATTEMPTS
+from ge_worker.workflows.retry import THREE_ATTEMPTS
 
 SETTINGS = TemporalSettings(control_task_queue="gateway-cleanup-test")
 #: A scripted answer: the pass raises a non-retryable error, as a refused step does.
@@ -60,7 +61,6 @@ class Passes:
         self.calls = 0
         self.versioned_calls: list[bool] = []
         self.runs: list[str | None] = []
-        self.started: list[float] = []
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
@@ -72,7 +72,6 @@ class Passes:
         self.calls += 1
         self.versioned_calls.append(request is not None)
         self.runs.append(activity.info().workflow_run_id)
-        self.started.append(activity.info().started_time.timestamp())
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         self.arrived.set()
         await self.gate.wait()
@@ -84,12 +83,6 @@ class Passes:
         if request is not None:
             return {"refused": [], "retained": [], "completed": 0}
         return None
-
-    def waits(self) -> list[float]:
-        """Seconds between one pass's start and the next, on the workflow's clock."""
-        return [
-            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
-        ]
 
 
 def _version(
@@ -474,17 +467,21 @@ async def test_a_pass_out_of_tries_waits_and_runs_again() -> None:
     again, and that clean pass ends the run."""
     passes = Passes([], failures=THREE_ATTEMPTS.maximum_attempts)
     async with _running(passes) as client:
-        await _result(await _ask(client))
+        run = await _ask(client)
+        await _result(run)
+        steps = await timeline(client, run.id)
     assert passes.calls == THREE_ATTEMPTS.maximum_attempts + 1
-    assert passes.waits()[-1] == FIRST_FAILURE_WAIT.total_seconds()
+    assert steps == ["pass", "30", "fired", "pass"]
 
 
 async def test_the_wait_doubles_per_refused_pass() -> None:
     """A refused pass waits 30 s, the next 60 s, and a clean pass ends the run."""
     passes = Passes([REFUSED, REFUSED, True])
     async with _running(passes) as client:
-        await _result(await _ask(client))
-    assert passes.waits() == [30, 60]
+        run = await _ask(client)
+        await _result(run)
+        steps = await timeline(client, run.id)
+    assert steps == ["pass", "30", "fired", "pass", "60", "fired", "pass"]
 
 
 async def test_cancelling_the_cleanup_during_a_pass_ends_it() -> None:
@@ -532,8 +529,14 @@ async def test_the_refused_passes_in_a_row_survive_a_continue_as_new(
     )
     passes = Passes([REFUSED, REFUSED, REFUSED, True])
     async with _running(passes, unsandboxed=True) as client:
-        await _result(await _ask(client))
-    assert passes.waits() == [30, 60, 120]
+        run = await _ask(client)
+        await _result(run)
+        steps = await timeline(client, run.id)
+    assert steps == [
+        *["pass", "30", "fired", "pass", "60", "fired"],
+        "continued",
+        *["pass", "120", "fired", "pass"],
+    ]
     assert len(set(passes.runs)) == 2
 
 
@@ -586,8 +589,9 @@ async def test_an_open_legacy_run_adopts_the_versioned_pass(monkeypatch) -> None
         async with Worker(env.client, **workflow_worker):
             passes.gate.set()
             await _result(run)
+        steps = await timeline(env.client, run.id)
     assert passes.versioned_calls == [False, True, True]
-    assert passes.waits() == [30, 60]
+    assert steps == ["pass", "30", "fired", "pass", "60", "fired", "pass"]
 
 
 async def test_asks_arriving_during_passes_end_the_run_on_the_servers_suggestion() -> (
