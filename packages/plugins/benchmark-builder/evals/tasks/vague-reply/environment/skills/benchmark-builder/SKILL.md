@@ -75,12 +75,14 @@ is above 0. The build writes exactly the list shown.
 
 - `refused` or `stale` items were left out. Tell the user which and why; a stale item may
   name the version that replaced it, which you can offer in a new list.
-- A `refused` status names its `reason`. `name_taken` needs another name from the user.
-  `not_confirmed` means the list was stored this turn, so end the turn and ask. `replaced`
-  means a later list exists, named by `latest`, and only a yes to that list builds it.
-  `deleted` means the benchmark is gone, and a new list builds a new one. `archived` means
-  it takes no edits, so tell the user. `nothing_left` means no task on the list can be
-  added; nothing was written, and `picks` says why for each, so show a new list.
+- A `refused` status, which `show_picks` can answer too, names its `reason`. `name_taken`
+  needs another name from the user. `not_confirmed` means the list was stored this turn, so
+  end the turn and ask. `replaced` means a later list exists, named by `latest`, and only a
+  yes to that list builds it. `deleted` means the benchmark is gone, and a new list builds
+  a new one. `archived` means it takes no edits, so tell the user. `published` means it
+  changes on its page, and this chat builds no other benchmark, so tell the user.
+  `nothing_left` means no task on the list can be added; nothing was written, and `picks`
+  says why for each, so show a new list.
 - A `conflict` means the benchmark changed on its page. Describe what was added and
   removed, and ask which side wins. Then show a new list that keeps or drops those tasks
   with `keep`, and pass `member_digest` as `settles`.

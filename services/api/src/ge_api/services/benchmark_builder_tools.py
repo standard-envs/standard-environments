@@ -565,6 +565,11 @@ class BuilderTools:
         if not ids and not keep:
             raise HTTPException(422, "A list needs at least one task")
         built = self.conversation.built_benchmark_id
+        # The build's benchmark check, so its refusal comes before the user's yes.
+        if built is not None:
+            held = await self._editable(built)
+            if isinstance(held, dict):
+                return held
         members = await self._members(built) if keep and built else {}
         strangers = [str(task_id) for task_id in keep if task_id not in members]
         if strangers:
@@ -727,6 +732,24 @@ class BuilderTools:
             return dict(zip(remaining, batch.forks, strict=True)), refused
         return {}, refused
 
+    async def _editable(self, benchmark_id: UUID) -> CustomBenchmark | dict[str, Any]:
+        """The chat's benchmark if a chat can still change it, or the refusal."""
+        try:
+            benchmark = await load_owned(self.db, self.principal, benchmark_id)
+        except CustomBenchmarkNotFound:
+            return _refused("deleted")
+        if benchmark.archived_at or benchmark.deletion_started_at:
+            return _refused("archived")
+        # Admins included: a build writes only private benchmarks (`build_benchmark`).
+        # Review finding shown invalid (pre-push, 2026-11-27): without this check no
+        # admin build here finished, as `validate_fields` refused the live "public".
+        if is_published(benchmark):
+            return _refused(
+                "published",
+                detail="A published benchmark changes on its page, not in chat.",
+            )
+        return benchmark
+
     async def _target(
         self,
         lists: list[TaskQaProposal],
@@ -750,30 +773,21 @@ class BuilderTools:
                 return _refused("name_taken", name=details.name)
             self.conversation.built_benchmark_id = benchmark.benchmark_id
             return benchmark
-        try:
-            benchmark = await load_owned(self.db, self.principal, built)
-        except CustomBenchmarkNotFound:
-            return _refused("deleted")
-        if benchmark.archived_at or benchmark.deletion_started_at:
-            return _refused("archived")
-        # Admins included: a build writes only private benchmarks (`build_benchmark`).
-        if is_published(benchmark):
-            return _refused(
-                "published",
-                detail="A published benchmark changes on its page, not in chat.",
-            )
+        existing = await self._editable(built)
+        if isinstance(existing, dict):
+            return existing
         name = (await self._revised(lists, listing, built)).name
-        if name != benchmark.name:
+        if name != existing.name:
             taken = await self.db.scalar(
                 sa.select(CustomBenchmark.benchmark_id).where(
-                    CustomBenchmark.owner_id == benchmark.owner_id,
+                    CustomBenchmark.owner_id == existing.owner_id,
                     CustomBenchmark.name == name,
                     CustomBenchmark.archived_at.is_(None),
                 )
             )
             if taken is not None:
                 return _refused("name_taken", name=name)
-        return benchmark
+        return existing
 
     async def _page_edit(
         self,
