@@ -491,13 +491,18 @@ CODEX_HOME="$HOME/.codex-platform" codex -c 'cli_auth_credentials_store="file"' 
 
 then import `~/.codex-platform/auth.json` on the credentials page, or with
 `ge-ingest credentials import`, which takes a sign-in only from that file and from
-`~/.codex/auth.json` only an API key. The command saves to `dev-contributor`
-(`GE_SECRETS__DEFAULT_USER_ID`), so pass `--as-user <user id>` when you sign in to
-the app as anyone else, such as through WorkOS. The laptop CLI keeps `~/.codex` and
-never rotates the platform's token. Delete
-`~/.codex-platform` once its `auth.json` is imported, since a Codex run in that
-home would refresh and sign the imported copy out. Before signing in again,
-delete the folder if it is still there.
+`~/.codex/auth.json` only an API key. The command also imports Claude Code's
+short-lived sign-in, described below, and has no flag to leave it out, so once a
+`claude setup-token` token is saved, import the Codex file on the credentials page
+instead. It prints a line for each credential it finds, with the reason beneath any it
+refused, already holds, or could not read from a file or the keychain, and exits 2 when
+one was refused or could not be read. The command saves to `dev-contributor` (`GE_SECRETS__DEFAULT_USER_ID`), so
+pass `--as-user <user id>` when you sign in to the app as anyone else, such as
+through WorkOS. The laptop CLI keeps `~/.codex` and never rotates the platform's
+token. Delete `~/.codex-platform` once its `auth.json` is imported, since a Codex
+run in that home would refresh and sign the imported copy out. To sign in again,
+delete the folder if it is still there, repeat these steps, and replace the saved
+secret with Edit on the credentials page.
 
 An imported Claude Code token has the same failure with no refresh path at
 all: `ge-ingest credentials import` takes `claudeAiOauth.accessToken`, which

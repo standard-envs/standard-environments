@@ -1,0 +1,76 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T20:57:06.906638Z"
+  kind: reread
+  status: pass
+  method: "Read the import passage (lines 336-352) against credential_import.py (_parse, _load, _read_codex, _discover_codex, _discover_claude, import_credentials) and cli.py _run_credentials_import (notice condition, detail statuses, exit code)."
+  details: "An unreadable Codex or Claude file or keychain entry is now reported unreadable with its reason and the command exits 2; the laptop file is read only when the platform file has no key; the notice wording says unless a sign-in is already saved."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T20:57:08.142397Z"
+  kind: reread
+  status: pass
+  method: "Read the Codex import paragraph (lines 486-503) against ge-ingest credentials import --help (no provider flag), _discover_claude, and the Settings guide's sign-in-again sentence in settings-credentials.json."
+  details: "Says the CLI also imports the short-lived Claude sign-in with no flag to skip it, so use the credentials page once a setup-token is saved; signing in again now ends with replacing the saved secret with Edit, as the Settings guide says."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T20:57:09.274705Z"
+  kind: reread
+  status: pass
+  method: "Read the guide-reader passage (lines 316-333) against scripts/run_touched_tests.py GUIDE_FILES, SHARED_GUARD_INPUTS, _shared_guard_readers and admitted, and test_docs_seed.py's SEED_MEDIA use."
+  details: "test_docs_seed.py's guard row also matches docs_seed/media/*, so a guide video edit selects it; a guard row still does not take a path off the no test surface line."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T20:57:10.366753Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched adr-0009-explicit-credential-retry.md for credential_import, credentials import, absent, unreadable and exit: no match; the ADR body was not reread."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T21:29:41.456361Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the credential-import paragraph after narrowing its keychain claim: _keychain_blob returns None for a missing security binary, an OSError or timeout, or any nonzero exit, and _discover_claude then loads CLAUDE_CREDENTIALS_FILE; _parse reports a keychain entry that is not a JSON object as unreadable."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T21:50:44.956797Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the credential-import paragraph after the keychain change: _keychain_blob reads security's output as bytes, returns None without security or on exit 44 (SECURITY_ITEM_NOT_FOUND), and raises ValueError with security's stderr, the OSError or the timeout otherwise; _discover_claude then loads CLAUDE_CREDENTIALS_FILE and reports the failed lookup only when that file is missing; _decode reports a non-UTF-8 entry."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:05:08.294165Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the ge-ingest credentials import paragraph against _run_credentials_import: it prints one line per outcome, prints the detail line beneath refused, already-present and unreadable outcomes, and returns 2 when report.refused or report.unreadable is non-zero."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:20:42.471664Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the credential-import paragraph against _run_credentials_import and import_credentials: an Unreadable candidate is reported before the dry-run skip, so --dry-run also exits 2; before this branch a run with only unreadable files had no outcomes and returned 1 after printing no importable credentials found, else 0."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:34:46.895029Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the guide-guard paragraph against SHARED_GUARD_INPUTS and test_published_guides_serve_every_checked_in_media_file: the row matches docs_seed/media/*, and the test now fetches every SEED_MEDIA file whose suffix is in SEED_MEDIA_TYPES, videos from /docs/videos and images from /docs/images; before, it fetched only next(glob('*.mp4'))."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:37:19.067682Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the seed-media paragraph against docs_seed.py (SEED_MEDIA, SEED_MEDIA_TYPES, the import's CAS put and DocImage row) and test_published_guides_serve_every_checked_in_media_file, which publishes via /docs/seed/update and fetches each SEED_MEDIA file from /docs/videos or /docs/images by its type."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:40:55.972868Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the keychain paragraph against _discover_claude: a failed lookup (ValueError from _keychain_blob) now stays in the result unless the credentials file yields a claudeAiOauth accessToken, and sits beside the file's own unreadable row when _load raises; before, a file that parsed with no token returned []."

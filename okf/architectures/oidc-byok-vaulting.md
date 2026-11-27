@@ -340,12 +340,23 @@ grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI r
 Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.json` too
 (`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before.
 When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
-(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in. It reads
-each file as UTF-8 whatever the host locale, and a Codex or Claude credentials file it cannot
-read, decode as UTF-8 or parse counts as absent, so the other files still import. When no
-Codex sign-in comes back, because the platform file is missing, unreadable or holds none, the
-import prints a line naming that file, and a run that finds nothing names all three files it
-read. An expired access token on a refreshable sign-in reports
+(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in, and it
+reads that file only then. It reads each file as UTF-8 whatever the host locale. Since
+2026-11-27 it reports `unreadable`, with the reason, for a Codex or Claude credentials file
+it cannot read, decode as UTF-8 or parse as a JSON object, and for a Claude keychain entry
+that is not UTF-8 or not a JSON object. The other files still import, and the command exits
+2, as it does for a refused credential, also under `--dry-run`. Before, such a file or entry
+counted as absent, a keychain entry that was not UTF-8 could abort the import, and the
+command exited 0, or 1 with "no importable credentials found" when it found nothing else. A
+host without `security`, or a keychain with no Claude entry (`security` exit 44), counts as
+absent. Any other failed keychain lookup, such as a locked keychain, a refused prompt or a
+timeout, falls back to Claude's credentials file too. Unless that file yields a Claude
+sign-in, the failed lookup is reported `unreadable` with `security`'s error, beside the file's
+own `unreadable` row when the file cannot be read. Before, a file that parsed but held no
+sign-in hid the failed lookup and the command exited 0. When no Codex sign-in comes
+back, because the platform file is missing, unreadable or holds none, the import prints a
+line naming that file and, unless a sign-in is already saved, pointing to the platform login
+CONTRIBUTING.md shows. A run that finds nothing names all three files it read. An expired access token on a refreshable sign-in reports
 `expiring_soon` until use refreshes it; other expired credentials remain expired. Since 2026-10-23 a sign-in saved without an expiry records its access
 token's own (`register_credential` reads it with the row's `expiry`), so a fresh sign-in
 is not refreshed at once. Since 2026-11-21 the file's own expiry (`_row_expiry`, the

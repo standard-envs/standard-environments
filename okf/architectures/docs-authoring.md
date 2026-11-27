@@ -209,7 +209,9 @@ A guide's image or video block may name a file checked in as `docs_seed/media/<s
 Import and update store that file in the CAS and record its `DocImage` row before validating, so
 the guide validates on any installation; media with neither a row nor a checked-in file is
 refused with its digest. The Benchmarks guide's Start a campaign section carries the How It Starts
-video this way, right after its first paragraph.
+video this way, right after its first paragraph. `test_docs_seed.py` publishes the guides and
+fetches every checked-in media file, each video from the video route and each image from the
+image route, so an edit to any of them runs a test that serves it.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that
 guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is
