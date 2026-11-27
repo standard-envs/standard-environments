@@ -70,6 +70,8 @@ FROM ranked
 WHERE h.job_id = ranked.job_id
 """
     )
+    # Accepted on measurement against ge-dev-pg: 0 duplicate live runs to mark
+    # (9 total, 0 live), and policy never rolls back schema (After merge rule 3).
     op.execute(
         """
 UPDATE job_submissions j
