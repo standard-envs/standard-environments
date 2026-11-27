@@ -115,6 +115,9 @@ SHARED_GUARD_INPUTS = {
     # a pin move changes it and no Harbor test names it.
     **dict.fromkeys(HARBOR_READERS, ("uv.lock",)),
     **dict.fromkeys(GUIDE_READERS, GUIDE_FILES),
+    # Review finding invalid: a guard row selects its test but leaves the path on the
+    # hook's `no test surface` line, since a guard sets no source dependency, as
+    # `test_unlinked_mapped_source_refuses_despite_guards` asserts.
     # Replaces its row above: it also serves every file in `docs_seed/media` through
     # `SEED_MEDIA`, so no test names a media file.
     "services/api/tests/test_docs_seed.py": (

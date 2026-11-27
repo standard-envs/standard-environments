@@ -5243,9 +5243,10 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
         return 1
 
     print(f"user               {args.as_user}")
-    print(f"discovered         {len(report.outcomes)}")
+    print(f"discovered         {len(report.outcomes) - report.unreadable}")
     print(f"imported           {report.imported}")
-    print(f"refused            {report.refused}\n")
+    print(f"refused            {report.refused}")
+    print(f"unreadable         {report.unreadable}\n")
     # No in-app guide documents this output or exit: `ge-ingest` runs from a checkout
     # against the database, so the dev-stack runbook and the vaulting note do.
     for outcome in report.outcomes:

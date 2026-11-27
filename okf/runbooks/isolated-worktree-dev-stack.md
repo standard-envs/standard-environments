@@ -501,8 +501,10 @@ pass `--as-user <user id>` when you sign in to the app as anyone else, such as
 through WorkOS. The laptop CLI keeps `~/.codex` and never rotates the platform's
 token. Delete `~/.codex-platform` once its `auth.json` is imported, since a Codex
 run in that home would refresh and sign the imported copy out. To sign in again,
-delete the folder if it is still there, repeat these steps, and replace the saved
-secret with Edit on the credentials page.
+delete the folder if it is still there, run the two commands above again, and
+replace the saved secret with Edit on the credentials page, choosing the new
+`auth.json`. Importing it again instead saves a second copy, and Edit on the first one
+then refuses the same secret as a duplicate.
 
 An imported Claude Code token has the same failure with no refresh path at
 all: `ge-ingest credentials import` takes `claudeAiOauth.accessToken`, which

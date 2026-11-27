@@ -121,6 +121,18 @@ def test_credentials_guide_repeats_the_codex_sign_in_from_a_fresh_home():
     assert "To sign in again later, delete the folder if it is still there" in text
 
 
+def test_credentials_guide_replaces_a_codex_sign_in_with_edit():
+    """Signing in again ends in Edit on the saved credential, because adding the new
+    file saves a second copy, and Edit on the first is then refused as a duplicate."""
+    text = _text(
+        _block("settings-credentials", "settings-credentials-codex-sign-in-upload")
+    )
+    assert (
+        "run the commands above again, then open Edit on the saved credential" in text
+    )
+    assert "repeat these steps" not in text
+
+
 # Review finding shown invalid (tautological): this guards the guide text In-app
 # docs rule 1 requires, as this module's other guide tests do, and fails if that
 # sentence is removed.
