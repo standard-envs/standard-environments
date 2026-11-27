@@ -128,6 +128,22 @@ async def return_runs(
     return row
 
 
+async def _returned_after_failure(
+    session: AsyncSession, fork_task_id: UUID
+) -> bool | None:
+    """Roll back a return that refused or failed, then say whether the fork is still
+    returned; None when the database cannot say, and that read failure is logged."""
+    try:
+        await session.rollback()
+        row = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
+    except Exception:
+        logger.exception(
+            "dropped fork %s: its return state could not be read", fork_task_id
+        )
+        return None
+    return row is not None
+
+
 async def return_removed_forks(
     session: AsyncSession,
     principal: Principal,
@@ -166,12 +182,18 @@ async def return_removed_forks(
         try:
             await return_runs(session, principal, storage, fork_task_id)
         except ForkRunReturnRefused as refused:
-            await session.rollback()
+            await _returned_after_failure(session, fork_task_id)
             logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
         except Exception:
             # The member edit has already committed, so one fork must not fail it.
-            await session.rollback()
-            if await session.get(TaskRunReturn, fork_task_id, populate_existing=True):
+            returned = await _returned_after_failure(session, fork_task_id)
+            if returned is None:
+                logger.exception(
+                    "dropped fork %s kept or lost its runs after an error; its return "
+                    "state is unknown",
+                    fork_task_id,
+                )
+            elif returned:
                 logger.exception(
                     "dropped fork %s stays returned after an error; its next return "
                     "or re-import rechecks its images",

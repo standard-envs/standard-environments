@@ -898,3 +898,48 @@ async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
         f"dropped fork {library.fork.task_id} stays returned after an error; "
         "its next return or re-import rechecks its images"
     ]
+
+
+async def test_a_dropped_fork_whose_state_read_fails_is_logged_as_unknown(
+    client, session, library, monkeypatch, caplog
+) -> None:
+    """A return that errors and then cannot read its state is logged as unknown, and
+    the other dropped fork still returns."""
+    # Forks return in task id order: the broken one, with the lowest id, goes first.
+    broken = await _fork(
+        session, library.parent, seed="unread", version=2, task_id=UUID(int=1)
+    )
+    assert broken.task_id < library.fork.task_id
+    real = fork_run_returns.unedited_forks
+    real_get = AsyncSession.get
+    unread = [False]
+
+    async def flaky(session, principal, storage, task_ids):
+        """The broken fork's storage read times out, and its next state read fails."""
+        if broken.task_id in task_ids:
+            unread[0] = True
+            raise TimeoutError("storage read timed out")
+        return await real(session, principal, storage, task_ids)
+
+    async def unreadable_once(self, entity, *args, **kwargs):
+        """The database refusing the first read of a return's state after it fails."""
+        if entity is TaskRunReturn and unread[0]:
+            unread[0] = False
+            raise RuntimeError("database connection lost")
+        return await real_get(self, entity, *args, **kwargs)
+
+    monkeypatch.setattr(fork_run_returns, "unedited_forks", flaky)
+    monkeypatch.setattr(AsyncSession, "get", unreadable_once)
+    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+
+    returned = await _drop_members(client, session, CURATOR, library.fork, broken)
+
+    assert returned == [library.fork.task_id]
+    logged = [
+        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+    ]
+    assert logged == [
+        f"dropped fork {broken.task_id}: its return state could not be read",
+        f"dropped fork {broken.task_id} kept or lost its runs after an error; "
+        "its return state is unknown",
+    ]

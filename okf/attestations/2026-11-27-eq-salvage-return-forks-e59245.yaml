@@ -1,0 +1,45 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:52.666552Z"
+  kind: reread
+  status: pass
+  method: "Read each note's changed sections against services/api/src/ge_api/services/fork_run_returns.py (return_runs lock and revalidate, _returned_after_failure, return_removed_forks), routers/custom_benchmarks.py order_benchmark_tasks, services/benchmark_builder_tools.py _finish and build_benchmark, routers/task_qa.py tool dispatch, deps.py get_session commit, db/session.py expire_on_commit=False. Not read: the rest of each note and campaign_follow_asks.py."
+  details: "Chat-build drops and cut-off requests are named as unreturned; state-read failure is logged as unknown; comment corrected to the rollback cause."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:52.666552Z"
+  kind: reread
+  status: pass
+  method: "Read each note's changed sections against services/api/src/ge_api/services/fork_run_returns.py (return_runs lock and revalidate, _returned_after_failure, return_removed_forks), routers/custom_benchmarks.py order_benchmark_tasks, services/benchmark_builder_tools.py _finish and build_benchmark, routers/task_qa.py tool dispatch, deps.py get_session commit, db/session.py expire_on_commit=False. Not read: the rest of each note and campaign_follow_asks.py."
+  details: "Chat-build drops and cut-off requests are named as unreturned; state-read failure is logged as unknown; comment corrected to the rollback cause."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:52.666552Z"
+  kind: reread
+  status: pass
+  method: "Read each note's changed sections against services/api/src/ge_api/services/fork_run_returns.py (return_runs lock and revalidate, _returned_after_failure, return_removed_forks), routers/custom_benchmarks.py order_benchmark_tasks, services/benchmark_builder_tools.py _finish and build_benchmark, routers/task_qa.py tool dispatch, deps.py get_session commit, db/session.py expire_on_commit=False. Not read: the rest of each note and campaign_follow_asks.py."
+  details: "Chat-build drops and cut-off requests are named as unreturned; state-read failure is logged as unknown; comment corrected to the rollback cause."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:53.599903Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a note it depends on changed; not re-read. Searched each for return, fork, drop and remove wording; no line describes the member save's return step."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:53.599903Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a note it depends on changed; not re-read. Searched each for return, fork, drop and remove wording; no line describes the member save's return step."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:53.599903Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a note it depends on changed; not re-read. Searched each for return, fork, drop and remove wording; no line describes the member save's return step."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/salvage-return-forks"
+  at: "2026-11-27T14:50:53.599903Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a note it depends on changed; not re-read. Searched each for return, fork, drop and remove wording; no line describes the member save's return step."

@@ -705,7 +705,7 @@ async def order_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    # Read before the returns, which commit and so expire the row.
+    # Read before the returns; a refused or failed return's rollback expires the row.
     response = benchmark_read(row, principal)
     dropped = set(body.expected_task_ids) - set(body.task_ids)
     if dropped:
