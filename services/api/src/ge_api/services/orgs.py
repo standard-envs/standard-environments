@@ -7,7 +7,6 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -211,9 +210,18 @@ async def org_refusal(
     return refusal
 
 
+@dataclass(frozen=True, slots=True)
+class _Version:
+    """The columns of one task version that `org_refusals` decides on."""
+
+    provenance: TaskProvenance
+    forked_from_digest: str | None
+    contributor_id: str
+
+
 async def _versions(
     session: AsyncSession, names: Sequence[tuple[str, str]], *, newest: bool
-) -> dict[tuple[str, str], Any]:
+) -> dict[tuple[str, str], _Version]:
     """Each named task's newest or first version row, in one read for all names."""
     if not names:
         return {}
@@ -236,7 +244,10 @@ async def _versions(
         .distinct(Task.org, Task.name)
         .order_by(Task.org, Task.name, version)
     )
-    return {(row.org, row.name): row for row in rows}
+    return {
+        (org, name): _Version(provenance, forked_from_digest, contributor_id)
+        for org, name, provenance, forked_from_digest, contributor_id in rows.tuples()
+    }
 
 
 async def org_refusals(

@@ -647,8 +647,8 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
 async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
     session, users, bundle_storage, tmp_path, lock_recorder: LockRecorder
 ):
-    """A batch listing org-b's task before org-a's locks org-a first, as a canonical
-    publish does, so neither holds one org while it waits on the other."""
+    """A batch that lists org-b's task first still locks both task identities, then
+    org-a before org-b, in a canonical publish's order, so the two cannot deadlock."""
     root = tmp_path / "ds"
     lines = ["[dataset]", 'name = "org-a/mixed"', 'version = "1.0.0"', ""]
     for org, name in (("org-b", "first"), ("org-a", "second")):
@@ -661,9 +661,12 @@ async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
         session, bundle_storage, principal, root, record_images=False
     )
 
-    orgs = [key for key in lock_recorder.keys if key.startswith("ge:org:")]
+    keys = lock_recorder.keys
+    orgs = [key for key in keys if key.startswith("ge:org:")]
     assert [outcome.status for outcome in report.outcomes] == ["ingested"] * 2
-    assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], lock_recorder.keys
+    assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], keys
+    identities = {"ge:task:org-a/second", "ge:task:org-b/first"}
+    assert identities <= set(keys[: keys.index(orgs[0])]), keys
 
 
 async def test_a_same_org_lock_is_free_while_the_build_context_uploads(

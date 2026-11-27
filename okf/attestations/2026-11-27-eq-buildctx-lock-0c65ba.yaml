@@ -23,3 +23,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says the build-context archive uploads before any lock and a repair-only batch holds its org locks). Searched each for build context, ingest_dataset, lock_batch, org lock, lock_orgs, extra-image and image repair: no matches; not re-read otherwise."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T02:34:19.659866Z"
+  kind: reread
+  status: pass
+  method: "Read 'Who may add a version' (org_refusal, org_refusals, member_orgs) against services/orgs.py; the diff types _versions' rows as a _Version record (provenance, forked_from_digest, contributor_id) and changes no rule. bundles.py's _named gains column types and three review notes; no behavior changed."
+  details: "No text change: org_refusals still reads each fact once for the list, in list order."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T02:34:20.801869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for _versions, org_refusals, _named, _write_gate, taxonomy suggestion and raw pair; the only hits (lines 133, 448) are secret-scan rows unrelated to this diff. Not read in full. The diff is types and review notes in orgs.py and bundles.py."
