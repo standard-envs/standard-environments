@@ -67,6 +67,7 @@ from ge_api.services.completed_rounds import (
     mark_every_round_registry,
     membership_digest,
     register_completed_rounds,
+    rekey_recent_trials,
 )
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.effective_effort import observed_efforts
@@ -81,6 +82,7 @@ from ge_api.testing import (
     recorded_disk_writes,
     statement_log,
     status_read_first,
+    worker_sessions,
 )
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.load_settings import published_load_settings
@@ -1886,11 +1888,11 @@ async def test_one_setup_is_one_row_whatever_its_tasks_recorded(
     assert incomplete["configuration"]["agent_options"] == {"reasoning_effort": "high"}
 
 
-async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
+async def test_the_start_rekey_moves_a_trial_ingested_under_the_judge_digest(
     session, two_publications
 ) -> None:
     """Review 2026-10-08: the old worker keeps ingesting between migrate and deploy,
-    writing judge-included digests; the next sweep moves them to the round's key."""
+    writing judge-included digests; the next worker start moves them to the new key."""
     dataset = two_publications["alpha"]
     member = (
         await session.scalars(
@@ -1914,17 +1916,17 @@ async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
     expected = round_identity_digest(trial.evaluation_config)
     assert trial.evaluation_config_digest != expected
 
-    await _register(session)
+    await rekey_recent_trials(worker_sessions(session))
 
     await session.refresh(trial)
     assert trial.evaluation_config_digest == expected
 
 
-async def test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest(
+async def test_the_start_rekey_moves_a_campaign_that_took_a_rekeyed_trials_digest(
     session, two_publications
 ) -> None:
     """Review 2026-11-12: a campaign whose first tile scored between migrate and
-    deploy took the old worker's digest; the sweep moves it with that trial."""
+    deploy took the old worker's digest; the start re-key moves it with that trial."""
     dataset = two_publications["alpha"]
     member = (
         await session.scalars(
@@ -1971,7 +1973,7 @@ async def test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest(
     )
     await session.commit()
 
-    await _register(session)
+    await rekey_recent_trials(worker_sessions(session))
 
     held = await session.scalar(
         sa.text("SELECT config_digest FROM campaigns WHERE campaign_id = :id"),
@@ -1980,11 +1982,11 @@ async def test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest(
     assert held == round_identity_digest(trial.evaluation_config) != stale
 
 
-async def test_the_sweep_logs_a_rekeyed_trials_levels_under_its_new_digest(
+async def test_the_start_rekey_logs_a_rekeyed_trials_levels_under_its_new_digest(
     session, two_publications
 ) -> None:
     """Review 2026-11-12: the old worker logs a default-effort trial's level under its
-    old digest between migrate and deploy; the sweep logs it under the new one."""
+    old digest between migrate and deploy; the start re-key logs it under the new."""
     member = (
         await session.scalars(
             sa.select(CanonicalDatasetTask).where(
@@ -2010,7 +2012,7 @@ async def test_the_sweep_logs_a_rekeyed_trials_levels_under_its_new_digest(
     }
     await session.commit()
 
-    await _register(session)
+    await rekey_recent_trials(worker_sessions(session))
 
     current = round_identity_digest(trial.evaluation_config)
     assert current is not None

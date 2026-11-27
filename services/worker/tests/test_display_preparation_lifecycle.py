@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import signal
 from collections.abc import Callable
 from datetime import timedelta
@@ -153,6 +154,7 @@ async def lifecycle(monkeypatch, tmp_path):
     state.trace_refresh = AsyncMock(return_value={})
     state.project_queued = AsyncMock(return_value=0)
     state.listing_asks = AsyncMock(return_value=0)
+    state.rekey = AsyncMock(return_value=(0, 0))
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -215,6 +217,9 @@ async def lifecycle(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "ge_api.services.public_benchmarks.ask_unsourced_listings", state.listing_asks
+    )
+    monkeypatch.setattr(
+        "ge_api.services.completed_rounds.rekey_recent_trials", state.rekey
     )
     monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
@@ -701,6 +706,74 @@ async def test_unsourced_listings_are_asked_once_by_the_process_serving_control(
         if not running.done():
             running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    ("serves", "rekeys"),
+    [
+        (["control"], True),
+        (["shared"], True),
+        (["host"], True),
+        (["imports"], True),
+        (["finish"], True),
+        (["shared", "scores"], True),
+        (["scores"], False),
+    ],
+)
+async def test_each_job_worker_re_keys_recent_trials_once_as_it_starts(
+    lifecycle, serves, rekeys
+):
+    """Each job worker re-keys as it starts, so the last one a release recreates moves
+    what every older one keyed. The score worker, which keys no trial, does not."""
+    lifecycle.settings.serves = serves
+    ran = asyncio.Event()
+
+    def mark(*_args: object) -> tuple[int, int] | int:
+        """Note that the start-up step this case waits on ran."""
+        ran.set()
+        return (0, 0) if rekeys else 0
+
+    # The score worker's queued pass is scheduled first in its start step, so once it
+    # ran, a re-key scheduled in that step has run too.
+    (lifecycle.rekey if rekeys else lifecycle.project_queued).side_effect = mark
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(ran.wait(), 2)
+        if rekeys:
+            lifecycle.rekey.assert_awaited_once_with(lifecycle.sessionmaker)
+        else:
+            lifecycle.rekey.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_a_failed_rekey_is_retried_after_backoff_until_it_moves(
+    monkeypatch, caplog
+):
+    """Two failed re-keys wait 5 and 10 seconds, each followed by another; the third
+    succeeds, logs what it read and moved, and ends the loop with no further wait."""
+    rekey = AsyncMock(side_effect=[RuntimeError("database gone")] * 2 + [(131, 4)])
+    monkeypatch.setattr("ge_api.services.completed_rounds.rekey_recent_trials", rekey)
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    caplog.set_level(logging.INFO, logger="ge_worker")
+    sessionmaker = object()
+    await asyncio.wait_for(main._rekey_recent_trials_at_start(sessionmaker, wait), 2)
+    assert rekey.await_count == 3
+    assert all(call.args == (sessionmaker,) for call in rekey.await_args_list)
+    assert waits == [5, 10]
+    assert "recent trial re-key failed type=RuntimeError" in caplog.text
+    assert re.search(
+        r"re-keyed recent trials read=131 moved=4 ms=\d+$", caplog.text, re.M
+    )
 
 
 async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(

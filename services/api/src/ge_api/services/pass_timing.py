@@ -61,10 +61,8 @@ REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
 SweepCount = Literal["held", "woken"]
 SweepStep = Literal["revoked", "exited", "deleted", "held", "wake"]
 #: The round registry's counts and steps, in its line's order.
-RoundCount = Literal["trials", "datasets", "rounds"]
-RoundStep = Literal[
-    "rekey", "datasets", "lock", "rounds", "stored", "apply", "flush", "commit"
-]
+RoundCount = Literal["datasets", "rounds"]
+RoundStep = Literal["datasets", "lock", "rounds", "stored", "apply", "flush", "commit"]
 #: The remote-lane reconcile's counts and steps, in its line's order.
 LaneCount = Literal["lanes", "active", "known", "live", "listed", "due"]
 LaneStep = Literal[

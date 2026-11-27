@@ -1813,8 +1813,8 @@ API key and a sign-in, continued or not, or built from source or pulled, fill on
 on every lane. Migration `e7b2c9d4a1f6` (2026-11-12) merged the rows one setup held per
 continuation setting and image kind: production's 189 stored identities became 169, and
 13 tasks that had run under both image kinds count both runs as attempts of one row.
-A trial the old worker ingests between migrate and deploy is re-keyed by the round sweep
-(`completed_rounds._rekey_recent_trials`), which also moves a campaign that took that
+A trial the old worker ingests between migrate and deploy is re-keyed at the next job
+worker start (`completed_rounds.rekey_recent_trials`), which also moves a campaign that took that
 trial's old digest, so a completion still sees the campaign's claims, and logs the
 trial's own effort levels under its new digest, so a default-effort row keeps its label.
 A new path is one registry row and a migration calling
@@ -1824,8 +1824,19 @@ migrations `a7d2c9e4b1f3` (the judge) and `b8e4f1a7c3d6` (the route, 2026-10-30,
 moves `trial_outcomes`) re-keyed every stored trial digest and
 `completed_rounds.config_digest`, dropping a later round that collided with an earlier
 one at the same position for the sweep to register again. An old worker keeps ingesting
-until the deploy lands, so each `round-registry` pass also re-keys trials finished in
-the last day whose digest differs from `round_identity_digest` of their document. Each
+until the deploy lands, so every job worker, of every scope, re-keys once as it starts the
+trials finished in the last day whose digest differs from `round_identity_digest` of
+their document (2026-11-27; before then each five-minute `round-registry` pass did).
+Before that pass, the schema check refuses a process whose code predates the database's
+migrations, so the pass always runs the current rule. Compose stops each old container
+before its replacement starts, so the last job worker a release starts re-keys after every
+old one stopped. The score worker does not re-key: it keys no trial, and with no score
+drain starter its commit would project every moved family under the re-key's lock. Job
+workers starting together take turns on the `round-rekey` transaction lock. The re-key's
+own update queues the trial's family, whose projection marks its datasets for the sweep.
+A writer outside the release (a laptop stack on the shared database) is not covered: the
+window counts from each trial's finish, so its stale digests are corrected only when a
+job worker starts within a day of that trial finishing. Each
 round lists `judges`: every judge that graded its tasks with a trial count, most first;
 the public row sums one judge's shares across credential routes it does not show. Finishing a round
 with a more lenient judge is the accepted cost of this; the list is how a reader sees it.
@@ -1936,7 +1947,8 @@ Completed rounds have stored ids (2026-10-08). The worker's `round-registry` swe
 runs every five minutes and reads rounds from the same eligible-trial query
 (`eligible_round_trials`), so the registry and the page agree on every round. It
 registers only the datasets that hold a row in `round_registry_marks` (2026-11-27); a
-sweep with no marks runs the one-day re-key and nothing else. The score drain writes the marks: for each family
+sweep with no marks reads the marks and nothing else (the one-day re-key moved to worker
+start the same day). The score drain writes the marks: for each family
 it projects, in the same savepoint as the projection and the queue delete, it marks every
 dataset that pins a task of the family or the parent a returned fork in it counts on, so
 a graded, regraded, retried or purged run, a task visibility or state change, an

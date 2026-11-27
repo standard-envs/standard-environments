@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from ge_api.db.clock import database_now
@@ -47,6 +47,7 @@ __all__ = [
     "mark_round_registry",
     "membership_digest",
     "register_completed_rounds",
+    "rekey_recent_trials",
     "round_members",
 ]
 
@@ -105,10 +106,8 @@ async def mark_every_round_registry(session: AsyncSession) -> None:
 
 
 async def register_completed_rounds(session: AsyncSession) -> int:
-    """Re-key recent trials, then register each marked dataset's complete rounds with
-    its marks deleted; raises if any failed, else returns the rows changed."""
-    with pass_lap("rekey"):
-        await _rekey_recent_trials(session)
+    """Register each marked dataset's complete rounds with its marks deleted; raises if
+    any failed, else returns the rows changed."""
     with pass_lap("datasets"):
         marks = (
             await session.execute(
@@ -160,9 +159,28 @@ async def register_completed_rounds(session: AsyncSession) -> int:
     return changed
 
 
-async def _rekey_recent_trials(session: AsyncSession) -> None:
+# Review finding shown invalid (2026-11-27): a trial an old worker keys after another
+# worker's re-key is still moved. Compose stops each old container before its
+# replacement starts, so the last job worker a release starts runs this pass after
+# every old one stopped.
+async def rekey_recent_trials(
+    sessions: async_sessionmaker[AsyncSession],
+) -> tuple[int, int]:
+    """Re-key recent trials once per worker start, which the schema check lets only
+    current code reach; returns the trials read and moved."""
+    async with sessions() as session:
+        # Workers starting together take turns; the next one reads committed keys.
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": "round-rekey"},
+        )
+        return await _rekey_recent_trials(session)
+
+
+async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
     """Move trials finished in the last day, with the campaigns and logged effort
     levels under their old digest, to the key the stored document gives now."""
+    read = moved = 0
     since = await database_now(session) - REKEY_LOOKBACK
     rows = await session.execute(
         sa.select(
@@ -177,9 +195,10 @@ async def _rekey_recent_trials(session: AsyncSession) -> None:
     # every task of it was ingested inside the minutes between migrate and deploy; the
     # sweep then registers that round under the new key and the old row goes incomplete.
     for trial_id, document, digest, levels in rows.tuples():
-        pass_count("trials")
+        read += 1
         current = round_identity_digest(document)
         if current is not None and current != digest:
+            moved += 1
             await session.execute(
                 sa.update(Trial)
                 .where(Trial.trial_id == trial_id)
@@ -203,6 +222,7 @@ async def _rekey_recent_trials(session: AsyncSession) -> None:
             if isinstance(levels, list):
                 await record_observed_efforts(session, current, levels)
     await session.commit()
+    return read, moved
 
 
 async def _register_dataset(

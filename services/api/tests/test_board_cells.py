@@ -293,7 +293,7 @@ async def test_a_scoring_commit_in_a_going_run_marks_the_board_with_its_digests(
 
 
 async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users):
-    """A re-keyed trial (the round sweep's `_rekey_recent_trials`) leaves its old
+    """A re-keyed trial (the worker start's `rekey_recent_trials`) leaves its old
     configuration: the mark names the digest it left as well as its new one."""
     from test_custom_benchmark_rounds_api import _digest as rekeyed
 
