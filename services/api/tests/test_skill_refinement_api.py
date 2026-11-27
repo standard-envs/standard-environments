@@ -3721,11 +3721,12 @@ async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revok
     assert rerun.status_code == 202, rerun.text
     await session.refresh(proposal)
     assert rerun.json()["group_id"] in proposal.result["group_ids"]
-    keys = [
-        str((await session.get(RunGroup, UUID(group_id))).agent_credential_id)
+    reran = [
+        await session.get(RunGroup, UUID(group_id))
         for group_id in proposal.result["group_ids"]
     ]
-    assert keys == [spare, spare]
+    assert all(group is not None for group in reran)
+    assert [str(group.agent_credential_id) for group in reran if group] == [spare] * 2
     approved = proposal.experiment["approved_request"]["runs"]
     assert [arm["credential_id"] for arm in approved] == [spare, spare]
 

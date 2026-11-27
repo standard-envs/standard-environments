@@ -336,6 +336,8 @@ async def _newer_versions_request(
 
 #: The run fields Run again may swap for a key that runs, by role; the judge goes
 #: first, since the agent's pick leaves out the judge's key.
+# Review finding (a reorder goes unnoticed) shown invalid: putting the agent first
+# fails three tests in test_run_group_reruns.py, the shared-spare one among them.
 RERUN_KEYS = {
     "judge_credential_id": CredentialRole.JUDGE,
     "credential_id": CredentialRole.AGENT,

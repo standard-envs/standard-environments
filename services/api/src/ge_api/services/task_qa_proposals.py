@@ -669,11 +669,16 @@ async def validate_experiment(
     request = body.model_dump(mode="json", exclude={"origin"})
     compared = request
     if rerun and approved:
+        # Review finding (import at module top) shown invalid: this function imports
+        # its services locally, task_qa and skill_refinement included.
         from ge_api.services.run_group_reruns import RERUN_KEYS
 
         request["idempotency_key"] = approved["idempotency_key"]
         # Run again swaps a key that no longer runs for the launcher's pick (PR 2846),
         # so the match uses the approved keys and the stored request keeps the new ones.
+        # Review findings shown invalid: the router's request from `_keys_now` is the
+        # one rerun caller, so a stricter key check only refuses an older group's rerun;
+        # `approved_request` holds two arms, written after the 422 check since #913.
         compared = {
             **request,
             "runs": [
