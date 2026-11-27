@@ -452,9 +452,12 @@ def test_import_takes_an_api_key_but_no_sign_in_from_the_laptop_codex_file(
 def _default_to_latin_1(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make an unnamed text encoding Latin-1, as a host locale can; it decodes every
     byte, so only a read that names UTF-8 refuses a file that is not UTF-8."""
-    monkeypatch.setattr(
-        io, "text_encoding", lambda encoding, stacklevel=2: encoding or "latin-1"
-    )
+
+    def named_or_latin_1(encoding: str | None, stacklevel: int = 2) -> str:
+        """The encoding the caller named, else Latin-1."""
+        return encoding or "latin-1"
+
+    monkeypatch.setattr(io, "text_encoding", named_or_latin_1)
 
 
 @pytest.mark.parametrize(
@@ -465,10 +468,14 @@ def test_an_unreadable_codex_file_counts_as_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str, how: str
 ) -> None:
     """A Codex file that cannot be read or is not UTF-8 counts as absent on any locale,
-    so the other file's API key still imports instead of the whole import aborting."""
+    so it adds nothing, the other file still imports and the import does not abort."""
     from ge_api.services import credential_import
 
     files = {name: tmp_path / name / "auth.json" for name in ("platform", "laptop")}
+    # The platform file holds a sign-in and no key, so the importer takes the laptop
+    # file's key: a broken laptop file read as Latin-1 would add one.
+    sign_in = json.dumps({"tokens": {"access_token": "a"}})
+    good = {"platform": sign_in, "laptop": '{"OPENAI_API_KEY": "sk-proj-laptop-key"}'}
     for name, path in files.items():
         if name == broken and how == "directory":
             path.mkdir(parents=True)
@@ -477,15 +484,19 @@ def test_an_unreadable_codex_file_counts_as_absent(
         if name == broken:
             path.write_bytes(b'{"OPENAI_API_KEY": "\xff"}')
         else:
-            path.write_text(json.dumps({"OPENAI_API_KEY": f"sk-proj-{name}-key"}))
+            path.write_text(good[name])
     monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", files["platform"])
     monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", files["laptop"])
-    good = "laptop" if broken == "platform" else "platform"
     _default_to_latin_1(monkeypatch)
 
     found = [(d.kind, d.secret, d.source) for d in credential_import._discover_codex()]
 
-    assert found == [(CredentialKind.API_KEY, f"sk-proj-{good}-key", str(files[good]))]
+    if broken == "platform":
+        key = (CredentialKind.API_KEY, "sk-proj-laptop-key", str(files["laptop"]))
+        assert found == [key]
+    else:
+        oauth = CredentialKind.OAUTH_SUBSCRIPTION
+        assert found == [(oauth, sign_in, str(files["platform"]))]
 
 
 @pytest.mark.parametrize("how", ["not utf-8", "directory"])
@@ -503,7 +514,12 @@ def test_an_unreadable_claude_file_counts_as_absent(
         claude.write_bytes(b'{"claudeAiOauth": {"accessToken": "\xff"}}')
     codex = tmp_path / "auth.json"
     codex.write_text(json.dumps({"OPENAI_API_KEY": "sk-proj-platform-key"}))
-    monkeypatch.setattr(credential_import, "_keychain_blob", lambda: None)
+
+    def no_keychain_entry() -> None:
+        """No Claude Code entry in the login keychain, so the file is read."""
+        return None
+
+    monkeypatch.setattr(credential_import, "_keychain_blob", no_keychain_entry)
     monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude)
     monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", codex)
     monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", tmp_path / "none.json")
