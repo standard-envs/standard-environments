@@ -1,0 +1,28 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/agent5-pg-stat-statements"
+  at: "2026-11-27T23:43:46.954400Z"
+  kind: reread
+  status: pass
+  method: "Read the instance, access and migration boundary sections against the Cloud SQL module and the new guarded migration; the rest of the note was not re-read."
+  details: "Describe the conditional statement-statistics extension and isolated schema without claiming deployment."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent5-pg-stat-statements"
+  at: "2026-11-27T23:43:54.077317Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for pg_stat_statements, query_stats, shared_preload_libraries, Query Insights and Cloud SQL; did not re-read them in full."
+  details: "No dependent note describes this guarded extension migration."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/agent5-pg-stat-statements"
+  at: "2026-11-27T23:43:54.077317Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for pg_stat_statements, query_stats, shared_preload_libraries, Query Insights and Cloud SQL; did not re-read them in full."
+  details: "No dependent note describes this guarded extension migration."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent5-pg-stat-statements"
+  at: "2026-11-27T23:43:54.077317Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for pg_stat_statements, query_stats, shared_preload_libraries, Query Insights and Cloud SQL; did not re-read them in full."
+  details: "No dependent note describes this guarded extension migration."

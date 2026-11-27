@@ -244,6 +244,48 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_statement_statistics_migration_without_visible_preload(
+    migrated_database: str,
+) -> None:
+    """An unpreloaded local server upgrades and downgrades without the extension."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+
+    def state() -> tuple[bool, bool, str]:
+        """The extension and schema's presence and the database revision."""
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_extension "
+                    "WHERE extname = 'pg_stat_statements'), "
+                    "EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'query_stats'), "
+                    "(SELECT version_num FROM alembic_version)"
+                )
+            ).one()
+            return bool(row[0]), bool(row[1]), str(row[2])
+
+    try:
+        with engine.connect() as connection:
+            setting = connection.scalar(
+                sa.text(
+                    "SELECT setting FROM pg_settings "
+                    "WHERE name = 'shared_preload_libraries'"
+                )
+            )
+        if setting and "pg_stat_statements" in setting:
+            pytest.skip("this test exercises a server without a visible preload")
+        assert state() == (False, False, "a42c9d3b761e")
+        command.downgrade(config, "8a4841b9ac79")
+        assert state() == (False, False, "8a4841b9ac79")
+        command.upgrade(config, "head")
+        assert state() == (False, False, "a42c9d3b761e")
+    finally:
+        try:
+            command.upgrade(config, "head")
+        finally:
+            engine.dispose()
+
+
 def test_taxonomy_downgrade_refuses_to_delete_classifier_evidence(
     database_url: str,
 ) -> None:
