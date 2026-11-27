@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: searched the note for best_reward, trial_reward_summaries, trial_grade_summaries, best_of_trials, _trial_evidence_by_job, retained_trial_cost_totals, subset_run_read, DERIVED_RUN_FIELDS, run_list_rows, and run_list_parts; found one match for run_list_rows at line 465, read the stored run row consumer paragraph (lines 465-474) which describes consumer startup and serve_asks loop and is unaffected; did not read the rest of the note."
   details: "Named by the impact check only because okf/architectures/run-submission.md changed; no text change needed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/2214-private-trials"
+  at: "2026-11-27T20:19:07.434004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed comparison spy and replay query-count assertions for retry behavior; they only forward the visibility principal and count run-group metadata reads. ADR-0009 and its credential retry claims were not re-read."
+  details: "These test instrumentation changes map to ADR-0009 through dependencies, but do not change credential retry behavior."
