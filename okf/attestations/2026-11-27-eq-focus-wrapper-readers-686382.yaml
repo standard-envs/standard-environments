@@ -184,3 +184,9 @@
   kind: reread
   status: pass
   method: "Read the Standard summary refusal and comparison event sections against the shared retry and the Analyze Refresh dispatch. The visible Standard bar retries its refused metadata read. Checked that cache restore still marks only the pending summary stale for one read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T21:06:12.611992Z"
+  kind: reread
+  status: pass
+  method: "Read both preserved subject rows, the rounds-header trigger and the comparison audience paragraphs against the rebased notify_leaderboard_pages and notify_comparison_definition producers, readable_subjects, and the mounted-only heartbeat retry. The rebase keeps both notification contracts."
