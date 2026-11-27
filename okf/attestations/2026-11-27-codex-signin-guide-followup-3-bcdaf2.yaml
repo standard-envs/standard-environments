@@ -32,3 +32,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the credential-import paragraph after narrowing its keychain claim: _keychain_blob returns None for a missing security binary, an OSError or timeout, or any nonzero exit, and _discover_claude then loads CLAUDE_CREDENTIALS_FILE; _parse reports a keychain entry that is not a JSON object as unreadable."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T21:50:44.956797Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the credential-import paragraph after the keychain change: _keychain_blob reads security's output as bytes, returns None without security or on exit 44 (SECURITY_ITEM_NOT_FOUND), and raises ValueError with security's stderr, the OSError or the timeout otherwise; _discover_claude then loads CLAUDE_CREDENTIALS_FILE and reports the failed lookup only when that file is missing; _decode reports a non-UTF-8 entry."

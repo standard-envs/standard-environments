@@ -16,6 +16,7 @@ import asyncio
 import dataclasses
 import io
 import json
+import os
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
@@ -112,6 +113,17 @@ FAKE_CODEX_AUTH_JSON = json.dumps(
             "account_id": "00000000-0000-4000-8000-000000000000",
         },
         "auth_mode": "chatgpt",
+    }
+)
+FAKE_CLAUDE_CODE_CREDENTIALS = json.dumps(
+    {
+        "claudeAiOauth": {
+            "accessToken": FAKE_ANTHROPIC_OAUTH,
+            "refreshToken": "sk-ant-ort01-" + "Pq4Lr8v" * 8,
+            "expiresAt": 1_798_761_600_000,
+            "scopes": ["user:inference", "user:profile"],
+            "subscriptionType": "max",
+        }
     }
 )
 
@@ -427,7 +439,7 @@ def test_import_reads_the_codex_home_the_settings_guide_signs_in_to() -> None:
 
 
 def _shown(found: Iterable[object]) -> list[tuple[str, str, str]]:
-    """Each discovered credential as (kind, secret, source), and each unreadable file as
+    """Each discovered credential as (kind, secret, source), and each unreadable one as
     ("unreadable", reason, source), so one list compares both."""
     from ge_api.services.credential_import import Discovered, Unreadable
 
@@ -602,9 +614,9 @@ def test_a_claude_keychain_entry_that_is_not_an_object_is_reported(
     naming the keychain, instead of raising out of the import."""
     from ge_api.services import credential_import
 
-    def array_entry() -> str:
+    def array_entry() -> bytes:
         """A keychain entry holding a JSON array."""
-        return "[]"
+        return b"[]"
 
     monkeypatch.setattr(credential_import, "_keychain_blob", array_entry)
 
@@ -612,6 +624,64 @@ def test_a_claude_keychain_entry_that_is_not_an_object_is_reported(
 
     source = f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}"
     assert found == [("unreadable", "not a JSON object", source)]
+
+
+LOCKED_KEYCHAIN = (
+    "security: SecKeychainSearchCopyNext: User interaction is not allowed."
+)
+NO_KEYCHAIN_ENTRY = (
+    "security: SecKeychainSearchCopyNext: The specified item could not be found in the "
+    "keychain."
+)
+
+
+@pytest.mark.parametrize(
+    ("printed", "error", "status", "saved", "expected"),
+    [
+        (b'{"claudeAiOauth": {"accessToken": "\xff"}}', "", 0, False, "not UTF-8"),
+        (b"", LOCKED_KEYCHAIN, 36, False, LOCKED_KEYCHAIN),
+        (b"", LOCKED_KEYCHAIN, 36, True, FAKE_ANTHROPIC_OAUTH),
+        (b"", NO_KEYCHAIN_ENTRY, 44, False, None),
+    ],
+    ids=["not utf-8", "locked", "locked with file", "no entry"],
+)
+def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    printed: bytes,
+    error: str,
+    status: int,
+    saved: bool,
+    expected: str | None,
+) -> None:
+    """A keychain entry that is not UTF-8, or a failed lookup with no credentials file
+    to read instead, is reported with why on any locale; a missing entry is absent."""
+    from ge_api.services import credential_import
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "out").write_bytes(printed)
+    security = bin_dir / "security"
+    security.write_text(
+        f'#!/bin/sh\ncat "{bin_dir}/out"\necho "{error}" >&2\nexit {status}\n'
+    )
+    security.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    claude = tmp_path / ".credentials.json"
+    if saved:
+        claude.write_text(FAKE_CLAUDE_CODE_CREDENTIALS)
+    monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude)
+    _default_to_latin_1(monkeypatch)
+
+    found = _shown(credential_import._discover_claude())
+
+    keychain = f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}"
+    if expected is None:
+        assert found == []
+    elif saved:
+        assert found == [("oauth_subscription", expected, str(claude))]
+    else:
+        assert found == [("unreadable", expected, keychain)]
 
 
 def test_credentials_import_help_names_the_codex_files_it_reads(

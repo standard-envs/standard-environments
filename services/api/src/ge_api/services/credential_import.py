@@ -76,6 +76,8 @@ __all__ = [
 
 #: macOS keychain service name Claude Code writes its OAuth bundle under.
 CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
+#: `security`'s exit status when the keychain has no such entry (errSecItemNotFound).
+SECURITY_ITEM_NOT_FOUND = 44
 #: Where the same bundle lives when there is no keychain.
 CLAUDE_CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
 #: The platform's own Codex login (ADR-0008); the laptop CLI's next refresh of
@@ -112,8 +114,8 @@ class Discovered:
 
 @dataclass(frozen=True, slots=True)
 class Unreadable:
-    """A credentials file that is there but cannot be read, decoded as UTF-8 or parsed
-    as a JSON object; the import reports it with `reason` and goes on."""
+    """A credentials file or keychain entry that cannot be read, decoded as UTF-8 or
+    parsed as a JSON object; the import reports it with `reason` and goes on."""
 
     provider: CredentialProvider
     kind: CredentialKind
@@ -149,32 +151,28 @@ class ImportReport:
 
     @property
     def unreadable(self) -> int:
-        """Credentials files that were there but could not be read or parsed."""
+        """Credentials files and keychain entries that could not be read or parsed."""
         return sum(1 for o in self.outcomes if o.status == "unreadable")
 
 
-def _keychain_blob() -> str | None:
-    """Claude Code's OAuth bundle out of the macOS login keychain.
-
-    Shelled out to `security` rather than linked against a keychain library:
-    this runs once, on a laptop, and adding a platform-specific dependency to
-    `ge-api` for a one-time import would be a permanent cost for a temporary
-    convenience. A missing binary or a locked keychain is a `None`, not a
-    crash -- the caller reports "not found" and moves on to the next source.
-    """
+def _keychain_blob() -> bytes | None:
+    """Claude Code's OAuth bundle via `security`, so `ge-api` needs no keychain library;
+    none without `security` or the entry, else a `ValueError` naming the failure."""
     if shutil.which("security") is None:
         return None
     try:
         completed = subprocess.run(  # noqa: S603 -- fixed argv, no shell
             ["security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE, "-w"],
             capture_output=True,
-            text=True,
             timeout=15,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc) or type(exc).__name__) from exc
+    if completed.returncode == SECURITY_ITEM_NOT_FOUND:
         return None
     if completed.returncode != 0:
-        return None
+        error = completed.stderr.decode(errors="replace").strip()
+        raise ValueError(error or f"security exited {completed.returncode}")
     return completed.stdout.strip() or None
 
 
@@ -203,31 +201,44 @@ def _load(path: Path) -> tuple[str, dict[str, object]] | None:
     return blob, _parse(blob)
 
 
-def _discover_claude() -> list[Discovered | Unreadable]:
-    """Claude Code's sign-in, keychain first, else its credentials file; either one is
-    reported as unreadable when it is there but cannot be read or parsed."""
-    keychain = _keychain_blob()
-    source = (
-        f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
-        if keychain
-        else str(CLAUDE_CREDENTIALS_FILE)
-    )
+def _decode(blob: bytes) -> tuple[str, dict[str, object]]:
+    """A keychain blob's text and object; `ValueError` naming why it has none."""
     try:
-        loaded = (
-            (keychain, _parse(keychain)) if keychain else _load(CLAUDE_CREDENTIALS_FILE)
-        )
+        text = blob.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("not UTF-8") from exc
+    return text, _parse(text)
+
+
+def _claude_unreadable(source: str, reason: str) -> Unreadable:
+    """Claude Code's sign-in at *source*, reported as unreadable for *reason*."""
+    return Unreadable(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        source=source,
+        reason=reason,
+    )
+
+
+def _discover_claude() -> list[Discovered | Unreadable]:
+    """Claude Code's sign-in, keychain first, else its credentials file; an unreadable
+    one, or a failed keychain lookup when that file is missing, is reported with why."""
+    keychain_source = f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
+    failed_lookup: str | None = None
+    try:
+        keychain = _keychain_blob()
     except ValueError as exc:
-        return [
-            Unreadable(
-                provider=CredentialProvider.ANTHROPIC,
-                kind=CredentialKind.OAUTH_SUBSCRIPTION,
-                label="claude-code subscription",
-                source=source,
-                reason=str(exc),
-            )
-        ]
+        keychain, failed_lookup = None, str(exc)
+    source = keychain_source if keychain else str(CLAUDE_CREDENTIALS_FILE)
+    try:
+        loaded = _decode(keychain) if keychain else _load(CLAUDE_CREDENTIALS_FILE)
+    except ValueError as exc:
+        return [_claude_unreadable(source, str(exc))]
     if loaded is None:
-        return []
+        if failed_lookup is None:
+            return []
+        return [_claude_unreadable(keychain_source, failed_lookup)]
     oauth = loaded[1].get("claudeAiOauth")
     if not isinstance(oauth, dict):
         return []
@@ -352,7 +363,7 @@ def _discover_env() -> list[Discovered]:
 
 def discover(*, include_env: bool = False) -> list[Discovered | Unreadable]:
     """Everything importable on this machine, in a stable order, each secret clean,
-    and each credentials file there that could not be read or parsed."""
+    and each credentials file or keychain entry that could not be read or parsed."""
     found: list[Discovered | Unreadable] = [*_discover_claude(), *_discover_codex()]
     if include_env:
         found.extend(_discover_env())

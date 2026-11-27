@@ -5246,6 +5246,8 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
     print(f"discovered         {len(report.outcomes)}")
     print(f"imported           {report.imported}")
     print(f"refused            {report.refused}\n")
+    # No in-app guide documents this output or exit: `ge-ingest` runs from a checkout
+    # against the database, so CONTRIBUTING.md and the dev-stack runbook document it.
     for outcome in report.outcomes:
         line = (
             f"  [{outcome.status}] {outcome.provider}/{outcome.kind} "
@@ -5272,10 +5274,8 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
             f"\nno Codex sign-in found in {CODEX_AUTH_FILE}; unless one is already "
             "saved, sign in with the platform login CONTRIBUTING.md shows"
         )
-    # A refused credential or unreadable file exits 2: a run that would use it fails,
-    # and a green exit would hide that behind a wall of successful lines. No in-app
-    # guide documents this exit or the reason lines, because `ge-ingest` runs from a
-    # checkout against the database; CONTRIBUTING.md and the dev-stack runbook do.
+    # A refused credential or unreadable source exits 2: a run that would use it fails,
+    # and a green exit would hide that behind a wall of successful lines.
     return 2 if report.refused or report.unreadable else 0
 
 
