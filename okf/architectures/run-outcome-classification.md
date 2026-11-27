@@ -2499,8 +2499,8 @@ only, so a commit and its scores land together (`okf/runbooks/worker-loop.md`, S
 projection). Readers:
 `POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows
 (`run-submission.md`, Read-only bulk task results). The public listing's graded-runs read
-shares its job and gateway-route column sets with the run-row ask registry and listing
-fingerprint (`run-submission.md`, Stored run rows). Since 2026-10-21 every leaderboard
+shares its job and gateway-route column sets with the run-row ask registry
+(`run-submission.md`, Stored run rows). Since 2026-10-21 every leaderboard
 and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
 into a scope's rounds (the dataset leaderboard, the private leaderboard and its saved
 comparisons, Run scores and the `round-registry` sweep). A stored row counts only when the

@@ -8,7 +8,6 @@ import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -41,7 +40,6 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
-    JobGatewayRoute,
     JobSubmission,
     PublicBenchmark,
     PublicBenchmarkPart,
@@ -61,10 +59,9 @@ from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT, round_identity_digest
+from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
-from ge_api.services.run_list_rows import ASK_TABLES
 from ge_api.services.score_projection import compute_family, project_family
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
@@ -825,136 +822,6 @@ async def test_one_new_run_rewrites_only_its_own_chunk(session, users, monkeypat
     assert after["tasks:0"] != before["tasks:0"]
     assert after["runs:1"] == before["runs:1"]
     assert after["tasks:1"] == before["tasks:1"]
-
-
-async def test_a_run_start_rebuilds_only_its_chunk_before_score_projection(
-    session, users, monkeypatch
-):
-    """A changed job date reaches the public runs part without a score projection."""
-    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
-    listing, _, tasks, _ = await _listed(session)
-    await _refresh(session, listing)
-    timings = []
-    for _ in range(3):
-        start = perf_counter()
-        await refresh_listing(session, listing)
-        timings.append((perf_counter() - start) * 1000)
-    print(f"LISTING_WARM_MS {timings}", flush=True)
-    job_fields = next(
-        columns for table, _, columns in ASK_TABLES if table == "job_submissions"
-    )
-    job_columns = tuple(getattr(JobSubmission, name) for name in job_fields)
-    input_rows, job_bytes = (
-        await session.execute(
-            sa.select(
-                sa.func.count(),
-                sa.func.sum(sa.func.pg_column_size(sa.func.row(*job_columns))),
-            ).where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
-        )
-    ).one()
-    print(
-        f"FINGERPRINT_JOB_INPUT rows={input_rows} tuple_bytes={job_bytes}", flush=True
-    )
-    before = await _parts(session, listing)
-    job = await session.scalar(
-        sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
-    )
-    assert job is not None and job.started_at is None
-    stored_at = await session.scalar(
-        sa.select(TrialOutcome.projected_at).where(TrialOutcome.job_id == job.job_id)
-    )
-    built = []
-    build = public_benchmarks._run_chunk
-
-    async def record(session, members):
-        """Record which members the listing read for its run parts."""
-        built.append([member.task.task_id for member in members])
-        return await build(session, members)
-
-    monkeypatch.setattr(public_benchmarks, "_run_chunk", record)
-    job.started_at = datetime(2026, 9, 30, 12, tzinfo=UTC)
-    await session.flush()
-    await refresh_listing(session, listing)
-    after = await _parts(session, listing)
-    assert (
-        await session.scalar(
-            sa.select(TrialOutcome.projected_at).where(
-                TrialOutcome.job_id == job.job_id
-            )
-        )
-        == stored_at
-    )
-    assert after["runs:0"]["runs"][0]["ran_at"] == "2026-09-30T12:00:00Z"
-    assert after["runs:1"] == before["runs:1"]
-    assert built == [[tasks[0].task_id]]
-
-
-async def test_a_cost_authority_change_rebuilds_the_public_run_without_scoring(
-    session, users
-):
-    """A measured zero is visible even when only its cost authority changed."""
-    listing, _, tasks, _ = await _listed(session)
-    trial = await session.scalar(
-        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
-    )
-    assert trial is not None
-    trial.cost_usd = 0
-    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
-    await session.flush()
-    await _refresh(session, listing)
-    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
-    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
-    await session.flush()
-    waiting = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(ScoreRefreshQueue)
-        .where(
-            ScoreRefreshQueue.task_org == tasks[0].org,
-            ScoreRefreshQueue.task_name == tasks[0].name,
-        )
-    )
-    assert waiting == 0
-    await refresh_listing(session, listing)
-    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
-    assert before == "Not recorded"
-    assert after == "$0.00"
-
-
-async def test_a_gateway_reasoning_change_rebuilds_the_public_run(session, users):
-    """Frozen route reasoning is an input to the public run's displayed effort."""
-    listing, _, tasks, _ = await _listed(session)
-    trial = await session.scalar(
-        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
-    )
-    assert trial is not None and trial.evaluation_config is not None
-    trial.evaluation_config = {
-        **trial.evaluation_config,
-        "reasoning_effort": PROVIDER_DEFAULT,
-    }
-    trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
-    assert trial.evaluation_config_digest is not None
-    route = JobGatewayRoute(
-        job_id=trial.job_id,
-        gateway_id="https://gateway.example",
-        key_alias=f"ge-job-{trial.job_id}",
-        model="openrouter/openai/test",
-        model_supports_reasoning=True,
-        model_default_reasoning_effort="high",
-        protocol="openai_compatible",
-        secret_ref=f"secret://gateway/{trial.job_id}",
-    )
-    session.add(route)
-    await session.flush()
-    await _refresh(session, listing)
-    before = (await _parts(session, listing))["runs:0"]["runs"][0]["reasoning"]
-    route.model_default_reasoning_effort = "medium"
-    await session.flush()
-    # Frozen-route corrections do not queue scores; exercise the next listing pass.
-    await drain_score_queue(session, rebuild=False)
-    await refresh_listing(session, listing)
-    after = (await _parts(session, listing))["runs:0"]["runs"][0]["reasoning"]
-    assert before == "model default: high"
-    assert after == "model default: medium"
 
 
 async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
