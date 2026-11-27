@@ -1486,7 +1486,7 @@ describe("useVault", () => {
     expect(mounted.result.current.error).toBeNull();
   });
 
-  it("reads self-hosted servers on their owner event and not on stale focus", async () => {
+  it("reads self-hosted servers on their owner event and not on stale focus", /** Restore focus while the query is stale, then send an owner notice. */ async () => {
     const user = "dev-contributor";
     const endpoint: ModelEndpoint = {
       id: "1a2b3c4d-0000-4000-8000-000000000001",
