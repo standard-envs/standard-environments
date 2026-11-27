@@ -37,6 +37,7 @@ function replica(running: number[] = [], computed: Record<number, number> = {}, 
   return new QueryDelegate(silent, db, schema);
 }
 
+/** Each run query returns only the viewer's preference, including explicit nulls. */
 test('runs queries return only the viewer\'s preference parts, including an explicit null', async () => {
   const delegate = replica([1]);
   for (const [name, args] of [['runs.list', {}], ['runs.active', {}], ['runs.byIds', {jobIds: [job(1)]}]] as const) {
@@ -49,6 +50,7 @@ test('runs queries return only the viewer\'s preference parts, including an expl
   }
 });
 
+/** A live source grant opens its preference only while the grant remains. */
 test('a live source grant opens its preference and removing the grant closes it', async () => {
   const delegate = replica();
   /** The delivered preference parts for a reader with these live-source grants. */
@@ -60,6 +62,7 @@ test('a live source grant opens its preference and removing the grant closes it'
   assert.deepEqual(await read([]), []);
 });
 
+/** A preference-only source grant does not open the source run itself. */
 test('a preference-source grant opens only its part, not a run', async () => {
   const delegate = replica([], {}, [4]);
   const context = {userId: 'u', runKeys: ['audience:public'], runExtras: [], runPreferenceSources: [job(4)]};

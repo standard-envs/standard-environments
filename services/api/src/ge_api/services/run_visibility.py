@@ -531,6 +531,8 @@ def withheld_runs(
 ) -> sa.Select:
     """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
     pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
+    # Review finding (no production caller) shown invalid: Zero's authorization and
+    # stored REST pages both call this rule via readable_run_lists and run_list_reads.
     # Review finding (`keyed` used twice) shown invalid: both uses predate the lateral,
     # and this change added neither.
     keyed = (
