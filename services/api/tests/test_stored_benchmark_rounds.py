@@ -338,8 +338,8 @@ async def _remove_member(client, benchmark, members: list[Task], removed: Task) 
     assert response.status_code == 200, response.text
 
 
-async def _partition_row(session, benchmark_id, group_id):
-    """The group's board row with an empty partition id."""
+async def _group_rows(session, benchmark_id, group_id):
+    """The group's board rows with their run lists, whatever partition each holds."""
     return (
         await session.execute(
             sa.select(
@@ -347,10 +347,9 @@ async def _partition_row(session, benchmark_id, group_id):
             ).where(
                 AnalyzeGroupStats.benchmark_id == benchmark_id,
                 AnalyzeGroupStats.group_id == group_id,
-                AnalyzeGroupStats.partition_id == "",
             )
         )
-    ).one()
+    ).all()
 
 
 async def test_a_held_mark_keeps_stored_rounds_updating(client, session, users) -> None:
@@ -398,18 +397,18 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     # Build the board first, so the blank below comes from the removal.
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
-    listed = await _partition_row(session, benchmark_id, loud_id)
-    assert list(listed.run_group_ids) == [first_id]
+    listed = await _group_rows(session, benchmark_id, loud_id)
+    assert [list(row.run_group_ids) for row in listed] == [[first_id]]
     # The loud group's only task leaves membership after the save, as an owner's
-    # removal does. The rebuild then drops that task and blanks its partition row.
+    # removal does. The rebuild then drops that task and blanks the group's board row.
     await _remove_member(client, benchmark, tasks, tasks[0])
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
-    # Review finding (the blank-partition lookup fails) shown invalid: the loud group's
-    # task left membership, so `without_removed_members` leaves it empty and
-    # `_blank_board` keeps its row blank rather than listing the run.
-    found = await _partition_row(session, benchmark_id, loud_id)
-    assert list(found.run_group_ids) == []
+    # The built row sits at the loud group's first round pool, not at "", so the
+    # lookup reads every partition; the removal leaves one blank row.
+    after = await _group_rows(session, benchmark_id, loud_id)
+    assert [list(row.run_group_ids) for row in after] == [[]]
+    found = after[0]
     session.info["score_projector"] = False  # the harness's drain is no part of a read
     session.add(ScoreRefreshQueue(task_org=queued_org, task_name=queued_name))
     await session.flush()
