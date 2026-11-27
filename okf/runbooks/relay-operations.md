@@ -145,9 +145,12 @@ A rejected login logs the plugin's reason. Common ones:
 | only a tcp proxy is allowed | non-TCP proxy requested | tampered `frpc.toml` |
 | proxy name must be 'models' | proxy name is neither `<user>.models` nor bare `models` | tampered `frpc.toml` |
 
-Endpoint rows (`model_endpoints.status`, `last_seen_at`) and slots
-(`relay_slots`) are the state of record; `Login` and `Ping` refresh
-`last_seen_at`, `CloseProxy` marks `disconnected`.
+Endpoint rows (`model_endpoints.status`, `last_seen_at`, `relay_lapsed_at`)
+and assigned `relay_slots` hold the relay state. `Login` authenticates the
+connector. A valid `NewProxy` binds the proxy and sets `last_seen_at`. A `Ping`
+from the bound connector renews that timestamp and can restore a relay that
+reconcile disconnected after a heartbeat lapse. `CloseProxy` marks the relay
+disconnected and clears its lapse timestamp.
 
 ## Slot exhaustion
 

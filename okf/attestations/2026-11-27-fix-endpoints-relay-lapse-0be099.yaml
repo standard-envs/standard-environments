@@ -56,3 +56,17 @@
   status: pass
   method: "Reread the Connect lifecycle against the plugin request schema, the bound Ping and proxy bind branches, and the reconcile status update. Other sections were outside this review."
   details: "Login authenticates without renewing proxy liveness. A pre-reconcile recovery carries the ordinary owner notice."
+- note: "okf/runbooks/relay-operations.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T20:51:21.568975Z"
+  kind: reread
+  status: pass
+  method: "Reread Check the relay against authenticated Login and the NewProxy, Ping and CloseProxy branches in relay_plugin.decide, plus reconcile_relay_lapses. The other runbook sections were outside this review."
+  details: "Login authenticates; binding or a bound heartbeat renews proxy liveness."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T20:51:22.518532Z"
+  kind: reread
+  status: pass
+  method: "Reread the row-lock paragraph against the committed-row refresh in relay_plugin.decide and the freshness comparison in endpoints.refresh_endpoint. Other passages were outside this review."
+  details: "Login still reads under the row lock, and only bind, Ping and close write the relay row."
