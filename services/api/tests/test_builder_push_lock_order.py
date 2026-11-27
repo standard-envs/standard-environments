@@ -765,6 +765,15 @@ async def _board(factory, benchmark_id: UUID):
         return list(members), row.visibility, row.published_at, tasks
 
 
+async def _chat_and_list(factory, list_id: str):
+    """The chat's benchmark and the list's status and result, as a session of its
+    own reads them."""
+    async with factory() as check:
+        listing = await check.get(TaskQaProposal, UUID(list_id))
+        chat = await check.get(TaskQaSession, listing.session_id)
+        return chat.built_benchmark_id, listing.status, listing.result
+
+
 @pytest.mark.parametrize(
     ("role", "picks", "keeps", "built_first"),
     [
@@ -824,6 +833,7 @@ async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write
             built = await http.post(path + "/tools", json=build, headers=headers)
             if built.json().get("status") != "building" or not built.json()["added"]:
                 raise SetupStop(f"the first chunk added no fork: {built.text}")
+        chat_before = await _chat_and_list(factory, list_id)
         published = await http.post(
             f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user(ADMIN)
         )
@@ -835,7 +845,9 @@ async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write
             if built.status_code != 200 or built.json()["status"] != "building":
                 break
     after = await _board(factory, benchmark_id)
+    chat_after = await _chat_and_list(factory, list_id)
     assert after == before, f"the last call answered {built.status_code} {built.text}"
+    assert chat_after == chat_before
     assert (built.status_code, built.json()) == (
         200,
         {
