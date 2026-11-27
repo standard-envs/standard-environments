@@ -74,8 +74,7 @@ class RoundRegistryWorkflow:
             if not self.asked:
                 # Review finding (architecture) shown invalid: a lost ask leaves its
                 # marks for the next mark's pass or the restarted process's start pass,
-                # the recovery the repo rules give the Analyze rebuild. A timed sweep
-                # for missed marks would be polling, which those rules forbid.
+                # the recovery the repo rules give the Analyze rebuild.
                 return
 
 

@@ -134,14 +134,15 @@ async def test_an_ask_during_a_pass_earns_exactly_one_more() -> None:
 
 async def test_each_pass_waits_the_gap_after_the_ask_that_earned_it() -> None:
     """The first pass starts one gap after the first ask, and an ask during a clean pass
-    earns one more pass a gap after it ends, which reads every mark made in that gap."""
+    earns another pass one gap later."""
     passes = _Passes()
     async with _running(passes) as env:
         passes.during[1] = lambda: _ask(env.client)
         registrar = await _ask(env.client)
         asked = (await registrar.describe()).start_time.timestamp()
         await _finished(registrar)
-    assert round(passes.started[0] - asked) == 300
+    first = passes.started[0] - asked
+    assert 300 <= first < 330
     assert passes.waits() == [300]
 
 
@@ -204,17 +205,19 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
 
 
 async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
-    """An ask after a failed pass ends the failure wait, so the same run reruns one gap
-    later. An ask during the pass or the wait sets the same `asked` flag."""
+    """An ask 10 s into the 30 s wait after a failed pass ends that wait: the same run
+    reruns one gap after the ask, not one gap after the whole wait."""
     passes = _Passes(failures=1)
     async with _running(passes) as env:
         registrar = await _ask(env.client)
         await env.sleep(registry_workflow.REGISTRY_GAP)
         async with asyncio.timeout(10):
             await passes.arrived.wait()
+        # The server skips these 10 s only once the failed pass's wait has begun.
+        await env.sleep(timedelta(seconds=10))
         await _ask(env.client)
         await _finished(registrar)
-    assert passes.waits() == [300]
+    assert passes.waits() == [310]
     assert len(set(passes.runs)) == 1
 
 

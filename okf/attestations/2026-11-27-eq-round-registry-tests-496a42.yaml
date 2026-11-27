@@ -2,9 +2,9 @@
   by: "claude/round-registry-tests"
   at: "2026-11-27T16:57:34.764527Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the Round registry section, the control-queue table row naming the round registry workflow, the register_completed_rounds line-field entry and the housekeeping sentence saying the registry has no row, against workflows/round_registry.py (REGISTRY_GAP before every pass, asked reset as the pass starts, ONE_ATTEMPT, the cancel re-raise, wait_after_failure ended by an ask, failed reset after a clean pass, continue-as-new carrying failed_passes) and the four new tests in test_round_registry_workflow.py. Every claim held; the rest of the note was not read."
-  details: "No note text changes: the source diff rewords three code comments with no behavior change, and the new tests pin the gap before each pass, the cancel during a pass, an ask ending the failure wait, and the failure count resetting after a clean pass, all as this section already states."
+  details: "No note text changes: the source diff rewords three code comments with no behavior change, and the new tests pin the gap before each pass, the cancel during a pass, an ask ending the failure wait, and the failure count resetting after a clean pass, all as this section already states.\nRetraction: Retracts the 16:57:34Z reread: its details said this section already states every newly tested behavior, but the section never describes a cancel during a pass (headless review finding on fb01ffb647)."
 - note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
   by: "claude/round-registry-tests"
   at: "2026-11-27T16:57:35.799929Z"
@@ -12,3 +12,10 @@
   status: pass
   method: "Read the body (Context, Decision, Consequences, the dated runner-preparation and implementation-status sections) against workflows/round_registry.py. The ADR names no round registry workflow, gap, ask or failure wait; its 2026-09-25 status line on housekeeping Schedules is a dated record, not a claim this comment-only diff touches. Frontmatter stamps were not re-read."
   details: "No note text changes: the diff rewords three comments in round_registry.py and adds tests; nothing in the ADR describes either."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-tests"
+  at: "2026-11-27T17:05:40.020387Z"
+  kind: reread
+  status: pass
+  method: "Read the Round registry section, the control-queue table row naming the round registry workflow, the register_completed_rounds line-field entry and the housekeeping sentence saying the registry has no row, against workflows/round_registry.py (REGISTRY_GAP before every pass, asked reset as the pass starts, ONE_ATTEMPT, the cancel re-raise, wait_after_failure ended by an ask, failed reset after a clean pass, continue-as-new carrying failed_passes) and the four new tests in test_round_registry_workflow.py. Every claim held; the rest of the note was not read."
+  details: "No note text changes: the source diff rewords code comments with no behavior change. The new tests pin the gap before each pass, an ask ending the failure wait and the failure count resetting after a clean pass, as this section states. They also pin a cancel during a pass ending the run, which this section does not describe, as the Analyze board rebuild section does not either."
