@@ -488,7 +488,7 @@ async def test_a_second_drain_over_a_projected_family_does_not_project_it_again(
             backend = await asyncio.wait_for(pid, HANG_GUARD_S)
             await _wait_locked(observer, backend, second)
         release.set()
-        results = await asyncio.gather(first, second)
+        results = await asyncio.wait_for(asyncio.gather(first, second), HANG_GUARD_S)
     finally:
         await _stop_drains(release, first, second)
 
@@ -520,7 +520,7 @@ async def test_a_second_drain_still_projects_a_row_the_first_never_read(
             backend = await asyncio.wait_for(pid, HANG_GUARD_S)
             await _wait_locked(observer, backend, second)
         release.set()
-        results = await asyncio.gather(first, second)
+        results = await asyncio.wait_for(asyncio.gather(first, second), HANG_GUARD_S)
     finally:
         await _stop_drains(release, first, second)
 
@@ -553,7 +553,7 @@ async def test_a_row_queued_while_a_drain_waits_stays_for_the_next_drain(
             await _wait_locked(observer, backend, second)
         later = await asyncio.wait_for(_write_both(factory, tasks, group), HANG_GUARD_S)
         release.set()
-        results = await asyncio.gather(first, second)
+        results = await asyncio.wait_for(asyncio.gather(first, second), HANG_GUARD_S)
     finally:
         await _stop_drains(release, first, second)
 
