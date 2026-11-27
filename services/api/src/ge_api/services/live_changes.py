@@ -56,6 +56,7 @@ LIVE_KINDS: dict[
     "run_group_retry": "sync",
     "analysis": "rest",
     "harbor_checks": "rest",
+    "harbor_sweep": "rest",
     "user": "self",
     "user_runs": "self",
     "credentials": "self",
@@ -192,6 +193,33 @@ async def _rest_readable_harbor_checks(
     return tasks | await authoring.readable_drafts(session, principal, ids - tasks)
 
 
+async def _rest_readable_harbor_sweeps(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The datasets and custom benchmarks whose sweeps *principal* may read."""
+    from ge_api.db.tables import CanonicalDatasetPublication, CustomBenchmark
+    from ge_api.services.benchmark_access import launch_access
+
+    datasets = set(
+        await session.scalars(
+            sa.select(CanonicalDatasetPublication.dataset_id).where(
+                CanonicalDatasetPublication.dataset_id.in_(ids)
+            )
+        )
+    )
+    remaining = ids - datasets
+    if not remaining:
+        return datasets
+    customs = set(
+        await session.scalars(
+            sa.select(CustomBenchmark.benchmark_id).where(
+                CustomBenchmark.benchmark_id.in_(remaining), launch_access(principal)
+            )
+        )
+    )
+    return datasets | customs
+
+
 #: Kinds a page waits on in states Zero does not serve (a queued analysis), so their
 #: subjects follow the REST read. The next such kind is one row here.
 REST_READS: dict[
@@ -199,6 +227,7 @@ REST_READS: dict[
 ] = {
     "analysis": _rest_readable_analyses,
     "harbor_checks": _rest_readable_harbor_checks,
+    "harbor_sweep": _rest_readable_harbor_sweeps,
 }
 
 

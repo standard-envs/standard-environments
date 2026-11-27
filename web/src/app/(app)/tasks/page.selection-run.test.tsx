@@ -22,9 +22,14 @@ vi.mock("../runs/benchmark-run-launcher", async (importOriginal) => ({
     source: { id: string };
     selectedTaskCount?: number;
     taskSelection?: unknown;
+    offerHarborChecks?: boolean;
     onLaunchingChange?: (launching: boolean) => void;
   }) => (
-    <div data-testid="run-launcher" data-selection={JSON.stringify(props.taskSelection)}>
+    <div
+      data-testid="run-launcher"
+      data-selection={JSON.stringify(props.taskSelection)}
+      data-offer-harbor-checks={String(props.offerHarborChecks ?? true)}
+    >
       {props.source.id}:{props.selectedTaskCount}
       <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
         Start the launch
@@ -129,6 +134,10 @@ describe("TasksPage selection runs", () => {
     expect(screen.getByTestId("run-launcher")).toHaveAttribute(
       "data-selection",
       JSON.stringify({ mode: "subset", taskIds: [MINE.id, FORK.id] }),
+    );
+    expect(screen.getByTestId("run-launcher")).toHaveAttribute(
+      "data-offer-harbor-checks",
+      "false",
     );
     expect(screen.getByRole("link", { name: "Held" })).toHaveAttribute(
       "href",

@@ -215,6 +215,7 @@ export function SelectionRun({
               onLaunchingChange={setLaunching}
               promptArms={promptArms}
               onLaunched={onLaunched}
+              offerHarborChecks={false}
             />
           </fieldset>
         </div>

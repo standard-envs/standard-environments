@@ -192,6 +192,7 @@ export function BenchmarkRunLauncher({
   promptArms,
   onLaunched,
   campaign,
+  offerHarborChecks = true,
 }: {
   source: BenchmarkSource;
   devUserId: string;
@@ -209,6 +210,8 @@ export function BenchmarkRunLauncher({
   onLaunched?: (groups: readonly RunGroup[]) => void;
   /** Launch a campaign's range; `taskSelection` then only carries its count. */
   campaign?: CampaignLaunch;
+  /** Allow callers that launch fixed task selections to opt out of Harbor Checks. */
+  offerHarborChecks?: boolean;
 }) {
   return (
     <BenchmarkRunLauncherIntent
@@ -223,6 +226,7 @@ export function BenchmarkRunLauncher({
       promptArms={promptArms}
       onLaunched={onLaunched}
       campaign={campaign}
+      offerHarborChecks={offerHarborChecks}
     />
   );
 }
@@ -239,6 +243,7 @@ function BenchmarkRunLauncherIntent({
   promptArms,
   onLaunched,
   campaign,
+  offerHarborChecks: harborChecksEnabled = true,
 }: {
   source: BenchmarkSource;
   devUserId: string;
@@ -250,6 +255,7 @@ function BenchmarkRunLauncherIntent({
   selectedTaskCount?: number;
   totalTaskCount?: number;
   resultKey?: string;
+  offerHarborChecks?: boolean;
 }) {
   const queryClient = useQueryClient();
   const { capabilities } = useIdentity();
@@ -259,6 +265,7 @@ function BenchmarkRunLauncherIntent({
     Boolean(campaign),
     Boolean(promptArms),
     capabilities.isAdmin,
+    harborChecksEnabled,
   );
   const modelSettings = useModelSettings();
   const controlled = taskSelection !== undefined;

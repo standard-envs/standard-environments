@@ -1231,3 +1231,40 @@ async def test_cancelled_sweep_ignores_terminal_advance_and_reconcile(
     )
     assert await reconcile_harbor_check_sweeps(session, api_app.state.services) == 0
     assert len(await _jobs(session)) == 1
+
+
+async def test_sweep_live_subject_follows_benchmark_read_access(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Sweeps notify `harbor_sweep:{source_id}` gated by benchmark read access."""
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.live_changes import readable_subjects
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _ = await _benchmark(session, count=1)
+    bm_id, _ = await _custom_benchmark(session, users["admin"], "live-priv", count=1)
+
+    triggers = set(
+        await session.scalars(
+            sa.text(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid = "
+                "CAST('harbor_check_sweeps' AS regclass) "
+                "AND tgname LIKE 'live_change_%'"
+            )
+        )
+    )
+    assert triggers == {"live_change_write", "live_change_update"}
+
+    ds_subject = f"harbor_sweep:{dataset_id}"
+    bm_subject = f"harbor_sweep:{bm_id}"
+    for who, expected in (
+        (users["admin"], {ds_subject, bm_subject}),
+        (users["contributor"], {ds_subject}),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        assert (
+            await readable_subjects(session, viewer, [ds_subject, bm_subject])
+            == expected
+        )

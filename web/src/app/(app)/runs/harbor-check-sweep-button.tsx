@@ -20,8 +20,10 @@ export function harborCheckSweepOffered(
   campaign: boolean,
   promptArms: boolean,
   isAdmin: boolean,
+  offered = true,
 ): boolean {
   return (
+    offered &&
     !campaign &&
     !promptArms &&
     taskSelection !== undefined &&
@@ -56,7 +58,10 @@ export function HarborCheckSweepControl({
     queryFn: ({ signal }) => fetchHarborCheckSweep(source, signal),
   });
   const running = sweep.data?.tasks.find((task) => task.state === "running");
-  useLiveSubjects(running ? [liveSubject.harborChecks(running.taskId)] : [], queryKey);
+  useLiveSubjects(
+    [liveSubject.harborSweep(source.id), ...(running ? [liveSubject.harborChecks(running.taskId)] : [])],
+    queryKey,
+  );
   const press = useMutation({
     mutationFn: () => runHarborCheckSweep(source, selection),
     onSuccess: (next) => queryClient.setQueryData(queryKey, next),
@@ -65,7 +70,7 @@ export function HarborCheckSweepControl({
     mutationFn: () => cancelHarborCheckSweep(source),
     onSuccess: (next) => queryClient.setQueryData(queryKey, next),
   });
-  const error = press.error ?? cancel.error;
+  const error = press.error ?? cancel.error ?? (sweep.isError ? sweep.error : null);
   const current = sweep.data ?? press.data;
   return (
     <div className="flex flex-col gap-2">
@@ -73,7 +78,7 @@ export function HarborCheckSweepControl({
         <Button
           type="button"
           onClick={() => void press.mutate()}
-          disabled={disabled || press.isPending || current?.status === "running"}
+          disabled={disabled || sweep.isError || press.isPending || current?.status === "running"}
         >
           {press.isPending ? "Starting Harbor checks…" : "Run Harbor Checks"}
         </Button>
@@ -85,6 +90,16 @@ export function HarborCheckSweepControl({
             disabled={cancel.isPending}
           >
             Cancel Harbor checks
+          </Button>
+        ) : null}
+        {sweep.isError ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void sweep.refetch()}
+            disabled={sweep.isFetching}
+          >
+            Retry
           </Button>
         ) : null}
       </div>

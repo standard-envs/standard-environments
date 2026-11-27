@@ -403,6 +403,8 @@ export const liveSubject = {
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
   /** A task version's or draft's Harbor checks card: a run queued, or its lines recorded. */
   harborChecks: (id: string | null | undefined) => (id ? `harbor_checks:${id}` : null),
+  /** A benchmark's Harbor checks sweep: started, advanced, stopped, or cancelled. */
+  harborSweep: (id: string | null | undefined) => (id ? `harbor_sweep:${id}` : null),
   /** The viewer's own jobs, runs, run groups and analyses. */
   user: (id: string | null | undefined) => (id ? `user:${id}` : null),
   /** The viewer's runs appearing, finishing or going, which is all a run list shows. */
