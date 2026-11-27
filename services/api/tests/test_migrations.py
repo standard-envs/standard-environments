@@ -7313,3 +7313,34 @@ def test_harbor_check_run_populate_subject_trigger_fills_null_subject_for_old_po
                     )
         finally:
             engine.dispose()
+
+
+def test_harbor_sweep_cancelled_lookup_uses_partial_index(database_url: str) -> None:
+    """Trigger lookup on cancelled sweeps uses the partial current-job index."""
+    from uuid import uuid4
+
+    with temporary_migrated_database(database_url, purpose="harbor-cancel-ix") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                idx = conn.execute(
+                    sa.text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE tablename = 'harbor_check_sweeps' "
+                        "AND indexname = 'ix_harbor_check_sweeps_cancelled_current_job'"
+                    )
+                ).scalar_one_or_none()
+                assert idx == "ix_harbor_check_sweeps_cancelled_current_job"
+                conn.execute(sa.text("SET LOCAL enable_seqscan = off"))
+                plan = "\n".join(
+                    conn.execute(
+                        sa.text(
+                            "EXPLAIN SELECT source_id FROM harbor_check_sweeps "
+                            "WHERE status = 'cancelled' AND current_job_id = :j"
+                        ),
+                        {"j": uuid4()},
+                    ).scalars()
+                )
+                assert "ix_harbor_check_sweeps_cancelled_current_job" in plan
+        finally:
+            engine.dispose()

@@ -805,6 +805,13 @@ class HarborCheckSweep(Base):
             postgresql_using="gin",
             postgresql_where=sa.text("status = 'running'"),
         ),
+        sa.Index(
+            "ix_harbor_check_sweeps_cancelled_current_job",
+            "current_job_id",
+            postgresql_where=sa.text(
+                "status = 'cancelled' AND current_job_id IS NOT NULL"
+            ),
+        ),
     )
 
     sweep_id: Mapped[UUID] = mapped_column(

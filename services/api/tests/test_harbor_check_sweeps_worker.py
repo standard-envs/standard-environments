@@ -793,3 +793,149 @@ async def test_reconcile_bounds_ready_sweeps_by_page_size(
         assert s0 is not None and s0.next_index == 0
         assert s1 is not None and s1.next_index == 1
         assert s2 is not None and s2.next_index == 1
+
+
+async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate_upload(
+    isolated_engine, api_app, tmp_path, monkeypatch
+) -> None:
+    """Cancel and exhausted terminalization upload gate output without a DB row lock."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import JobProviderPhase, ValidityGateRun
+    from ge_api.services.gate import GATE_KIND
+    from ge_api.services.run_outputs import LOCAL_SHIP_PHASE, ship_run_folder
+    from ge_core.models.task import TaskProvenance
+    from ge_core.ports.identity import Role
+    from ge_core.ports.runner import RunStatus
+    from ge_worker.service import JobService, WorkerSettings
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"lockfree-ship-{uuid4().hex[:8]}"
+    cancel_job_id = uuid4()
+    exhaust_job_id = uuid4()
+    timeout_job_id = uuid4()
+    run_id = "run-lockfree-1"
+
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Lockfree"))
+        await seed.flush()
+        for idx, (jid, cancel_at, term_status, attempts) in enumerate(
+            (
+                (cancel_job_id, datetime.now(UTC), None, 0),
+                (exhaust_job_id, None, RunStatus.FAILED, 3),
+                (timeout_job_id, None, RunStatus.FAILED, 3),
+            )
+        ):
+            job_task = Task(
+                task_id=uuid4(),
+                org=f"lockfree-org-{idx}",
+                name=f"lockfree-{idx}-{uuid4().hex[:6]}",
+                version=1,
+                digest=_digest(f"lf-{idx}-{uuid4()}"),
+                archive_digest=_digest(f"lf-b-{idx}-{uuid4()}"),
+                contributor_id=owner,
+                title=f"Lockfree upload {idx}",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+            seed.add(job_task)
+            await seed.flush()
+            job_dir = tmp_path / str(jid)
+            out_dir = job_dir / "jobs" / str(jid)
+            out_dir.mkdir(parents=True)
+            (out_dir / "trace.txt").write_text("gate output")
+            seed.add(
+                JobSubmission(
+                    job_id=jid,
+                    kind=GATE_KIND,
+                    submitted_by=owner,
+                    status=RunStatus.RUNNING,
+                    environment="docker",
+                    harbor_job_config={},
+                    workflow_run_id=run_id,
+                    output_dir=str(out_dir),
+                    cancel_requested_at=cancel_at,
+                    terminal_status=term_status,
+                    terminalization_attempts=attempts,
+                    max_attempts=3,
+                    last_error="exhausted" if term_status else None,
+                )
+            )
+            await seed.flush()
+            seed.add(
+                ValidityGateRun(
+                    job_id=jid,
+                    task_id=job_task.task_id,
+                    digest=job_task.digest,
+                    rung=None,
+                    oracle_authorized=True,
+                )
+            )
+            await seed.flush()
+            seed.add(
+                HarborCheckRun(
+                    job_id=jid,
+                    task_id=job_task.task_id,
+                    active=True,
+                    agent="claude-code",
+                    model="claude-sonnet-5-5",
+                    harbor_version="0.25.0",
+                )
+            )
+            await seed.flush()
+
+    worker = JobService(factory, api_app.state.services, WorkerSettings())
+    monkeypatch.setattr(worker, "_phase_report", lambda _j: _return_async(None))
+    upload_calls: list[UUID] = []
+
+    async def lock_checked_ship(job, storage):
+        """Assert a competing FOR UPDATE NOWAIT succeeds (no FOR KEY SHARE held)."""
+        upload_calls.append(job.job_id)
+        async with factory() as contender, contender.begin():
+            row = await contender.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .with_for_update(nowait=True)
+            )
+            assert row is not None
+        if job.job_id == timeout_job_id:
+            raise TimeoutError("upload deadline")
+        return await ship_run_folder(job, storage)
+
+    monkeypatch.setattr("ge_worker.service.ship_run_folder", lock_checked_ship)
+
+    await worker.cancel(cancel_job_id, run_id)
+    await worker.terminalize(exhaust_job_id, run_id)
+    await worker.terminalize(timeout_job_id, run_id)
+
+    assert upload_calls == [cancel_job_id, exhaust_job_id, timeout_job_id]
+    async with factory() as verify:
+        for jid, expected_status in (
+            (cancel_job_id, RunStatus.CANCELLED),
+            (exhaust_job_id, RunStatus.FAILED),
+        ):
+            job_row = await verify.get(JobSubmission, jid)
+            assert job_row is not None and job_row.status == expected_status
+            shipped = await verify.scalar(
+                sa.select(JobProviderPhase).where(
+                    JobProviderPhase.job_id == jid,
+                    JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+                )
+            )
+            assert shipped is not None and shipped.output_digest
+            assert not (tmp_path / str(jid)).exists()
+
+        timed_out_job = await verify.get(JobSubmission, timeout_job_id)
+        assert timed_out_job is not None and timed_out_job.status == RunStatus.FAILED
+        no_ship = await verify.scalar(
+            sa.select(JobProviderPhase).where(
+                JobProviderPhase.job_id == timeout_job_id,
+                JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+            )
+        )
+        assert no_ship is None
+        assert (tmp_path / str(timeout_job_id)).is_dir()

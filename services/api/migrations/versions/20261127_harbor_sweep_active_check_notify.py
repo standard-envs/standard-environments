@@ -18,6 +18,12 @@ def upgrade() -> None:
         postgresql_using="gin",
         postgresql_where=sa.text("status = 'running'"),
     )
+    op.create_index(
+        "ix_harbor_check_sweeps_cancelled_current_job",
+        "harbor_check_sweeps",
+        ["current_job_id"],
+        postgresql_where=sa.text("status = 'cancelled' AND current_job_id IS NOT NULL"),
+    )
     op.execute(
         """
 CREATE FUNCTION live_change_harbor_check_run_sweeps() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -74,6 +80,10 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER sweep_notify_update ON harbor_check_runs")
     op.execute("DROP TRIGGER sweep_notify_write ON harbor_check_runs")
     op.execute("DROP FUNCTION live_change_harbor_check_run_sweeps()")
+    op.drop_index(
+        "ix_harbor_check_sweeps_cancelled_current_job",
+        table_name="harbor_check_sweeps",
+    )
     op.drop_index(
         "ix_harbor_check_sweeps_active_task_ids", table_name="harbor_check_sweeps"
     )

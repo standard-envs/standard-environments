@@ -784,6 +784,13 @@ class _PledgeQuote:
     child_count: int
 
 
+class _NoDigestUpload:
+    """Distinguish an attempted local gate upload with no digest from None."""
+
+
+_NO_DIGEST = _NoDigestUpload()
+
+
 def _pledge_price_components(
     price: OwnKeyPrice | JobGatewayRoute,
 ) -> tuple[float, ...] | None:
@@ -4257,20 +4264,83 @@ class JobService:
             except OSError:
                 logger.warning("could not discard grading retry wrapper for %s", tree)
 
+    async def _upload_gate_unlocked(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        require_cancel: bool = False,
+    ) -> tuple[JobSubmission | None, JobProviderPhase | _NoDigestUpload]:
+        """Release held row locks, upload local gate output, relock, and recheck."""
+        if job.kind != GATE_KIND or job.environment not in LOCAL_SHIP_LANES:
+            return job, _NO_DIGEST
+        if any(
+            row.phase == LOCAL_SHIP_PHASE and row.output_digest
+            for row in job.provider_phases
+        ):
+            return job, _NO_DIGEST
+        job_id = job.job_id
+        run_id = job.workflow_run_id
+        snapshot = JobSubmission(
+            job_id=job.job_id,
+            kind=job.kind,
+            environment=job.environment,
+            output_dir=job.output_dir,
+        )
+        await session.commit()
+        shipped = await self._upload_local_output(snapshot)
+        relocked = await self._relock_owned(session, job_id, run_id)
+        if (
+            relocked is None
+            or relocked.status not in (RunStatus.PENDING, RunStatus.RUNNING)
+            or (require_cancel and relocked.cancel_requested_at is None)
+        ):
+            await session.commit()
+            return None, _NO_DIGEST
+        result: JobProviderPhase | _NoDigestUpload = (
+            shipped if shipped is not None and shipped.output_digest else _NO_DIGEST
+        )
+        return relocked, result
+
+    async def _finish_cancelled_ack(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        error: str | None = None,
+    ) -> PollOutcome:
+        """Upload local gate output unlocked before acknowledging a cancelled job."""
+        job_id = job.job_id
+        relocked, preuploaded = await self._upload_gate_unlocked(
+            session, job, require_cancel=True
+        )
+        if relocked is None:
+            return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
+        await self._ack_terminal(
+            session, relocked, status=RunStatus.CANCELLED, preuploaded=preuploaded
+        )
+        if relocked.kind != GATE_KIND:
+            await self._discard_run_output(session, relocked)
+        return PollOutcome(job_id=job_id, status=RunStatus.CANCELLED, error=error)
+
     async def _ack_terminal(
         self,
         session: AsyncSession,
         job: JobSubmission,
         *,
         status: RunStatus,
-        preuploaded: JobProviderPhase | None = None,
+        preuploaded: JobProviderPhase | _NoDigestUpload | None = None,
     ) -> None:
         """Retain direct analysis and Harbor checks cancellations before acknowledging
         terminal work."""
-        # Upload local gate output before taking DB locks; commit shipped+ack together.
-        shipped = preuploaded
-        if job.kind == GATE_KIND and shipped is None:
+        # Callers commit locks and upload unlocked; direct calls still upload here.
+        shipped: JobProviderPhase | None
+        if job.kind != GATE_KIND or isinstance(preuploaded, _NoDigestUpload):
+            shipped = None
+        elif preuploaded is None:
             shipped = await self._upload_local_output(job)
+        else:
+            shipped = preuploaded
         # Paths that fail a job without this ack: `close_terminal_attempts` closes them.
         await close_job_attempts(
             session,
@@ -4541,10 +4611,7 @@ class JobService:
                     error="runtime cleanup incomplete; cancellation will resume",
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
-        await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
-        if job.kind != GATE_KIND:
-            await self._discard_run_output(session, job)
-        return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
+        return await self._finish_cancelled_ack(session, job)
 
     async def _retry_cancellation_cleanup(
         self,
@@ -4567,14 +4634,7 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
-            await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
-            if job.kind != GATE_KIND:
-                await self._discard_run_output(session, job)
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.CANCELLED,
-                error=error,
-            )
+            return await self._finish_cancelled_ack(session, job, error=error)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
@@ -5223,22 +5283,33 @@ class JobService:
             )
 
         job.last_error = current.error
-        await self._ack_terminal(session, job, status=current.status)
-        if job.kind != GATE_KIND:
-            await self._discard_run_output(session, job)
-        if job.environment not in REMOTE_PHASE_LANES:
+        job_id = job.job_id
+        relocked, preuploaded = await self._upload_gate_unlocked(session, job)
+        if relocked is None:
+            return PollOutcome(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                ingested=ingested,
+                error=current.error,
+            )
+        await self._ack_terminal(
+            session, relocked, status=current.status, preuploaded=preuploaded
+        )
+        if relocked.kind != GATE_KIND:
+            await self._discard_run_output(session, relocked)
+        if relocked.environment not in REMOTE_PHASE_LANES:
             await self._bound_bundle_cache(session)  # its bundle may now be evicted
-        await self._fail_fast_group_if_lane_failure(session, job, current.error)
+        await self._fail_fast_group_if_lane_failure(session, relocked, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
-            job.job_id,
+            relocked.job_id,
             current.status.value,
             ingested.n_trials if ingested else 0,
             ingested.n_unreadable if ingested else 0,
             ingested.n_quarantined if ingested else 0,
         )
         return PollOutcome(
-            job_id=job.job_id,
+            job_id=relocked.job_id,
             status=current.status,
             ingested=ingested,
             error=current.error,
@@ -5491,54 +5562,61 @@ class JobService:
         Any retained evidence remains inert and requires a later janitor or
         manual remediation; terminal acknowledgement prevents relaunch spend.
         """
+        job_id = job.job_id
         error = job.last_error or "terminal result processing failed"
-        preuploaded = (
-            await self._upload_local_output(job) if job.kind == GATE_KIND else None
-        )
-        if job.kind == GATE_KIND and job.cancel_requested_at is None:
+        relocked, preuploaded = await self._upload_gate_unlocked(session, job)
+        if relocked is None:
+            return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
+        error = relocked.last_error or error
+        if relocked.kind == GATE_KIND and relocked.cancel_requested_at is None:
             try:
                 await record_gate_result(
                     session,
-                    job.job_id,
+                    relocked.job_id,
                     run_status=RunStatus.FAILED,
                     run_error=error,
                     meter=self._services.meter,
                 )
                 await record_harbor_checks(
-                    session, job.job_id, run_status=RunStatus.FAILED, output_dir=None
+                    session,
+                    relocked.job_id,
+                    run_status=RunStatus.FAILED,
+                    output_dir=None,
                 )
             except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
-                logger.exception("gate failure bookkeeping failed for %s", job.job_id)
+                logger.exception(
+                    "gate failure bookkeeping failed for %s", relocked.job_id
+                )
                 await session.flush()
                 return PollOutcome(
-                    job_id=job.job_id,
+                    job_id=relocked.job_id,
                     status=RunStatus.RUNNING,
                     error=f"gate bookkeeping failed: {type(exc).__name__}",
                 )
         await self._reconcile_terminal_previews(
             session,
-            job,
+            relocked,
             state=LiveStreamState.FAILED,
             scrub=_reject_untrusted_artifact,
         )
-        cleanup = await self._discard_run_secrets(job)
+        cleanup = await self._discard_run_secrets(relocked)
         if not cleanup.complete:
             logger.warning(
                 "terminal cleanup exhausted automatic retries for %s; "
                 "retained state requires janitor or manual remediation",
-                job.job_id,
+                relocked.job_id,
             )
-        if job.failure_reason is None:
+        if relocked.failure_reason is None:
             # 445: never automatic (no relaunch spend); the operator may rerun it.
-            job.failure_stage = retry_failure_stage(job)
-            job.failure_reason = "terminal_result_processing_failed"
-            job.failure_retryable = False
+            relocked.failure_stage = retry_failure_stage(relocked)
+            relocked.failure_reason = "terminal_result_processing_failed"
+            relocked.failure_retryable = False
         await self._ack_terminal(
-            session, job, status=RunStatus.FAILED, preuploaded=preuploaded
+            session, relocked, status=RunStatus.FAILED, preuploaded=preuploaded
         )
-        if job.kind != GATE_KIND:
-            await self._discard_run_output(session, job)
-        return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
+        if relocked.kind != GATE_KIND:
+            await self._discard_run_output(session, relocked)
+        return PollOutcome(job_id=relocked.job_id, status=RunStatus.FAILED, error=error)
 
     async def _upload_local_output(self, job: JobSubmission) -> JobProviderPhase | None:
         """457: upload a local lane's run folder without holding DB row locks."""
