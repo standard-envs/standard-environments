@@ -1,0 +1,25 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T02:18:41.810838Z"
+  kind: reread
+  status: pass
+  method: "Read the run-delete Locks bullet (line 974) against ingest.ingest_dataset on this head: _store_build_context (put_dir only, no row) runs before lock_batch(0); _ingest_build_context's _upsert_part_component and the extra_images interns run after it; lock_batch still locks each batch's identities then orgs, repair-only batches included; test_a_same_org_lock_is_free_while_the_build_context_uploads."
+  details: "The build-context archive uploads before any lock and its component row is written under the first batch's locks; a repair-only batch holds its org locks, so a same-org publish waits at most one batch."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T02:18:42.727744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says the build-context archive uploads before any lock and a repair-only batch holds its org locks). Searched each for build context, ingest_dataset, lock_batch, org lock, lock_orgs, extra-image and image repair: no matches; not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T02:18:42.727744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says the build-context archive uploads before any lock and a repair-only batch holds its org locks). Searched each for build context, ingest_dataset, lock_batch, org lock, lock_orgs, extra-image and image repair: no matches; not re-read otherwise."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-buildctx-lock"
+  at: "2026-11-27T02:18:42.727744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says the build-context archive uploads before any lock and a repair-only batch holds its org locks). Searched each for build context, ingest_dataset, lock_batch, org lock, lock_orgs, extra-image and image repair: no matches; not re-read otherwise."

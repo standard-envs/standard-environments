@@ -22,7 +22,7 @@ from test_benchmark_delete_push_lock_order import (
     no_files,  # noqa: F401  (autouse: keeps the run purge off real files)
 )
 from test_campaign_follow_asks import _committed
-from test_corpus_ingest import fake_resolver, write_dataset
+from test_corpus_ingest import fake_resolver, write_build_context, write_dataset
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, _group, _trial
 from test_transaction_lock_order import _deadlocks
 
@@ -39,6 +39,7 @@ from ge_api.services import bundles
 from ge_api.services.bundles import archive_dir, harbor_content_digest, ingest_bundle
 from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
+from ge_api.services.orgs import lock_orgs
 from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
 
@@ -663,6 +664,50 @@ async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
     orgs = [key for key in lock_recorder.keys if key.startswith("ge:org:")]
     assert [outcome.status for outcome in report.outcomes] == ["ingested"] * 2
     assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], lock_recorder.keys
+
+
+async def test_a_same_org_lock_is_free_while_the_build_context_uploads(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """While the import uploads its build context, another session takes the dataset's
+    org lock at once instead of timing out behind the import."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    corpus = write_build_context(tmp_path / "corpus")
+    dataset = write_dataset(corpus / "tasks", [f"ctx-{uuid4().hex[:12]}"])
+    uploading, release = asyncio.Event(), asyncio.Event()
+    put_dir = bundle_storage.put_dir
+
+    async def held_put_dir(source: Path):
+        """Signal the upload, then upload *source* once the test releases it."""
+        uploading.set()
+        await release.wait()
+        return await put_dir(source)
+
+    monkeypatch.setattr(bundle_storage, "put_dir", held_put_dir)
+    task = asyncio.create_task(
+        _ingest(factory, bundle_storage, dataset, ADMIN_PRINCIPAL, extra_images=())
+    )
+    try:
+        try:
+            await asyncio.wait_for(uploading.wait(), 20)
+        except TimeoutError as exc:
+            raise SetupStop(
+                "the import never reached its build-context upload"
+            ) from exc
+        async with factory() as other:
+            await other.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+            await lock_orgs(other, [ORG])
+            await other.rollback()
+        release.set()
+        report = await asyncio.wait_for(task, 60)
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"]
+    assert report.build_context_component_id is not None
 
 
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):

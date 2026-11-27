@@ -611,6 +611,10 @@ async def ingest_dataset(
     # name only takes its own lock out of order, and no data is corrupted.
     batch = commit_every or len(selected)
 
+    # Review finding shown invalid (2026-11-27): a batch holds its org locks through
+    # image repairs too, for at most one batch of row writes. Locking orgs only before a
+    # batch's first new task would put its image-row inserts ahead of the org lock, so
+    # two imports of one org could deadlock on one image row.
     async def lock_batch(start: int) -> None:
         """Lock the identities, then the orgs, of the batch that begins at *start*."""
         names = [
@@ -619,7 +623,13 @@ async def ingest_dataset(
         await lock_task_identities(session, ((org, name) for org, _, name in names))
         await lock_orgs(session, (org for org, _, _ in names))
 
-    # Lock the first batch before recording the build context and extra images.
+    # The build context uploads before any lock, because the upload writes no row and
+    # a same-org publish would otherwise wait on it. Its row is written after the lock.
+    context = (
+        await _store_build_context(storage, root)
+        if record_images and not dry_run
+        else None
+    )
     if not dry_run and selected:
         await lock_batch(0)
 
@@ -627,12 +637,8 @@ async def ingest_dataset(
     # produces it rather than being backfilled afterwards.
     images: ImageCache | None = None
     if record_images:
-        component = (
-            None
-            if dry_run
-            else await _ingest_build_context(
-                session, storage, principal, root, dataset, report
-            )
+        component = await _ingest_build_context(
+            session, principal, root, dataset, context, report
         )
         images = ImageCache(
             session,
@@ -988,15 +994,32 @@ async def _upsert_part_component(
     return component
 
 
+async def _store_build_context(storage: ObjectStorage, root: Path) -> StoredPart | None:
+    """Upload the package's `environment/` archive, or return None without a package.
+    The store is content-addressed and writes no row, so this runs before any lock."""
+    package = package_root(root)
+    if package is None:
+        return None
+    source = package / BUILD_CONTEXT_DIR
+    digest, size, files = await _store_part(storage, source, layered=False)
+    return StoredPart(
+        name=PART_ENVIRONMENT,
+        digest=digest,
+        bytes_stored=size,
+        file_count=files,
+        layered=False,
+    )
+
+
 async def _ingest_build_context(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     root: Path,
     dataset: dict[str, Any],
+    part: StoredPart | None,
     report: DatasetIngestReport,
 ) -> RegistryComponent | None:
-    """Store `environment/`, the source that builds the images (SPEC 5.3e).
+    """Record the stored `environment/`, the source that builds the images (SPEC 5.3e).
 
     40 MB against a 20.6 GB image, so the *source* is stored and the output is
     not: an image can then be rebuilt from what we hold rather than only pulled
@@ -1011,20 +1034,10 @@ async def _ingest_build_context(
     Returns None when the dataset has no package, the ordinary case for a
     directory containing only `tasks/`.
     """
-    package = package_root(root)
-    if package is None:
+    if part is None:
         return None
-    source = package / BUILD_CONTEXT_DIR
 
     qualified = str(dataset.get("name") or Path(root).name)
-    digest, size, files = await _store_part(storage, source, layered=False)
-    part = StoredPart(
-        name=PART_ENVIRONMENT,
-        digest=digest,
-        bytes_stored=size,
-        file_count=files,
-        layered=False,
-    )
     component = await _upsert_part_component(
         session,
         principal,
