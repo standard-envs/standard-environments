@@ -399,6 +399,11 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     member_ids = [task.task_id for task in tasks]
     removed_id = tasks[0].task_id
     page = SimpleNamespace(benchmark_id=benchmark_id)
+    # A reader right after the save sees the loud group's mark before a rebuild.
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    early = await _rounds(client, page, group_id=str(first_id))
+    assert early.status_code == 200, early.text
+    assert early.json()["scores_updating"] is True
     # Build the board first, so the blank below comes from the removal.
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
