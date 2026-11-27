@@ -1412,7 +1412,8 @@ so replacement or rejection cannot overtake an admitted launch. A skill proposal
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
 approval rules remain unchanged.
 Controlled comparison reruns reauthorize the same frozen proposal before submission,
-including task selection, overlay identities and current activation state. Successful
+including task selection, overlay identities and current activation state; a key the
+rerun replaced passes the approved-request match ([comparisons](task-qa-comparisons.md)). Successful
 submission changes the effective evaluation pair while retaining prior comparison and
 group IDs. Failed submission and idempotent replay do not replace that pair. Adoption
 checks the effective pair's completed, scored trials; a failed rerun is not adoptable.

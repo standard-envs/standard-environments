@@ -3626,6 +3626,167 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
         )
 
 
+async def _qa_comparison_whose_key_was_revoked(
+    client, session, bundle_storage, refinement, field: str
+):
+    """Launch a Task QA comparison whose arms name one key in `field`, cancel its jobs
+    and revoke the key; return the proposal, request, response and a spare key."""
+    import sqlalchemy as sa
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    async def store_key(label: str) -> str:
+        """Store an Anthropic API key for the admin, as Settings does; return its id."""
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "api_key",
+                "label": label,
+                "secret": "sk-ant-api03-" + label.ljust(8, "x") * 6,
+            },
+            headers=as_user(ADMIN),
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["credential_id"]
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    proposal = await service.prepare_comparison(
+        session,
+        bundle_storage,
+        principal,
+        row,
+        list(map(UUID, row.context["task_ids"])),
+        UUID(benchmark["benchmark_id"]),
+    )
+    await session.commit()
+    named = await store_key("qa_named")
+    request = {
+        "custom_benchmark_id": benchmark["benchmark_id"],
+        "idempotency_key": str(uuid4()),
+        "qa_proposal_id": str(proposal.proposal_id),
+        "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
+        "runs": [
+            {
+                "agents": ["nop"],
+                "sandbox": {"provider": "docker"},
+                field: named,
+                "skill_overlay_id": proposal.experiment[key],
+            }
+            for key in ["committed_overlay_id", "edited_overlay_id"]
+        ],
+    }
+    first = await client.post(
+        "/run-groups/comparisons", headers=as_user(ADMIN), json=request
+    )
+    assert first.status_code == 202, first.text
+    groups = first.json()["groups"]
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [
+                    UUID(child["job_id"])
+                    for group in groups
+                    for child in group["children"]
+                ]
+            )
+        )
+        .values(status=RunStatus.CANCELLED)
+    )
+    await session.commit()
+    revoked = await client.delete(
+        f"/settings/credentials/{named}", headers=as_user(ADMIN)
+    )
+    assert revoked.status_code == 200, revoked.text
+    spare = await store_key("qa_spare")
+    return proposal, request, first.json(), spare
+
+
+@pytest.mark.parametrize(
+    ("field", "column"),
+    [
+        ("credential_id", "agent_credential_id"),
+        ("judge_credential_id", "judge_credential_id"),
+    ],
+)
+async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one(
+    client, session, bundle_storage, refinement, field, column
+):
+    """A comparison whose arms named a since-revoked agent or judge key reruns both arms
+    on the launcher's replacement, and its first launch still replays."""
+    from ge_api.db.tables import RunGroup
+
+    proposal, request, launched, spare = await _qa_comparison_whose_key_was_revoked(
+        client, session, bundle_storage, refinement, field
+    )
+
+    rerun = await client.post(
+        f"/run-groups/{launched['groups'][0]['group_id']}/rerun",
+        headers=as_user(ADMIN),
+        json={"idempotency_key": "replaced-key-retry"},
+    )
+
+    assert rerun.status_code == 202, rerun.text
+    await session.refresh(proposal)
+    assert rerun.json()["group_id"] in proposal.result["group_ids"]
+    reran = [
+        await session.get(RunGroup, UUID(group_id))
+        for group_id in proposal.result["group_ids"]
+    ]
+    assert all(group is not None for group in reran)
+    assert [str(getattr(group, column)) for group in reran if group] == [spare] * 2
+    effective = dict(proposal.result)
+    replayed = await client.post(
+        "/run-groups/comparisons", headers=as_user(ADMIN), json=request
+    )
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["comparison_id"] == launched["comparison_id"]
+    await session.refresh(proposal)
+    assert proposal.result == effective
+
+
+async def test_controlled_comparison_rerun_on_a_replaced_key_refuses_any_other_change(
+    client, session, bundle_storage, refinement
+):
+    """The approved keys stand in only for the swapped keys, so a rerun whose agents
+    differ from the approved experiment is still refused."""
+    proposal, _, launched, _ = await _qa_comparison_whose_key_was_revoked(
+        client, session, bundle_storage, refinement, "credential_id"
+    )
+    await session.refresh(proposal)
+    approved = proposal.experiment["approved_request"]
+    proposal.experiment = {
+        **proposal.experiment,
+        "approved_request": {
+            **approved,
+            "runs": [{**arm, "agents": ["oracle"]} for arm in approved["runs"]],
+        },
+    }
+    await session.commit()
+
+    refused = await client.post(
+        f"/run-groups/{launched['groups'][0]['group_id']}/rerun",
+        headers=as_user(ADMIN),
+        json={"idempotency_key": "changed-agent-retry"},
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "This proposal already has a different approved experiment"
+    )
+
+
 @pytest.mark.parametrize("action", ["rollback-clear", "rollback-restore"])
 async def test_legacy_archived_source_preserves_activation_recovery(
     client, session, refinement, action

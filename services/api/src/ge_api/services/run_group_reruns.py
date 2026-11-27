@@ -334,6 +334,16 @@ async def _newer_versions_request(
     )
 
 
+#: The run fields Run again may swap for a key that runs, by role; the judge goes
+#: first, since the agent's pick leaves out the judge's key.
+# Review finding (a reorder goes unnoticed) shown invalid: putting the agent first
+# fails three tests in test_run_group_reruns.py, the shared-spare one among them.
+RERUN_KEYS = {
+    "judge_credential_id": CredentialRole.JUDGE,
+    "credential_id": CredentialRole.AGENT,
+}
+
+
 async def _keys_now(
     session: AsyncSession, run: RunGroupLaunchRequest, principal: Principal
 ) -> RunGroupLaunchRequest:
@@ -345,11 +355,8 @@ async def _keys_now(
     # stored request, so Run again picks one again as a new launch would, as on
     # main; binding the group's picked keys would make reruns need more keys.
     try:
-        # The judge goes first, since the agent's pick leaves out the judge's key.
-        for field, role, stored in (
-            ("judge_credential_id", CredentialRole.JUDGE, run.judge_credential_id),
-            ("credential_id", CredentialRole.AGENT, run.credential_id),
-        ):
+        for field, role in RERUN_KEYS.items():
+            stored = getattr(run, field)
             if stored is None:
                 continue
             if role is CredentialRole.AGENT and stored == run.judge_credential_id:

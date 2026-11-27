@@ -667,13 +667,29 @@ async def validate_experiment(
     approved = spec.get("approved_request")
     # The origin comes from the proposal; requests approved earlier never held one.
     request = body.model_dump(mode="json", exclude={"origin"})
+    compared = request
     if rerun and approved:
+        # Review finding (import at module top) shown invalid: this function imports
+        # its services locally, task_qa and skill_refinement included.
+        from ge_api.services.run_group_reruns import RERUN_KEYS
+
         request["idempotency_key"] = approved["idempotency_key"]
-    if approved and approved != request:
+        # Run again swaps a key that no longer runs for the launcher's pick (PR 2846);
+        # the match and stored request keep the approved keys, so a first POST replays.
+        compared = {
+            **request,
+            "runs": [
+                # Review findings shown invalid: only `_keys_now` sets a rerun's keys,
+                # and `approved_request` holds two arms, stored after the 422 (#913).
+                {**run, **{field: arm.get(field) for field in RERUN_KEYS}}
+                for run, arm in zip(request["runs"], approved["runs"], strict=True)
+            ],
+        }
+    if approved and approved != compared:
         raise HTTPException(
             409, "This proposal already has a different approved experiment"
         )
-    proposal.experiment = {**spec, "approved_request": request}
+    proposal.experiment = {**spec, "approved_request": compared}
     return proposal
 
 

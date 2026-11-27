@@ -2343,6 +2343,34 @@ async def test_a_rerun_keeps_its_judge_key_while_that_key_still_works(
     assert stored.launch_request["run"]["judge_credential_id"] == kept
 
 
+async def test_a_rerun_keeps_its_agent_key_while_that_key_still_works(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A newer default never moves a rerun off a stored agent key that still works, in
+    its launch request or its gateway route."""
+    source, _, credential, _, _ = await _own_key_rerun_source(
+        client, api_app, session, tmp_path
+    )
+    await _finish(session, source)
+    newer = await _anthropic_key(client, "newer_default")
+    marked = await client.put(
+        f"/settings/credentials/{newer}/default", headers=as_user(OWNER)
+    )
+    assert marked.status_code == 200, marked.text
+
+    again = await _rerun(client, source, "kept-agent-again")
+
+    assert again.status_code == 202, again.text
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    kept = str(credential.credential_id)
+    assert stored.launch_request["run"]["credential_id"] == kept
+    route = await session.get(
+        JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
+    )
+    assert route is not None and route.credential_id == credential.credential_id
+
+
 @pytest.mark.parametrize(
     ("scope", "finished", "reason"),
     [
@@ -2805,6 +2833,63 @@ async def test_a_spendless_rerun_whose_judge_took_the_default_shares_it_on_a_tie
     assert (str(stored.agent_credential_id), str(stored.judge_credential_id)) == (
         default,
         default,
+    )
+
+
+async def test_a_spendless_rerun_whose_other_keys_tie_as_defaults_asks_for_its_own_kind(
+    client, session, users
+) -> None:
+    """The judge's new key breaks no tie between defaults of other kinds, so a nop run
+    is refused until a key of its old key's kind is added."""
+    agent = await _anthropic_key(client, "agent_named")
+    judge = await _anthropic_key(client, "judge_named")
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "spendless-tied-first")
+    body["run"] = {**body["run"], "credential_id": agent, "judge_credential_id": judge}
+    created = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert created.status_code == 202, created.text
+    first = created.json()
+    await _finish(session, first)
+    await _key_gone(client, session, agent, "revoked")
+    await _key_gone(client, session, judge, "revoked")
+    google = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": "gemini",
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=as_user(OWNER),
+    )
+    assert google.status_code == 201, google.text
+    spare = await _anthropic_key(client, "spare")
+    for key in (
+        spare,
+        await _openai_key(client, "openai"),
+        google.json()["credential_id"],
+    ):
+        marked = await client.put(
+            f"/settings/credentials/{key}/default", headers=as_user(OWNER)
+        )
+        assert marked.status_code == 200, marked.text
+
+    refused = await _rerun(client, first, "spendless-tied-again")
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].endswith(
+        "it was this run's agent key, and none of your other anthropic API keys can "
+        "replace it: add one in Settings, then try again"
+    )
+    added = await _anthropic_key(client, "added")
+    again = await _rerun(client, first, "spendless-tied-added")
+    assert again.status_code == 202, again.text
+    session.expire_all()
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None
+    assert (str(stored.agent_credential_id), str(stored.judge_credential_id)) == (
+        added,
+        spare,
     )
 
 

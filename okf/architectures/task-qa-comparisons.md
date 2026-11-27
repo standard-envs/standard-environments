@@ -49,3 +49,8 @@ card shows a settled comparison's [measured verdict](../strategy/ge-analyze-impl
 A refinement's evaluation names the refinement's issue as its origin. `experiment_origin`
 reads that from the proposal rather than the request, so `validate_experiment` leaves
 `origin` out of the approved-request match; a plain prompt experiment names no origin.
+A rerun's match also takes each arm's `credential_id` and `judge_credential_id` from the
+approved arms, since Run again swaps a key that no longer runs for the launcher's pick
+(`RERUN_KEYS`, PR 2846). The stored approved request keeps the approved keys, because
+`POST /run-groups/comparisons` matches a resent first launch against it (`rerun=False`)
+before its idempotent replay; each rerun group's `launch_request` holds the keys it ran on.
