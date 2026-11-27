@@ -1,0 +1,21 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "neon/c7-other-withdrawals"
+  at: "2026-11-27T20:07:14.637271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through live-events.md; searched in-app-docs.md for campaign, withdrawal, replay, finish_ask, withdrawing and carry. Matches concern doc publication withdrawal and guide target names; the rest was not read."
+  details: "The finish_ask withdrawing flag does not change in-app doc publishing."
+- note: "okf/architectures/campaigns.md"
+  by: "neon/c7-other-withdrawals"
+  at: "2026-11-27T20:07:15.751563Z"
+  kind: reread
+  status: pass
+  method: "Read Closing a Community benchmark, Model and Event chain passages against campaign_follow_asks.finish_ask, custom_benchmarks._follow_dropped and repoint_members. The rest of the note was not reread."
+  details: "Record that finish_ask passes withdrawing=bool(families) and that live withdrawals serialize on the benchmark row or Analyze owner lock."
+- note: "okf/architectures/live-events.md"
+  by: "neon/c7-other-withdrawals"
+  at: "2026-11-27T20:07:16.859972Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign_follows passage against campaign_follow_asks.finish_ask and custom_benchmarks._follow_dropped. The rest of the note was not reread."
+  details: "Document finish_ask withdrawing=bool(families) and existing live withdrawal serialization."

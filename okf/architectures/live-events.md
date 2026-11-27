@@ -399,7 +399,11 @@ per eligible campaign, then publishes in a fresh transaction and acknowledges th
 blocked or split campaign rests until an event asks again; a failed publish keeps its ask for
 the failure backoff. A start or reconnect drains what waits, with no stale-row pass. A
 benchmark withdrawal follows existing carried tiles in its own transaction, locking the
-affected campaigns before the tiles and re-reading visibility after the locks. Nothing
+affected campaigns before the tiles and re-reading visibility after the locks. A failed
+family-named follow replayed by `finish_ask` passes `withdrawing=bool(families)` so it
+takes the same ordered pass against a concurrent benchmark close; live task-visibility,
+version-delete and repoint withdrawals already serialize with a close earlier on the
+benchmark's row or Analyze owner lock. Nothing
 on the page subscribes to this queue.
 
 A comparison's measured verdict is kept the same way (revision `d5a31c7e9b24`, 2026-11-24,

@@ -157,9 +157,15 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
     # caller's later lock in that same transaction (`custom_benchmarks`), and this
     # transaction has no such caller; its recount then takes the drain's own order.
+    # A family-named ask may replay a task withdrawal without the drain's owner lock,
+    # so it takes `withdrawing` to serialize with a concurrent benchmark close.
     moved = (
         await follow_jobs(
-            session, ask.job_ids, families=families, unfenced_return=unfenced_return
+            session,
+            ask.job_ids,
+            families=families,
+            withdrawing=bool(families),
+            unfenced_return=unfenced_return,
         )
         if ask.job_ids or families
         else set()
