@@ -1066,7 +1066,7 @@ def _gate_row(
     session: AsyncSession, task: Task, metadata: BundleMetadata
 ) -> ValidityGateResult:
     """Add the two checks answerable without running anything; the caller flushes.
-    The trial columns stay NULL until a trial runs, as `ValidityGateResult` says."""
+    Trial columns stay NULL, not 0, until a trial runs: a 0 would claim one ran."""
     gate = ValidityGateResult(
         task_id=task.task_id,
         digest=task.digest,

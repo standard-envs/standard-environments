@@ -1,5 +1,5 @@
 """Organizations: who may add a task under an `org`, and who manages its members.
-A leaf module: callers raise their own identity error from `org_refusal`'s reason."""
+A leaf but for `lock_order`: callers raise their identity error from `org_refusal`."""
 
 from __future__ import annotations
 
