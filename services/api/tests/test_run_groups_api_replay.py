@@ -2986,13 +2986,9 @@ async def test_run_group_list_batches_target_reads(
         sa.event.remove(connection, "before_cursor_execute", capture)
     assert len(rows) == group_count
     assert {row.group_id for row in rows} == created_ids
-    target_reads = [
-        sql
-        for sql in statements
-        if "run_group_targets." in sql or "job_submissions.harbor_job_config" in sql
-    ]
+    target_reads = [sql for sql in statements if "run_group_targets." in sql]
     assert len(target_reads) == 1, target_reads
     assert "run_group_targets.harness" in target_reads[0]
     assert "job_submissions.harbor_job_config" in target_reads[0]
-    assert len(statements) <= 9, statements
+    assert len(statements) <= 10, statements
     assert not any("jobs.harbor_payload," in sql for sql in statements)

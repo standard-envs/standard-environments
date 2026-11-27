@@ -105,8 +105,8 @@ _JOB_SUBMISSIONS_ASKED_BEFORE = (
     "retained_output_ref",
 )
 ASK_COLUMNS = {
-    "trials": (*_TRIALS_ASKED_BEFORE, "owner_only", "task_id"),
-    "job_submissions": _JOB_SUBMISSIONS_ASKED_BEFORE,
+    "trials": (*_TRIALS_ASKED_BEFORE, "owner_only", "task_id", "submitted_by"),
+    "job_submissions": (*_JOB_SUBMISSIONS_ASKED_BEFORE, "submitted_by"),
 }
 
 
@@ -154,6 +154,32 @@ def _task_ask_functions() -> None:
         $$"""
     )
     op.execute(
+        f"""CREATE FUNCTION ask_run_groups_for_benchmark_tasks(
+            task_keys uuid[], benchmark_ids uuid[]
+        ) RETURNS void LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO run_group_summary_asks (group_id)
+            SELECT DISTINCT affected.group_id
+            FROM (
+                SELECT found.group_id
+                FROM unnest(task_keys) AS target(task_key)
+                CROSS JOIN LATERAL (
+                    {_TASK_GROUPS.replace("task_key", "target.task_key")}
+                ) AS found(group_id)
+                UNION
+                SELECT g.group_id FROM run_groups g
+                WHERE g.custom_benchmark_id = ANY(benchmark_ids)
+            ) AS affected
+            JOIN run_groups g ON g.group_id = affected.group_id
+            WHERE NOT (
+                g.campaign_id IS NOT NULL AND g.comparison_id IS NULL
+                AND g.custom_benchmark_id IS NOT NULL
+                AND g.custom_benchmark_id = ANY(benchmark_ids)
+            );
+        END;
+        $$"""
+    )
+    op.execute(
         """CREATE FUNCTION run_group_ask_task_update() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
@@ -172,31 +198,60 @@ def _task_ask_functions() -> None:
     op.execute(
         """CREATE FUNCTION run_group_ask_benchmark_task() RETURNS trigger
         LANGUAGE plpgsql AS $$
+        DECLARE
+            task_keys uuid[];
+            benchmark_ids uuid[];
         BEGIN
             IF TG_OP = 'DELETE' THEN
-                PERFORM ask_run_groups_for_task(OLD.task_id);
-                INSERT INTO run_group_summary_asks (group_id)
-                SELECT g.group_id FROM run_groups g
-                WHERE g.custom_benchmark_id = OLD.benchmark_id;
-                RETURN NULL;
+                SELECT array_agg(DISTINCT task_id), array_agg(DISTINCT benchmark_id)
+                INTO task_keys, benchmark_ids FROM ask_old_rows;
+            ELSIF TG_OP = 'UPDATE' THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM ask_old_rows prior_member
+                    FULL JOIN ask_new_rows current_member
+                        USING (benchmark_id, task_id)
+                    WHERE (prior_member.benchmark_id, prior_member.task_id)
+                        IS DISTINCT FROM (
+                            current_member.benchmark_id, current_member.task_id
+                        )
+                ) THEN
+                    RETURN NULL;
+                END IF;
+                SELECT array_agg(DISTINCT changed.task_id),
+                    array_agg(DISTINCT changed.benchmark_id)
+                INTO task_keys, benchmark_ids FROM (
+                    SELECT task_id, benchmark_id FROM ask_old_rows
+                    UNION
+                    SELECT task_id, benchmark_id FROM ask_new_rows
+                ) AS changed;
+            ELSE
+                SELECT array_agg(DISTINCT task_id), array_agg(DISTINCT benchmark_id)
+                INTO task_keys, benchmark_ids FROM ask_new_rows;
             END IF;
-            PERFORM ask_run_groups_for_task(NEW.task_id);
-            INSERT INTO run_group_summary_asks (group_id)
-            SELECT g.group_id FROM run_groups g
-            WHERE g.custom_benchmark_id = NEW.benchmark_id;
-            IF TG_OP = 'UPDATE' THEN
-                PERFORM ask_run_groups_for_task(OLD.task_id);
-                INSERT INTO run_group_summary_asks (group_id)
-                SELECT g.group_id FROM run_groups g
-                WHERE g.custom_benchmark_id = OLD.benchmark_id;
-            END IF;
+            PERFORM ask_run_groups_for_benchmark_tasks(task_keys, benchmark_ids);
             RETURN NULL;
         END;
         $$"""
     )
     op.execute(
-        """CREATE TRIGGER run_group_ask_benchmark_task
-        AFTER INSERT OR UPDATE OR DELETE ON custom_benchmark_tasks FOR EACH ROW
+        """CREATE TRIGGER run_group_ask_benchmark_task_insert
+        AFTER INSERT ON custom_benchmark_tasks
+        REFERENCING NEW TABLE AS ask_new_rows
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION run_group_ask_benchmark_task()"""
+    )
+    op.execute(
+        """CREATE TRIGGER run_group_ask_benchmark_task_update
+        AFTER UPDATE ON custom_benchmark_tasks
+        REFERENCING OLD TABLE AS ask_old_rows NEW TABLE AS ask_new_rows
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION run_group_ask_benchmark_task()"""
+    )
+    op.execute(
+        """CREATE TRIGGER run_group_ask_benchmark_task_delete
+        AFTER DELETE ON custom_benchmark_tasks
+        REFERENCING OLD TABLE AS ask_old_rows
+        FOR EACH STATEMENT
         EXECUTE FUNCTION run_group_ask_benchmark_task()"""
     )
     op.execute(
@@ -268,8 +323,19 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER run_group_ask_task_return ON task_run_returns")
     op.execute("DROP FUNCTION run_group_ask_task_return()")
     op.execute("DROP FUNCTION ask_run_groups_for_tasks(uuid[])")
-    op.execute("DROP TRIGGER run_group_ask_benchmark_task ON custom_benchmark_tasks")
+    op.execute(
+        "DROP TRIGGER run_group_ask_benchmark_task_delete ON custom_benchmark_tasks"
+    )
+    op.execute(
+        "DROP TRIGGER run_group_ask_benchmark_task_update ON custom_benchmark_tasks"
+    )
+    op.execute(
+        "DROP TRIGGER run_group_ask_benchmark_task_insert ON custom_benchmark_tasks"
+    )
     op.execute("DROP FUNCTION run_group_ask_benchmark_task()")
+    op.execute(
+        "DROP FUNCTION ask_run_groups_for_benchmark_tasks(uuid[], uuid[])"
+    )
     op.execute("DROP TRIGGER run_group_ask_task_update ON tasks")
     op.execute("DROP FUNCTION run_group_ask_task_update()")
     op.execute("DROP FUNCTION ask_run_groups_for_task(uuid)")
