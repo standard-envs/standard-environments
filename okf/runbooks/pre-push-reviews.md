@@ -307,7 +307,9 @@ trailing slash (`services/api/src/ge_api/docs_seed/`, read whole by the guide ch
 `docs-code.test.ts` and `docs-context.test.tsx`) is also selected. Those two tests also name the
 manifest `services/api/src/ge_api/docs_seed.json` by path, so a push that only lists a new guide runs
 them, and `test_a_seed_manifest_edit_selects_every_web_test_that_reads_it` fails when a web test reads
-the manifest without naming it. That test always counts those two as readers, so one that stops
+the manifest without naming it. It finds those tests with `git ls-files` (untracked files included)
+rather than the selector's own `web/src` and `web/scripts` scan, so a selector that stops scanning a
+folder fails it too. That test always counts those two as readers, so one that stops
 spelling the name out still fails it. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs

@@ -1613,18 +1613,32 @@ def test_a_web_test_naming_a_changed_files_folder_reads_it(
 def test_a_seed_manifest_edit_selects_every_web_test_that_reads_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every web test that reads the guide manifest names it by its repo path, so a push
-    that only edits `docs_seed.json` runs it; the two guide tests are always counted."""
+    """Every web test git lists that reads the guide manifest names it by its repo path,
+    so a push editing only `docs_seed.json` runs it; both guide tests always count."""
     root = Path(__file__).resolve().parents[2]
     monkeypatch.chdir(root)
     guides = {
         "web/src/components/docs/docs-code.test.ts",
         "web/src/lib/docs-context.test.tsx",
     }
+    listed = subprocess.run(
+        [
+            "git",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "web/*.test.*",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
     readers = guides | {
-        str(test.relative_to(root))
-        for test in (root / "web/src").rglob("*.test.ts*")
-        if "docs_seed.json" in test.read_text()
+        test
+        for test in listed
+        if (root / test).is_file() and "docs_seed.json" in (root / test).read_text()
     }
 
     selected = gate.web_readers(["services/api/src/ge_api/docs_seed.json"])

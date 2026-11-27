@@ -57,7 +57,7 @@ Code blocks render through `docs-code.tsx`, with names and grammars from the reg
 `shell`, `zsh` or `console` block is a terminal window whose `$ ` lines are commands, and Copy
 takes those commands without their prompts. `docsCopyText` builds that paste, and
 `docs-code.test.ts` runs every guide `docs_seed.json` lists through it: a block pastes every custom
-`CODEX_HOME` command it shows, a repeated line included, each running `codex` itself (not a longer name such as `codex-login`) on that same line after a `mkdir -p` of that home, and a cross-machine command (`scp`, `rsync`,
+`CODEX_HOME` command it shows, a repeated line included, each running `codex` itself (ended by whitespace or a shell metacharacter, so `codex<&0` counts and `codex-login` does not) on that same line after a `mkdir -p` of that home, and a cross-machine command (`scp`, `rsync`,
 `sftp`, `ssh`) or a second `# on …` label gets a block of its own. Any other block is a file window that copies exactly,
 titled by an optional first line `# file: name` that stays in the DOM, hidden, so comment offsets do not move.
 Adjacent code blocks form one tabbed group, and a passage link into a hidden tab selects it.

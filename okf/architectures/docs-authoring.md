@@ -162,7 +162,7 @@ the sign-in table says macOS and most Linux file pickers hide dot folders such a
 open one (Cmd+Shift+G or Cmd+Shift+. on macOS, Ctrl+H in most Linux pickers).
 Its sign-in table names that file for Codex and a separate grok login for Grok, and
 `test_docs_seed_content.py` holds each row to the home the guide's code signs that CLI in under
-(`CODEX_HOME="$HOME/<dir>" codex`, spaces or tabs between, on one line): the row must name `~/<dir>/auth.json`, and a home whose line runs no `codex` command (`codex-login` included) fails. Its Studio section explains that an interrupted
+(`CODEX_HOME="$HOME/<dir>" codex`, spaces or tabs between, on one line): the row must name `~/<dir>/auth.json`, and a home whose line runs no `codex` command fails. `codex` counts when whitespace, a shell metacharacter (`|&;()<>`) or the line's end follows it, so `codex<&0` passes and `codex-login` fails. Its Studio section explains that an interrupted
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.

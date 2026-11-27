@@ -84,7 +84,8 @@ def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
         path, cli = named.groups()
         for home, runs in set(
             re.findall(
-                rf'{cli.upper()}_HOME="\$HOME/([^"]+)"([ \t]+{cli}(?=\s|$))?', shown
+                rf'{cli.upper()}_HOME="\$HOME/([^"]+)"([ \t]+{cli}(?=[\s|&;()<>]|$))?',
+                shown,
             )
         ):
             assert runs, (label, home)
