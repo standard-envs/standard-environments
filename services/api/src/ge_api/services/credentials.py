@@ -151,6 +151,7 @@ __all__ = [
     "lock_secret_registry",
     "settings_secret_refs",
     "SPENDLESS_AGENTS",
+    "CREDENTIAL_KIND_LABELS",
     "assert_usable_for_run",
     "candidate_credentials_for_agent",
     "CredentialPreflight",
@@ -178,6 +179,7 @@ __all__ = [
     "refresh_subscription_credential_if_due",
     "reject_duplicate_credential",
     "register_credential",
+    "rerun_credential",
     "validate_credential_material",
     "rename_credential",
     "replace_credential_secret",
@@ -315,6 +317,12 @@ async def reject_duplicate_credential(
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
 #: identify whose credential that should be.
 SPENDLESS_AGENTS = credentialless_harnesses()
+
+#: The word a person reads for each kind of key a run can use.
+CREDENTIAL_KIND_LABELS = {
+    CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
+    CredentialKind.API_KEY: "API key",
+}
 
 #: Every durable column that may hold a secret ref; GC keeps what these name.
 _SECRET_REFERENCE_COLUMNS = (
@@ -1156,6 +1164,84 @@ async def reresolve_for_retry(
                 "Saved credentials and defaults do not authorize replacement."
             )
     return list(bindings)
+
+
+async def rerun_credential(
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    role: CredentialRole,
+    judge_id: UUID | None = None,
+    judge_replaced: bool = False,
+    spendless: bool = False,
+) -> UUID | None:
+    """A new run's key for *role*: its stored one while that runs, else the owner's
+    default or only key of its provider and kind, then for *spendless* agents any."""
+    # Review finding shown invalid: the run form fills the judge key with this same
+    # default-or-only pick (`selectPreferredCredential`, run-setup.tsx), and this only
+    # replaces a key the run named, with its owner's own key of that provider and
+    # kind; a run that named no judge key still names none.
+    stored = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    health = credential_health(stored)
+    if health in RUNNABLE_HEALTH:
+        return credential_id
+
+    def fits(credential: UserCredential) -> bool:
+        """Whether *credential* has the stored key's provider and kind."""
+        return credential.provider is stored.provider and credential.kind is stored.kind
+
+    runnable = [
+        credential
+        for credential in await list_credentials(session, user_id=user_id)
+        if credential_health(credential) in RUNNABLE_HEALTH
+        and not _starts_machines(credential)
+    ]
+    # The run's judge key is never an agent candidate, as in auto-selection.
+    usable = [c for c in runnable if c.credential_id != judge_id]
+    # A replaced judge's key breaks an agent tie it can run, since marking another key
+    # of its kind only moves the judge; the launch accepts one key for both (PR 2846).
+    shared = [
+        c
+        for c in runnable
+        if judge_replaced and c.credential_id == judge_id and (spendless or fits(c))
+    ]
+    # The launch checked this run's route and judge against the key's provider and
+    # kind alone, so a key of both runs it the same way, gateway or not (PR 2846).
+    candidates = [credential for credential in usable if fits(credential)]
+    picked = preferred_credential(candidates)
+    if picked is None and candidates:
+        picked = preferred_credential([*candidates, *shared])
+    if picked is not None:
+        return picked.credential_id
+    keys = (
+        f"{stored.provider.value} "
+        f"{CREDENTIAL_KIND_LABELS.get(stored.kind, stored.kind.value)}s"
+    )
+    markable = bool(candidates)
+    if spendless and not candidates:
+        # Spendless agents then take any key or none, as `select_credentials_for_job`
+        # picks; tied defaults leave the refusal below, cleared by a key of this kind.
+        fallback = preferred_credential(usable)
+        if fallback is None and usable:
+            fallback = preferred_credential([*usable, *shared])
+        if fallback is not None or not usable:
+            return None if fallback is None else fallback.credential_id
+        if not any(credential.is_default for credential in usable):
+            # With no default among them, marking any one clears it (review, PR 2846).
+            keys, markable = "keys", True
+    fix = (
+        f"several of your other {keys} could replace it: mark one as the default in "
+        "Settings"
+        if markable
+        else f"none of your other {keys} can replace it: add one in Settings"
+    )
+    raise CredentialUnusable(
+        f"{unusable_reason(stored, health)}; it was this run's {role.value} key, and "
+        f"{fix}, then try again"
+    )
 
 
 async def select_credentials_for_job(

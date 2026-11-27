@@ -1,0 +1,175 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:57.256360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or custom-benchmarks.md changed (#2819: a rerun replaces a revoked or expired stored key with the launcher's default-or-only pick). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked; campaigns.md's Use latest version sentences say the press rejoins claiming moved tiles and still hold (which key it uses is stated in run-submission.md's Run again section, which campaigns.md links); the others' matches are about task shares, gateway key cleanup and launch refusals, unrelated to rerun key choice. The rest of each note was not read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:38:58.857497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md, custom-benchmarks.md or the retry-and-rerun guide changed (#2819). Searched each body for Run again, Use latest version, stored key, judge_credential_id and revoked: no match. The notes were not otherwise read."
+  details: "Dependency only; no text in these notes changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:39:59.580411Z"
+  kind: reread
+  status: pass
+  method: "Read only the Run again paragraphs edited here against rerun_credential (services/credentials.py) and _keys_now (services/run_group_reruns.py); test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked, test_a_rerun_whose_judge_key_was_revoked_names_the_settings_fix and test_use_latest_version_rejoins_on_the_only_key_left_once_its_key_was_revoked failed before the change and pass after; test_a_rerun_keeps_its_judge_key_while_that_key_still_works passes on both. The rest of each note was not re-read."
+  details: "Run again (#2819, 2026-11-26): a rerun keeps a runnable stored key and replaces a revoked or expired one with the launch form's default-or-only pick for that role and provider, else 409 naming the role and the Settings fix."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:39:59.580411Z"
+  kind: reread
+  status: pass
+  method: "Read only the Run again paragraphs edited here against rerun_credential (services/credentials.py) and _keys_now (services/run_group_reruns.py); test_a_rerun_judges_on_the_key_the_launcher_picks_once_its_key_was_revoked, test_a_rerun_whose_judge_key_was_revoked_names_the_settings_fix and test_use_latest_version_rejoins_on_the_only_key_left_once_its_key_was_revoked failed before the change and pass after; test_a_rerun_keeps_its_judge_key_while_that_key_still_works passes on both. The rest of each note was not re-read."
+  details: "Run again (#2819, 2026-11-26): a rerun keeps a runnable stored key and replaces a revoked or expired one with the launch form's default-or-only pick for that role and provider, else 409 naming the role and the Settings fix."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T20:55:29.600953Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Run again key sentences against _keys_now (judge resolved first, its key passed as judge_id) and rerun_credential's candidate filter, and against rerun_request's key_error, raised in checked_selection after the unsettled and newer-version refusals; test_use_latest_version_never_moves_the_agent_onto_the_judge_key and test_a_rerun_gives_its_own_refusal_before_a_key_nothing_replaces failed on 8704c1665 and pass now, test_a_retried_rerun_replays_after_its_replacement_key_was_revoked and test_a_compared_rerun_judges_every_sibling_on_the_replacement_key pass on both. The rest of the note was not re-read."
+  details: "Run again keys (review round on 8704c1665): the agent's replacement never takes the run's judge key, each comparison sibling is swapped, and the key refusal follows the rerun's own refusals while a retried key still replays."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:08:54.878018Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section against credentials.py and run_group_reruns.py: this diff only adds rerun_credential (after reresolve_for_retry) and its __all__ entry, so reresolve_for_retry and select_credentials_for_job, which the ADR names, are unchanged; retries still keep their original key (test_run_group_reruns.py passes in full, 105 with the campaign file). The Enforcement, recovery and rollback sections were searched for rerun/substitute/default and not otherwise re-read."
+  details: "A paragraph scopes the decision to retries: Run again, Use latest version and the trial one-task offer are new runs and take the run form's default-or-only pick for a key that no longer runs (#2819)."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:08:56.449910Z"
+  kind: reread
+  status: pass
+  method: "Flagged by freshness only because credentials.py changed. The diff only adds rerun_credential and its __all__ entry; the one credentials.py function this ADR names, reresolve_for_retry, is unchanged, and the refresh path (oauth_refresh, run_group_retries, the worker) is untouched. Searched the body for rerun/revoked/replace/substitute/default: the matches are decision 4's historical text, superseded by ADR-0009. The refresh mechanics were not re-read."
+  details: "No text changed; the diff adds a new-run key choice beside, not inside, the refresh and retry paths."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:41:42.976304Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846: read the rule sentences against the new rerun_credential (same provider and kind, runnable, not a compute key, not the run's judge key, then preferred_credential) and the new refusal order in rerun_request (select_tasks before the key refusal); the rest of the note was not re-read this round."
+  details: "The replacement rule is now the owner's default or only key of the stored key's provider and kind, which the launch admits on any route and judge selector; a key the launch picked itself was never stored."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:41:45.069492Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846: read the rule sentences against the new rerun_credential (same provider and kind, runnable, not a compute key, not the run's judge key, then preferred_credential) and the new refusal order in rerun_request (select_tasks before the key refusal); the rest of the note was not re-read this round."
+  details: "The replacement rule is now the owner's default or only key of the stored key's provider and kind, which the launch admits on any route and judge selector; a key the launch picked itself was never stored."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:41:47.060992Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846: read the rule sentences against the new rerun_credential (same provider and kind, runnable, not a compute key, not the run's judge key, then preferred_credential) and the new refusal order in rerun_request (select_tasks before the key refusal); the rest of the note was not re-read this round."
+  details: "The replacement rule is now the owner's default or only key of the stored key's provider and kind, which the launch admits on any route and judge selector; a key the launch picked itself was never stored."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T21:54:55.044108Z"
+  kind: reread
+  status: pass
+  method: "Round 1 of PR 2846, second pass: read the Run again sentences against rerun_credential's new spendless branch (any provider's runnable non-compute key except the run's judge key, else None so the launch runs keyless) and _keys_now's spendless test (every agent in SPENDLESS_AGENTS); the rest of the note was not re-read this round."
+  details: "A run whose agents are all spendless now takes the default or only key of any provider, or none, as select_credentials_for_job picks for it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T22:34:33.688966Z"
+  kind: reread
+  status: pass
+  method: "Round 2 of PR 2846: read the Run again sentences against rerun_credential's new order (the stored key's provider and kind first, then for spendless agents any provider's default or only key, or none when no key is usable, and the provider-and-kind refusal on a tie); the rest of the note was not re-read this round."
+  details: "A spendless run now tries its own provider and kind before any provider, so the refusal always names a fix that clears it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T22:34:35.276453Z"
+  kind: reread
+  status: pass
+  method: "Round 2 of PR 2846: read the Run again sentences against rerun_credential's new order (the stored key's provider and kind first, then for spendless agents any provider's default or only key, or none when no key is usable, and the provider-and-kind refusal on a tie); the rest of the note was not re-read this round."
+  details: "A spendless run now tries its own provider and kind before any provider, so the refusal always names a fix that clears it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-26T22:47:48.316956Z"
+  kind: reread
+  status: pass
+  method: "Round 2 of PR 2846, Codex finding: read the Run again key sentences against _keys_now, where an agent that named the run's judge key now takes the judge's replacement, and select_credentials_for_job, which accepts one named key for both roles; the rest of the note was not re-read this round."
+  details: "A run that named one key for agent and judge keeps one key for both on rerun."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T00:17:08.332429Z"
+  kind: reread
+  status: pass
+  method: "Round 3 of PR 2846: read the Run again paragraph against rerun_credential (same provider and kind first, then for spendless agents preferred_credential over every usable key, or None when none is usable) and _keys_now (the judge first; an agent that named the judge's key takes the judge's replacement)."
+  details: "The paragraph now states the spendless any-key-or-none case and the shared agent and judge key, which it had left out."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T01:32:13.300966Z"
+  kind: reread
+  status: pass
+  method: "read against rerun_credential and _keys_now in round 4"
+  details: "Run again paragraph: spendless ties (no default says mark one; tied defaults name the stored provider and kind), compute tokens never candidates, and an agent tie sharing a replaced judge's key that fits (PR 2846 round 4)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T01:32:15.013104Z"
+  kind: reread
+  status: pass
+  method: "read against rerun_credential and _keys_now in round 4"
+  details: "Rerun key sentence: a key that no longer runs (revoked, expired or unsupported) and the agent tie taking a replaced judge's fitting key (PR 2846 round 4)."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T01:32:16.685240Z"
+  kind: reread
+  status: pass
+  method: "read against rerun_credential and _keys_now in round 4"
+  details: "Rerun paragraph adds the agent tie taking a replaced judge's fitting key; retries still never swap a key (PR 2846 round 4)."

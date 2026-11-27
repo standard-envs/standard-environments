@@ -68,6 +68,15 @@ deferred: no other job records which secret version funded it, so a past trial's
 credential row shows the current key's hint. A generic retry does not
 grant consent.
 
+Run again, Use latest version and the trial page's one-task offer start new runs, so
+this decision does not bind them: a stored key that no longer runs takes the owner's
+default or only key of its provider and kind, or the rerun is refused naming the Settings fix.
+A run whose agents need no key of their own, such as nop, and that has no key of that
+provider and kind takes the owner's default or only key of any provider, or none when no
+key is usable; an agent that named the judge's own key takes the judge's replacement,
+as does an agent whose keys tie once the judge's key was replaced too, when that key
+fits it (`rerun_credential`, run-submission.md's Run again section, #2819, 2026-11-26).
+
 Ticket 182 adds single-slot grader-only regrades of retained output. Those retain
 and validate the original judge credential; a revoked agent credential is irrelevant
 because the agent never runs. Multi-slot full reruns continue to validate both

@@ -61,7 +61,10 @@ from ge_api.schemas import (
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaigns import CampaignSource
-from ge_api.services.credentials import credential_live_for_selection
+from ge_api.services.credentials import (
+    CREDENTIAL_KIND_LABELS,
+    credential_live_for_selection,
+)
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
@@ -136,10 +139,6 @@ from ge_core.ports.storage import ObjectStorage
 
 _KEY_PREFIX = "complete-round:"
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-_KIND_LABELS = {
-    CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
-    CredentialKind.API_KEY: "API key",
-}
 
 
 #: The refusal when a panel's round identity no longer names the round it showed.
@@ -1681,7 +1680,7 @@ async def _agent_credential(
         )
     )
     named = " or ".join(
-        _KIND_LABELS.get(kind, kind.value)
+        CREDENTIAL_KIND_LABELS.get(kind, kind.value)
         for kind in sorted(kinds, key=lambda kind: kind is not source.kind)
     )
     if chosen is not None:
@@ -1726,7 +1725,7 @@ async def _own_credential(
     if own is None:
         raise refused(
             f"completing this round needs your own {source.provider.value}"
-            f" {_KIND_LABELS.get(source.kind, source.kind.value)} credential"
+            f" {CREDENTIAL_KIND_LABELS.get(source.kind, source.kind.value)} credential"
             f" for the {role}; add one in Settings"
         )
     return own
