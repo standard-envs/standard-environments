@@ -812,6 +812,9 @@ async def test_a_reader_blind_to_a_task_a_stored_page_names_reads_their_gap_live
 
     session.add(_lab_share(held.task_id, "dev-reviewer"))
     await session.commit()
+    # The grant queues the task's family, so the page reads as updating until rebuilt.
+    await drain_score_queue(session)
+    await build_benchmark_boards(session, benchmark)
     with statement_log(session) as shared:
         stored = await client.get(url, params=params, headers=as_user("dev-reviewer"))
     assert stored.status_code == 200, stored.text
