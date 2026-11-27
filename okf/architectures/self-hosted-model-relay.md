@@ -210,10 +210,15 @@ rows are never rewritten.
 2. **Connect** — `frps` calls the plugin: `Login` (token must match a live
    endpoint), `NewProxy` (must be `tcp`, exactly the allocated port, proxy
    name `<user>.models` or bare `models`) → `connected`; `CloseProxy` →
-   `disconnected`; `Ping` and `Login` update `last_seen_at`. The owner's endpoint list
-   re-reads when a stored status or probe changes (an `endpoints:` live event,
-   `okf/architectures/live-events.md`) and on window focus; no trigger watches
-   `last_seen_at`, so a relay that drops with no `CloseProxy` shows on the next one.
+   `disconnected`. `Login` authenticates the connector. A bound `Ping` or a valid
+   `NewProxy` renews `last_seen_at`. Once a minute the
+   shared reconcile sets a connected relay to `disconnected` if its heartbeat is absent
+   or older than `RELAY_LIVE` (three minutes). Its timestamp marks that disconnect as a
+   lapse, so a heartbeat from the owning connector can restore it. A bind, close,
+   probe that sets status, or revoke clears the lapse timestamp. The owner's endpoint
+   list re-reads on a stored status or probe change through `endpoints:<user>`
+   ([live events](live-events.md)). Recovery before reconcile sends the same notice
+   when a bound `Ping` or a valid `NewProxy` makes the relay live again.
 3. **Refresh** — resolve the target (relay: `internal_host:port`; public:
    re-resolve, all addresses public), run the probe, upsert
    `endpoint_models`, register each model on LiteLLM
@@ -363,11 +368,11 @@ rows are never rewritten.
    old connector yields; a refresh never moves `probed_at` back, and one whose probe a reconnect
    overtook records `connector_replaced`. The refresh re-reads the relay row with `FOR UPDATE`, so a
    later reconnect waits for its commit, re-reads the row under that lock and then voids the
-   catalog. Every relay plugin operation that writes the row (login, bind, heartbeat, close)
-   re-reads it under that row lock before deciding, so a close from a replaced connector checks
-   the run that committed, not the one its token lookup saw; each is dated after that lock wait,
-   and a bind never moves `probed_at` back past a refresh that dated it later, so a probe that
-   started before either is older. A load superseded into an endpoint with no catalog
+   catalog. The plugin re-reads the row under that lock before deciding Login, bind, heartbeat
+   or close. A close from a replaced connector checks the latest committed run. Bind, heartbeat
+   and close date their writes after the lock wait, and a bind never moves `probed_at` back past
+   a refresh that dated it later, so a probe that started before either is older.
+   A load superseded into an endpoint with no catalog
    fails with "model loaded, but a newer refresh left the endpoint without models"; an unload
    superseded by a reconnect answers with the voided endpoint (it holds the lock from before its
    probe, so only a reconnect, which takes the row lock but skips the endpoint's advisory lock,

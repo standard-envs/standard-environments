@@ -8,7 +8,7 @@ import importlib.util
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
     ModelEndpoint,
+    RelaySlot,
     RunGroup,
     RunListRow,
     StoredDatasetRounds,
@@ -52,6 +53,9 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
+from ge_worker.schedules import housekeeping
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
 
 MIGRATION = (
     Path(__file__).parents[1] / "migrations/versions/20261103_live_changes_notify.py"
@@ -245,6 +249,80 @@ async def test_a_lane_refresh_stamp_does_not_wake_endpoint_pages(
         assert await _sent(writer, heard) == []
         await writer.execute(update.values(label="studio-renamed"))
         assert await _sent(writer, heard) == ["endpoints:owner"]
+
+
+async def test_reconcile_disconnects_only_lapsed_relays_and_wakes_their_owner(
+    isolated_engine, api_app
+) -> None:
+    """A committed lapse changes the stored status and sends one owner subject."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    stale = now - timedelta(minutes=4)
+    endpoints = [
+        ModelEndpoint(
+            user_id="owner",
+            label="lapsed",
+            access=EndpointAccess.RELAY,
+            connector_secret_ref="file:lapsed",
+            status=EndpointStatus.CONNECTED,
+            last_seen_at=stale,
+            relay_run_id="lapsed-connector",
+            slot=RelaySlot(port=24000, assigned_at=stale),
+        ),
+        ModelEndpoint(
+            user_id="other",
+            label="fresh",
+            access=EndpointAccess.RELAY,
+            connector_secret_ref="file:fresh",
+            status=EndpointStatus.CONNECTED,
+            last_seen_at=now,
+            relay_run_id="fresh-connector",
+            slot=RelaySlot(port=24001, assigned_at=now),
+        ),
+        ModelEndpoint(
+            user_id="other",
+            label="public",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://studio.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_seen_at=stale,
+        ),
+        ModelEndpoint(
+            user_id="other",
+            label="revoked",
+            access=EndpointAccess.RELAY,
+            status=EndpointStatus.REVOKED,
+            revoked_at=now,
+            last_seen_at=stale,
+        ),
+    ]
+    async with factory() as seed, seed.begin():
+        seed.add_all(
+            [User(user_id=user, role=Role.CONTRIBUTOR) for user in ("owner", "other")]
+        )
+        await seed.flush()
+        seed.add_all(endpoints)
+
+    settings = WorkerSettings()
+    service = JobService(factory, api_app.state.services, settings)
+    due = [row for row in housekeeping(settings) if row.schedule_id == "relay-lapses"]
+    async with _heard(isolated_engine) as heard, factory() as check:
+        for row in due:
+            await getattr(service, row.method)()
+        states = await check.execute(
+            sa.select(ModelEndpoint.label, ModelEndpoint.status)
+        )
+        assert dict(states.tuples().all()) == {
+            "lapsed": EndpointStatus.DISCONNECTED,
+            "fresh": EndpointStatus.CONNECTED,
+            "public": EndpointStatus.CONNECTED,
+            "revoked": EndpointStatus.REVOKED,
+        }
+        assert await _sent(check, heard) == ["endpoints:owner"]
+
+        for row in due:
+            await getattr(service, row.method)()
+        assert await _sent(check, heard) == []
 
 
 def _job(owner: str) -> JobSubmission:

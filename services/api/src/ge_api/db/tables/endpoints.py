@@ -90,6 +90,8 @@ class ModelEndpoint(Base):
     created_at: Mapped[datetime] = created_at()
     studio_load_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When reconcile disconnected a bound relay without a CloseProxy.
+    relay_lapsed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: frp run id of the connector holding the proxy; a replaced one is ignored.
     relay_run_id: Mapped[str | None] = mapped_column(sa.Text)
     last_probe_at: Mapped[datetime | None] = mapped_column(Timestamp)

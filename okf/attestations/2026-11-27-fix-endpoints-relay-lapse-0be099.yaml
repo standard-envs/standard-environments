@@ -1,0 +1,72 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:44:50.368800Z"
+  kind: reread
+  status: pass
+  method: "Reread the endpoint list and shared reconcile passages against hooks.ts, schedules.py, the MODEL_ENDPOINTS trigger registry, and reconcile_relay_lapses. The rest of the note was not reread."
+  details: "A status update from the reconcile wakes only that endpoint owner. The endpoint query uses the application focus default."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:44:51.821676Z"
+  kind: reread
+  status: pass
+  method: "Reread Connect and Endpoint lifecycle against relay_plugin.decide, effective_status, reconcile_relay_lapses, refresh_endpoint and revoke_endpoint. The rest of the note was not reread."
+  details: "An expired relay transition records a lapse timestamp, and only a lapse is restored by an owner heartbeat."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:46:18.898130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for relay lapse, model_endpoints, CloseProxy, endpoint subjects, last_seen_at, settings-credentials and endpoint focus. The settings guide keeps its existing format and the hook edit concerns only relay status. These notes were not read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:46:18.898130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for relay lapse, model_endpoints, CloseProxy, endpoint subjects, last_seen_at, settings-credentials and endpoint focus. The settings guide keeps its existing format and the hook edit concerns only relay status. These notes were not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:46:18.898130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for relay lapse, model_endpoints, CloseProxy, endpoint subjects, last_seen_at, settings-credentials and endpoint focus. The settings guide keeps its existing format and the hook edit concerns only relay status. These notes were not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:46:18.898130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for relay lapse, model_endpoints, CloseProxy, endpoint subjects, last_seen_at, settings-credentials and endpoint focus. The settings guide keeps its existing format and the hook edit concerns only relay status. These notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T19:46:18.898130Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for relay lapse, model_endpoints, CloseProxy, endpoint subjects, last_seen_at, settings-credentials and endpoint focus. The settings guide keeps its existing format and the hook edit concerns only relay status. These notes were not read in full."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T20:26:29.937002Z"
+  kind: reread
+  status: pass
+  method: "Reread the endpoint notice registry and list recap against relay_plugin.decide, the active endpoint UPDATE trigger, worker_wakes.LIVE_CHANNEL, and the request commit dependency. Other passages were outside this review."
+  details: "A bound Ping or valid proxy bind sends the owner notice on a recovery before reconcile, and routine Pings do not."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T20:26:31.094487Z"
+  kind: reread
+  status: pass
+  method: "Reread the Connect lifecycle against the plugin request schema, the bound Ping and proxy bind branches, and the reconcile status update. Other sections were outside this review."
+  details: "Login authenticates without renewing proxy liveness. A pre-reconcile recovery carries the ordinary owner notice."
+- note: "okf/runbooks/relay-operations.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T20:51:21.568975Z"
+  kind: reread
+  status: pass
+  method: "Reread Check the relay against authenticated Login and the NewProxy, Ping and CloseProxy branches in relay_plugin.decide, plus reconcile_relay_lapses. The other runbook sections were outside this review."
+  details: "Login authenticates; binding or a bound heartbeat renews proxy liveness."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent8-endpoints-relay-lapse"
+  at: "2026-11-27T20:51:22.518532Z"
+  kind: reread
+  status: pass
+  method: "Reread the row-lock paragraph against the committed-row refresh in relay_plugin.decide and the freshness comparison in endpoints.refresh_endpoint. Other passages were outside this review."
+  details: "Login still reads under the row lock, and only bind, Ping and close write the relay row."

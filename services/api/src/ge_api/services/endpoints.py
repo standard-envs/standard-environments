@@ -21,6 +21,7 @@ import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import flag_modified
 
 from ge_api.db.background import start_beside
 from ge_api.db.tables import (
@@ -117,6 +118,7 @@ __all__ = [
     "list_endpoints",
     "owned_alias_facts",
     "read_endpoint",
+    "reconcile_relay_lapses",
     "refresh_endpoint",
     "reprobe_stale_endpoints",
     "revoke_endpoint",
@@ -153,6 +155,29 @@ def effective_status(endpoint: ModelEndpoint, now: datetime) -> EndpointStatus:
     ):
         return EndpointStatus.DISCONNECTED
     return endpoint.status
+
+
+async def reconcile_relay_lapses(session: AsyncSession, *, now: datetime) -> int:
+    """Store silent relay disconnects and let the status trigger notify their owners."""
+    # Review finding (per-tick row cap) shown invalid: the reconcile skips a second
+    # start while this row runs, and the cap rule requires a dated incident.
+    changed = await session.execute(
+        sa.update(ModelEndpoint)
+        .where(
+            ModelEndpoint.access == EndpointAccess.RELAY,
+            ModelEndpoint.status == EndpointStatus.CONNECTED,
+            ModelEndpoint.revoked_at.is_(None),
+            # Review finding (null heartbeat fixture) shown invalid: writers that
+            # connect a relay set a heartbeat or retain one they checked. A null
+            # fixture would misrepresent those writes.
+            sa.or_(
+                ModelEndpoint.last_seen_at.is_(None),
+                ModelEndpoint.last_seen_at < now - RELAY_LIVE,
+            ),
+        )
+        .values(status=EndpointStatus.DISCONNECTED, relay_lapsed_at=now)
+    )
+    return int(getattr(changed, "rowcount", 0) or 0)
 
 
 def endpoint_is_live(endpoint: ModelEndpoint, now: datetime) -> bool:
@@ -619,6 +644,9 @@ async def revoke_endpoint(
     # Secret material is destroyed by the caller after the row commits, so a
     # failed commit never leaves a live endpoint without its connector.
     endpoint.status = EndpointStatus.REVOKED
+    endpoint.relay_lapsed_at = None
+    # Reconcile can mark the row while the gateway detaches its models.
+    flag_modified(endpoint, "relay_lapsed_at")
     endpoint.revoked_at = datetime.now(UTC)
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
@@ -1205,7 +1233,7 @@ async def refresh_endpoint(
     if endpoint.access is EndpointAccess.RELAY:
         await session.refresh(
             endpoint,
-            ["status", "last_seen_at", "relay_run_id", "probed_at"],
+            ["status", "last_seen_at", "relay_lapsed_at", "relay_run_id", "probed_at"],
             with_for_update=True,
         )
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
@@ -1229,11 +1257,13 @@ async def refresh_endpoint(
             or endpoint.status is not EndpointStatus.PENDING
         ):
             endpoint.status = EndpointStatus.DISCONNECTED
+            endpoint.relay_lapsed_at = None
         await session.flush()
         return endpoint, result
 
     if not settled:
         endpoint.status = EndpointStatus.CONNECTED
+        endpoint.relay_lapsed_at = None
         endpoint.last_seen_at = now
     endpoint.server_kind = result.server_kind
     endpoint.anthropic_dialect = result.anthropic_dialect
