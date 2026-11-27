@@ -4070,6 +4070,14 @@ of until the pass rewrites it and deletes the ask. A run is named when:
   cannot tell that preference from the regrade's own, so a regrade holding its own is held too
   until the pass: the rule errs toward withholding and never toward showing.
 
+The rule is read once per asked run, in a one-row lateral inside `withheld_runs`, so what
+a call reads of `trials` follows the asked runs and not the table, for Zero's authorize
+answer and the stored REST pages alike
+(`test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial`). As a plain filter
+the visitor rule could be planned as one hashed set of every qualifying trial, built when
+the first asked row reaches the rule (2026-11-27: 1,741-2,741 ms per anonymous authorize call with 2,200
+asks pending).
+
 The rule applies to every run that has a stored row, so to a run of every lane (`docker`,
 `gke` and `gcpbatch`): neither it nor the rows' run set (`_stale_runs`) reads a lane. The runs
 outside it are the ones with no row, an additional grading and any job whose kind is not

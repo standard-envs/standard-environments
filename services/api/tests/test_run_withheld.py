@@ -280,6 +280,75 @@ async def test_an_ask_on_an_untouched_public_run_withholds_nothing(
         assert await _withheld(session, principal) == set(), name
 
 
+async def _runs_of_a_new_task(session, count: int) -> Task:
+    """*count* graded runs of one new benchmark task, one trial each; the asks they
+    leave are not answered."""
+    benchmark, tasks = await _benchmark(session, 1)
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    group = await _group(session, benchmark, tasks)
+    for _ in range(count):
+        await _graded_trial(session, group, tasks[0])
+    return tasks[0]
+
+
+async def _store_runs_without_asks(
+    session, asked: Task, count: int, title: str
+) -> None:
+    """Store the rows of *count* new runs, then rename the task *asked* so only its
+    runs have asks."""
+    await _runs_of_a_new_task(session, count)
+    await _answer_asks(session)
+    asked.title = title
+    await session.flush()
+
+
+async def _withheld_trial_reads(session) -> dict[str, int]:
+    """The `trials` tuples `withheld_runs` reads for each viewer in `VIEWERS`, counted
+    by `pg_stat_xact_user_tables` over this transaction."""
+    await session.execute(
+        sa.text(
+            "ANALYZE trials, trial_rewards, job_submissions, jobs, run_list_asks, "
+            "run_list_rows, run_list_keys, run_list_parts"
+        )
+    )
+    counted = sa.text(
+        "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) "
+        "FROM pg_stat_xact_user_tables WHERE relname = 'trials'"
+    )
+    reads = {}
+    for name, principal in VIEWERS.items():
+        keys = await viewer_run_keys(session, principal)
+        live = await viewer_run_extras(session, principal)
+        before = await session.scalar(counted)
+        assert set(await session.scalars(withheld_runs(principal, keys, live))) == set()
+        reads[name] = await session.scalar(counted) - before
+    return reads
+
+
+async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
+    session, users
+) -> None:
+    """With 150 stored runs asked, adding stored runs that have no ask leaves each
+    viewer's reads of `trials` unchanged. The rule is read per asked run."""
+    task = await _runs_of_a_new_task(session, 150)
+    await _answer_asks(session)
+    task.title = "Renamed"
+    await session.flush()
+    assert len(await _asked(session)) == 150
+
+    await _store_runs_without_asks(session, task, 100, "Renamed twice")
+    few = await _withheld_trial_reads(session)
+    await _store_runs_without_asks(session, task, 600, "Renamed thrice")
+    many = await _withheld_trial_reads(session)
+
+    assert len(await _asked(session)) == 150
+    assert few["visitor"] > 0
+    # Review finding (exact equality is plan-fragile) shown invalid: each asked run's
+    # reads are fixed by its own index entries, so growth with the table is the
+    # regression, and a tolerance would let a few extra reads per added run pass.
+    assert many == few
+
+
 async def test_with_no_asks_nothing_is_withheld(session, users) -> None:
     """Once the pass answers every ask after narrowing writes, the statement names no
     run for any reader."""
