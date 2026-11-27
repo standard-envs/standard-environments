@@ -1,8 +1,11 @@
-"""A builder write and a version push of one parent take its identity in one order."""
+"""A builder write and a version push of one parent take its identity in one order,
+and a build that drops forks from a published benchmark returns their runs."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
@@ -12,7 +15,8 @@ from test_benchmark_builder_tools import CAPABILITY, DOMAIN
 from test_campaign_follow_asks import _committed
 from test_chat_plugin_access import _own_pick, _start
 from test_custom_benchmark_rounds_api import OWNER
-from test_dataset_reads_api import _digest, _publication
+from test_dataset_reads_api import _digest, _member, _publication
+from test_fork_run_returns import _counted, _fork, _scored
 from test_plugin_runs_api import ADMIN, CODEX_PICK, _credential, _with_gateway
 from test_task_qa_api import runtime
 from test_transaction_lock_order import _deadlocks
@@ -23,9 +27,16 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     Task,
+    TaskRunReturn,
+    User,
 )
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
-from ge_api.services import benchmark_builder_tools, forks, plugin_runs
+from ge_api.services import (
+    benchmark_builder_tools,
+    fork_run_returns,
+    forks,
+    plugin_runs,
+)
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -112,10 +123,10 @@ async def _say(http, session_id: str, text: str) -> None:
 
 
 async def _builder_chat(
-    http, api_app, factory, monkeypatch, parent, benchmark_id, more=()
+    http, api_app, factory, monkeypatch, parent, benchmark_id, more=(), keep=()
 ):
-    """The owner's builder chat on that benchmark (None: a new one), a list of the
-    parent and *more* shown, then confirmed; runtime path, headers, turn and list id."""
+    """The owner's builder chat on that benchmark (None: a new one), a list of picks
+    (*parent*, *more*) and kept members (*keep*) confirmed; path, headers and ids."""
     _with_gateway(api_app, monkeypatch)
 
     async def admit(*args, **kwargs):
@@ -159,7 +170,9 @@ async def _builder_chat(
                 "picks": [
                     {"task_id": str(task.task_id), "reason": "fits"}
                     for task in (parent, *more)
+                    if task is not None
                 ],
+                "keep": [str(task_id) for task_id in keep],
             },
         },
         headers=headers,
@@ -745,3 +758,203 @@ async def test_a_build_whose_fork_name_a_page_fork_took_says_build_again(
     assert "build again" in built.json()["detail"], built.text
     assert after == before, "the build forked under a name it never locked"
     assert members == [parent.task_id]
+
+
+async def _published_with_forks(factory, count: int) -> SimpleNamespace:
+    """The owner as an admin, whose published benchmark holds *count* scored, unedited
+    forks of Library tasks and one Library task for a later list to keep."""
+    async with factory() as seed:
+        await seed.execute(
+            sa.update(User).where(User.user_id == OWNER).values(role=Role.ADMIN)
+        )
+        dataset = await _publication(
+            seed, name="source", seed="source", task_count=count + 1
+        )
+        parents: dict[UUID, UUID] = {}
+        members: list[Task] = []
+        for ordinal in range(count):
+            parent = await _member(seed, dataset, ordinal=ordinal, seed="source")
+            fork = await _fork(seed, parent, seed=f"fork-{ordinal}")
+            await _scored(seed, fork, seed=f"on-fork-{ordinal}")
+            parents[fork.task_id] = parent.task_id
+            members.append(fork)
+        kept = await _member(seed, dataset, ordinal=count, seed="source")
+        benchmark = CustomBenchmark(
+            owner_id=OWNER,
+            name="holds-forks",
+            domain_keys=[DOMAIN],
+            capability_keys=[CAPABILITY],
+            taxonomy_version="v1",
+            visibility="public",
+            published_at=datetime.now(UTC),
+        )
+        seed.add(benchmark)
+        await seed.flush()
+        seed.add_all(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+            for ordinal, task in enumerate((*members, kept))
+        )
+        # No app component is seeded, so no member may name an app at commit.
+        await seed.execute(
+            sa.update(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .values(app_identities=[])
+        )
+        await seed.commit()
+    return SimpleNamespace(
+        dataset=dataset,
+        benchmark_id=benchmark.benchmark_id,
+        parents=parents,
+        kept=kept.task_id,
+    )
+
+
+async def _member_ids(factory, benchmark_id: UUID) -> list[UUID]:
+    """The benchmark's members as a session of its own reads them."""
+    async with factory() as check:
+        return list(
+            await check.scalars(
+                sa.select(CustomBenchmarkTask.task_id)
+                .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+                .order_by(CustomBenchmarkTask.ordinal)
+            )
+        )
+
+
+async def _stored(factory, scene: SimpleNamespace) -> SimpleNamespace:
+    """The committed members, each returned fork's parent, and the tasks whose runs
+    the Library benchmark counts."""
+    members = await _member_ids(factory, scene.benchmark_id)
+    async with factory() as check:
+        rows = await check.execute(
+            sa.select(TaskRunReturn.fork_task_id, TaskRunReturn.parent_task_id)
+        )
+        returned = {fork: parent for fork, parent in rows.all()}
+        counted = sorted(await _counted(check, scene.dataset))
+    return SimpleNamespace(members=members, returned=returned, counted=counted)
+
+
+def _all_returned(scene: SimpleNamespace) -> SimpleNamespace:
+    """What is stored once the build dropped every fork and each one's run returned."""
+    return SimpleNamespace(
+        members=[scene.kept],
+        returned=scene.parents,
+        counted=sorted((parent, 1, 0) for parent in scene.parents.values()),
+    )
+
+
+async def test_a_build_that_drops_a_published_benchmarks_fork_returns_its_runs(
+    api_app, isolated_engine, monkeypatch
+):
+    """An admin's confirmed list leaves a fork out of a published benchmark: the save
+    holds and the fork's run counts on its Library parent."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    scene = await _published_with_forks(factory, 1)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        path, headers, turn_id, list_id = await _builder_chat(
+            http,
+            api_app,
+            factory,
+            monkeypatch,
+            None,
+            scene.benchmark_id,
+            keep=(scene.kept,),
+        )
+        built = await http.post(
+            path + "/tools",
+            json={
+                "turn_id": turn_id,
+                "name": "build_benchmark",
+                "arguments": {"list_id": list_id},
+            },
+            headers=headers,
+        )
+    assert built.status_code == 200, built.text
+    assert built.json()["status"] == "built", built.text
+    assert await _stored(factory, scene) == _all_returned(scene)
+
+
+async def test_a_broker_that_leaves_during_the_returns_cuts_none_off(
+    api_app, isolated_engine, monkeypatch
+):
+    """The build is committed before its first return, and a broker that disconnects
+    while the returns run still leaves every dropped fork returned."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    scene = await _published_with_forks(factory, 2)
+    gone = asyncio.Event()
+    members_at_return: list[list[UUID]] = []
+    real = fork_run_returns.return_runs
+
+    async def leave_then_return(session, principal, storage, fork_task_id):
+        """The broker hangs up as a return starts; the return itself is the real one."""
+        members_at_return.append(await _member_ids(factory, scene.benchmark_id))
+        gone.set()
+        # Enough turns of the loop for a disconnect watcher to cancel what it guards.
+        for _ in range(20):
+            await asyncio.sleep(0)
+        return await real(session, principal, storage, fork_task_id)
+
+    async def leaving_app(scope, receive, send):
+        """The API, whose caller disconnects when *gone* is set."""
+        body_read = False
+
+        async def receive_or_leave():
+            """The request body as sent, then a disconnect."""
+            nonlocal body_read
+            if not body_read:
+                message = await receive()
+                body_read = not message.get("more_body", False)
+                return message
+            waits = {
+                asyncio.ensure_future(receive()),
+                asyncio.ensure_future(gone.wait()),
+            }
+            try:
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for wait in waits:
+                    wait.cancel()
+            return {"type": "http.disconnect"}
+
+        await api_app(scope, receive_or_leave, send)
+
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        path, headers, turn_id, list_id = await _builder_chat(
+            http,
+            api_app,
+            factory,
+            monkeypatch,
+            None,
+            scene.benchmark_id,
+            keep=(scene.kept,),
+        )
+    monkeypatch.setattr(fork_run_returns, "return_runs", leave_then_return)
+    leaving = httpx.ASGITransport(app=leaving_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=leaving, base_url="http://testserver"
+    ) as broker:
+        await broker.post(
+            path + "/tools",
+            json={
+                "turn_id": turn_id,
+                "name": "build_benchmark",
+                "arguments": {"list_id": list_id},
+            },
+            headers=headers,
+        )
+
+    # The build saved, so what follows judges the returns alone.
+    assert await _member_ids(factory, scene.benchmark_id) == [scene.kept]
+    assert await _stored(factory, scene) == _all_returned(scene)
+    assert members_at_return == [[scene.kept], [scene.kept]]
