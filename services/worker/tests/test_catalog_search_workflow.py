@@ -4,13 +4,15 @@ when the catalog changed during a build."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
+import pytest
 import test_analyze_rebuild as rebuild_tests
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.client import Client, WorkflowHandle, WorkflowHistory
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import WorkflowEnvironment
@@ -30,7 +32,10 @@ class _Builds:
         """Break *failures* attempts; let builds through until the gate is cleared."""
         self.calls = 0
         self.runs: list[str | None] = []
+        self.started: list[float] = []
         self.failures = failures
+        #: A catalog change landing while each build runs.
+        self.during: Callable[[], Awaitable[object]] | None = None
         self.gate = asyncio.Event()
         self.gate.set()
         self.arrived = asyncio.Event()
@@ -40,17 +45,28 @@ class _Builds:
         """Count the build, wait for the gate, and break if scripted to."""
         self.calls += 1
         self.runs.append(activity.info().workflow_run_id)
+        self.started.append(activity.info().started_time.timestamp())
         self.arrived.set()
         await self.gate.wait()
+        if self.during:
+            await self.during()
         if self.failures:
             self.failures -= 1
             raise RuntimeError("the build broke")
         return "digest"
 
+    def waits(self) -> list[float]:
+        """Seconds between one build's start and the next, on the workflow's clock."""
+        return [
+            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
+        ]
+
 
 @asynccontextmanager
-async def _running(builds: _Builds) -> AsyncIterator[Client]:
-    """A time-skipping Temporal client with a worker serving the stand-in build."""
+async def _environment(
+    builds: _Builds, **options: Any
+) -> AsyncIterator[WorkflowEnvironment]:
+    """A time-skipping Temporal environment with a worker serving the stand-in build."""
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
         Worker(
@@ -58,8 +74,16 @@ async def _running(builds: _Builds) -> AsyncIterator[Client]:
             task_queue=_QUEUE,
             workflows=[CatalogSearchIndexWorkflow],
             activities=[builds.run],
+            **options,
         ),
     ):
+        yield env
+
+
+@asynccontextmanager
+async def _running(builds: _Builds) -> AsyncIterator[Client]:
+    """The client of a time-skipping environment serving the stand-in build."""
+    async with _environment(builds) as env:
         yield env.client
 
 
@@ -116,8 +140,9 @@ async def test_a_build_that_keeps_failing_is_retried_until_it_lands() -> None:
     assert builds.calls == 6
 
 
-async def test_an_ask_during_a_failing_build_still_earns_one_more() -> None:
-    """The build that lands read its snapshot before the ask, so one more follows."""
+async def test_an_ask_during_a_failing_build_is_served_by_a_later_build() -> None:
+    """The ask ends the first failure wait, and the build that lands read its snapshot
+    after the ask, so none follows it."""
     builds = _Builds(failures=3)
     builds.gate.clear()
     async with _running(builds) as client:
@@ -126,7 +151,52 @@ async def test_an_ask_during_a_failing_build_still_earns_one_more() -> None:
         await _ask(client)
         builds.gate.set()
         await handle.result()
-    assert builds.calls == 5
+    assert builds.calls == 4
+    assert builds.waits() == pytest.approx([120, 180, 240], abs=5)
+
+
+async def test_a_build_that_always_fails_is_rerun_after_a_doubling_wait() -> None:
+    """Over an hour a build that never lands still runs again, far less often than the
+    34 tries a 2 min retry ceiling made."""
+    builds = _Builds(failures=1_000)
+    async with _environment(builds) as env:
+        handle = await _ask(env.client)
+        await env.sleep(timedelta(hours=1))
+        attempts = builds.calls
+        await env.client.get_workflow_handle(handle.id).terminate()
+    assert 1 < attempts <= 10
+
+
+async def test_asks_during_failing_builds_keep_to_the_gap_after_a_failure() -> None:
+    """An ask ends the failure wait but not the 2 min gap, so a busy catalog reruns a
+    failing build about 30 times an hour."""
+    builds = _Builds(failures=1_000)
+    async with _environment(builds) as env:
+        builds.during = lambda: _ask(env.client)
+        handle = await _ask(env.client)
+        await env.sleep(timedelta(hours=1))
+        attempts = builds.calls
+        await env.client.get_workflow_handle(handle.id).terminate()
+    assert 25 <= attempts <= 31
+
+
+async def test_the_failed_builds_in_a_row_survive_a_continue_as_new(
+    monkeypatch,
+) -> None:
+    """A run that continues as new after a failed build keeps the failure count, so each
+    rerun waits the gap plus a failure wait that keeps doubling across the handoff."""
+    monkeypatch.setattr(
+        workflow.Info,
+        "is_continue_as_new_suggested",
+        lambda info: (
+            info.continued_run_id is None and info.get_current_history_length() >= 20
+        ),
+    )
+    builds = _Builds(failures=3)
+    async with _environment(builds, workflow_runner=UnsandboxedWorkflowRunner()) as env:
+        await (await _ask(env.client)).result()
+    assert builds.waits() == pytest.approx([150, 180, 240], abs=5)
+    assert len(set(builds.runs)) == 2
 
 
 async def test_an_ask_after_the_last_build_starts_a_new_workflow() -> None:
