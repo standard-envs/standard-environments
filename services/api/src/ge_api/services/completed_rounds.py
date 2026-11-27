@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables import (
@@ -19,7 +20,9 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CompletedRound,
     JobSubmission,
+    RoundRegistryMark,
     Task,
+    TaskRunReturn,
     Trial,
 )
 from ge_api.schemas import CompletedRoundMemberRead
@@ -39,7 +42,13 @@ logger = logging.getLogger(__name__)
 # Covers an old worker that ingests between a digest-rule migration and the deploy.
 REKEY_LOOKBACK = timedelta(days=1)
 
-__all__ = ["membership_digest", "register_completed_rounds", "round_members"]
+__all__ = [
+    "mark_every_round_registry",
+    "mark_round_registry",
+    "membership_digest",
+    "register_completed_rounds",
+    "round_members",
+]
 
 
 def membership_digest(trial_ids: Sequence[UUID]) -> str:
@@ -48,27 +57,99 @@ def membership_digest(trial_ids: Sequence[UUID]) -> str:
     return "sha256:" + hashlib.sha256(joined.encode()).hexdigest()
 
 
+async def mark_round_registry(session: AsyncSession, org: str, name: str) -> None:
+    """Mark each dataset pinning a task of the family `org/name`, or the parent that a
+    returned fork in it counts on: the datasets a change to the family can alter."""
+    pinned = aliased(Task)
+    parent = aliased(Task)
+    fork = aliased(Task)
+    direct = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
+        .where(pinned.org == org, pinned.name == name)
+    )
+    via_fork = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(parent, parent.task_id == CanonicalDatasetTask.task_id)
+        .join(
+            TaskRunReturn,
+            sa.and_(
+                TaskRunReturn.parent_org == parent.org,
+                TaskRunReturn.parent_name == parent.name,
+            ),
+        )
+        .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
+        .where(fork.org == org, fork.name == name)
+    )
+    await session.execute(
+        sa.insert(RoundRegistryMark).from_select(
+            ["dataset_id"], sa.union(direct, via_fork)
+        )
+    )
+
+
+async def mark_every_round_registry(session: AsyncSession) -> None:
+    """Mark every dataset that has tasks, for the start pass that recovers a mark an
+    older process never wrote."""
+    await session.execute(
+        sa.insert(RoundRegistryMark).from_select(
+            ["dataset_id"], sa.select(CanonicalDatasetTask.dataset_id).distinct()
+        )
+    )
+
+
 async def register_completed_rounds(session: AsyncSession) -> int:
-    """Record every complete community round, each dataset committed on its own, then
-    raise if any failed; returns how many rows changed."""
+    """Register the complete rounds of each marked dataset, committing it with the
+    marks it read deleted; raises if any failed, else returns the rows changed."""
+    with pass_lap("datasets"):
+        marks = (
+            await session.execute(
+                sa.select(
+                    RoundRegistryMark.dataset_id,
+                    sa.func.array_agg(RoundRegistryMark.mark_id),
+                )
+                .group_by(RoundRegistryMark.dataset_id)
+                .order_by(RoundRegistryMark.dataset_id)
+            )
+        ).all()
+        if not marks:
+            return 0
+        task_counts = dict(
+            (
+                await session.execute(
+                    sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
+                    .where(
+                        CanonicalDatasetTask.dataset_id.in_(
+                            [dataset_id for dataset_id, _ in marks]
+                        )
+                    )
+                    .group_by(CanonicalDatasetTask.dataset_id)
+                )
+            ).tuples()
+        )
+    # Gated on marks, not scoped to them: campaigns and custom benchmarks outside every
+    # dataset read the digest it writes (campaign_cells.py, round_completion.py).
     with pass_lap("rekey"):
         await _rekey_recent_trials(session)
-    with pass_lap("datasets"):
-        task_counts = await session.execute(
-            sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
-            .group_by(CanonicalDatasetTask.dataset_id)
-            .order_by(CanonicalDatasetTask.dataset_id)
-        )
     changed = 0
     failed: list[UUID] = []
-    for dataset_id, task_count in task_counts.all():
+    for dataset_id, mark_ids in marks:
         pass_count("datasets")
         try:
-            changed += await _register_dataset(session, dataset_id, int(task_count))
+            # A dataset with no tasks has nothing to register; its marks are dropped.
+            if task_count := task_counts.get(dataset_id):
+                changed += await _register_dataset(session, dataset_id, int(task_count))
+            # Only the marks read above: one committed since belongs to the next sweep.
+            await session.execute(
+                sa.delete(RoundRegistryMark).where(
+                    RoundRegistryMark.mark_id.in_(mark_ids)
+                )
+            )
             with pass_lap("commit"):
                 await session.commit()
         except Exception:
-            # One dataset's error must not stop the rest; the sweep still fails below.
+            # One dataset's error must not stop the rest; its marks stay and the sweep
+            # still fails below.
             await session.rollback()
             logger.exception("round registry failed for dataset %s", dataset_id)
             failed.append(dataset_id)

@@ -419,7 +419,7 @@ running one the current registry) and deletes the per-row Schedules (`schedules.
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
 disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
 `GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
-which records complete community rounds under stored ids) and starts the dispatcher. The API
+which records the complete community rounds of each dataset a change marked under stored ids) and starts the dispatcher. The API
 starts each repository import's `RepoImportWorkflow` on the import queue, which reads the import's
 task folders one activity each (`okf/architectures/repo-imports.md`); the control worker only
 finishes imports started on the control queue before the split. Before polling any queue it checks schema currency and
@@ -1700,9 +1700,12 @@ column queues them for the start-up pass. The outgoing release still serves betw
 Migrate and Deploy, and a commit it makes for a seeded family projects that family with
 its own code and deletes the seeded row, so after a Deploy whose migration seeds the queue,
 run `score-projection-check` and `--requeue --family` each family it names. The runs table, every leaderboard and the
-`round-registry` sweep read these tables; the sweep stays a sweep because round
-membership also turns on visibility inputs (task publicity, `owner_only`, drafts)
-that queue no family. The projection reads each retry root job's
+`round-registry` sweep read these tables; the drain marks each dataset of every family it
+projects for the sweep, which registers only marked datasets. Round membership also turns on
+visibility inputs (task publicity and state, `owner_only`, drafts), and each queues its family:
+the `tasks` triggers watch `visibility` and `state` and the `trials` triggers `owner_only`
+since 20261027, a job's `owner_only` is set before its first trial, and a draft's runs leave
+a round through `purged_at`. The projection reads each retry root job's
 first finish once per job instead of once per trial: a 5,000-trial job's projection test
 went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600 joined rows to
 40. A whole-family read turns off nested loops for its one statement

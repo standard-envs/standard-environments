@@ -398,6 +398,6 @@ async def test_a_round_registry_run_logs_each_step_and_what_it_read(
     ran = "".join(rf" {step}_ms=[1-9]\d*" for step in (*steps, "commit"))
     assert re.fullmatch(
         r"housekeeping row=register_completed_rounds ms=\d+ result=1"
-        rf" trials=3 datasets=2 rounds=1{ran}",
+        rf" trials=3 datasets=1 rounds=1{ran}",
         line,
     ), line

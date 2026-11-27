@@ -571,8 +571,9 @@ keeps, and every other row's line is unchanged.
   and `wake_ms`. Until 2026-11-27 the sweep also ran the Batch look, and its line carried
   `live`, `listed`, `due`, `batch_rows_ms`, `batch_list_ms` and `batch_marks_ms`, which
   now appear only on the reconcile's line.
-- `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
-  `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
+- `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` (marked
+  datasets registered) and `rounds` (complete rounds checked), all 0 on a sweep with no
+  marks, then `rekey_ms`, `datasets_ms` (reading the marks and each marked dataset's
   task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
   aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
 - `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
@@ -618,8 +619,8 @@ review-runner App's settings are set), which runs `relaunch_review_runners` to s
 whose `queued` delivery GitHub lost, retire runners their ended jobs left, and delete review VMs
 left with no runner (`okf/architectures/review-runners.md`), and the round registry
 (`round-registry`, every 5 minutes), which
-runs `register_completed_rounds` to give each complete community round a stored id
-(run-outcome-classification.md). The compute usage, display preparation and CLI listing
+runs `register_completed_rounds` to give each complete community round of a dataset a change
+marked a stored id (run-outcome-classification.md). The compute usage, display preparation and CLI listing
 consumers have no row since PR 35a (2026-11-17): each ask's own insert sends its consumer's
 notice, the consumer drains what waits at start and after a reconnect, retries a failed pass on a
 backoff that doubles with no ceiling, and the next ask ends a long wait. The gateway-sync

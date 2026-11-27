@@ -1303,12 +1303,16 @@ async def _project_and_mark(
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.completed_rounds import mark_round_registry
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(tally.laps, "projection"):
         digests = await project_changes(
             session, [(org, name, row.job_id) for row in rows]
         )
+    # The mark commits with the projection and the dequeue, so a family never leaves the
+    # queue without its datasets marked for the round registry's next sweep.
+    await mark_round_registry(session, org, name)
     _note_projection(session.sync_session, tally.line)
     owners: list[tuple[str, UUID]] = []
     causes: dict[tuple[str, UUID], set[str]] = {}
@@ -1681,6 +1685,13 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue the start-up families (sentinels, receipts, refusal labels, retained usage)
     then project every queue row, backfill pages; returns families done."""
+    # Every dataset is marked once for the round registry: a change an older process
+    # wrote queued its family but marked no dataset, and this pass is what recovers it.
+    from ge_api.services.completed_rounds import mark_every_round_registry
+
+    async with sessions() as session:
+        await mark_every_round_registry(session)
+        await session.commit()
     # The stored inputs outcomes projected before them lack come from the stored rows,
     # a few hundred at a time, without a re-projection. First: each step below commits
     # queue rows its commit projects, which may start a rebuild or follow reading them.
