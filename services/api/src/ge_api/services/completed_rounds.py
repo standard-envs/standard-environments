@@ -94,6 +94,9 @@ async def mark_round_registry(session: AsyncSession, org: str, name: str) -> Non
 async def mark_every_round_registry(session: AsyncSession) -> None:
     """Mark every dataset that has tasks, for the start pass that recovers a mark an
     older process never wrote."""
+    # Review: "marks are never deduplicated" was shown invalid: the sweep groups a
+    # dataset's marks and deletes every id it read, and a unique key would drop a mark
+    # that lands during a sweep.
     await session.execute(
         sa.insert(RoundRegistryMark).from_select(
             ["dataset_id"], sa.select(CanonicalDatasetTask.dataset_id).distinct()

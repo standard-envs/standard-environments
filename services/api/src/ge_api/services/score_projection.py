@@ -1698,8 +1698,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)
-    # Every dataset is marked once for the round registry: a change an older process
-    # wrote queued its family but marked no dataset, and this pass is what recovers it.
+    # Every dataset with tasks is marked once for the round registry: a change an older
+    # process wrote queued its family but marked no dataset, and this pass recovers it.
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
     # workers starting together coalesce into one pass, replacing twelve passes an hour.
     from ge_api.services.completed_rounds import mark_every_round_registry

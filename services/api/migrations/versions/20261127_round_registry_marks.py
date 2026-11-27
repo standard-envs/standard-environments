@@ -1,5 +1,5 @@
-"""Add the round registry's marks and seed one per dataset, so the first sweep after
-deploy registers every dataset once. Revision ID: 3c5e91a7d2b4."""
+"""Add the round registry's marks and seed one per dataset with tasks, so the first
+sweep after deploy registers each once. Revision ID: 3c5e91a7d2b4."""
 
 import sqlalchemy as sa
 from alembic import op
