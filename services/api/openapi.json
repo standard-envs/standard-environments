@@ -3440,6 +3440,14 @@
             "title": "Source Unavailable",
             "type": "boolean"
           },
+          "task_keys": {
+            "description": "The task keys the rows were scored over, for round completion.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Keys",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -17099,6 +17107,14 @@
             "default": false,
             "title": "Source Unavailable",
             "type": "boolean"
+          },
+          "task_keys": {
+            "description": "The task keys the rows were scored over, for round completion.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Keys",
+            "type": "array"
           },
           "total": {
             "title": "Total",

@@ -570,6 +570,42 @@ async def test_start_up_pass_rebuilds_boards_whose_frontier_predates_complete(
     assert await backfill(_sessions(session)) == 0
 
 
+async def test_start_up_pass_rebuilds_group_pages_stored_before_task_keys(
+    client, session, users
+):
+    """A group page stored without `task_keys` is marked and rebuilt with them, once;
+    a page that has them is left alone."""
+    from ge_api.services.analyze_parts import BOARD_PART
+
+    await _saved(client, session)
+    backfill = analyze_stats.backfill_board_sections
+    paged = AnalyzeGroupStats.page.is_not(None)
+    stored = await session.scalar(
+        sa.select(sa.func.count()).where(
+            AnalyzeBoardPart.part == BOARD_PART,
+            AnalyzeBoardPart.board_id.in_(
+                sa.select(AnalyzeGroupStats.board_id).where(paged)
+            ),
+        )
+    )
+    assert stored and await backfill(_sessions(session)) == 0
+    # A page stored before the field: its key is gone and nothing else is stale.
+    await session.execute(
+        sa.update(AnalyzeGroupStats)
+        .where(paged)
+        .values(page=AnalyzeGroupStats.page.op("-")("task_keys"))
+    )
+    assert await backfill(_sessions(session)) == stored
+    await rebuild_all_marked(worker_sessions(session))
+    assert await backfill(_sessions(session)) == 0
+    keyed = await session.scalar(
+        sa.select(sa.func.count()).where(
+            paged, sa.func.jsonb_array_length(AnalyzeGroupStats.page["task_keys"]) > 0
+        )
+    )
+    assert keyed == stored
+
+
 async def test_start_up_pass_leaves_judge_boards_alone(client, session, users):
     """A judge board's document never carries usage, so the pass never marks it."""
     from ge_api.db.tables import AnalyzeJudgeStats

@@ -127,6 +127,18 @@ never-built setup itself and asked for the rebuild. One whose build stored nothi
 owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
+Round completion on a Standard saved group reads that stored page too (2026-11-27,
+`round_completion._gap_page`): every row and the page's `task_keys`, through
+`stored_leaderboard_page` with no limit, while the page is built and settled for the
+caller. It is not Building, no change is queued or marked for it (`scores_updating`), no score
+projection has failed (`scores_stale`), and it holds `task_keys`. Any other state builds
+the page live as before, so a marked board never plans a round from old rows. `task_keys`
+is a serialized field of `BenchmarkLeaderboardPage` (the task ids its rows were scored
+over, every build sets it); `backfill_board_sections` marks and rebuilds a group page
+stored without it, once. The gap never reads an attempt's `completion_seconds`, the one
+field the stored page fills and the completion read's live build leaves empty. The
+dataset and model-group completion reads still build live.
+
 A custom benchmark's rounds are stored once, in the owner's principal, at the end of
 `rebuild_benchmark` (a definition change is that same function). Header presence is the
 stored signal: no header means the read is still live, and a covered reader
@@ -707,7 +719,9 @@ worker's start-up pass (`project_queued`) marks every stored board whose `board`
 a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The
+change), or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
+pages on production, scanned in 1.6 ms), and asks its owner's rebuild, in one commit
+(`backfill_board_sections`). The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models or figure precision
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
