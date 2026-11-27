@@ -99,6 +99,24 @@ async def _finished(registrar: WorkflowHandle[Any, Any]) -> None:
     await registrar.result(follow_runs=True)
 
 
+async def _timeline(registrar: WorkflowHandle[Any, Any]) -> list[str]:
+    """Each timer's seconds (" cancelled" if it ended early) and each pass, in history
+    order: the run's set durations, which dispatch delays cannot move."""
+    steps: list[str] = []
+    timers: dict[int, int] = {}
+    for event in (await registrar.fetch_history()).events:
+        if event.HasField("timer_started_event_attributes"):
+            fire = event.timer_started_event_attributes.start_to_fire_timeout
+            timers[event.event_id] = len(steps)
+            steps.append(str(round(fire.ToTimedelta().total_seconds())))
+        elif event.HasField("timer_canceled_event_attributes"):
+            started = event.timer_canceled_event_attributes.started_event_id
+            steps[timers[started]] += " cancelled"
+        elif event.HasField("activity_task_scheduled_event_attributes"):
+            steps.append("pass")
+    return steps
+
+
 async def test_one_ask_runs_the_round_sweep_once_and_the_workflow_ends() -> None:
     """The pass is the registry sweep, and no later mark means no later pass."""
     passes = _Passes()
@@ -139,11 +157,9 @@ async def test_each_pass_waits_the_gap_after_the_ask_that_earned_it() -> None:
     async with _running(passes) as env:
         passes.during[1] = lambda: _ask(env.client)
         registrar = await _ask(env.client)
-        asked = (await registrar.describe()).start_time.timestamp()
         await _finished(registrar)
-    first = passes.started[0] - asked
-    assert 300 <= first < 330
-    assert passes.waits() == [300]
+        steps = await _timeline(registrar)
+    assert steps == ["300", "pass", "300", "pass"]
 
 
 async def test_cancelling_the_registrar_during_a_pass_ends_it() -> None:
@@ -217,7 +233,8 @@ async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
         await env.sleep(timedelta(seconds=10))
         await _ask(env.client)
         await _finished(registrar)
-    assert passes.waits() == [310]
+        steps = await _timeline(registrar)
+    assert steps == ["300", "pass", "30 cancelled", "300", "pass"]
     assert len(set(passes.runs)) == 1
 
 
@@ -233,8 +250,16 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
             passes.failures = 1
 
         passes.during[3] = mark_then_break_the_next_pass
-        await _finished(await _ask(env.client))
-    assert passes.waits() == [330, 360, 300, 330]
+        registrar = await _ask(env.client)
+        await _finished(registrar)
+        steps = await _timeline(registrar)
+    assert steps == [
+        *["300", "pass", "30"],
+        *["300", "pass", "60"],
+        *["300", "pass"],
+        *["300", "pass", "30"],
+        *["300", "pass"],
+    ]
 
 
 async def test_an_ask_after_the_last_pass_starts_a_new_workflow() -> None:
