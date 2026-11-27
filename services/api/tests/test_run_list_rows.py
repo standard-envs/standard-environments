@@ -1282,29 +1282,47 @@ async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
     second, _, _ = await _drained_run(session)
     runs = [first.job_id, second.job_id]
     calculate = stored.calculate_runs
-    pair = [f"dataset:{uuid4()}" for _ in runs]
-    dropped: dict[UUID, str] = {}
+    pairs = [(f"dataset:{uuid4()}", f"bench:{uuid4()}") for _ in runs]
+    dropped: dict[UUID, tuple[str, str]] = {}
 
     async def extended(db, job_ids):
         """The real calculation, with both extra keys and their parts on every run, less
         the one that run drops."""
         result = {}
         for job_id, (values, held, bodies) in (await calculate(db, job_ids)).items():
-            extra = [key for key in pair if key != dropped.get(job_id)]
-            shares = [("share_part", key, {"trial_rewards": {}}) for key in extra]
-            result[job_id] = (values, sorted([*held, *extra]), [*bodies, *shares])
+            extra = [pair for pair in pairs if pair != dropped.get(job_id)]
+            keys = sorted([*held, *itertools.chain.from_iterable(extra)])
+            # Review finding shown invalid (2026-11-27): every reader of these runs
+            # reads their only trial, so open_ids == all_ids and calculate_runs
+            # stores only its trial reward map under the benchmark share key.
+            rewards = next(
+                body["trial_rewards"]
+                for _, key, body in bodies
+                if key == stored.EVIDENCE_KEY
+            )
+            shares = [
+                ("share_part", bench, {"trial_rewards": rewards}) for _, bench in extra
+            ]
+            result[job_id] = (values, keys, [*bodies, *shares])
         return result
 
     monkeypatch.setattr(stored, "calculate_runs", extended)
     async with factory() as writer, writer.begin():
         assert await stored.store_runs(writer, runs) == 2
-    dropped.update(zip(runs, pair, strict=True))
+    dropped.update(zip(runs, pairs, strict=True))
     async with factory() as writer, writer.begin():
         assert await stored.store_runs(writer, runs) == 2
-    for job_id, gone, kept in ((runs[0], *pair), (runs[1], *reversed(pair))):
+    for job_id, (gone_key, gone_bench), (kept_key, kept_bench) in (
+        (runs[0], *pairs),
+        (runs[1], *reversed(pairs)),
+    ):
         keys, parts = await _contents(session, job_id)
-        assert kept in keys and gone not in keys
-        assert ("share_part", kept) in parts and ("share_part", gone) not in parts
+        assert kept_key in keys
+        assert gone_key not in keys
+        assert kept_bench in keys
+        assert gone_bench not in keys
+        assert ("share_part", kept_bench) in parts
+        assert ("share_part", gone_bench) not in parts
 
 
 async def test_worker_start_asks_for_each_run_with_no_row_or_an_older_shape(

@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-11-27T03:47:33.339872Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run rows against PARTS, store_runs and _store_changed and checked the dated ge-dev-pg measurements in the orchestrator logbook and message."
+  details: "Recorded the post-deploy start pass and steady-state WAL figures with the attribution boundary."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T04:03:45.888307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission.md Stored run rows diff and searched these dependents for run_list_rows, run_list_keys, run_list_parts, _store_changed, pg_stat_wal, and WAL write-rate language. The worker-loop reference describes the existing consumer. The dependent notes were not reread."
+  details: "Only production measurement evidence in the dependency changed; the consumer, its tables, and described behavior are unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent4"
+  at: "2026-11-27T04:03:45.888307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission.md Stored run rows diff and searched these dependents for run_list_rows, run_list_keys, run_list_parts, _store_changed, pg_stat_wal, and WAL write-rate language. The worker-loop reference describes the existing consumer. The dependent notes were not reread."
+  details: "Only production measurement evidence in the dependency changed; the consumer, its tables, and described behavior are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-11-27T04:03:45.888307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission.md Stored run rows diff and searched these dependents for run_list_rows, run_list_keys, run_list_parts, _store_changed, pg_stat_wal, and WAL write-rate language. The worker-loop reference describes the existing consumer. The dependent notes were not reread."
+  details: "Only production measurement evidence in the dependency changed; the consumer, its tables, and described behavior are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-11-27T04:03:45.888307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission.md Stored run rows diff and searched these dependents for run_list_rows, run_list_keys, run_list_parts, _store_changed, pg_stat_wal, and WAL write-rate language. The worker-loop reference describes the existing consumer. The dependent notes were not reread."
+  details: "Only production measurement evidence in the dependency changed; the consumer, its tables, and described behavior are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-27T04:03:45.888307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission.md Stored run rows diff and searched these dependents for run_list_rows, run_list_keys, run_list_parts, _store_changed, pg_stat_wal, and WAL write-rate language. The worker-loop reference describes the existing consumer. The dependent notes were not reread."
+  details: "Only production measurement evidence in the dependency changed; the consumer, its tables, and described behavior are unchanged."
