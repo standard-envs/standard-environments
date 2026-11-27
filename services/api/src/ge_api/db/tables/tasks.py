@@ -799,6 +799,12 @@ class HarborCheckSweep(Base):
             "current_job_id",
             postgresql_where=sa.text("status = 'running'"),
         ),
+        sa.Index(
+            "ix_harbor_check_sweeps_active_task_ids",
+            "task_ids",
+            postgresql_using="gin",
+            postgresql_where=sa.text("status = 'running'"),
+        ),
     )
 
     sweep_id: Mapped[UUID] = mapped_column(
