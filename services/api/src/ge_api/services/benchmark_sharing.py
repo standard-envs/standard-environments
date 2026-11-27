@@ -148,7 +148,8 @@ async def grant_benchmark(
     if can_edit:
         await session.execute(change)
         return
-    # PostgreSQL 18 returns the row actually replaced, including after a concurrent grant.
+    # PostgreSQL 18 returns the row actually replaced,
+    # including after a concurrent grant.
     downgraded_recipient = await session.scalar(
         change.returning(
             sa.literal_column(

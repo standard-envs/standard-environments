@@ -11,8 +11,8 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from fastapi import FastAPI, HTTPException, Request
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _digest
 
 from ge_api.db.tables import CustomBenchmarkTask, Task, User
@@ -87,7 +87,9 @@ def _app(
     identity = DatabasePrincipalRepository(factory)
 
     async def current_user(request: Request):
-        """Resolve the test header from the same committed account rows as production."""
+        """Resolve the test header from the same committed account rows
+        as production.
+        """
         principal = await identity.principal_for(request.headers.get("X-Dev-User", ""))
         if principal is None:
             raise HTTPException(401, "inactive account")
