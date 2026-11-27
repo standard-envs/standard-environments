@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from pydantic_core import to_jsonable_python
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import QueryableAttribute
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -983,6 +984,21 @@ async def store_runs(
     return len(written)
 
 
+def _rows_bound(
+    columns: Sequence[QueryableAttribute[Any]], rows: Collection[tuple[Any, ...]]
+) -> sa.ColumnElement[bool]:
+    """*columns* equal one of *rows*, sent as one array bind per column however many
+    rows there are, where an expanding IN sends a bind per value."""
+    ordered = list(rows)
+    given = sa.func.unnest(
+        *(
+            sa.literal([row[at] for row in ordered], sa.ARRAY(column.type))
+            for at, column in enumerate(columns)
+        )
+    ).table_valued(*(f"c{at}" for at in range(len(columns))))
+    return sa.tuple_(*columns).in_(sa.select(*given.render_derived().c))
+
+
 async def _store_changed(
     session: AsyncSession,
     job_ids: list[UUID],
@@ -992,22 +1008,20 @@ async def _store_changed(
     """Store *keys* and *parts* as the rows of *job_ids*, writing only the rows that
     differ, so a row that does not change keeps its version and Zero sees no write."""
     rewritten = _bound(job_ids)
-    held = set(
-        (
-            await session.execute(
-                sa.select(RunListKey.job_id, RunListKey.key).where(
-                    RunListKey.job_id == rewritten
-                )
-            )
-        ).tuples()
-    )
+    paired = (RunListKey.job_id, RunListKey.key)
+    held = {
+        (job_id, key)
+        for job_id, key in await session.execute(
+            sa.select(*paired).where(RunListKey.job_id == rewritten)
+        )
+    }
     want = {(key["job_id"], key["key"]) for key in keys}
     if held - want:
         await session.execute(
-            sa.delete(RunListKey).where(
-                sa.tuple_(RunListKey.job_id, RunListKey.key).in_(sorted(held - want))
-            )
+            sa.delete(RunListKey).where(_rows_bound(paired, held - want))
         )
+    # Review finding (a concurrent store races this read and the key insert) shown
+    # invalid: the one caller, `_answer`, takes pg_advisory_xact_lock(1526, 0) first.
     if want - held:
         await session.execute(
             sa.insert(RunListKey),
@@ -1022,11 +1036,10 @@ async def _store_changed(
     }
     bodies = {(part["job_id"], part["part"], part["key"]): part for part in parts}
     if gone := set(stored) - set(bodies):
-        await session.execute(
-            sa.delete(RunListPart).where(sa.tuple_(*named).in_(sorted(gone)))
-        )
-    # Bodies are `model_dump(mode="json")` values, so an unchanged body read back from
-    # JSONB compares equal to the new one.
+        await session.execute(sa.delete(RunListPart).where(_rows_bound(named, gone)))
+    # Review finding (a non-JSON body never equals its JSONB read-back) shown invalid:
+    # every body is `model_dump(mode="json")` output or `{str: float | None}` rewards,
+    # held by `test_a_token_only_commit_rewrites_the_row_and_no_key_or_part_row`.
     moved = [
         part
         for name, part in bodies.items()
