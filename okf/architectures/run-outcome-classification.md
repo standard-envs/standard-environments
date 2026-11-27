@@ -1964,14 +1964,15 @@ mark per dataset with tasks. Since 2026-11-27 no timer runs the sweep: a commit 
 a mark asks the deployment's one `RoundRegistryWorkflow`, which runs it 5 minutes later
 and once more when a mark arrived during that pass (temporal-orchestration.md, Round
 registry). The first mark after a quiet spell waits the full 5 minutes, the old row's
-worst case, and a mark committed during that wait waits less; a mark committed while a
-pass runs waits for that pass to end and then the full 5 minutes. An idle deployment runs
-no pass. A failed ask is retried, and an ask lost with its process leaves its marks for
-the next mark's pass or the next process start: the API, each job worker and the dataset
-worker ask once at start when a mark waits, and the score worker's start pass marks every
-dataset and asks. A local API started against the shared database without its workers
-asks its own Temporal, where no control worker runs, so its marks also wait for the
-hosted deployment's next mark's pass or next process start.
+worst case, and a mark committed during that wait waits less. A pass reads the marks as
+it starts, so a mark committed before that read is registered by that pass, and one
+committed after it waits for that pass to end and then the full 5 minutes. An idle
+deployment runs no pass. A failed ask is retried, and an ask lost with its process
+leaves its marks for the next mark's pass or the next process start: the API, each job
+worker and the dataset worker ask once at start when a mark waits, and the score
+worker's start pass marks every dataset and asks. A local API started against the shared
+database without its workers asks its own Temporal, where no control worker runs, so its
+marks also wait for the hosted deployment's next mark's pass or next process start.
 The sweep deletes exactly the mark ids it read in each dataset's
 own transaction, committed with that dataset's rounds (one array bind, since asyncpg
 binds at most 32,767 parameters), so a mark written meanwhile waits for the next

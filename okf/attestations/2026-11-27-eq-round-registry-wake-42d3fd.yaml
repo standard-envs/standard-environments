@@ -151,3 +151,17 @@
   status: pass
   method: "PR 2872 review round 1: read the Round registry section against round_registry.py (the loop clears asked before the activity and sleeps REGISTRY_GAP before the next pass) and against round_registry_ask.py and db/session.py (request_round_registry records the innermost transaction; the after_soft_rollback listener calls forget_rolled_back, which drops the asks at or under the rolled-back transaction; the outermost after_commit starts the workflow when any ask remains). Other sections were not re-read."
   details: "Says a mark committed during a pass waits for that pass to end and then the full gap, and that a rollback drops the asks of the transaction or savepoint that rolled back along with any savepoint released into it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T10:34:20.780889Z"
+  kind: reread
+  status: pass
+  method: "PR 2872 review round 2: read the Completed rounds have stored ids latency sentence against round_registry.py (asked cleared, then the housekeeping activity) and completed_rounds.register_completed_rounds (its first statement reads every mark)."
+  details: "A mark committed before the pass reads the marks is registered by that pass; one committed after the read waits for the pass to end and then the full 5 minutes. Rewrapped the paragraph."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T10:34:21.736129Z"
+  kind: reread
+  status: pass
+  method: "PR 2872 review round 2: read the Round registry section's latency sentence against round_registry.py's loop and register_completed_rounds' first read of the marks."
+  details: "Says the pass reads the marks as it starts: a mark committed before that read is registered by that pass, one committed after it waits for the pass to end and then the full gap."

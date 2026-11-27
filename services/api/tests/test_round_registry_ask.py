@@ -18,6 +18,7 @@ from ge_api import cli
 from ge_api.db import background
 from ge_api.db.tables import CompletedRound, RoundRegistryMark
 from ge_api.services import round_registry_ask
+from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.completed_rounds import (
     mark_every_round_registry,
     mark_round_registry,
@@ -83,20 +84,32 @@ async def test_a_cli_command_registers_its_marked_round_before_it_exits(
     two_publications,  # noqa: F811 (the imported fixture)
     monkeypatch,
 ) -> None:
-    """The CLI starts no workflow. A marking commit asks the CLI's starter, and the
-    passes the command runs as it ends register the round in its own process."""
+    """The CLI starts no workflow. A command's marking commit asks the starter `_main`
+    installs, and the passes `_main` runs as the command ends register the round."""
     dataset = two_publications["alpha"]
     await _complete_round(session, dataset, seed="cli", finished_at=FINISHED)
-    monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
-    monkeypatch.setattr(cli, "_asked_passes", set())
-    monkeypatch.setattr(cli, "_registry_asked", False)
-    set_round_registry_starter(cli._ask_registry_after_command)
-    try:
+
+    async def command(_args) -> int:
+        """Project the round and commit, as a command's marking write does."""
         await drain_score_queue(session)
         await session.commit()
-        await cli._run_asked_passes()
-    finally:
-        set_round_registry_starter(None)
+        return 0
+
+    async def rebuild(_sessions, _kind, _owner_id) -> RebuildPass:
+        """Skip the board passes the projection asked; this test counts rounds."""
+        return RebuildPass()
+
+    async def dispose() -> None:
+        """The test's engine stays open."""
+
+    monkeypatch.setattr(cli, "_run_controlled_taxonomy_status", command)
+    monkeypatch.setattr(cli, "rebuild_owner", rebuild)
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
+    monkeypatch.setattr(cli, "dispose_engine", dispose)
+    monkeypatch.setattr(cli, "_asked_passes", set())
+    monkeypatch.setattr(cli, "_registry_asked", False)
+
+    assert await cli._main(["controlled-taxonomy-status"]) == 0
 
     registered = await session.scalar(
         sa.select(sa.func.count())
