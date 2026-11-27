@@ -50,7 +50,7 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
 ) -> None:
     """One rewrite preserves missing, null and valued preferences on upgrade."""
     config = _alembic_config(migrated_database)
-    command.downgrade(config, "b4e8a1c72d09")
+    command.downgrade(config, "3c5e91a7d2b4")
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     job_id = uuid4()
     with engine.begin() as connection:

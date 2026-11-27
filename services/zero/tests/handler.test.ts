@@ -538,6 +538,7 @@ function requireOpenTo(ast: QueryAST, keys: string[], extras: string[], withheld
   requireScalar(ast, 'job_id', 'NOT IN', withheld);
 }
 
+/** A preference-only grant attaches its part without granting the source run. */
 test('a preference-source grant reaches parts without opening a run', async () => {
   const {asts: [ast]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: [taskId]}}],
     {allowed: [{kind: 'run_preference_source', id: deniedId}], run_keys: ['audience:public']});

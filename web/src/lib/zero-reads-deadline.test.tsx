@@ -68,6 +68,7 @@ const deadlineCase = (row: keyof typeof DEADLINE_CASES, run: () => Promise<void>
 /** A test of one table row, run once for each of the three reads. */
 const deadlineCaseEach = (row: keyof typeof DEADLINE_CASES, run: (read: (typeof READS)[number]) => Promise<void>) => { covered.add(row); it.each(READS)(`row ${row}: ${DEADLINE_CASES[row]} ($name)`, run); };
 
+/** A run window retains preference parts as the replica sends updates. */
 it("keeps a run window's preference part as the replica updates it", async () => {
   slowReplica();
   try {

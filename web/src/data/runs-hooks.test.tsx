@@ -649,6 +649,7 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
     expect(view.result.current.data!.items).toBe(before.items);
   });
 
+  /** A viewer's preference follows replica updates without another REST request. */
   it("shows a viewer's keyed preference and follows its next vote without a REST read", async () => {
     const read = vi.spyOn(api, "fetchRuns");
     /** A stored run whose authorized part carries the viewer's vote count. */
@@ -668,6 +669,7 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
 describe("a search the replica keeps live", () => {
   const listed = [{ jobId: rowId(1), status: "running", canRetryAgent: false }, { jobId: rowId(2), status: "running" }];
 
+  /** Search overlays the preference authorized by the replica on the REST row. */
   it("updates a search row's viewer preference from the authorized live part", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ ...listed[0], humanPreference: readPreference(1) }]));
     replica.connected = true;

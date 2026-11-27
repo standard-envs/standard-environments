@@ -644,6 +644,7 @@ async def test_stale_live_preference_is_withheld_without_a_source_row(
     )
     await session.flush()
     await project_family(session, successor.org, successor.name)
+    await _answer_asks(session)
     await stored.store_runs(session, [source.job_id, regrade.job_id])
     await session.flush()
     await session.execute(
@@ -669,6 +670,7 @@ async def test_stale_live_preference_is_withheld_without_a_source_row(
         await session.scalars(withheld_runs(GRANTEE, keys, live, preference_keys))
     )
 
+    assert regrade.job_id not in await _asked(session)
     source_trial.owner_only = True
     await session.flush()
     assert regrade.job_id in await _asked(session)
