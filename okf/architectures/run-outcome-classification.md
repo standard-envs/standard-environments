@@ -1966,8 +1966,10 @@ and once more when a mark arrived during that pass (temporal-orchestration.md, R
 registry). The first mark after a quiet spell waits the full 5 minutes, the old row's
 worst case, and a mark committed during that wait waits less. A pass reads the marks as
 it starts, so a mark committed before that read is registered by that pass, and one
-committed after it waits for that pass to end and then the full 5 minutes. An idle
-deployment runs no pass. A failed ask is retried, and an ask lost with its process
+committed after it waits for that pass to end and then the full 5 minutes. A pass that
+fails runs again after a wait that starts at 30 seconds and doubles with each failure (an
+ask ends it early), then the full 5 minutes. A dataset that keeps failing keeps its marks
+and is read less often than the old row read it. An idle deployment runs no pass. A failed ask is retried, and an ask lost with its process
 leaves its marks for the next mark's pass or the next process start: the API, each job
 worker and the dataset worker ask once at start when a mark waits, and the score
 worker's start pass marks every dataset and asks. A local API started against the shared

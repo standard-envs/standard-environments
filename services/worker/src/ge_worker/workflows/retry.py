@@ -78,7 +78,10 @@ RESTART_EXEMPT: dict[str, str] = {
     "job_launch": (
         "a failed launch goes through the job's own recovery, never a blind retry"
     ),
-    "housekeeping": "the next scheduled run of the same sweep is the retry",
+    "housekeeping": (
+        "the next scheduled run of the same sweep is the retry, and the round "
+        "registry runs its pass again after a wait that doubles"
+    ),
     "analyze_rebuild_pass": (
         "a board that fails keeps its rebuild mark, and the workflow runs the pass "
         "again after a wait that doubles"

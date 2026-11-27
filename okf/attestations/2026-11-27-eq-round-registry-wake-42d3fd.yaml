@@ -165,3 +165,17 @@
   status: pass
   method: "PR 2872 review round 2: read the Round registry section's latency sentence against round_registry.py's loop and register_completed_rounds' first read of the marks."
   details: "Says the pass reads the marks as it starts: a mark committed before that read is registered by that pass, one committed after it waits for the pass to end and then the full gap."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/opus-round-registry-wake"
+  at: "2026-11-27T15:03:03.690110Z"
+  kind: reread
+  status: pass
+  method: "Reread the round registry paragraph (no timer, the 5-minute gap, the pass's read cutoff, the failed-pass wait, lost asks and start passes) against workflows/round_registry.py, workflows/retry.py (ONE_ATTEMPT, wait_after_failure), completed_rounds.register_completed_rounds and round_registry_ask.py at the round-4 head"
+  details: "A failed pass now reruns after the doubling failure wait and then the full 5 minutes, so the cutoff sentence holds on failure too; the note says so"
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus-round-registry-wake"
+  at: "2026-11-27T15:03:04.619017Z"
+  kind: reread
+  status: pass
+  method: "Reread the Round registry section against workflows/round_registry.py (one attempt, wait_after_failure, failed_passes across continue-as-new, gap after every wait), workflows/retry.py and the housekeeping RESTART_EXEMPT row at the round-4 head"
+  details: "RESTART_SAFE retry replaced by ONE_ATTEMPT plus the doubling failure wait and the gap, so a failing dataset is read less often than the old row read it"

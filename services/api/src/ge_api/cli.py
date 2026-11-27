@@ -5659,6 +5659,7 @@ async def _run_asked_registry() -> None:
         # Review (pre-push, a failed CLI pass is only logged) does not hold: the rebuild
         # passes below fail the same way, and the kept marks reach the next mark's pass
         # or a process's start pass (`ask_marked_beside`); the warning says how.
+        # A retry here would end with the command, and a CLI has no workflow to wake.
         logging.getLogger(__name__).warning(
             "round registry pass failed (kept marks wait for the next mark or process"
             " start): %s",

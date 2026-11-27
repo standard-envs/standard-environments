@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.retry import RESTART_SAFE
+    from ge_worker.workflows.retry import ONE_ATTEMPT, wait_after_failure
 
 #: The wait before each pass, so a burst of marking commits shares one pass; it is the
 #: replaced reconcile row's 5-minute period, so no deployment runs more passes.
@@ -18,9 +19,11 @@ REGISTRY_GAP = timedelta(minutes=5)
 
 @dataclass(frozen=True)
 class RoundRegistryInput:
-    """How often the pass reports that it is alive."""
+    """How often the pass reports that it is alive, and the passes failed in a row,
+    kept across continue-as-new so the wait after a failure still doubles."""
 
     heartbeat_seconds: float = 120.0
+    failed_passes: int = 0
 
 
 @workflow.defn(name="RoundRegistryWorkflow")
@@ -39,25 +42,35 @@ class RoundRegistryWorkflow:
 
     @workflow.run
     async def run(self, request: RoundRegistryInput) -> None:
-        """Wait out the gap and register, until a pass saw no ask."""
+        """Register after each gap until a pass lands and no ask arrived during it."""
+        failed = request.failed_passes
         while True:
             # Review finding (Codex Security P2) shown invalid: asks grow one run's
             # history, but no incident on this workflow backs a cap (Code rule 12).
             # A run the server ends at its hard limit leaves its marks, as a lost ask
             # does, for the next mark's pass or the next process start.
             if workflow.info().is_continue_as_new_suggested():
-                workflow.continue_as_new(request)
+                workflow.continue_as_new(replace(request, failed_passes=failed))
             await workflow.sleep(REGISTRY_GAP)
             # A mark committed before this line is read by the pass about to run.
             self.asked = False
-            # Retried until it lands: a failed dataset keeps its marks for the next try.
-            await workflow.execute_activity(
-                "housekeeping",
-                "register_completed_rounds",
-                start_to_close_timeout=timedelta(minutes=30),
-                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-                retry_policy=RESTART_SAFE,
-            )
+            try:
+                await workflow.execute_activity(
+                    "housekeeping",
+                    "register_completed_rounds",
+                    start_to_close_timeout=timedelta(minutes=30),
+                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                    retry_policy=ONE_ATTEMPT,
+                )
+            except ActivityError as error:
+                if is_cancelled_exception(error):
+                    raise
+                # A failed dataset keeps its marks, and the pass reruns after this wait
+                # plus the gap, so less often than the old five-minute row read them.
+                failed += 1
+                await wait_after_failure(failed, lambda: self.asked)
+                continue
+            failed = 0
             if not self.asked:
                 return
 

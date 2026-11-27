@@ -122,6 +122,20 @@ async def test_a_pass_that_keeps_failing_is_retried_until_it_lands() -> None:
     assert len(passes.methods) == 5
 
 
+async def test_a_dataset_that_keeps_failing_is_read_less_often_than_mains_row() -> None:
+    """Over an hour a pass that always fails still runs again, at most the 12 times
+    main's five-minute row read the same marks."""
+    passes = _Passes(failures=1_000)
+    async with _running(passes) as env:
+        await _ask(env.client)
+        await env.sleep(timedelta(minutes=60))
+        attempts = len(passes.methods)
+        await env.client.get_workflow_handle(
+            SETTINGS.round_registry_workflow_id
+        ).terminate()
+    assert 1 < attempts <= 12
+
+
 async def test_an_ask_after_the_last_pass_starts_a_new_workflow() -> None:
     """The next mark after a quiet end still reaches a pass."""
     passes = _Passes()

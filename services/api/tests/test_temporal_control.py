@@ -450,9 +450,11 @@ async def test_the_catalog_search_build_is_one_workflow_per_deployment() -> None
     assert calls[0]["task_queue"] == settings.control_task_queue
 
 
+# Review finding (round 3, routing does not isolate marks) shown invalid: marks carry no
+# deployment by design, any deployment's pass registers them under the dataset's
+# advisory lock, and main's row read every mark on every deployment too.
 async def test_the_round_registry_is_one_workflow_per_deployment() -> None:
-    """Each deployment asks its own registry on its own control queue, so one stack's
-    marks never wait on another stack's workflow."""
+    """Each deployment asks its own registry workflow, on its own control queue."""
     calls: list[dict] = []
 
     class Recording:
