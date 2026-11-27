@@ -300,7 +300,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                             RPCStatusCode.UNAVAILABLE,
                         }:
                             logger.warning(
-                                "Temporal workflow wake failed (status=%s); reconcile will retry workflow_id=%s",
+                                "Temporal workflow wake failed (status=%s); "
+                                "reconcile will retry workflow_id=%s",
                                 exc.status,
                                 workflow_id,
                             )
@@ -309,7 +310,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                         retry_wait *= 2
         except TimeoutError:
             logger.warning(
-                "Temporal workflow wake exceeded its %.1fs deadline; reconcile will retry workflow_id=%s",
+                "Temporal workflow wake exceeded its %.1fs deadline; "
+                "reconcile will retry workflow_id=%s",
                 WAKE_WORKFLOW_DEADLINE_SECONDS,
                 workflow_id,
             )

@@ -486,7 +486,7 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One reconcile pass wakes a deleted-row workflow after its delete signal fails."""
-    from temporalio.service import RPCError, RPCStatusCode
+    from temporalio.service import RPCError
 
     analysis_id = uuid4()
     workflow_id = f"plugin-run/{analysis_id}"

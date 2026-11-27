@@ -863,7 +863,8 @@ class JobActivities:
             await self._wake(heads)
 
     async def wake_deleted_rows(self) -> int:
-        """Recover open plugin and Task QA workflows whose deleted row left no tombstone."""
+        """Recover open plugin and Task QA workflows whose deleted row left no \
+tombstone."""
         query = (
             f"TaskQueue = '{self._temporal.control_task_queue}'"
             " AND ExecutionStatus = 'Running'"
