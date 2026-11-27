@@ -350,7 +350,7 @@ it.each(["custom", "dataset"] as const)("retries the refused Standard summary fr
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
   expect(requests).toEqual({ summary: 1, page: 0 });
 
-  fireEvent.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
 
   await waitFor(() => expect(requests, "ANALYZE_STANDARD_REFUSAL_RETRY").toEqual({ summary: 2, page: 0 }));
 });
