@@ -821,10 +821,11 @@ async def test_an_admin_dropping_an_unedited_fork_returns_its_runs(
 ) -> None:
     """An admin's removal of an unedited fork counts its runs on its Library parent,
     as the return button does."""
+    fork_id, parent_id = library.fork.task_id, library.parent.task_id
     returned = await _drop_members(client, session, CURATOR, library.fork)
 
-    assert returned == [library.fork.task_id]
-    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+    assert returned == [fork_id]
+    assert await _counted(session, library.dataset) == [(parent_id, 1, 0)]
 
 
 async def test_a_private_benchmarks_dropped_fork_keeps_its_runs(
@@ -846,11 +847,12 @@ async def test_an_edited_fork_dropped_with_an_unedited_one_keeps_its_runs(
     """The edited fork keeps its runs, the unedited one beside it returns, and the
     saved edit still answers 200."""
     edited = await _fork(session, library.parent, seed="edited", version=2)
+    fork_id, parent_id = library.fork.task_id, library.parent.task_id
 
     returned = await _drop_members(client, session, CURATOR, library.fork, edited)
 
-    assert returned == [library.fork.task_id]
-    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+    assert returned == [fork_id]
+    assert await _counted(session, library.dataset) == [(parent_id, 1, 0)]
 
 
 async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
@@ -863,11 +865,12 @@ async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
         session, library.parent, seed="broken", version=2, task_id=UUID(int=1)
     )
     assert broken.task_id < library.fork.task_id
+    broken_id, fork_id = broken.task_id, library.fork.task_id
     real = fork_run_returns.unedited_forks
 
     async def flaky(session, principal, storage, task_ids):
         """The storage read timing out for the broken fork alone."""
-        if broken.task_id in task_ids:
+        if broken_id in task_ids:
             raise TimeoutError("storage read timed out")
         return await real(session, principal, storage, task_ids)
 
@@ -875,7 +878,7 @@ async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
 
     returned = await _drop_members(client, session, CURATOR, library.fork, broken)
 
-    assert returned == [library.fork.task_id]
+    assert returned == [fork_id]
 
 
 async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
@@ -890,17 +893,18 @@ async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
 
     monkeypatch.setattr(fork_run_returns, "revalidate_returns", failing)
     caplog.set_level("INFO", logger="ge_api.services.fork_run_returns")
+    fork_id = library.fork.task_id
 
     returned = await _drop_members(client, session, CURATOR, library.fork)
 
-    assert returned == [library.fork.task_id]
+    assert returned == [fork_id]
     logged = [
         r.getMessage()
         for r in caplog.records
         if r.name == "ge_api.services.fork_run_returns"
     ]
     assert logged == [
-        f"dropped fork {library.fork.task_id} stays returned after an error; "
+        f"dropped fork {fork_id} stays returned after an error; "
         "its next return or re-import rechecks its images"
     ]
 
@@ -915,13 +919,14 @@ async def test_a_dropped_fork_whose_state_read_fails_is_logged_as_unknown(
         session, library.parent, seed="unread", version=2, task_id=UUID(int=1)
     )
     assert broken.task_id < library.fork.task_id
+    broken_id, fork_id = broken.task_id, library.fork.task_id
     real = fork_run_returns.unedited_forks
     real_get = AsyncSession.get
     unread = [False]
 
     async def flaky(session, principal, storage, task_ids):
         """The broken fork's storage read times out, and its next state read fails."""
-        if broken.task_id in task_ids:
+        if broken_id in task_ids:
             unread[0] = True
             raise TimeoutError("storage read timed out")
         return await real(session, principal, storage, task_ids)
@@ -939,14 +944,14 @@ async def test_a_dropped_fork_whose_state_read_fails_is_logged_as_unknown(
 
     returned = await _drop_members(client, session, CURATOR, library.fork, broken)
 
-    assert returned == [library.fork.task_id]
+    assert returned == [fork_id]
     logged = [
         r.getMessage()
         for r in caplog.records
         if r.name == "ge_api.services.fork_run_returns"
     ]
     assert logged == [
-        f"dropped fork {broken.task_id}: its return state could not be read",
-        f"dropped fork {broken.task_id} kept or lost its runs after an error; "
+        f"dropped fork {broken_id}: its return state could not be read",
+        f"dropped fork {broken_id} kept or lost its runs after an error; "
         "its return state is unknown",
     ]
