@@ -47,3 +47,80 @@
   status: unknown
   method: "Dependency-only: Searched the body for 408, 429, retry, trial stream and stream-backoff; the hits are upload and key limits, which this diff does not touch. The rest of the note was not read."
   details: "Attestation only: trial-stream.ts calls retryableStatus for the same statuses; nothing this note describes changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:00.747731Z"
+  kind: reread
+  status: pass
+  method: "Read the failed-read, hidden-tab, heartbeat, dataset leaderboard and shared-stream passages against refused, failed, retryFailed, gate and reread in web/src/lib/live-events.tsx, firstLoadRetries in web/src/data/hooks.ts, the purge in web/src/lib/benchmark-cache/provider.tsx and the status carried by the changed web reads. The rest of the note was not re-read."
+  details: "A heartbeat and a shown tab retry each failed query alone by exact key; the cache's purged stand-in is not a refusal; the changed web reads throw the response status; only the progress section's first load tries twice; a 401, 403 or 404 clears the held progress figures."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:01.880536Z"
+  kind: reread
+  status: pass
+  method: "Read the pending-preparation passage and the Zero authorization section against readDisplay and PreparedDisplayUnsupported in web/src/data/prepared-display.ts and usePreparedDisplay's live subscription in web/src/data/prepared-display-hooks.tsx. The rest of the note was not re-read."
+  details: "A 404 now carries its status, so a heartbeat does not ask a pending preparation's 404 again; a trial: event still does."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:15.017421Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; no passage matched. The rest of the note was not read."
+  details: "Attestation only: live-events.md's retry passages changed; nothing this note describes changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:16.012157Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; no passage matched. The rest of the note was not read."
+  details: "Attestation only: client.ts reads now throw the response status; nothing this note describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:17.068630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; no passage matched. The rest of the note was not read."
+  details: "Attestation only: client.ts reads throw the response status and hooks.ts changes the leaderboard progress retry; nothing this note describes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:18.198861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; no passage matched. The rest of the note was not read."
+  details: "Attestation only: client.ts and run-groups-client.ts reads now throw the response status; nothing this note describes changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:19.232181Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; read the operator retry-state and prepared-display pointer passages the search matched. The rest of the note was not read."
+  details: "Attestation only: run-groups-client.ts reads now throw the response status; the server rules and the display pointer are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:20.242322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; read the benchmark cache passage on failed refreshes and cleared data against provider.tsx. The rest of the note was not read."
+  details: "Attestation only: the purge's stand-in is marked purged so a heartbeat asks the cleared query again, as live-events.md says; the passage's clearing and Retry rules still hold."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:21.311335Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; read the Closest incomplete round paragraph against useDatasetLeaderboard. The rest of the note was not read."
+  details: "Attestation only: the progress section's later reads try once; the panel's wakes and clamp are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:22.493794Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; no passage matched. The rest of the note was not read."
+  details: "Attestation only: trial-stream.ts reads now throw the response status; nothing this note describes changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T22:01:23.560661Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for judge catalog or judge model, job log, lane readiness, retry state, lineage and cohort read failures, re-reads after a 4xx or a refusal, heartbeat retries, ApiRequestError, the cache's access-changed message, progress retries and prepared displays; read the runner preparation passage the search matched. The rest of the note was not read."
+  details: "Attestation only: run-groups-client.ts and trial-stream.ts reads now throw the response status; readiness errors still block launch."

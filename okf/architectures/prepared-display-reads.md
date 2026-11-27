@@ -55,7 +55,9 @@ they are never truncated, and retained original files remain downloadable.
 An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent. The
 trial page re-reads a pending preparation when its projection row is written (a
-`trial:` live event, `okf/architectures/live-events.md`), never on a timer.
+`trial:` live event, `okf/architectures/live-events.md`), never on a timer. A re-read of
+it that answers 404 is a refusal, so a heartbeat does not ask again; the next `trial:` event
+still does.
 
 A durable database queue leases preparation to a serial control-worker consumer.
 The display consumer is supervised by the worker: unexpected cancellation or
