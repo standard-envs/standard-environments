@@ -43,7 +43,7 @@ const page = {
   scoresStale: false,
 };
 
-/** The two reads the hook makes with every completed round inline: completed and progress. */
+/** The two reads the hook makes with `allCompleted` set: the completed snapshot and the progress page. */
 function reads() {
   return {
     completed: vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page),

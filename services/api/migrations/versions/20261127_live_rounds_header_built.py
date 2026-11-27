@@ -13,13 +13,14 @@ down_revision = "3c5e91a7d2b4"
 branch_labels = None
 depends_on = None
 
-#: The stored-page tables `d34b2c464a82` looked owners up in, and the header added.
+#: The stored-page tables `d34b2c464a82` looked owners up in.
 PAGE_TABLES = (
     ("analyze_group_stats", "benchmark_id"),
     ("analyze_dataset_stats", "dataset_id"),
     ("analyze_model_stats", "benchmark_id"),
     ("analyze_dataset_model_stats", "dataset_id"),
 )
+#: The rounds header table this revision adds to that lookup.
 HEADER_TABLE = ("stored_dataset_rounds", "dataset_id")
 
 
@@ -48,6 +49,9 @@ $$;
 def upgrade() -> None:
     """Look the header up too, and wake the owner when its header row is deleted."""
     op.execute(_built_function((*PAGE_TABLES, HEADER_TABLE)))
+    # Review finding shown invalid: `live_leaderboard_dataset_id()` comes from ancestor
+    # `20261107_live_leaderboard_pages`, so CREATE TRIGGER fails naming it on every
+    # migrated database if it is ever missing.
     op.execute(
         f"""CREATE TRIGGER live_leaderboard_gone AFTER DELETE ON {HEADER_TABLE[0]}
             FOR EACH ROW EXECUTE FUNCTION live_leaderboard_{HEADER_TABLE[1]}()"""

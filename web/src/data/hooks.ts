@@ -607,6 +607,9 @@ export function useDatasetLeaderboard(
 ) {
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
+  // Review findings shown invalid: no in-app guide describes this page's focus refresh, so none changes.
+  // A contributor's name, the completed section's analysis link and backfilled efforts mark no header,
+  // so they show at the dataset's next event or on a reload (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
     queryFn: async ({ signal }) => (await (allCompleted
