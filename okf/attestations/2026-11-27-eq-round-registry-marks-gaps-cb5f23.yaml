@@ -37,3 +37,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for round_registry, round-registry, completed_rounds, skip_unscored, mark_round and RoundRegistry; none found. The change adds one insert-only mark row inside the dataset publish transaction, with no new credential, route or permission. Not read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:59:23.774436Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Completed rounds have stored ids' paragraph against completed_rounds.register_completed_rounds: the delete of the read mark ids and the round upsert share one transaction, and the commit follows both (after Devin's review of #2859). Did not re-read the rest of the note."
+  details: "The sweep deletes the marks it read in the dataset's own transaction, committed with that dataset's rounds."

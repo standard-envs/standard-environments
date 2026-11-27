@@ -1960,11 +1960,11 @@ publish writes its own mark after its members flush, because a release that reus
 rows no run is on queues no family, while the runs of an older version still complete its
 round. The worker's start pass marks every dataset with tasks once (marks of workers
 starting together coalesce, so a restart costs one pass), and the migration seeded one
-mark per dataset with tasks. The sweep deletes exactly the mark ids it read after each
-dataset's commit (one array bind, since asyncpg binds at most 32,767 parameters), so a
-mark written meanwhile waits for the next sweep, a dataset that
-fails keeps its marks, and marks of a dataset with no tasks are dropped. It
-records each complete round in `completed_rounds` under its position (dataset,
+mark per dataset with tasks. The sweep deletes exactly the mark ids it read in each dataset's
+own transaction, committed with that dataset's rounds (one array bind, since asyncpg
+binds at most 32,767 parameters), so a mark written meanwhile waits for the next
+sweep, a dataset that fails keeps its marks, and marks of a dataset with no tasks are
+dropped. It records each complete round in `completed_rounds` under its position (dataset,
 configuration digest, round pool, round number) with its member trial ids and their
 digest. The id never changes: recomputation that changes the members replaces them
 and increments `revision`, and a round that drops below full coverage keeps its row

@@ -52,6 +52,7 @@ from ge_api.db.tables import (
 from ge_api.services import completed_rounds as completed_rounds_service
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.fork_run_returns import undo_return
 from ge_api.services.harbor_dataset_curate import MANIFEST_NAME, write_manifest
 from ge_api.services.score_projection import (
     QUEUE_COLUMNS,
@@ -557,6 +558,37 @@ async def test_a_skipped_parent_family_marks_its_datasets_in_the_skip(
     assert await skip_unscored(session, queued) == []
 
     assert await _marked(session) == [alpha]
+
+
+async def test_a_withdrawn_return_marks_its_round_incomplete(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A fork's returned run completes alpha's round; undoing the return queues only
+    the parent, which the drain skips, and the sweep still ends that round."""
+    alpha = two_publications["alpha"]
+    [parent, *rest] = await _first_alpha_tasks(session, alpha)
+    await _complete_tasks(session, rest, at=FINISHED)
+    fork = await _fork_of(session, parent)
+    job = await _run(session, fork, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        job,
+        fork,
+        seed="returned",
+        config_version="1.0.0",
+        finished_at=FINISHED,
+    )
+    assert await _sweep(session) == 1
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert stored.incomplete_since is None
+
+    await undo_return(session, fork.task_id)
+    await session.flush()
+    assert await _sweep(session) == 1
+
+    await session.refresh(stored)
+    assert stored.incomplete_since is not None
 
 
 def _next_release(root: Path) -> CanonicalFixture:
