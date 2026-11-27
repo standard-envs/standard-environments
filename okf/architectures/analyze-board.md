@@ -559,7 +559,10 @@ that stores its page, whether or not the page changed, or when it deletes the ro
 stores nothing (a dataset group, a model setup) or blanks it (a custom group left
 unavailable), so a Building page then reads live and gets the unavailable answer. Clearing a
 blanked row's mark fires the live subject too, and the subject finds the owner through the
-kept row. A save's
+kept row. A dataset's rounds header (`stored_dataset_rounds`) is one more owner source
+since `20261127_live_rounds_header_built`: its lap sends the subject when it clears the
+header's mark, and deleting the header does too, so the dataset leaderboard's open page
+re-reads then instead of on window focus. A save's
 marked placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
 already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
 Analyze's row list shows the same message for a Building page, and its model rows re-read on

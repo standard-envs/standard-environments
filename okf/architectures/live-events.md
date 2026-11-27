@@ -203,6 +203,11 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - The run launcher reads lane readiness when it opens, on window focus, and on submit, and
   the API still refuses a launch on a lane that is not ready. GCP Batch reads the
   current policy's last stored runner image check on those same reads.
+- The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
+  re-reads on `leaderboard:<dataset id>` and, while a read said scores were updating, on
+  `scores`; it no longer re-reads on window focus (2026-11-27). A viewer's own private run
+  ending marks no header (an owner-only trial is not pool-counted), so that change shows
+  on the section's next read, not by event.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.
@@ -405,7 +410,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
-| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
@@ -413,7 +418,11 @@ finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["
 deleted and looks up its owner in the stored-page tables (`analyze_group_stats`,
 `analyze_dataset_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`), and a trigger
 on each of those tables fires when a row is deleted (a build that stores nothing, for
-unavailable tasks or runs or no active owner, deletes it, and its mark with it). A save's
+unavailable tasks or runs or no active owner, deletes it, and its mark with it).
+Migration `20261127_live_rounds_header_built` adds `stored_dataset_rounds` to that lookup
+and the delete trigger, so a dataset's rounds lap sends `leaderboard:<dataset id>` even
+when no saved group compares it (the header's mark clears in the commit that writes its
+rows; an update of the header is not a delete, so a lap sends once). A save's
 marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it

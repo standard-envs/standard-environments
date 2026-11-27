@@ -22,6 +22,7 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyses_api import OWNER, STRANGER, _custom_run_group
 from test_analysis_deletion_api import _analysis
+from test_dataset_reads_api import _member, _publication
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
@@ -32,19 +33,22 @@ from ge_api.db.tables import (
     ModelEndpoint,
     RunGroup,
     RunListRow,
+    StoredDatasetRounds,
     User,
     UserCredential,
 )
 from ge_api.routers import live as live_router
 from ge_api.schemas import BenchmarkLeaderboardPage
-from ge_api.services import analyze_parts, live_changes
+from ge_api.services import analyze_parts, analyze_stats, live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
+from ge_api.services.stored_dataset_rounds import create_dataset_headers
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.testing import seed_dev_users
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.identity import Role
@@ -596,9 +600,42 @@ async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
                     "analyze_dataset_stats",
                     "analyze_model_stats",
                     "analyze_dataset_model_stats",
+                    "stored_dataset_rounds",
                 )
             ),
         }
+
+
+async def test_a_rounds_lap_wakes_a_dataset_no_group_compares(isolated_engine):
+    """A dataset with no saved group holds only its rounds header: its lap sends
+    `leaderboard:<dataset>` as a page build does, and so does deleting the header."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await seed_dev_users(seed)
+        dataset = await _publication(seed, name="pool", seed="p", task_count=1)
+        await _member(seed, dataset, ordinal=0, seed="p")
+        await create_dataset_headers(seed, [dataset])
+        header = await seed.get(StoredDatasetRounds, dataset)
+        await analyze_parts.mark_boards(
+            seed, [header.board_id], analyze_parts.DEFINITION
+        )
+        await seed.commit()
+    woke = [f"leaderboard:{dataset}"]
+
+    async def leaderboards(heard, writer) -> list[str]:
+        """The leaderboard subjects sent since the last read."""
+        return [s for s in await _sent(writer, heard) if s.startswith("leaderboard:")]
+
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        assert await leaderboards(heard, writer) == []
+        await analyze_stats.rebuild_dataset(factory, dataset)
+        assert await leaderboards(heard, writer) == woke
+        await writer.execute(
+            sa.delete(StoredDatasetRounds).where(
+                StoredDatasetRounds.dataset_id == dataset
+            )
+        )
+        assert await leaderboards(heard, writer) == woke
 
 
 async def test_a_purge_names_its_job_and_owner(isolated_engine):
