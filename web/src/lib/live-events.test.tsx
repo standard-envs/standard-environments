@@ -20,14 +20,19 @@ const settled = () => new Promise<void>((resolve) => setTimeout(resolve));
 /** The options of every live re-read: a running read is never restarted. */
 const reread = { cancelRefetch: false };
 
+/** The one call a retry makes: that query alone, refetched if still mounted. */
+const retried = (queryKey: QueryKey) => [{ queryKey, exact: true, type: "active" }, reread];
+
 describe("LiveEvents", () => {
   let client: QueryClient;
   let invalidate: ReturnType<typeof vi.spyOn>;
+  let refetch: ReturnType<typeof vi.spyOn>;
   let unmount: (() => void)[];
   beforeEach(() => {
     installFakeEventSource();
     client = new QueryClient();
     invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    refetch = vi.spyOn(client, "refetchQueries").mockResolvedValue();
     unmount = [];
   });
   afterEach(() => {
@@ -119,8 +124,9 @@ describe("LiveEvents", () => {
     }
     await tick();
     FakeSource.instances[0].emit("heartbeat");
-    expect(invalidate.mock.calls, "RED-WITNESS a refusal from any client is final")
-      .toEqual(["a", "d", "e"].map((id) => [{ queryKey: ["job", id], exact: true }, reread]));
+    expect(refetch.mock.calls, "RED-WITNESS a refusal from any client is final")
+      .toEqual(["a", "d", "e"].map((id) => retried(["job", id])));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("re-reads a timeout, a rate limit and a failure with no status, whichever client threw", async () => {
@@ -135,8 +141,9 @@ describe("LiveEvents", () => {
     }
     await tick();
     FakeSource.instances[0].emit("heartbeat");
-    expect(invalidate.mock.calls, "RED-WITNESS 408 and 429 are asked again")
-      .toEqual(errors.map((_, index) => [{ queryKey: ["job", String(index)], exact: true }, reread]));
+    expect(refetch.mock.calls, "RED-WITNESS 408 and 429 are asked again")
+      .toEqual(errors.map((_, index) => retried(["job", String(index)])));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("ignores a failed read nobody mounts, which a re-read would not refetch", async () => {
@@ -149,6 +156,7 @@ describe("LiveEvents", () => {
     await tick();
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate).not.toHaveBeenCalled();
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it("retries a read that failed before the tab hid as soon as it is shown, not on a hidden heartbeat", async () => {
@@ -160,8 +168,10 @@ describe("LiveEvents", () => {
     live.setHidden(true);
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate).not.toHaveBeenCalled();
+    expect(refetch).not.toHaveBeenCalled();
     live.setHidden(false);
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"], exact: true }, reread]]);
+    expect(refetch.mock.calls).toEqual([retried(["job", "a"])]);
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("leaves a failed read under a changed key to that key's re-read when the tab is shown", async () => {
@@ -176,10 +186,12 @@ describe("LiveEvents", () => {
     FakeSource.instances[0].changed(["job:a"]);
     live.setHidden(false);
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it.each(["heartbeat", "tab shown"])("asks a failed read alone on a %s, never the refused read beside it", async (wake) => {
     invalidate.mockRestore();
+    refetch.mockRestore();
     const refusedRead = vi.fn(() => Promise.reject(new ApiRequestError("forbidden", 403)));
     const failingRead = vi.fn(() => Promise.reject(new ApiRequestError("down", 503)));
     for (const [id, queryFn] of [["refused", refusedRead], ["failing", failingRead]] as const) {

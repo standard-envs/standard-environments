@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IdentityProvider } from "@/lib/identity";
+import { LiveEventsProvider, useLiveSubjects } from "@/lib/live-events";
+import { FakeSource, installFakeEventSource } from "@/lib/live-events.test-support";
 import { BenchmarkCacheProvider, useBenchmarkQuery } from "./provider";
 import type { CacheEntry } from "./protocol";
 
@@ -107,6 +110,29 @@ function Page({ tab }: { tab: string }) {
   return <>{READS.map((read) => <Read key={read.name} queryKey={read.key} name={read.name} tab={tab} />)}</>;
 }
 
+/** The two sections of one dataset leaderboard, under the key one live subscription covers. */
+const BOARD = ["datasets", "owner", "apex", "leaderboard"] as const;
+const SECTIONS = ["snapshot", "progress"] as const;
+
+/** One counted section read; its first run fails when `failing` names it. */
+function Section({ name, tab, failing }: { name: string; tab: string; failing: Set<string> }) {
+  const result = useBenchmarkQuery({
+    queryKey: [...BOARD, name],
+    queryFn: async () => {
+      byTab.set(`${tab}:${name}`, (byTab.get(`${tab}:${name}`) ?? 0) + 1);
+      if (failing.delete(name)) throw Object.assign(new Error("down"), { status: 503 });
+      return `data-${name}`;
+    },
+  });
+  return <p>{`${tab}:${name}:${result.data ?? "loading"}`}</p>;
+}
+
+/** Both sections, subscribed once on their shared key as the leaderboard hook does. */
+function Board({ tab, failing }: { tab: string; failing: Set<string> }) {
+  useLiveSubjects(["leaderboard:apex"], BOARD);
+  return <>{SECTIONS.map((name) => <Section key={name} name={name} tab={tab} failing={failing} />)}</>;
+}
+
 /** Two tabs sharing one BroadcastChannel, as the browser pairs them. */
 class Tabs {
   static open: Tabs[] = [];
@@ -143,14 +169,14 @@ function mountEmpty() {
   return { client, ...rendered };
 }
 
-/** Mount the provider over a client of its own. */
-function mount() {
+/** Mount the provider over a client of its own, around the page of every read unless told otherwise. */
+function mount(page: (tab: string) => ReactNode = (tab) => <Page tab={tab} />) {
   const tab = `tab${++mounts}`;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rendered = render(
     <QueryClientProvider client={client}>
       <IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}>
-        <BenchmarkCacheProvider><Page tab={tab} /></BenchmarkCacheProvider>
+        <BenchmarkCacheProvider>{page(tab)}</BenchmarkCacheProvider>
       </IdentityProvider>
     </QueryClientProvider>,
   );
@@ -568,4 +594,32 @@ it("a whole local invalidation queued during a held pass clears and announces", 
   const fresh = await openedPort();
   expect(fake.wholeWhileSuspended, "RED-WITNESS whole local: the held pass parked the whole request").toBe(0);
   expect(await fresh.get(key), "RED-WITNESS whole local: the queued pass cleared the stored generation").toBeUndefined();
+});
+
+it("a heartbeat's retry of two failed sections keeps both results saved and tells no other tab", async () => {
+  installFakeEventSource();
+  /** Mount a tab showing the board, failing the first run of each named section. */
+  const board = (...names: string[]) => {
+    const failing = new Set(names);
+    return mount((tab) => <LiveEventsProvider><Board tab={tab} failing={failing} /></LiveEventsProvider>);
+  };
+  const other = board();
+  for (const name of SECTIONS) await screen.findByText(`${other.tab}:${name}:data-${name}`);
+  fake.entries.clear();
+  const failed = board(...SECTIONS);
+  await waitFor(() => expect(failed.client.getQueryCache().findAll({ queryKey: BOARD }).map((query) => query.state.status))
+    .toEqual(["error", "error"]));
+  byTab.clear();
+
+  await act(async () => { FakeSource.instances.filter((source) => !source.closed).at(-1)!.emit("heartbeat"); });
+  for (const name of SECTIONS) await screen.findByText(`${failed.tab}:${name}:data-${name}`);
+  await waitFor(() => expect(failed.client.isFetching()).toBe(0));
+
+  expect({
+    saved: [...fake.entries.keys()].sort(),
+    otherTabReads: SECTIONS.map((name) => ranIn(other.tab, name)),
+  }, "RED-WITNESS a retry keeps both recovered results saved and tells no other tab").toEqual({
+    saved: SECTIONS.map((name) => hashKey([...BOARD, name])).sort(),
+    otherTabReads: [0, 0],
+  });
 });
