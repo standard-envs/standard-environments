@@ -949,12 +949,18 @@ async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
             / "migrations/versions/20261106_dataset_stored_pages.py"
         )
     )
-    # The later leaderboard-wake revision comes off before this one and goes back
+    # The later leaderboard-wake revisions come off before this one and go back
     # after it, the order a real downgrade and upgrade run them in.
     pages = run_path(
         str(
             Path(__file__).parents[1]
             / "migrations/versions/20261107_live_leaderboard_pages.py"
+        )
+    )
+    header = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261127_live_rounds_header_built.py"
         )
     )
     columns = sa.text(
@@ -973,12 +979,14 @@ async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
         await session.run_sync(lambda sync: apply(sync.connection(), step))
         session.expire_all()
 
+    await run(header["downgrade"])
     await run(pages["downgrade"])
     await run(migration["downgrade"])
     assert "page" not in set((await session.execute(columns)).scalars())
     assert (await session.execute(kept)).one() == (stored.board_id, stored.trial_ids)
     await run(migration["upgrade"])
     await run(pages["upgrade"])
+    await run(header["upgrade"])
     assert {"page", "page_id", "scores_updating"} <= set(
         (await session.execute(columns)).scalars()
     )

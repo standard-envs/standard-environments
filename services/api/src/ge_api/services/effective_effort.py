@@ -97,8 +97,9 @@ async def record_default_efforts(
     config: Mapping[str, Any] | None,
     digest: str | None,
     efforts: Sequence[str],
-) -> None:
+) -> bool:
     """Add a trial's levels under its digest when its configuration left the level to
-    the CLI; only those are labelled from their logs."""
+    the CLI, the only kind labelled from logs; True when a level was new."""
     if config and digest and config.get("reasoning_effort") == PROVIDER_DEFAULT:
-        await record_observed_efforts(session, digest, efforts)
+        return await record_observed_efforts(session, digest, efforts)
+    return False

@@ -90,9 +90,8 @@ async def test_recording_a_level_unions_and_skips_a_known_one(session) -> None:
     assert await record_observed_efforts(session, DIGEST, ()) is False
 
 
-async def _ingest_claude(session, users, *, efforts, effort_kwarg=None):
-    """Ingest a Claude Code Haiku 5.5 trial as the platform records one."""
-    trial_id = uuid4()
+def _claude_result(trial_id, effort_kwarg=None):
+    """A Claude Code Haiku 5.5 trial's result document."""
     result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
     result["agent_info"] = {
         "name": "claude-code",
@@ -109,9 +108,15 @@ async def _ingest_claude(session, users, *, efforts, effort_kwarg=None):
             "kwargs": kwargs,
         }
     }
+    return result
+
+
+async def _ingest_claude(session, users, *, efforts, effort_kwarg=None):
+    """Ingest a Claude Code Haiku 5.5 trial as the platform records one."""
+    trial_id = uuid4()
     await ingest_trial_result(
         session,
-        result,
+        _claude_result(trial_id, effort_kwarg),
         submitted_by="dev-admin",
         credential_source=CredentialSource.BYO_API_KEY,
         _evidence=results._TrialEvidence(

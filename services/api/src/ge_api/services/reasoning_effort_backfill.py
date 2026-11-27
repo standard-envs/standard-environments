@@ -20,6 +20,7 @@ from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
 )
+from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
 from ge_api.services.retained_agent_metadata import _effort_scan
 from ge_api.services.trial_artifacts import (
@@ -204,10 +205,10 @@ async def backfill_reasoning_efforts(
             if row.retained:
                 found.append(row.trial_id)
                 if not dry_run:
-                    await record_observed_efforts(
+                    added = await record_observed_efforts(
                         session, row.evaluation_config_digest, row.retained
                     )
-                    await session.commit()
+                    await _commit_row(session, row.evaluation_config_digest, added)
                 continue
             levels = read[row.trial_id]
             if isinstance(levels, BaseException):
@@ -220,8 +221,8 @@ async def backfill_reasoning_efforts(
             else:
                 (found if levels else none_stated).append(row.trial_id)
                 if not dry_run:
-                    await _store(session, row, sorted(levels))
-                    await session.commit()
+                    added = await _store(session, row, sorted(levels))
+                    await _commit_row(session, row.evaluation_config_digest, added)
         done += len(rows)
         cursor = rows[-1].trial_id
     more = await session.scalar(
@@ -238,12 +239,23 @@ async def backfill_reasoning_efforts(
     )
 
 
-async def _store(session: AsyncSession, row: Any, levels: list[str]) -> None:
-    """Put the levels under the trial's digest, when it has any, and on the trial."""
+async def _commit_row(session: AsyncSession, digest: str, added: bool) -> None:
+    """Commit a row's write, with its digest's page wake when it added a level."""
+    if added:
+        await notify_leaderboard_pages(session, configs={digest})
+    await session.commit()
+
+
+async def _store(session: AsyncSession, row: Any, levels: list[str]) -> bool:
+    """Put the levels under the trial's digest, when it has any, and on the trial;
+    True when the digest gained a level."""
     trial = await session.get(Trial, row.trial_id)
     if trial is None:
-        return
+        return False
     # Trial row first, as ingest and receipt replay write them, so none lock oppositely.
     await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})
     if levels and row.evaluation_config_digest:
-        await record_observed_efforts(session, row.evaluation_config_digest, levels)
+        return await record_observed_efforts(
+            session, row.evaluation_config_digest, levels
+        )
+    return False

@@ -1159,7 +1159,9 @@ and OpenCode, Pi and trials whose retained files were purged have none to read, 
 `default effort`; the completed-runs view's old "Not recorded" for an unresolved default now
 reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
 a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
-digest rows, then marks every stored page that shows a default effort for a rebuild. A trial that
+digest rows, then marks every stored page that shows a default effort for a rebuild. Job ingest,
+a replay, this command and the worker-start re-key also wake the dataset leaderboards that show a
+configuration that gained a level ([live-events.md](live-events.md)). A trial that
 already holds levels is not read again; they are copied to its digest. A replay records a trial's
 levels under its digest the same way, and both write the trial's row before its digest row, as
 ingest does, so no two of them lock the rows in opposite orders. The backfill commits each row
@@ -1984,7 +1986,9 @@ binds at most 32,767 parameters), so a mark written meanwhile waits for the next
 sweep, a dataset that fails keeps its marks, and marks of a dataset with no tasks are
 dropped. It records each complete round in `completed_rounds` under its position (dataset,
 configuration digest, round pool, round number) with its member trial ids and their
-digest. The id never changes: recomputation that changes the members replaces them
+digest. A newly recorded round wakes its dataset's leaderboard, which shows the round's
+Analyze button only once the id exists ([live-events.md](live-events.md)). The id never
+changes: recomputation that changes the members replaces them
 and increments `revision`, and a round that drops below full coverage keeps its row
 with `incomplete_since` set until it is whole again. `GET /rounds/{round_id}` returns
 the position, revision, dates and each member's trial, task, job and run group, listing
@@ -2034,7 +2038,9 @@ Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.
 capability group's reports and `results.csv` as a filterable table; images in a report
 render as their alt text, so a published report cannot make a reader's browser fetch a URL,
 and the results table mounts 500 rows at a time and offers a filter only for a column with at
-most 100 distinct values. A publisher whose account is later deleted reads as "Contributor",
+most 100 distinct values. A ready report uploaded, filed or deleted on a round wakes that
+dataset's leaderboard, so an open page re-reads the link ([live-events.md](live-events.md)). A
+publisher whose account is later deleted reads as "Contributor",
 since only contributors publish. The plugin itself stays
 on the analyst's machine: only its report is uploaded, never the run files it read.
 Every read still answers at its first path, `/round-analyses/{id}` with its `/files` and `/files/content`.

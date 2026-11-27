@@ -184,7 +184,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
-  heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
+  heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again. Only a
+  query a page has mounted is retried: an error left under a key the viewer paged away from
+  is skipped, so it cannot keep the page's other reads repeating.
   A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden
   wait, and showing the tab re-reads only the subscriptions whose subjects changed, once.
 - A stream carries only subject names ("this changed"), never data. Resource access is
@@ -203,6 +205,49 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - The run launcher reads lane readiness when it opens, on window focus, and on submit, and
   the API still refuses a launch on a lane that is not ready. GCP Batch reads the
   current policy's last stored runner image check on those same reads.
+- The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
+  re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
+  on `scores`, which re-reads both because a drain can add a completed round. The two
+  sections share one subscription on the `leaderboard` key prefix, so one event runs the
+  benchmark cache wrapper once for both; a subscription per section would run it twice,
+  clearing the persistent cache and messaging the account's other tabs each time. They no
+  longer re-read on window focus (2026-11-27). The page ranks the community pool only, so a
+  viewer's own private run is never in it. Four
+  things the page reads on each request mark no header, so their writers send
+  `leaderboard:<dataset id>` themselves (`notify_leaderboard_pages` in
+  `services/live_changes.py`). The four are a contributor's display name (a profile save,
+  or a WorkOS profile that fills a missing name), the completed section's analysis link (a
+  ready report uploaded, filed or deleted on a round, even where a newer analysis stays
+  the one linked), an observed reasoning effort (job ingest, receipt replay, the backfill
+  command and the worker-start re-key) and a round id the registry inserts. A transaction
+  sends each dataset's subject once, and a repeat that changes nothing sends none. The
+  name and effort writers find their datasets by contributor or configuration digest, in one
+  statement per write call (the backfill command: one per row that adds a level). A dataset
+  with a built header is matched in its stored round rows. No index leads with either column
+  filtered there. On 2026-11-27 in production, the contributor lookup for a user id that
+  matches nobody scanned the 550 stored round rows. It took 19.8 ms on a cold first run and
+  1.6 ms on each of two warm runs. The same day, the configuration lookup for a digest that
+  matches nothing was an index-only scan of the primary key, at 8.0 ms cold and 0.17 ms and
+  0.22 ms warm. A built dataset whose stored rows do not yet hold that account or
+  configuration gets no wake from the write. A dataset with no built header has no row to
+  match, so the same statement reads the trials its live page counts (`unbuilt_boards_showing`
+  in `services/dataset_leaderboard.py`): eligible, public, unpurged Harbor trials of a version
+  of a member task, up to the pinned one. It skips the page's regrade-root check and its
+  paging, so it can wake a page whose matching round is not on screen. On 2026-11-27 in
+  production, 465 of 527 published datasets had no built header, and 264 of those had a trial
+  on a member task. The backfill commits one row at a time, and a row that adds a level
+  to its digest sends the wake in that row's commit, so a run that stops partway has already
+  sent the wake for each level it added. A run whose only failures are trial reads still
+  finishes and then exits 1.
+  A public job scored while its run is still going writes a held score mark on the header
+  and asks no build. Its `score_refresh_queue` row is inserted and deleted in the scoring
+  transaction, so an ordinary score never shows the family as updating and the page does not
+  listen on `scores` for it. That score alone sends the page no event, so the closest
+  incomplete round can lag until the run's end builds the header or another event for the
+  dataset makes the page re-read. Each event goes through the cache wrapper, which clears
+  the persistent benchmark cache, re-reads the active reads under that dataset's
+  `leaderboard` key and tells the account's other tabs to do the same; the API recomputes
+  the leaderboard for each open viewer on every re-read.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.
@@ -405,7 +450,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
-| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted; `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
@@ -413,7 +458,11 @@ finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["
 deleted and looks up its owner in the stored-page tables (`analyze_group_stats`,
 `analyze_dataset_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`), and a trigger
 on each of those tables fires when a row is deleted (a build that stores nothing, for
-unavailable tasks or runs or no active owner, deletes it, and its mark with it). A save's
+unavailable tasks or runs or no active owner, deletes it, and its mark with it).
+Migration `20261127_live_rounds_header_built` adds `stored_dataset_rounds` to that lookup
+and the delete trigger, so a dataset's rounds lap sends `leaderboard:<dataset id>` even
+when no saved group compares it (the header's mark clears in the commit that writes its
+rows; an update of the header is not a delete, so a lap sends once). A save's
 marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it

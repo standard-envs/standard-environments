@@ -136,41 +136,12 @@ describe("queryKeys", () => {
 });
 
 describe("useDatasetLeaderboard", () => {
-  it("refreshes only stale open leaderboards when the window regains focus", async () => {
-    const fetchLeaderboard = vi
-      .spyOn(datasetApi, "fetchDatasetLeaderboard")
-      .mockResolvedValue(undefined);
-    const { client, Wrapper } = wrapper({ gcTime: Infinity });
-    const mounted = renderHook(
-      () => useDatasetLeaderboard("dataset-1", "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-    try {
-      await waitFor(() => expect(fetchLeaderboard).toHaveBeenCalledTimes(1));
-      const query = client.getQueryCache().find({
-        queryKey: [
-          ...queryKeys.dataset("dataset-1", "dev-contributor"),
-          "leaderboard",
-          {},
-        ],
-      });
-      const options = query?.options as unknown as {
-        staleTime?: number;
-        refetchOnWindowFocus?: boolean | "always";
-      };
-      expect(options.staleTime).toBe(30_000);
-      expect(options.refetchOnWindowFocus).toBe(true);
-    } finally {
-      mounted.unmount();
-      client.clear();
-    }
-  });
-
+  // The focus and rounds-header cases are in dataset-leaderboard-live.test.tsx.
   // Code review, PR 1140: a page read while a family was queued said "updating"
   // and was never read again, so the open page kept the pre-projection rows.
   it.each([
-    [true, ["scores"]],
-    [false, []],
+    [true, ["leaderboard:dataset-1", "scores"]],
+    [false, ["leaderboard:dataset-1"]],
   ])("re-reads the leaderboard on the score drain while its scores are updating (%s)", async (updating, subjects) => {
     vi.useFakeTimers();
     try {
@@ -210,7 +181,7 @@ describe("useDatasetLeaderboard", () => {
   it.each([
     ["the completed page", true, false],
     ["progress itself", false, true],
-  ])("re-reads round progress on the score drain while %s says scores are updating", async (_name, completedUpdating, progressUpdating) => {
+  ])("re-reads both sections on the score drain while %s says scores are updating", async (_name, completedUpdating, progressUpdating) => {
     vi.useFakeTimers();
     try {
       const completed = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({ ...{
@@ -244,7 +215,7 @@ describe("useDatasetLeaderboard", () => {
       );
       await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
       expect(progress).toHaveBeenCalledTimes(1);
-      expect(streamSubjects()).toEqual(["scores"]);
+      expect(streamSubjects()).toEqual(["leaderboard:dataset-1", "scores"]);
       await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
       expect(progress).toHaveBeenCalledTimes(2);
       // A finished last pending round adds one to the completed table, so that page re-reads even

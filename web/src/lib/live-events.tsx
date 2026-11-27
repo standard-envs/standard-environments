@@ -215,13 +215,14 @@ export class LiveEvents {
       .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < changed);
   }
 
-  /** Whether this subscription's last read failed for a reason a retry can fix. */
+  /** Whether a mounted query of this subscription failed for a reason a retry can fix. */
   // Review note: a failed background refetch keeps its data but still sets `status: "error"`
   // (query-core 5.104.4's reducer), so it is retried here too. Test: "re-reads a read that
-  // failed on the server's next heartbeat".
+  // failed on the server's next heartbeat". A query nobody mounts is skipped, as `invalidateQueries`
+  // refetches only mounted ones. Test: "ignores a failed read nobody mounts".
   private failed(subscription: Subscription): boolean {
     if (typeof subscription.key === "function") return false;
-    return this.client.getQueryCache().findAll({ queryKey: subscription.key }).some(({ state }) =>
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key, type: "active" }).some(({ state }) =>
       state.status === "error" && state.fetchStatus === "idle" && !(state.error instanceof ApiRequestError && state.error.status < 500));
   }
 

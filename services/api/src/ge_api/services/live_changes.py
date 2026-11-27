@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeGuard, get_args
@@ -15,8 +15,10 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Analysis
+from ge_api.db.base import text_array, uuid_array
+from ge_api.db.tables import Analysis, CompletedRound, StoredDatasetRoundRow
 from ge_api.services.analyses import analysis_facts
+from ge_api.services.dataset_leaderboard import unbuilt_boards_showing
 from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
 
 # This re-export lets workers import the channel without loading API read services;
@@ -72,6 +74,44 @@ LIVE_KINDS: dict[
 async def notify_platform_model_pages(session: AsyncSession) -> None:
     """Queue `platform_models` on *session*; it goes out when the caller commits."""
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "platform_models")))
+
+
+async def notify_leaderboard_pages(
+    session: AsyncSession,
+    *,
+    datasets: Collection[UUID] = (),
+    users: Collection[str] = (),
+    rounds: Collection[UUID] = (),
+    configs: Collection[str] = (),
+) -> None:
+    """Queue `leaderboard:<id>` once per dataset named, or showing these users' names,
+    rounds' ids or analyses, or configurations' efforts; sent on the caller's commit."""
+    stored = StoredDatasetRoundRow
+    found: list[sa.Select[Any]] = []
+    if datasets:
+        named = sa.func.unnest(uuid_array(datasets)).label("dataset_id")
+        found.append(sa.select(named))
+    if rounds:
+        wanted = CompletedRound.round_id == sa.any_(uuid_array(rounds))
+        found.append(sa.select(CompletedRound.dataset_id).where(wanted))
+    # No index leads with either column these two stored-row lookups filter on;
+    # the configs lookup's cost was measured (okf/architectures/live-events.md).
+    if users:
+        entries = [{"contributors": [{"user_id": user}]} for user in users]
+        credited = sa.or_(*(stored.payload.contains(entry) for entry in entries))
+        found.append(sa.select(stored.dataset_id).where(credited))
+    if configs:
+        ran = stored.config_digest == sa.any_(text_array(configs))
+        found.append(sa.select(stored.dataset_id).where(ran))
+    if users or configs:
+        # A dataset with no built header has no stored row, so this reads its trials.
+        found.append(unbuilt_boards_showing(users, configs))
+    if not found:
+        return
+    shown = sa.union_all(*found).subquery()
+    once = sa.select(shown.c.dataset_id).distinct().subquery()
+    subject = sa.literal("leaderboard:") + sa.cast(once.c.dataset_id, sa.Text)
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, subject)))
 
 
 async def _rest_readable_analyses(

@@ -1,0 +1,135 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:21.432251Z"
+  kind: reread
+  status: pass
+  method: "Reread the added passage on a dataset's rounds header as an owner source against migration 20261127_live_rounds_header_built, _replace_rows in stored_dataset_rounds.py, _rebuild_rounds_header in analyze_stats.py and the lap witness in test_live_changes.py at 949fd56b2f. A lap clears the header's mark and sends leaderboard:<dataset id> through the header lookup. _replace_rows updates the header and deletes only its round rows, so a lap sends once, and deleting the header sends through the new trigger. Not read: the rest of the note."
+  details: "Added the rounds header as an owner source."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:22.374701Z"
+  kind: reread
+  status: pass
+  method: "Reread the added dataset leaderboard bullet, the changed leaderboard table row and the migration paragraph against useDatasetLeaderboard in web/src/data/hooks.ts, its two test files, migration 20261127_live_rounds_header_built, _replace_rows and community_scope in dataset_leaderboard.py at 949fd56b2f. They match: both sections share one subscription on the leaderboard key prefix, neither re-reads on window focus, a header update sends once, and the read ranks the community pool only (creator_scope serves saved-group boards, not this read). The three inputs that mark no header come from the change-class trace, read from code and not run. Not confirmed: the lag from a family mark to the header build, and that the score drain marks the header for every input class in production. Not read: the rest of the note."
+  details: "Added the dataset leaderboard bullet and the migration paragraph, and changed the leaderboard table row."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:23.312403Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence on the Closest incomplete round panel against useDatasetLeaderboard in web/src/data/hooks.ts at 949fd56b2f. The panel's progress section re-reads on leaderboard:<dataset id> and on scores while scores are updating, and refetchOnWindowFocus is false. Not read: the rest of the note."
+  details: "The panel's refresh sentence names the live events instead of window focus."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:24.223883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched the note for leaderboard, window focus, regains focus, stored_dataset_rounds and rounds header; it says nothing about the dataset leaderboard's rounds header or focus reads. The rest was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:25.132891Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Searched the note for leaderboard, window focus, regains focus, stored_dataset_rounds, rounds header and live event; it says nothing about the dataset leaderboard's subscriptions. The rest was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:05.158572Z"
+  kind: reread
+  status: pass
+  method: "Reread the round 1 additions at 60325bcd27: the heartbeat sentence against failed() in web/src/lib/live-events.tsx; the four writers against profile.py, apply_workos_profile in identity.py, store_analysis, file_plugin_result, analysis_deletion.py, the re-key and _register_dataset in completed_rounds.py, results.py and reasoning_effort_backfill.py; the repeat, lookup and index sentences against notify_leaderboard_pages, record_observed_efforts and the stored round rows' indexes; the held-score sentences against the marks branch, project_pending and _dequeue in score_projection.py, score_state.py's queue read, useDatasetLeaderboard, cacheableKey, observeInvalidation and invalidate in provider.tsx, the route in routers/datasets.py and the start of dataset_leaderboard(). They match for a score that changes one task family; a change spanning families waits for the drain, which the 'ordinary score' wording leaves out. Postgres collapsing duplicate subjects in a transaction was not re-tested. Not measured: the mid-run lag, tab fan-out, recompute and lookup cost. The rest of the note was not read."
+  details: "The writers that wake the dataset leaderboard, mounted-only retry, and the mid-run lag."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:06.113209Z"
+  kind: reread
+  status: pass
+  method: "Reread the three added sentences at 60325bcd27 against the effort writers (ingest and replay in results.py, reasoning_effort_backfill.py, the worker-start re-key in completed_rounds.py), the new-round wake in _register_dataset, the Analyze button's roundId gate in benchmarks-index.tsx, and the report wakes in analyses.py, plugin_results.py and analysis_deletion.py. They match. The rest of the note was not read."
+  details: "Effort, new-round and report writes wake the dataset leaderboard."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:07.094246Z"
+  kind: reread
+  status: pass
+  method: "Reread the added sentence at 60325bcd27 against results.py: ingest_job_result wakes once after the trials with the digests that gained a level, dropping a refused trial's with its savepoint, and the replay path wakes once from _backfill_replayed_usage and returns. The rest of the note was not read."
+  details: "Ingest wakes the dataset leaderboards of configurations that gained an effort level."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:08.056083Z"
+  kind: reread
+  status: pass
+  method: "Reread the added sentence at 60325bcd27 against the benchmarks-open-a-benchmark-p block and source_refs in docs_seed/benchmarks.json: the paragraph says an open leaderboard refreshes itself when its dataset's rounds are rebuilt, and live-events.md is a source ref. The rest of the note was not read."
+  details: "The Benchmarks guide's open-leaderboard refresh sentence."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:09.018196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md gained a sentence on ingest waking dataset leaderboards. Searched the note for leaderboard, effort, re-key, round id, ready report and ingest_job_result: no body line names a leaderboard, and the re-key log sentence under register_completed_rounds, read against _rekey_recent_trials_at_start in the worker's main.py, still holds. The rest was not read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:35:09.962392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md gained sentences on dataset leaderboard wakes. Searched the note for leaderboard, wake, effort, backfill, re-key, round id, ready report and ingest_job_result: none appears, and its reference is to the reward contract, which this change does not touch. The rest was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:38:57.080762Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed Closest incomplete round refresh sentence against useDatasetLeaderboard in web/src/data/hooks.ts (one subscription for both sections on leaderboard:<dataset id>, and on scores while either section says scores are updating; refetchOnWindowFocus false) and the notify_leaderboard_pages callers that send the same subject, code as at 60325bcd27. It matches. The rest of the note, including #2867's Library sentences, was not read."
+  details: "The panel's refresh sentence now counts the writers' wake beside the header build."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:55:29.751998Z"
+  kind: reread
+  status: pass
+  method: "Reread the round 2 passage on the stored-row lookups and the backfill wake, on the text this commit carries: the index sentence against the two indexes and primary key in db/tables/stored_rounds.py; the backfill sentences against backfill_reasoning_efforts and _store in reasoning_effort_backfill.py, notify_leaderboard_pages in live_changes.py and the reasoning-efforts command's exit in cli.py. The row count and timings are copied from the team orchestrator's read-only production run of 2026-11-27 and were not re-run by this seat. Not measured: the configuration lookup. The rest of the note was not read."
+  details: "Added the contributor lookup's production timing; only a backfill call that raises sends no wake."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T16:14:24.472631Z"
+  kind: reread
+  status: pass
+  method: "Reread the round 3 change to the backfill wake sentences, on the text this commit carries, against the end of backfill_reasoning_efforts in reasoning_effort_backfill.py: notify_leaderboard_pages, the closing commit, then the next-page exists query. Read from code; no failing call was run. The rest of the note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T16:40:53.454852Z"
+  kind: reread
+  status: pass
+  method: "Reread the backfill wake and stored-row lookup sentences, on the text this commit carries, against backfill_reasoning_efforts, _commit_row and _store in reasoning_effort_backfill.py and notify_leaderboard_pages in live_changes.py. Read from code; no failing run was executed. The configuration lookup's production timing is copied from the team orchestrator's read-only run of 2026-11-27 and was not re-run by this seat. The rest of the note was not read."
+  details: "Each level-adding backfill row now sends its wake in its own commit; added the configuration lookup's timing."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T18:40:34.339205Z"
+  kind: reread
+  status: pass
+  method: "Reread the dataset leaderboard bullet's changed sentences, on the text this commit carries, against useDatasetLeaderboard in web/src/data/hooks.ts, observeInvalidation and invalidate in web/src/lib/benchmark-cache/provider.tsx as merged by PR 2876, cacheableKey in protocol.ts, BenchmarkCache.clear in client.ts and rerun and reread in web/src/lib/live-events.tsx. Read from code; no test or page run was executed for this stamp. The drain's finished-round reason is taken from PR 2876's hooks test, not re-derived from the API. The rest of the note was not read."
+  details: "After PR 2876 a live event refetches only its key: the note now says one leaderboard event re-reads the reads under that dataset's leaderboard key, and why the drain re-reads both sections."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T18:41:17.167149Z"
+  kind: reread
+  status: pass
+  method: "Read the final wording of the same dataset leaderboard sentences, on the text this commit carries, against the files the previous record in this file names. The wording changed, the claims did not. No test or page run was executed. The rest of the note was not read."
+  details: "Final wording of the one-pass sentence."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T19:10:25.856753Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed wake passage, on the text this commit carries, against notify_leaderboard_pages in services/live_changes.py, unbuilt_boards_showing and _member_trials in services/dataset_leaderboard.py, and _replace_rows in services/stored_dataset_rounds.py, which sets stored_at and writes the rows for both build_dataset_rounds and write_dataset_rounds (rg found no write that clears stored_at). The 465, 264 and 527 counts are from a read-only Cloud SQL count the orchestrator ran and sent; I did not query production. The new trial read has no production timing in this note. The rest of the note was not reread."
+  details: "The name and effort wakes now also read the trials of datasets with no built header."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T19:10:26.922767Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed wake sentence in each note, on the text this commit carries, against notify_leaderboard_pages in services/live_changes.py and its configs callers in results.py, reasoning_effort_backfill.py and completed_rounds.py. The rest of each note was not reread."
+  details: "The effort wake is no longer limited to datasets with stored rounds."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T19:10:26.922767Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed wake sentence in each note, on the text this commit carries, against notify_leaderboard_pages in services/live_changes.py and its configs callers in results.py, reasoning_effort_backfill.py and completed_rounds.py. The rest of each note was not reread."
+  details: "The effort wake is no longer limited to datasets with stored rounds."
