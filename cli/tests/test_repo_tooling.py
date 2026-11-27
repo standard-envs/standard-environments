@@ -972,6 +972,8 @@ def _edge_segments(path: str) -> list[tuple[float, float, float, float]]:
     x = y = 0.0
     segments = []
     for move, value in re.findall(r"([MHV])([^MHV]*)", path):
+        # The page supplies 19 literal edge paths; all are fully consumed, with
+        # no runtime or generated input supplying other paths to this check.
         to = [float(v) for v in re.findall(r"-?[\d.]+", value)]
         assert len(to) == (2 if move == "M" else 1), path
         if move == "M":
