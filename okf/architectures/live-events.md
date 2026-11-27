@@ -213,10 +213,13 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   when the stream first confirms the subject to cover any change since the picker opened.
   Window focus alone starts no read. The benchmark launcher, task and draft workbenches,
   and grading retry have a Recheck readiness button. The benchmark launcher re-reads on submit.
-  The API checks the selected lane before launch.
+  The saved workbench reads lane labels on open. On its run view, only an eligible grading
+  retry picker subscribes to readiness. A readiness refusal ends heartbeat retries. A
+  retryable read failure still recovers on the next heartbeat.
 - GCP Batch reads the selected policy's last stored runner image check. The API probes the
-  Docker daemon on a Local Docker readiness read and at submission. Choose Recheck readiness
-  after a Docker daemon change to refresh the picker before submitting.
+  Docker daemon on a Local Docker readiness read and at task launch. Choose Recheck readiness
+  after a Docker daemon change. If an explicitly chosen grading lane becomes unavailable,
+  both grading actions wait for a ready or preparable lane selection.
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
   re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
   on `scores`, which re-reads both because a drain can add a completed round. The two

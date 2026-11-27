@@ -205,10 +205,13 @@ export function useStoredNewerVersions(
   }, [rows, wanted]);
 }
 
-/** Read the execution lanes on open and when a stored readiness check or policy changes. */
-export function useExecutionLanes(devUserId: string, enabled = true) {
+/** Read lane labels on open and refresh readiness for visible pickers. */
+export function useExecutionLanes(
+  devUserId: string,
+  { enabled = true, watchChanges = true }: { enabled?: boolean; watchChanges?: boolean } = {},
+) {
   const queryKey = ["run-group-lane-readiness", devUserId] as const;
-  useLiveSubjects([enabled && liveSubject.laneReadiness], queryKey);
+  useLiveSubjects([enabled && watchChanges && liveSubject.laneReadiness], queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),

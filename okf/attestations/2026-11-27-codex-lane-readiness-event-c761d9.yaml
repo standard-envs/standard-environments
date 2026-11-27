@@ -86,3 +86,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Checked the run-outcome-classification source reference and searched grading retry and lane readiness terms. The recheck button affects lane status, not scoring. The scoring survey was not reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."

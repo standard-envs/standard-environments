@@ -87,9 +87,11 @@ function FailureNote({
 export function TrialGradingRetryControl({
   trialId,
   devUserId,
+  fitJudgePickerToToolbar = false,
 }: {
   trialId: string;
   devUserId: string;
+  fitJudgePickerToToolbar?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [pickingJudge, setPickingJudge] = useState(false);
@@ -121,8 +123,11 @@ export function TrialGradingRetryControl({
       : stateStatus;
   const active = isActiveStatus(replacementStatus);
   // Readiness probes the daemon and Batch, so only a regradable trial asks (Codex).
-  const executionLanes = useExecutionLanes(devUserId, state.data?.retryable === true);
+  const executionLanes = useExecutionLanes(devUserId, { enabled: state.data?.retryable === true });
   const lanes = executionLanes.data?.lanes ?? [];
+  const selectedLane = lanes.find((lane) => lane.provider === pickedLane);
+  const blockedLane = pickedLane !== "" && (executionLanes.isFetching
+    || executionLanes.isError || !(selectedLane?.ready || selectedLane?.canPrepare));
   // The job whose finish still owes a trial-wide refresh: set when a retry is
   // queued or seen active, cleared once its terminal state has been consumed.
   const watched = useRef<string | null>(null);
@@ -135,6 +140,11 @@ export function TrialGradingRetryControl({
       await invalidateTrialDetail(queryClient, trialId, devUserId, "retry");
     },
   });
+  /** Keep the explicit lane selection and submit only while it can accept a regrade. */
+  function submitRetry(request: GradingRetryRequest = {}) {
+    if (blockedLane || retry.isPending) return;
+    retry.mutate({ ...request, environment: pickedLane || undefined });
+  }
   // A no-output trial's one-task rerun; the kept key replays a lost response.
   const latestIntents = useRef<Record<string, LatestVersionKey>>({});
   const [latestPendingTrials, setLatestPendingTrials] = useState<
@@ -325,7 +335,7 @@ export function TrialGradingRetryControl({
           {`task v${latest.version} (latest)`}
         </span>
       ) : null}
-      {lanes.length > 0 ? (
+      {lanes.length > 0 || pickedLane ? (
         <select
           className="input h-7 font-mono text-[10.5px]"
           aria-label="Lane to grade on"
@@ -335,6 +345,9 @@ export function TrialGradingRetryControl({
           onChange={(event) => setPickedLane(event.target.value)}
         >
           <option value="">the run&apos;s lane</option>
+          {pickedLane && !selectedLane ? (
+            <option value={pickedLane} disabled>{pickedLane} — unavailable</option>
+          ) : null}
           {lanes.map((lane) => (
             <option
               key={lane.provider}
@@ -357,14 +370,14 @@ export function TrialGradingRetryControl({
       ) : null}
       {repeats ? null : (
         <Button
-          disabled={retry.isPending}
-          onClick={() => retry.mutate({ environment: pickedLane || undefined })}
+          disabled={retry.isPending || blockedLane}
+          onClick={() => submitRetry()}
         >
           {retry.isPending ? "Retrying…" : "Retry grading"}
         </Button>
       )}
       {judgeSwitchable ? (
-        <span className="relative inline-flex">
+        <span className={cn("inline-flex", !fitJudgePickerToToolbar && "relative")}>
           <Button
             variant="ghost"
             disabled={retry.isPending}
@@ -377,9 +390,11 @@ export function TrialGradingRetryControl({
             <JudgePicker
               devUserId={devUserId}
               pending={retry.isPending}
-              onSubmit={(request) =>
-                retry.mutate({ ...request, environment: pickedLane || undefined })
-              }
+              submitDisabled={blockedLane}
+              className={fitJudgePickerToToolbar
+                ? "absolute right-0 top-full z-20 mt-1 w-full max-w-[560px] shadow-lg"
+                : undefined}
+              onSubmit={submitRetry}
               onCancel={() => setPickingJudge(false)}
             />
           ) : null}
@@ -397,6 +412,7 @@ export function TrialGradingRetryControl({
 export function JudgePicker({
   devUserId,
   pending,
+  submitDisabled = false,
   onSubmit,
   onCancel,
   label = "Regrade judge",
@@ -406,6 +422,7 @@ export function JudgePicker({
 }: {
   devUserId: string;
   pending: boolean;
+  submitDisabled?: boolean;
   onSubmit: (request: { env: Record<string, string>; judgeCredentialId?: string }) => void;
   onCancel: () => void;
   label?: string;
@@ -467,7 +484,7 @@ export function JudgePicker({
         <span className="font-mono text-[10.5px] text-faint">{refusal}</span>
       ) : null}
       <Button
-        disabled={pending || !env || Boolean(refusal)}
+        disabled={pending || submitDisabled || !env || Boolean(refusal)}
         onClick={() => {
           if (env) onSubmit({ judgeCredentialId: judge.judgeCredentialId || undefined, env });
         }}

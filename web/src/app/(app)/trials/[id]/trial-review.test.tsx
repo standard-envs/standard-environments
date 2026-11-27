@@ -160,6 +160,49 @@ const JUDGE_CREDENTIAL: Credential = {
   createdAt: "2026-08-31T12:00:00Z",
 };
 
+it.each(["Retry grading", "Regrade with this judge"])(
+  "does not POST from %s after the selected Docker lane stops",
+  async (submit) => {
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([JUDGE_CREDENTIAL]);
+    let available = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") return Response.json({ detail: "unavailable" }, { status: 409 });
+      if (String(input).endsWith("/run-groups/readiness")) {
+        return Response.json({ lanes: [{
+          provider: "docker", label: "Local Docker", description: "", accepts_drafts: true,
+          ready: available, reason: available ? null : "daemon stopped",
+        }] });
+      }
+      return Response.json({ ...TRIAL_DETAIL, grading_retryable: true, grading_retry_reason: null, grading_retry_job_id: null });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+      </QueryClientProvider>,
+    );
+    const lane = await screen.findByRole("combobox", { name: "Lane to grade on" });
+    await userEvent.selectOptions(lane, "docker");
+    if (submit === "Regrade with this judge") {
+      await userEvent.click(screen.getByRole("button", { name: "Change judge" }));
+      await screen.findByRole("option", { name: "codex — Codex CLI" });
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+      await userEvent.selectOptions(await screen.findByRole("combobox", { name: /^judge model/ }), "gpt-5.6-sol");
+    }
+    const button = screen.getByRole("button", { name: submit });
+    expect(button).toBeEnabled();
+
+    available = false;
+    await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+    await screen.findByRole("option", { name: "Local Docker — unavailable: daemon stopped" });
+    await userEvent.click(button);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+    expect(lane).toHaveValue("docker");
+  },
+);
+
 it("names a judge failure that will repeat and regrades with a picked judge", async () => {
   // Job fc49424d (2026-09-15): the provider refused the judge model for a
   // ChatGPT-plan Codex credential; retrying as-is fails again, so the control

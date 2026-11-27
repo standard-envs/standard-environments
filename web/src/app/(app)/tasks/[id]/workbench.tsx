@@ -110,8 +110,6 @@ export function Workbench({
      store, so this page shows them read-only; editing happens on /tasks/drafts/{id}. */
   const definitionCapabilities = useMemo(() => ({ ...capabilities, canWrite: false }), [capabilities]);
   const setup = useRunSetupController(taskId, identity.userId, initialJobId);
-  const executionLanes = useExecutionLanes(identity.userId);
-  const lanes = executionLanes.data?.lanes ?? [];
   const {
     run,
     picker,
@@ -202,6 +200,9 @@ export function Workbench({
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
+  const showRunSetup = configuring || (!trackedJobId && !activeTrial);
+  const executionLanes = useExecutionLanes(identity.userId, { watchChanges: showRunSetup });
+  const lanes = executionLanes.data?.lanes ?? [];
   const definitionPane = useRef<HTMLDivElement>(null);
   const paneRow = useRef<HTMLDivElement>(null);
   const panes = usePaneShare("ge.task-pane-share");
@@ -575,7 +576,7 @@ export function Workbench({
             </div>
           ) : null}
           <div className="flex min-h-0 flex-1 flex-col min-w-0 overflow-clip">
-          {trackedJobId && !activeTrial && !configuring ? (
+          {!showRunSetup && trackedJobId && !activeTrial ? (
             <ExactRunPending
               lanes={lanes}
               jobId={trackedJobId}
@@ -583,7 +584,7 @@ export function Workbench({
               loading={run.isReentering}
               error={run.unavailableReason}
             />
-          ) : activeTrial && !configuring ? (
+          ) : !showRunSetup && activeTrial ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={`${run.job?.id}:${runHasError}`}
@@ -617,7 +618,7 @@ export function Workbench({
                 <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} />
               )}
               toolbar={
-                <div className="flex items-center gap-1.5">
+                <div className="relative flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:max-w-full">
                   <EntityChip
                     kind="agent"
                     value={resources.transcript?.agent ?? "unknown agent"}
@@ -630,6 +631,7 @@ export function Workbench({
                     <TrialGradingRetryControl
                       trialId={retainedTrial}
                       devUserId={identity.userId}
+                      fitJudgePickerToToolbar
                     />
                   ) : null}
                 </div>

@@ -230,6 +230,18 @@ it("rechecks lane readiness before a grading retry", async () => {
   expect(reads).toBe(2);
 });
 
+it("shows the readiness refusal in the grading retry controls", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    String(url).endsWith("/run-groups/readiness")
+      ? Response.json({ detail: "Could not check lane readiness" }, { status: 503 })
+      : Response.json(retryState([])),
+  ));
+  mount();
+
+  expect(await screen.findByText("Could not check lane readiness")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Recheck readiness" })).toBeEnabled();
+});
+
 it("grades on the chosen lane", async () => {
   /** Picking a lane sends it with the retry; leaving it keeps the run's own. */
   // 9936ea3f ran on Docker; its v4 grader builds only on amd64, so GCP Batch.

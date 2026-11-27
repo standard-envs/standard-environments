@@ -2995,8 +2995,10 @@ the same hold. The launcher allows selection and says "prepares automatically".
 Lane pickers read on open and refresh when the current deployment's Batch check
 or runner policy changes. The benchmark launcher, task and draft workbenches, and
 grading retry have Recheck readiness for a Docker daemon change. The benchmark
-launcher reads again on submit. The API checks the selected lane when work is
-submitted. Job progress reports `preparing_runner`.
+launcher reads again on submit. The API checks the selected lane when a task run
+is submitted. Grading retry keeps an explicit lane choice and blocks both submit
+actions if its readiness read is pending, fails or marks the lane unavailable
+without a preparation path. Job progress reports `preparing_runner`.
 The stage parser maps unknown API strings to `null`; Job, Run and RunGroupChild
 expose that nullable stage, while `SandboxStage` names known tone-map keys.
 A missing stage uses the status tone.

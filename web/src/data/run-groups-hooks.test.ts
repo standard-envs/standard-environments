@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as zeroReads from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
@@ -157,11 +157,31 @@ describe("run group reads wait for their run group's changes", () => {
   it("leaves a disabled readiness picker unsubscribed", async () => {
     const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
     const { Wrapper } = liveWrapper();
-    renderHook(() => useExecutionLanes("dev-contributor", false), { wrapper: Wrapper });
+    renderHook(() => useExecutionLanes("dev-contributor", { enabled: false }), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).not.toHaveBeenCalled();
     expect(streamSubjects()).toEqual([]);
   });
+
+  it.each([[403, 0], [503, 1]])(
+    "makes %i readiness status retryable on the heartbeat only for server errors",
+    async (status, retries) => {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(Response.json({ detail: "readiness unavailable" }, { status }))
+        .mockResolvedValue(Response.json({ lanes: [] }));
+      vi.stubGlobal("fetch", fetch);
+      const { Wrapper } = liveWrapper();
+      const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(view.result.current.error?.message).toContain("readiness unavailable");
+      const stream = FakeSource.instances.at(-1);
+      expect(stream).toBeDefined();
+
+      await act(async () => { stream?.emit("heartbeat"); await vi.advanceTimersByTimeAsync(1); });
+      expect(fetch).toHaveBeenCalledTimes(1 + retries);
+      if (retries) expect(view.result.current.data).toEqual({ lanes: [] });
+    },
+  );
 });
 
 describe("retry state reads wait for what can change a retry state", () => {

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-suppor
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialApi from "@/data/trial-stream";
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { RunDataPending, Workbench } from "./workbench";
 
@@ -47,7 +48,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("workbench run actions", () => {
   it("rechecks lane readiness in the saved workbench", async () => {
@@ -84,6 +85,7 @@ describe("workbench run actions", () => {
   });
 
   it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {
+    installFakeEventSource();
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
     const task: Task = {
@@ -147,7 +149,7 @@ describe("workbench run actions", () => {
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
     });
     const Wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
     );
 
     render(<Workbench taskId={taskId} initialJobId={fromUrl ? jobId : undefined} />, {
@@ -158,6 +160,10 @@ describe("workbench run actions", () => {
     expect(screen.getByText("GCP Batch")).toBeInTheDocument();
     expect(screen.getByText("pending")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
+    const readiness = vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness);
+    const reads = readiness.mock.calls.length;
+    await act(async () => { emitChange(["lane_readiness"]); });
+    expect(readiness).toHaveBeenCalledTimes(reads);
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     expect(cancelButton).toBeEnabled();
     fetchJob.mockResolvedValue({ ...pendingJob, status: "cancelled" });

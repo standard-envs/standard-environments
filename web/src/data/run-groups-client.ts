@@ -9,6 +9,7 @@ import {
   type SandboxStage,
 } from "./runs-client";
 import {
+  ApiRequestError,
   credentialSourceWireSchema,
   judgeSelectorsWireSchema,
   launchRequestError,
@@ -936,8 +937,9 @@ export async function fetchRunGroupLaneReadiness(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(
+    throw new ApiRequestError(
       requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
     );
   }
   const wire = laneReadinessWireSchema.parse(payload);
