@@ -9,6 +9,7 @@ import {
   harborCheckSweepKey,
   runHarborCheckSweep,
   type HarborCheckSweepTask,
+  type HarborCheckSweepTaskState,
 } from "@/data/harbor-check-sweeps";
 import type { BenchmarkSource, SubmitRunGroupInput } from "@/data/run-groups-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -32,11 +33,21 @@ export function harborCheckSweepOffered(
 }
 
 /** The color of a task's card state on the benchmark list. */
-function stateClass(state: string): string {
-  if (state === "passed") return "text-ok";
-  if (state === "failed" || state === "stopped" || state === "cancelled") return "text-err";
-  if (state === "running" || state === "waiting") return "text-warn";
-  return "text-muted";
+function stateClass(state: HarborCheckSweepTaskState): string {
+  switch (state) {
+    case "passed":
+      return "text-ok";
+    case "failed":
+    case "stopped":
+    case "cancelled":
+      return "text-err";
+    case "running":
+    case "waiting":
+    case "running elsewhere":
+      return "text-warn";
+    case "skipped":
+      return "text-muted";
+  }
 }
 
 /** Run Harbor Checks on the panel's selection, and list each task's card. */

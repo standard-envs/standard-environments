@@ -6,17 +6,35 @@ import type { SubmitRunGroupInput } from "@/data/run-groups-client";
 
 import { requestErrorDetail } from "./client";
 
+const sweepStatusSchema = z.enum(["running", "done", "stopped", "cancelled"]);
+const sweepTaskStateSchema = z.enum([
+  "passed",
+  "failed",
+  "running",
+  "waiting",
+  "skipped",
+  "stopped",
+  "cancelled",
+  "running elsewhere",
+]);
+
+/** Closed status values a benchmark Harbor-checks sweep transitions through. */
+export type HarborCheckSweepStatus = z.infer<typeof sweepStatusSchema>;
+
+/** Closed card state labels emitted by the sweep read API. */
+export type HarborCheckSweepTaskState = z.infer<typeof sweepTaskStateSchema>;
+
 const taskSchema = z.object({
   task_id: z.string(),
   name: z.string(),
-  state: z.string(),
+  state: sweepTaskStateSchema,
   job_id: z.string().nullable(),
   passed: z.boolean().nullable(),
 });
 
 const sweepSchema = z.object({
   sweep_id: z.string(),
-  status: z.string(),
+  status: sweepStatusSchema,
   stop_reason: z.string().nullable(),
   tasks: z.array(taskSchema),
 });
@@ -25,7 +43,7 @@ const sweepSchema = z.object({
 export type HarborCheckSweepTask = {
   readonly taskId: string;
   readonly name: string;
-  readonly state: string;
+  readonly state: HarborCheckSweepTaskState;
   readonly jobId: string | null;
   readonly passed: boolean | null;
 };
@@ -33,7 +51,7 @@ export type HarborCheckSweepTask = {
 /** The sweep the benchmark page lists. */
 export type HarborCheckSweep = {
   readonly sweepId: string;
-  readonly status: string;
+  readonly status: HarborCheckSweepStatus;
   readonly stopReason: string | null;
   readonly tasks: readonly HarborCheckSweepTask[];
 };

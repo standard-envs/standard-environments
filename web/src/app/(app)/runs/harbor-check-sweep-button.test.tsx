@@ -79,6 +79,38 @@ describe("Harbor checks sweep refresh", () => {
     expect(screen.queryByRole("button", { name: "Cancel Harbor checks" })).toBeNull();
   });
 
+  it("clicks Cancel Harbor checks, calls the cancel endpoint, and renders cancelled state", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/harbor-checks/cancel")) {
+        expect(init?.method).toBe("POST");
+        return Response.json(sweep("cancelled", "cancelled"), { status: 202 });
+      }
+      return Response.json(sweep("running", "running"));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HarborCheckSweepControl
+          source={source}
+          devUserId="dev-admin"
+          selection={{ mode: "all" }}
+          disabled={false}
+        />
+      </QueryClientProvider>,
+    );
+
+    const cancelBtn = await screen.findByRole("button", { name: "Cancel Harbor checks" });
+    await userEvent.click(cancelBtn);
+
+    expect(await screen.findByText("task-0 · cancelled")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Harbor checks" })).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith("/harbor-checks/cancel")),
+    ).toBe(true);
+  });
+
   it("surfaces initial sweep query errors and lets the user retry", async () => {
     let fail = true;
     vi.stubGlobal(
