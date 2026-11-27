@@ -959,7 +959,7 @@ async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
     ]
     assert logged == [
         f"dropped fork {fork_id} stays returned after an error; "
-        "its next return or re-import rechecks its images"
+        "the fork's next image repair rechecks it"
     ]
 
 
@@ -1232,5 +1232,5 @@ async def test_a_refused_drop_of_a_returned_fork_is_logged_as_still_returned(
     ]
     assert logged == [
         f"dropped fork {fork_id} stays returned after an error; "
-        "its next return or re-import rechecks its images"
+        "the fork's next image repair rechecks it"
     ]

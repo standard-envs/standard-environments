@@ -230,8 +230,8 @@ def _log_failed_return(fork_task_id: UUID, returned: bool | None) -> None:
         )
     elif returned:
         logger.exception(
-            "dropped fork %s stays returned after an error; its next return "
-            "or re-import rechecks its images",
+            "dropped fork %s stays returned after an error; the fork's next "
+            "image repair rechecks it",
             fork_task_id,
         )
     else:
