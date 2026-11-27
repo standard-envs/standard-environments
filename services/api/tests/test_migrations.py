@@ -6949,3 +6949,100 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                 assert rows == {older_job: False, newer_job: True}
         finally:
             engine.dispose()
+
+
+def test_harbor_check_run_active_trigger_releases_on_terminal_unrecorded_job(
+    database_url: str,
+) -> None:
+    """Terminalizing an unrecorded JobSubmission clears HarborCheckRun.active."""
+    from uuid import uuid4
+
+    with temporary_migrated_database(database_url, purpose="harbor-release") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            task_id = uuid4()
+            first_job = uuid4()
+            retry_job = uuid4()
+            user_id = f"trig-user-{uuid4().hex[:8]}"
+            digest = "sha256:" + "b" * 64
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"
+                    ),
+                    {"u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, state, "
+                        "digest, archive_digest, contributor_id, title, domain, "
+                        "provenance) VALUES (:t, 'trig', :n, 1, 'draft', :d, :d, "
+                        ":u, 'T', 'd', 'contributed')"
+                    ),
+                    {
+                        "t": task_id,
+                        "n": f"t-{uuid4().hex[:6]}",
+                        "d": digest,
+                        "u": user_id,
+                    },
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                        "status, environment, harbor_job_config) VALUES "
+                        "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                    ),
+                    {"j": first_job, "u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
+                        "VALUES (:j, :t, :d)"
+                    ),
+                    {"j": first_job, "t": task_id, "d": digest},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version) "
+                        "VALUES (:j, 'claude-code', 'm', 'v')"
+                    ),
+                    {"j": first_job},
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE job_submissions SET status = 'failed' WHERE job_id = :j"
+                    ),
+                    {"j": first_job},
+                )
+                active_after = conn.execute(
+                    sa.text("SELECT active FROM harbor_check_runs WHERE job_id = :j"),
+                    {"j": first_job},
+                ).scalar_one()
+                assert active_after is False
+
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                        "status, environment, harbor_job_config) VALUES "
+                        "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                    ),
+                    {"j": retry_job, "u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
+                        "VALUES (:j, :t, :d)"
+                    ),
+                    {"j": retry_job, "t": task_id, "d": digest},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version) "
+                        "VALUES (:j, 'claude-code', 'm', 'v')"
+                    ),
+                    {"j": retry_job},
+                )
+        finally:
+            engine.dispose()
