@@ -44,3 +44,10 @@
   status: pass
   method: "Re-read the 'Completed rounds have stored ids' paragraph against completed_rounds.register_completed_rounds: the delete of the read mark ids and the round upsert share one transaction, and the commit follows both (after Devin's review of #2859). Did not re-read the rest of the note."
   details: "The sweep deletes the marks it read in the dataset's own transaction, committed with that dataset's rounds."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T06:19:43.901201Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto main (740142e1c9) I read the 'Completed rounds have stored ids' paragraph as merged against completed_rounds.mark_every_round_registry (selects distinct dataset ids from canonical_dataset_tasks), the migration's SELECT DISTINCT seed, and register_completed_rounds (marks grouped per dataset, deleted by one array bind in that dataset's transaction). The skipped-family and publish sentences were attested before the rebase and not re-read; the rest of the note was not re-read."
+  details: "Hand merge of #2856's 'with tasks' wording into #2859's added sentences; no behavior described changed."
