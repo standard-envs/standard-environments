@@ -255,6 +255,7 @@ failure retryable and naming why not otherwise.
 Its lane picker has Recheck readiness to refresh the available lanes before retrying.
 Both grading actions keep an explicit lane choice and block submission if its
 readiness is unknown or the lane is unavailable without a preparation path.
+The saved workbench opens Change judge in a scrollable panel bounded by the viewport.
 
 A trial whose agent phase left no output shows, in place of that reason,
 **Use latest version** for that trial's task alone when `GET /trials/{id}`

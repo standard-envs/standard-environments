@@ -204,6 +204,7 @@ export function Workbench({
   const executionLanes = useExecutionLanes(identity.userId, { watchChanges: showRunSetup });
   const lanes = executionLanes.data?.lanes ?? [];
   const definitionPane = useRef<HTMLDivElement>(null);
+  const gradingToolbar = useRef<HTMLDivElement>(null);
   const paneRow = useRef<HTMLDivElement>(null);
   const panes = usePaneShare("ge.task-pane-share");
   const [tomlOpen, setTomlOpen] = useState(initialTomlOpen);
@@ -618,7 +619,7 @@ export function Workbench({
                 <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} />
               )}
               toolbar={
-                <div className="relative flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:max-w-full">
+                <div ref={gradingToolbar} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:max-w-full">
                   <EntityChip
                     kind="agent"
                     value={resources.transcript?.agent ?? "unknown agent"}
@@ -631,7 +632,7 @@ export function Workbench({
                     <TrialGradingRetryControl
                       trialId={retainedTrial}
                       devUserId={identity.userId}
-                      fitJudgePickerToToolbar
+                      judgePickerToolbar={gradingToolbar}
                     />
                   ) : null}
                 </div>
