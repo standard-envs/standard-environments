@@ -138,3 +138,10 @@
   status: pass
   method: "Read the Open a benchmark sentence against that paragraph in docs_seed/benchmarks.json and the progress notice and access-error return in benchmarks-index.tsx. The rest of the note was not re-read."
   details: "The paragraph also says what a failed round progress refresh shows and retries."
+- note: "okf/architectures/live-events.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T23:09:49.398837Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause and the dropped-stream bullet against accessFailure, the query-cache error subscriber and purge in web/src/lib/benchmark-cache/provider.tsx. The rest of the note was not re-read."
+  details: "A retry answered 401, 403 or 404 still purges the saved results and tells the account's other tabs."
