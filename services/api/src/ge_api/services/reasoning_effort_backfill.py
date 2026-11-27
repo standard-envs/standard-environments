@@ -176,7 +176,6 @@ async def backfill_reasoning_efforts(
     failed: list[UUID] = []
     done = 0
     cursor = after
-    labelled: set[str] = set()
     while limit is None or done < limit:
         take = PAGE_SIZE if limit is None else min(PAGE_SIZE, limit - done)
         query = sa.select(
@@ -206,11 +205,10 @@ async def backfill_reasoning_efforts(
             if row.retained:
                 found.append(row.trial_id)
                 if not dry_run:
-                    if await record_observed_efforts(
+                    added = await record_observed_efforts(
                         session, row.evaluation_config_digest, row.retained
-                    ):
-                        labelled.add(row.evaluation_config_digest)
-                    await session.commit()
+                    )
+                    await _commit_row(session, row.evaluation_config_digest, added)
                 continue
             levels = read[row.trial_id]
             if isinstance(levels, BaseException):
@@ -223,15 +221,10 @@ async def backfill_reasoning_efforts(
             else:
                 (found if levels else none_stated).append(row.trial_id)
                 if not dry_run:
-                    if await _store(session, row, sorted(levels)):
-                        labelled.add(row.evaluation_config_digest)
-                    await session.commit()
+                    added = await _store(session, row, sorted(levels))
+                    await _commit_row(session, row.evaluation_config_digest, added)
         done += len(rows)
         cursor = rows[-1].trial_id
-    # One wake per call, after the rows' own commits, even if reads failed. A call that
-    # raises before the next commit sends none; its levels show at a page's next read.
-    await notify_leaderboard_pages(session, configs=labelled)
-    await session.commit()
     more = await session.scalar(
         sa.select(sa.exists().where(*where, Trial.trial_id > (cursor or UUID(int=0))))
     )
@@ -244,6 +237,13 @@ async def backfill_reasoning_efforts(
         last_trial_id=cursor,
         page_exhausted=not more,
     )
+
+
+async def _commit_row(session: AsyncSession, digest: str, added: bool) -> None:
+    """Commit a row's write, with its digest's page wake when it added a level."""
+    if added:
+        await notify_leaderboard_pages(session, configs={digest})
+    await session.commit()
 
 
 async def _store(session: AsyncSession, row: Any, levels: list[str]) -> bool:

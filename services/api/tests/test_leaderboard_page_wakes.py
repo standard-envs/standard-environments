@@ -21,6 +21,7 @@ from test_effective_effort import _claude_result
 from test_live_changes import _heard, _sent
 from test_payload_key_writers import SUMMARY as RETAINED
 from test_plugin_results import REPORT, _file, _stored
+from test_reasoning_effort_backfill import CLAUDE_SESSION, _log, _resolver
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.session import SESSION_AUTOFLUSH
@@ -34,13 +35,16 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.identity import Identity
-from ge_api.services import results
+from ge_api.services import reasoning_effort_backfill, results
 from ge_api.services.analyses import place_round
 from ge_api.services.completed_rounds import (
     register_completed_rounds,
     rekey_recent_trials,
 )
-from ge_api.services.evaluation_config import RETAINED_REASONING_EFFORTS_KEY
+from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    round_identity_digest,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.reasoning_effort_backfill import backfill_reasoning_efforts
 from ge_api.services.stored_dataset_rounds import build_dataset_rounds
@@ -309,3 +313,43 @@ async def test_a_new_effort_level_wakes_the_datasets_showing_that_configuration(
         for expected in ([boards.shown.subject], []):
             await write()
             assert await _woken(session, heard) == expected
+
+
+async def test_a_backfill_that_fails_midway_has_woken_the_pages_of_its_saved_rows(
+    session, boards, isolated_engine, monkeypatch, tmp_path: Path
+) -> None:
+    """Two datasets ran two default configurations; the second trial's store raising
+    leaves the first one's level saved, and its dataset's wake already sent."""
+    third = await _board(session, "third", OTHER, "3.0.0")
+    document = {**boards.bare.evaluation_config, "harness_version": "0.0.1"}
+    for column in ("agent_name", "model_name", "model_provider"):
+        setattr(third.trial, column, getattr(boards.bare, column))
+    third.trial.evaluation_config = document
+    third.trial.evaluation_config_digest = round_identity_digest(document)
+    assert third.trial.evaluation_config_digest != boards.bare.evaluation_config_digest
+    await session.flush()
+    await drain_score_queue(session)
+    await build_dataset_rounds(session, third.id)
+    await session.commit()
+    # The backfill takes its rows in trial id order.
+    ordered = sorted((boards.shown, third), key=lambda board: board.trial.trial_id)
+    folders = {
+        board.trial.trial_id: _log(tmp_path / str(at), board.trial, CLAUDE_SESSION)
+        for at, board in enumerate(ordered)
+    }
+    store, saved = reasoning_effort_backfill._store, []
+
+    async def fail_after_one(db, row, levels):
+        """Store the first trial's levels, then fail as a lost database would."""
+        if saved:
+            raise RuntimeError("the database is gone")
+        saved.append(row.trial_id)
+        return await store(db, row, levels)
+
+    monkeypatch.setattr(reasoning_effort_backfill, "_store", fail_after_one)
+    first = ordered[0].subject
+    async with _heard(isolated_engine) as heard:
+        with pytest.raises(RuntimeError, match="the database is gone"):
+            await backfill_reasoning_efforts(session, _resolver(folders, tmp_path))
+        await session.rollback()
+        assert await _woken(session, heard) == [first]

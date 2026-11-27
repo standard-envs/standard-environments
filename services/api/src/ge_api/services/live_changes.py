@@ -94,7 +94,7 @@ async def notify_leaderboard_pages(
         wanted = CompletedRound.round_id == sa.any_(uuid_array(rounds))
         found.append(sa.select(CompletedRound.dataset_id).where(wanted))
     # No index leads with either column these two stored-row lookups filter on;
-    # the configs lookup's cost is unmeasured.
+    # the configs lookup's cost was measured (okf/architectures/live-events.md).
     if users:
         entries = [{"contributors": [{"user_id": user}]} for user in users]
         credited = sa.or_(*(stored.payload.contains(entry) for entry in entries))

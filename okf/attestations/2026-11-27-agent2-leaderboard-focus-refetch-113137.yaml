@@ -91,3 +91,10 @@
   kind: reread
   status: pass
   method: "Reread the round 3 change to the backfill wake sentences, on the text this commit carries, against the end of backfill_reasoning_efforts in reasoning_effort_backfill.py: notify_leaderboard_pages, the closing commit, then the next-page exists query. Read from code; no failing call was run. The rest of the note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T16:40:53.454852Z"
+  kind: reread
+  status: pass
+  method: "Reread the backfill wake and stored-row lookup sentences, on the text this commit carries, against backfill_reasoning_efforts, _commit_row and _store in reasoning_effort_backfill.py and notify_leaderboard_pages in live_changes.py. Read from code; no failing run was executed. The configuration lookup's production timing is copied from the team orchestrator's read-only run of 2026-11-27 and was not re-run by this seat. The rest of the note was not read."
+  details: "Each level-adding backfill row now sends its wake in its own commit; added the configuration lookup's timing."

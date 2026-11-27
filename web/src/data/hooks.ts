@@ -607,10 +607,8 @@ export function useDatasetLeaderboard(
 ) {
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
-  // Review finding shown invalid: the cache wrapper's invalidation (provider.tsx:106-121) is unchanged, and
-  // every wake on the dataset's subject runs it, from a header build or an API writer alike. A score
-  // held mid-run builds no header until its run ends, so it shows at the dataset's next event or on a
-  // reload (okf/architectures/live-events.md).
+  // A score held mid-run builds no header, so it can lag until the run's end, another dataset event or a reload.
+  // Each dataset wake runs the cache wrapper's invalidation (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
     queryFn: async ({ signal }) => (await (allCompleted

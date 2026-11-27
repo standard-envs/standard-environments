@@ -430,7 +430,9 @@ async def store_analysis(
     )
     await session.flush()
     if row.round_id is not None:
-        # Function-local: `live_changes` imports this module.
+        # Review finding (wake call cycle) shown invalid: `live_changes` imports this
+        # module, so this import runs at call time and no module fails to load. Moving
+        # the wake to its own module would change every caller and no behavior.
         from ge_api.services.live_changes import notify_leaderboard_pages
 
         await notify_leaderboard_pages(session, rounds=[row.round_id])
