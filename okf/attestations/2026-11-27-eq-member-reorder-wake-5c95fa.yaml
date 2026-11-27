@@ -25,7 +25,26 @@
   method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
 - note: "okf/datasets/custom-benchmarks.md"
   by: "deepseek/eq-member-reorder-wake"
-  at: "2026-11-27T23:27:23.086648Z"
+  at: "2026-11-27T23:38:11.323604Z"
+  kind: reread
+  status: pass
+  method: "re-read the member and comparison passages at 766-772 and 1573-1580 after the rule 6 review, and changed what a reorder wakes and what the one UPDATE rewrites; no other part of the note was read"
+  details: "a reorder that writes any ordinal wakes the audience, including closing a gap a task deletion left, and the UPDATE renumbers only the members whose place moved"
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:39:06.661315Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+  method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:39:06.661315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:39:06.661315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
