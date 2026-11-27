@@ -82,3 +82,17 @@
   status: pass
   method: "Reread the remote-lane reconcile row of the Schedules list against mark_batch_looks and _event_lost in service.py:7484-7517 and batch_look's changed_at in gcp_batch_runner.py:4360: the miss logs when BatchLook.moved is set, no look was pending, and the latest status event is past delivery."
   details: "Round 2 (Devin D3): the row now says a miss logs when a job's state moved and its latest status event is over EVENT_DELIVERY_SECONDS old."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T04:10:27.686237Z"
+  kind: reread
+  status: pass
+  method: "Reread the ge/missed_events paragraph against batch_look in gcp_batch_runner.py:4343-4363 (changed_at is the view's latest status event, or view.create_time when it has none) and mark_batch_looks in service.py:7484-7498, which times a moved look's miss by that changed_at through _event_lost."
+  details: "Round 4 (Devin D5): the last event of a Batch job is its latest status event, or its creation when it has none."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T04:10:28.636549Z"
+  kind: reread
+  status: pass
+  method: "Reread the remote-lane reconcile row of the Schedules list against batch_look in gcp_batch_runner.py:4343-4363 (changed_at falls back to view.create_time with no status events) and _event_lost in service.py:7496-7517."
+  details: "Round 4 (Devin D5): the row says a miss is timed by the latest status event, or the job's creation when it has none."

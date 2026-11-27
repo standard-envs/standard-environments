@@ -8249,7 +8249,8 @@ class JobService:
         # row's job by name and also counts a job that ended or is gone.
         # Review finding (an interval of 0 ends every Batch look) shown invalid: 0 is
         # the copied-database switch (ticket 121, `test_gcp_batch_lane.py`), no stack
-        # sets it, and it already stopped the Cloud Run look and the ended-job look.
+        # sets it, and it already stopped the Cloud Run look and the ended-job look, so
+        # main's 10 s status-only look at 0 never caught a lost end either.
         if self._settings.reconcile_interval_seconds > 0:
             try:
                 await self.mark_batch_looks()

@@ -312,7 +312,8 @@ seven-day retention, no expiry), so stacks sharing the project never take each o
 the worker account holds the subscriber grant. The log metric `ge/missed_events` counts the
 reconcile's `batch event missed` and `cloud run event missed` lines: one per Batch job whose state
 no longer matches its handle's, or Cloud Run execution that ended, with no event marked and its
-last event (a Batch job's latest status event, an execution's completion) over
+last event (a Batch job's latest status event, or its creation when it has none; an
+execution's completion) over
 `EVENT_DELIVERY_SECONDS` (120 s) old, logged only where that subscription is configured. Several
 missed Batch transitions log as one line. A worker more than that far behind on a wake it was sent logs the same line. The alert
 policy "GE missed job events" fires on any such line in a 5-minute window, which also covers a
