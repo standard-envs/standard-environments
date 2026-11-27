@@ -1014,6 +1014,13 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
         )
     )
 
+    header = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261127_live_rounds_header_built.py"
+        )
+    )
+
     progress = run_path(
         str(
             Path(__file__).parents[1]
@@ -1030,8 +1037,9 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             # The live-change triggers watch the queue's failed_at, which the
             # revision under test drops, so they come off first and go back last.
             live["downgrade"]()
-            # The later leaderboard-wake revision comes off before the stored-page
-            # one and goes back after it, as a real downgrade orders them.
+            # The later leaderboard-wake revisions come off before the stored-page
+            # one and go back after it, as a real downgrade orders them.
+            header["downgrade"]()
             pages["downgrade"]()
             # The comparison triggers this revision repoints exist only below the
             # stored-page revision, which dropped them.
@@ -1047,6 +1055,7 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             revision["upgrade"]()
             stored["upgrade"]()
             pages["upgrade"]()
+            header["upgrade"]()
             live["upgrade"]()
             progress["upgrade"]()
         return connection.execute(
