@@ -449,3 +449,135 @@ async def test_dev_operator_sweep_admits_first_task(
     assert body["tasks"][0]["task_id"] == str(tasks[0].task_id)
     assert body["tasks"][0]["job_id"] is not None
     assert len(await _jobs(session)) == 1
+
+
+async def test_raced_custom_share_revocation_inside_admit_stops_sweep_without_job(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Revoking Edit access inside admit blocks private reference tasks."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+    from ge_api.services.harbor_check_sweeps import SweepSource
+    from ge_core.models.task import TaskVisibility
+
+    allow_only_lanes(api_app, "gcpbatch")
+    services = api_app.state.services
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner_id = f"share-owner-{uuid4().hex[:8]}"
+    presser_id = f"share-presser-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add_all(
+            [
+                User(user_id=owner_id, role=Role.ADMIN, display_name="Owner"),
+                User(user_id=presser_id, role=Role.CONTRIBUTOR, display_name="Presser"),
+            ]
+        )
+        await seed.flush()
+        await _claude(seed, presser_id)
+        ref_tasks = []
+        for idx in range(2):
+            t = Task(
+                task_id=uuid4(),
+                org=f"priv-ref-{uuid4().hex[:6]}",
+                name=f"ref-{idx}",
+                version=1,
+                digest=_digest(f"priv-ref-{idx}"),
+                archive_digest=_digest(f"priv-ref-b-{idx}"),
+                contributor_id=owner_id,
+                title=f"Private Ref {idx}",
+                domain="testing",
+                state="accepted",
+                visibility=TaskVisibility.PRIVATE,
+                provenance=TaskProvenance.BENCHMARK_REFERENCE,
+                difficulty="medium",
+                category="coding",
+            )
+            seed.add(t)
+            ref_tasks.append(t)
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner_id,
+            name=f"share-revoke-{uuid4().hex[:6]}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(bm)
+        await seed.flush()
+        await _attach_members(seed, bm.benchmark_id, ref_tasks)
+        seed.add(
+            CustomBenchmarkShare(
+                benchmark_id=bm.benchmark_id,
+                user_id=presser_id,
+                granted_by=owner_id,
+                can_edit=True,
+            )
+        )
+        await seed.flush()
+
+    async def fake_resolve_sandbox(selection, *, task, gateway=None, **_kwargs):
+        """Delete presser's benchmark share in a separate tx once inside admit."""
+        if task.task_id == ref_tasks[1].task_id:
+            async with factory() as writer, writer.begin():
+                await writer.execute(
+                    sa.delete(CustomBenchmarkShare).where(
+                        CustomBenchmarkShare.benchmark_id == bm.benchmark_id,
+                        CustomBenchmarkShare.user_id == presser_id,
+                    )
+                )
+        return selection.provider, {"project_id": "p", "region": "r"}
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox", fake_resolve_sandbox
+    )
+    principal = Principal(user_id=presser_id, role=Role.CONTRIBUTOR)
+    async with factory() as s, s.begin():
+        sweep = await start_harbor_check_sweep(
+            s,
+            services,
+            principal,
+            source=SweepSource("custom", bm.benchmark_id),
+            tasks=ref_tasks,
+            estimated_usd=0.10,
+        )
+        sweep_id = sweep.sweep_id
+        first_job_id = sweep.current_job_id
+    assert first_job_id is not None
+
+    async with factory() as s, s.begin():
+        await record_harbor_checks(
+            s, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+        )
+        moved = await advance_harbor_check_sweep(s, services, first_job_id)
+    assert moved == 0
+
+    async with factory() as verify:
+        saved = await verify.get(HarborCheckSweep, sweep_id)
+        assert saved is not None and saved.status == "stopped"
+        assert (
+            saved.stop_reason == "the presser can no longer run this custom benchmark"
+        )
+        assert list(await verify.scalars(sa.select(JobSubmission.job_id))) == [
+            first_job_id
+        ]
+        assert (
+            list(
+                await verify.scalars(
+                    sa.select(HarborCheckRun.job_id).where(
+                        HarborCheckRun.task_id == ref_tasks[1].task_id
+                    )
+                )
+            )
+            == []
+        )
+        assert (
+            list(
+                await verify.scalars(
+                    sa.select(ValidityGateRun.job_id).where(
+                        ValidityGateRun.task_id == ref_tasks[1].task_id
+                    )
+                )
+            )
+            == []
+        )

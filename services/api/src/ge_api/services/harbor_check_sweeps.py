@@ -19,6 +19,7 @@ from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CustomBenchmark,
     CustomBenchmarkTask,
     Dataset,
     DraftQualityCheckRun,
@@ -30,6 +31,7 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.schemas import SandboxSelection
 from ge_api.services.authoring import (
     AuthoringNotFound,
@@ -76,7 +78,13 @@ from ge_api.services.sandbox import (
     SweepWideAdmissionRefused,
     resolve_sandbox,
 )
-from ge_api.services.task_access import may_run_task, runnable_to, visible_to
+from ge_api.services.task_access import (
+    may_run_task,
+    public_benchmark,
+    runnable_to,
+    unapproved_origin,
+    visible_to,
+)
 from ge_api.services.task_display import stored_task_display
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -322,12 +330,85 @@ def _can_run_task(sweep: HarborCheckSweep) -> sa.ColumnElement[bool]:
                 Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
             )
         )
+    if sweep.source_kind == "custom":
+        edit_share = sa.exists().where(
+            CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id,
+            CustomBenchmarkShare.user_id == sweep.pressed_by,
+            CustomBenchmarkShare.can_edit.is_(True),
+        )
+        member_ok = sa.exists().where(
+            CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == Task.task_id,
+            CustomBenchmarkTask.task_digest == Task.digest,
+        )
+        custom_ok = sa.exists().where(
+            CustomBenchmark.benchmark_id == sweep.source_id,
+            CustomBenchmark.archived_at.is_(None),
+            CustomBenchmark.deletion_started_at.is_(None),
+            member_ok,
+            sa.or_(
+                presser_row.role.in_(ADMIN_ROLES),
+                CustomBenchmark.owner_id == sweep.pressed_by,
+                edit_share,
+                public_benchmark(),
+            ),
+        )
+        presser_conditions.append(custom_ok)
+        presser_conditions.append(
+            sa.or_(
+                presser_row.role.in_(ADMIN_ROLES),
+                Task.contributor_id == sweep.pressed_by,
+                ~unapproved_origin(Task.task_id),
+            )
+        )
     payer_ok = sa.exists().where(
         payer_row.user_id == sweep.submitted_by,
         payer_row.is_active.is_(True),
         ~tombstoned(payer_row.user_id),
     )
     return sa.and_(sa.exists().where(*presser_conditions), payer_ok)
+
+
+async def _ensure_custom_access(
+    session: AsyncSession,
+    sweep: HarborCheckSweep,
+    task: Task,
+    presser: Principal,
+    *,
+    check_launchable: bool = True,
+) -> None:
+    """Verify custom benchmark launch access and pinned visible task membership."""
+    if check_launchable:
+        try:
+            await load_launchable(
+                session, presser, sweep.source_id, campaign=False, for_share=True
+            )
+        except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
+            raise _SweepStop(
+                "the presser can no longer run this custom benchmark"
+                if isinstance(exc, CustomBenchmarkNotFound)
+                else str(exc)
+            ) from exc
+    member = await session.scalar(
+        sa.select(CustomBenchmarkTask.task_id)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == CustomBenchmarkTask.task_id,
+                Task.digest == CustomBenchmarkTask.task_digest,
+            ),
+        )
+        .where(
+            CustomBenchmarkTask.benchmark_id == sweep.source_id,
+            CustomBenchmarkTask.task_id == task.task_id,
+            CustomBenchmarkTask.task_digest == task.digest,
+            visible_to(presser),
+        )
+    )
+    if member is None:
+        raise _SweepStop(
+            "a task was removed from this custom benchmark or is no longer accessible"
+        )
 
 
 async def _enqueue(
@@ -367,41 +448,13 @@ async def _enqueue(
             raise _SweepStop(str(exc)) from exc
         return kwargs, {}
 
+    check_launchable = presser is None
     if presser is None:
         presser = await _active_presser(session, sweep)
-        if sweep.source_kind == "custom":
-            try:
-                await load_launchable(
-                    session, presser, sweep.source_id, campaign=False, for_share=True
-                )
-            except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
-                raise _SweepStop(
-                    "the presser can no longer run this custom benchmark"
-                    if isinstance(exc, CustomBenchmarkNotFound)
-                    else str(exc)
-                ) from exc
     if sweep.source_kind == "custom":
-        member = await session.scalar(
-            sa.select(CustomBenchmarkTask.task_id)
-            .join(
-                Task,
-                sa.and_(
-                    Task.task_id == CustomBenchmarkTask.task_id,
-                    Task.digest == CustomBenchmarkTask.task_digest,
-                ),
-            )
-            .where(
-                CustomBenchmarkTask.benchmark_id == sweep.source_id,
-                CustomBenchmarkTask.task_id == task.task_id,
-                CustomBenchmarkTask.task_digest == task.digest,
-                visible_to(presser),
-            )
+        await _ensure_custom_access(
+            session, sweep, task, presser, check_launchable=check_launchable
         )
-        if member is None:
-            raise _SweepStop(
-                "a task was removed from this custom benchmark or is no longer "
-                "accessible"
-            )
     if not may_run_task(presser, task):
         raise _SweepStop(_MAY_NOT_RUN)
     try:
@@ -434,7 +487,14 @@ async def _enqueue(
             .where(User.user_id.in_((sweep.pressed_by, sweep.submitted_by)))
             .execution_options(populate_existing=True)
         )
-        await _active_presser(session, sweep)
+        refreshed_presser = await _active_presser(session, sweep)
+        if sweep.source_kind == "custom":
+            await session.execute(
+                sa.select(CustomBenchmark)
+                .where(CustomBenchmark.benchmark_id == sweep.source_id)
+                .execution_options(populate_existing=True)
+            )
+            await _ensure_custom_access(session, sweep, task, refreshed_presser)
         raise _SweepStop(_MAY_NOT_RUN) from exc
     if not result.created and result.job.job_id != job_id:
         raise _HarborChecksRunningElsewhere(
