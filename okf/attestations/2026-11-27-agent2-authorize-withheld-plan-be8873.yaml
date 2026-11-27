@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T06:36:43.336915Z"
+  kind: reread
+  status: pass
+  method: "Read the section 'The build record and the withheld runs' against run_visibility.py withheld_runs and narrowed_row after the change, and the compiled SQL for a visitor, a signed-in reader and an operator (lateral has no FROM; every nested EXISTS names run_list_rows by correlate). The planning claim (a hashed set over every trial) and the 1,741-2,741 ms figure come from the orchestrator's production EXPLAIN in plans/orchestrator-runlist-asks-evidence.md, not from a run of mine; the slot run confirms or corrects it. The rest of run-submission.md was not re-read."
+  details: "Adds one paragraph to 'The build record and the withheld runs': withheld_runs reads the rule once per asked run in a one-row lateral, so a call's trials reads follow the asked runs; names the witness test and the 2026-11-27 orchestrator probe (1,741-2,741 ms, 2,200 asks)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T06:36:44.295011Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched the note for withheld_runs, narrowed_row, run_list_asks, completed_graded_run, job_visible_to, readable_run_lists, lateral and sync/authorize: no match. The note was not read through."
+  details: "No change; this PR changed one paragraph of run-submission.md and run_visibility.py."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T06:36:45.256622Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched the note for withheld_runs, narrowed_row, run_list_asks, completed_graded_run, job_visible_to, readable_run_lists, lateral and sync/authorize: no match. The note was not read through."
+  details: "No change; this PR changed one paragraph of run-submission.md and run_visibility.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T06:36:46.214373Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched the note for withheld_runs, narrowed_row, run_list_asks, completed_graded_run, job_visible_to, readable_run_lists, lateral and sync/authorize: no match. The note was not read through."
+  details: "No change; this PR changed one paragraph of run-submission.md and run_visibility.py."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T06:36:47.173573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched the note for withheld_runs, narrowed_row, run_list_asks, completed_graded_run, job_visible_to, readable_run_lists, lateral and sync/authorize: no match. The note was not read through."
+  details: "No change; this PR changed one paragraph of run-submission.md and run_visibility.py."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T06:36:48.127712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched the note for withheld_runs, narrowed_row, run_list_asks, completed_graded_run, job_visible_to, readable_run_lists, lateral and sync/authorize: no match. The note was not read through."
+  details: "No change; this PR changed one paragraph of run-submission.md and run_visibility.py."

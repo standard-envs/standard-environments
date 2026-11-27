@@ -280,6 +280,62 @@ async def test_an_ask_on_an_untouched_public_run_withholds_nothing(
         assert await _withheld(session, principal) == set(), name
 
 
+async def _runs_of_a_new_task(session, count: int) -> Task:
+    """*count* graded runs of one new benchmark task, one trial each; the asks they
+    leave are not answered."""
+    benchmark, tasks = await _benchmark(session, 1)
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    group = await _group(session, benchmark, tasks)
+    for _ in range(count):
+        await _graded_trial(session, group, tasks[0])
+    return tasks[0]
+
+
+async def _withheld_trial_reads(session) -> dict[str, int]:
+    """The `trials` tuples `withheld_runs` reads for each viewer in `VIEWERS`, counted
+    by `pg_stat_xact_user_tables` over this transaction."""
+    # No sequential scan, so this small table is read by its index as production's is.
+    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+    await session.execute(
+        sa.text(
+            "ANALYZE trials, trial_rewards, job_submissions, jobs, run_list_asks, "
+            "run_list_rows, run_list_keys, run_list_parts"
+        )
+    )
+    counted = sa.text(
+        "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) "
+        "FROM pg_stat_xact_user_tables WHERE relname = 'trials'"
+    )
+    reads = {}
+    for name, principal in VIEWERS.items():
+        keys = await viewer_run_keys(session, principal)
+        live = await viewer_run_extras(session, principal)
+        before = await session.scalar(counted)
+        assert set(await session.scalars(withheld_runs(principal, keys, live))) == set()
+        reads[name] = await session.scalar(counted) - before
+    return reads
+
+
+async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
+    session, users
+) -> None:
+    """With 150 stored runs asked, adding runs that have no stored row leaves each
+    viewer's reads of `trials` unchanged. The rule is read per asked run."""
+    task = await _runs_of_a_new_task(session, 150)
+    await _answer_asks(session)
+    task.title = "Renamed"
+    await session.flush()
+    assert len(await _asked(session)) == 150
+
+    await _runs_of_a_new_task(session, 100)
+    few = await _withheld_trial_reads(session)
+    await _runs_of_a_new_task(session, 600)
+    many = await _withheld_trial_reads(session)
+
+    assert few["visitor"] > 0
+    assert many == few
+
+
 async def test_with_no_asks_nothing_is_withheld(session, users) -> None:
     """Once the pass answers every ask after narrowing writes, the statement names no
     run for any reader."""

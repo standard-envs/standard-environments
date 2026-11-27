@@ -493,19 +493,32 @@ def withheld_runs(
     # Review finding (no production caller) shown invalid: this layer of the stored-runs
     # stack lands the rule and its tests; Zero's authorize answer (`readable_run_lists`)
     # calls it in the next layer and the stored REST pages in the last one.
-    keyed = sa.exists().where(
-        RunListKey.job_id == RunListRow.job_id,
-        RunListKey.key == sa.any_(text_array(keys)),
+    keyed = (
+        sa.exists()
+        .where(
+            RunListKey.job_id == RunListRow.job_id,
+            RunListKey.key == sa.any_(text_array(keys)),
+        )
+        .correlate(RunListRow)
     )
     reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
     refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
+    # One lateral row per asked run; as a plain filter Postgres may hash the rule over
+    # every trial. Its EXISTS clauses `.correlate(RunListRow)` since it has no FROM.
+    rule = (
+        sa.select(sa.or_(refused, narrowed_row()).label("withheld"))
+        .correlate(RunListRow, JobSubmission)
+        .limit(1)
+        .lateral("withheld_rule")
+    )
     return (
         sa.select(RunListRow.job_id)
         .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
+        .join(rule, sa.true())
         .where(
             sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
             reached,
-            sa.or_(refused, narrowed_row()),
+            rule.c.withheld,
         )
         .correlate(None)
     )
@@ -547,22 +560,30 @@ def narrowed_row() -> sa.ColumnElement[bool]:
     held = sa.select(
         sa.cast(sa.func.jsonb_object_keys(part.body["trial_rewards"]), sa.Uuid)
     ).correlate(part)
-    stale_part = sa.exists().where(
-        part.job_id == RunListRow.job_id,
-        Trial.trial_id.in_(held),
-        sa.or_(
-            sa.and_(part.part != "submitter_part", Trial.owner_only),
-            sa.and_(part.part != "evidence_part", purged),
-        ),
+    stale_part = (
+        sa.exists()
+        .where(
+            part.job_id == RunListRow.job_id,
+            Trial.trial_id.in_(held),
+            sa.or_(
+                sa.and_(part.part != "submitter_part", Trial.owner_only),
+                sa.and_(part.part != "evidence_part", purged),
+            ),
+        )
+        .correlate(RunListRow)
     )
     # A regrade's row holds its source run's preference while that trial is everyone's.
     regrade = aliased(Trial, name="regrade_trial")
-    hidden_preference = sa.exists().where(
-        regrade.job_id == RunListRow.job_id,
-        TrialGrade.grade_trial_id == regrade.trial_id,
-        TrialGrade.run_trial_id != regrade.trial_id,
-        Trial.trial_id == TrialGrade.run_trial_id,
-        RunListRow.row["human_preference"].as_string().is_not(None),
-        ~everyone_reads,
+    hidden_preference = (
+        sa.exists()
+        .where(
+            regrade.job_id == RunListRow.job_id,
+            TrialGrade.grade_trial_id == regrade.trial_id,
+            TrialGrade.run_trial_id != regrade.trial_id,
+            Trial.trial_id == TrialGrade.run_trial_id,
+            RunListRow.row["human_preference"].as_string().is_not(None),
+            ~everyone_reads,
+        )
+        .correlate(RunListRow)
     )
     return sa.or_(hidden_reward, stale_part, hidden_preference)
