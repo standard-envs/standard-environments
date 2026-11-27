@@ -10,6 +10,9 @@ import * as leaderboard from "@/data/custom-benchmark-leaderboard";
 import * as qa from "@/data/task-qa-client";
 import { GroupPicker } from "@/components/task-qa/group-picker";
 import type { EvidenceChoices } from "@/components/task-qa/evidence-selection";
+import { ApiRequestError } from "@/data/client";
+import { useLiveSubjects } from "@/lib/live-events";
+import { FakeSource, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, open: vi.fn(), clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
 vi.mock("./client", () => ({
@@ -404,4 +407,31 @@ it("refreshes only model-group owner reads without clearing or refetching Standa
   expect(readModels).toHaveBeenCalledTimes(2); expect(query).toHaveBeenCalledOnce();
   expect(fake.clear).not.toHaveBeenCalled(); expect(fake.entries.get(hashKey(key))?.value).toBe("New scores");
   expect(fake.entries.has(hashKey([...modelKey, "page"]))).toBe(false);
+});
+
+/** A refused read and an answered one that one live subject re-reads, showing the answered one. */
+function Siblings({ refused, answered }: { refused: () => Promise<string>; answered: () => Promise<string> }) {
+  useLiveSubjects(["leaderboard:apex"], ["datasets", "owner", "apex"]);
+  useBenchmarkQuery({ queryKey: ["datasets", "owner", "apex", "refused"], queryFn: refused });
+  const result = useBenchmarkQuery({ queryKey: ["datasets", "owner", "apex", "sibling"], queryFn: answered });
+  return <p>{result.data ?? result.error?.message ?? "Loading"}</p>;
+}
+
+it("asks a read the purge cleared again on a heartbeat, and never the read the API refused", async () => {
+  installFakeEventSource();
+  let refuse!: (error: Error) => void;
+  const refused = vi.fn(() => new Promise<string>((_, reject) => { refuse = reject; }));
+  const answered = vi.fn(async () => "Sibling scores");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<LiveQueryProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><Siblings refused={refused} answered={answered} /></BenchmarkCacheProvider></IdentityProvider></LiveQueryProvider>);
+  expect(await screen.findByText("Sibling scores")).toBeInTheDocument();
+  await waitFor(() => expect(refused).toHaveBeenCalledTimes(1));
+  await act(async () => refuse(new ApiRequestError("forbidden", 403)));
+  expect(await screen.findByText("Benchmark access changed. Refresh to check access.")).toBeInTheDocument();
+
+  await act(async () => { FakeSource.instances.at(-1)!.emit("heartbeat"); });
+
+  await waitFor(() => expect(answered, "RED-WITNESS a purged read is asked again").toHaveBeenCalledTimes(2));
+  expect(await screen.findByText("Sibling scores")).toBeInTheDocument();
+  expect(refused, "RED-WITNESS the refused read is left alone").toHaveBeenCalledTimes(1);
 });

@@ -164,6 +164,31 @@ describe("LiveEvents", () => {
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
   });
 
+  it.each(["heartbeat", "tab shown"])("asks a failed read alone on a %s, never the refused read beside it", async (wake) => {
+    invalidate.mockRestore();
+    const refusedRead = vi.fn(() => Promise.reject(new ApiRequestError("forbidden", 403)));
+    const failingRead = vi.fn(() => Promise.reject(new ApiRequestError("down", 503)));
+    for (const [id, queryFn] of [["refused", refusedRead], ["failing", failingRead]] as const) {
+      const observer = new QueryObserver(client, { queryKey: ["job", id], queryFn, retry: false });
+      unmount.push(observer.subscribe(() => undefined));
+    }
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job"]);
+    await tick();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    if (wake === "heartbeat") FakeSource.instances[0].emit("heartbeat");
+    else {
+      live.setHidden(true);
+      live.setHidden(false);
+    }
+    await settled();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect([refusedRead.mock.calls.length, failingRead.mock.calls.length], "RED-WITNESS only the failed read is asked again")
+      .toEqual([1, 2]);
+  });
+
   it("holds a missed change for a subscription added while the tab is hidden until it is shown", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:x"], ["job", "x"]);
