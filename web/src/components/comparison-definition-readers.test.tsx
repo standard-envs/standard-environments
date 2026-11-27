@@ -83,7 +83,7 @@ function mountCacheReaders(readers: ReactNode, viewer = VIEWER) {
 
 /** Keep a Standard summary and an unrelated cacheable read mounted together. */
 function StandardCacheReaders() {
-  const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "dataset", devUserId: VIEWER });
+  const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "custom", devUserId: VIEWER });
   const unrelated = useBenchmarkQuery({
     queryKey: ["datasets", VIEWER, OTHER_OWNER, "leaderboard", "snapshot"],
     queryFn: /** Read a separate dataset's snapshot through the cache wrapper. */ async ({ signal }) =>
@@ -194,7 +194,7 @@ afterEach(() => {
 });
 
 it("re-reads only the matching Standard summary on a cache-ready definition wake", /** A keyed wake leaves another mounted cacheable query idle. */ async () => {
-  const path = `/datasets/${ID}/leaderboard/groups`;
+  const path = `/custom-benchmarks/${ID}/leaderboard/groups/summary`;
   const [group] = standardGroups.groups;
   let name = group.name;
   const reads: string[] = [];
@@ -208,15 +208,15 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
   mountCacheReaders(<StandardCacheReaders />);
   await screen.findByText(name);
   await screen.findByText("Unrelated dataset");
-  await waitFor(() => expect(streamSubjects()).toContain(PUBLIC_SUBJECT));
+  await waitFor(() => expect(streamSubjects()).toContain(PRIVATE_SUBJECT));
   reads.length = 0;
 
   name = "Renamed Standard comparison";
-  await settleChange([PUBLIC_SUBJECT]);
+  await settleChange([PRIVATE_SUBJECT]);
 
   expect(await screen.findByText(name)).toBeInTheDocument();
-  expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
   expect(reads.filter((read) => read === UNRELATED_PATH), "UNRELATED_CACHEABLE_GETS").toHaveLength(0);
+  expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
 });
 
 it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {
