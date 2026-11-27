@@ -38,6 +38,12 @@ def _counting(asks: list[int], failures: int = 0):
     return start
 
 
+async def _settle(session) -> None:
+    """Commit the fixture with no starter set. The commit's score drain skips its
+    unscored families and marks their datasets before a test counts asks and marks."""
+    await session.commit()
+
+
 async def test_a_committed_mark_registers_its_round_with_no_row_firing(
     session,
     two_publications,  # noqa: F811 (the imported fixture)
@@ -76,6 +82,7 @@ async def test_a_commit_asks_once_however_many_marks_it_wrote(
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
     """Two marking writes in one transaction ask once, and only after the commit."""
+    await _settle(session)
     asks: list[int] = []
     set_round_registry_starter(_counting(asks))
     try:
@@ -112,6 +119,7 @@ async def test_a_released_savepoint_waits_for_the_outer_commit(
     two_publications,  # noqa: F811 (the imported fixture)
 ) -> None:
     """A family's savepoint release is not a commit: the ask goes out with the outer."""
+    await _settle(session)
     asks: list[int] = []
     set_round_registry_starter(_counting(asks))
     try:
@@ -132,6 +140,7 @@ async def test_a_family_no_dataset_pins_marks_nothing_and_asks_nothing(
 ) -> None:
     """A projection of a family outside every dataset writes no mark, so its commit
     starts no pass that would find nothing to register."""
+    await _settle(session)
     count = sa.select(sa.func.count()).select_from(RoundRegistryMark)
     before = await session.scalar(count)
     asks: list[int] = []
@@ -159,6 +168,7 @@ async def test_a_family_a_dataset_pins_asks_at_commit(
         .limit(1)
     )
     assert task is not None
+    await _settle(session)
     asks: list[int] = []
     set_round_registry_starter(_counting(asks))
     try:
