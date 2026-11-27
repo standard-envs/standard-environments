@@ -12,6 +12,7 @@ import { LiveEventsProvider } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { ID, page, row, saved, settings } from "./leaderboard-model-groups.test-support";
@@ -84,13 +85,13 @@ function mountCacheReaders(readers: ReactNode, viewer = VIEWER) {
 
 /** Keep a Standard summary and an unrelated cacheable read mounted together. */
 function StandardCacheReaders() {
-  const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "custom", devUserId: VIEWER });
-  const unrelated = useBenchmarkQuery({
+  useLeaderboardComparison({ benchmarkId: ID, ownerKind: "custom", devUserId: VIEWER });
+  useBenchmarkQuery({
     queryKey: ["datasets", VIEWER, OTHER_OWNER, "leaderboard", "snapshot"],
     queryFn: /** Read a separate dataset's snapshot through the cache wrapper. */ async ({ signal }) =>
       (await fetch(UNRELATED_PATH, { signal })).text(),
   });
-  return <><output>{comparison.selectedGroup?.name}</output><output>{unrelated.data}</output></>;
+  return null;
 }
 
 /** Mount the real readers with a query client, authenticated cache provider and controllable HTTP state. */
@@ -206,16 +207,25 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
     if (target === UNRELATED_PATH) return new Response("Unrelated dataset");
     return jsonResponse(standardPage);
   });
-  mountCacheReaders(<StandardCacheReaders />);
-  await screen.findByText(name);
-  await screen.findByText("Unrelated dataset");
-  await waitFor(() => expect(streamSubjects()).toContain(PRIVATE_SUBJECT));
+  const { client } = mountCacheReaders(<StandardCacheReaders />);
+  const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
+  await waitFor(() => {
+    expect(reads).toContain(path);
+    expect(reads).toContain(UNRELATED_PATH);
+    expect(client.getQueryData(summaryKey)).toMatchObject({ groups: [{ name }] });
+    expect(client.isFetching()).toBe(0);
+    expect(streamSubjects()).toContain(PRIVATE_SUBJECT);
+  });
   reads.length = 0;
 
   name = "Renamed Standard comparison";
   await settleChange([PRIVATE_SUBJECT]);
 
-  expect(await screen.findByText(name)).toBeInTheDocument();
+  await waitFor(() => {
+    expect(reads).toContain(path);
+    expect(client.getQueryData(summaryKey)).toMatchObject({ groups: [{ name }] });
+    expect(client.isFetching()).toBe(0);
+  });
   expect(reads.filter((read) => read === UNRELATED_PATH), "UNRELATED_CACHEABLE_GETS").toHaveLength(0);
   expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
 });
