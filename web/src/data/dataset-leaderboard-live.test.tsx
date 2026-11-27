@@ -9,6 +9,9 @@ import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects }
 import * as datasetApi from "./dataset-client";
 import { useDatasetLeaderboard } from "./hooks";
 
+/** Counts the saved-result cache's clears: the wrapper makes one per pass an event starts. */
+const cacheClear = vi.hoisted(() => vi.fn(async () => {}));
+
 vi.mock("@/lib/benchmark-cache/client", () => ({
   setBenchmarkCache: vi.fn(),
   /** Stand in for the saved-result cache, holding nothing between reads. */
@@ -24,8 +27,8 @@ vi.mock("@/lib/benchmark-cache/client", () => ({
     async get() { return undefined; }
     /** Accept a saved result and drop it. */
     async put() {}
-    /** Drop nothing. */
-    async clear() {}
+    /** Drop nothing, and count the call. */
+    clear = cacheClear;
     /** Mirror the production port cleanup boundary. */
     close() {}
   },
@@ -108,14 +111,16 @@ it("reads both sections again when the dataset's rounds header is built", async 
   expect(completed).toHaveBeenCalledTimes(1);
   expect(progress).toHaveBeenCalledTimes(1);
 
+  cacheClear.mockClear();
   await act(async () => { emitChange(["leaderboard:dataset-1"]); });
 
   await waitFor(() => expect(completed).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(progress).toHaveBeenCalledTimes(2));
-  // One event is one read of each section: let any further pass land, then count again.
+  // One event is one cache pass and one read of each section: let any further pass land, then count.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
   expect(completed).toHaveBeenCalledTimes(2);
   expect(progress).toHaveBeenCalledTimes(2);
+  expect(cacheClear, "RED-WITNESS one cache pass per event").toHaveBeenCalledTimes(1);
 });
 
 it("hears no rounds header while the hook is disabled", async () => {
