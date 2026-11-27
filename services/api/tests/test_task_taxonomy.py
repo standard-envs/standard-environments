@@ -511,7 +511,7 @@ async def test_a_batch_resolves_as_one_call_per_request_does(session, users) -> 
     assert await resolve_taxonomies(session, _requests(), persist=True) == expected
     assert [item.domain for item in expected] == [
         "Finance",
-        "Financee",
+        "financee",  # A new term keeps the raw spelling `_requests` feeds in.
         "Data Ops",
         "Data Ops",
     ]

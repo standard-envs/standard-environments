@@ -89,9 +89,11 @@ async def _publish(
     session: AsyncSession, admin: str, root: Path, count: int, revision: int
 ):  # noqa: ANN202
     """Publish revision *revision* of the varied `count`-task dataset."""
-    validated = await validated_import(
-        write_n_task_fixture(root / "tasks", count, _edit(revision)), root
+    # Each revision is a re-conversion, so it carries its own source revision.
+    fixture = write_n_task_fixture(
+        root / "tasks", count, _edit(revision), source_revision=str(revision) * 64
     )
+    validated = await validated_import(fixture, root)
     publisher = publishing.PostgresDatasetPublisher(
         principal=admin_principal(admin),
         storage=valid_storage(),

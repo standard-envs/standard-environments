@@ -334,12 +334,17 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
 
 
 def write_n_task_fixture(
-    root: Path, count: int, edit: Callable[[int, bytes], bytes] | None = None
+    root: Path,
+    count: int,
+    edit: Callable[[int, bytes], bytes] | None = None,
+    source_revision: str | None = None,
 ) -> CanonicalFixture:
-    """The M1 fixture with `count` members: the original, then copies named
-    `minimal-no-app-2` onward; *edit* rewrites each member's `task.toml` by ordinal."""
+    """The M1 fixture with `count` members, copies named `minimal-no-app-2` onward,
+    at *source_revision*; *edit* rewrites each `task.toml` by ordinal."""
     write_base_fixture(root)
     document = _read_manifest(root)
+    if source_revision is not None:
+        document["dataset"]["source_revision"]["value"] = source_revision
     original = document["tasks"][0]
     source_dir = root / original["bundle_path"]
     members = [original]
