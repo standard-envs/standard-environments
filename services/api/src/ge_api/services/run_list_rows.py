@@ -115,7 +115,8 @@ PARTS = (
     Part("row", ()),
     # Trials a share opens; `live:<job>` once `shared_job` holds for the reader.
     Part("share_part", ("bench:", "bench_owner:", "live:")),
-    # Each trial submitter's own trials; never published for now.
+    # A trial submitter's keyed rewards, derived run fields and preference changes;
+    # Zero publishes only the preference projection.
     Part("submitter_part", ("user:",)),
     # `RunOwnerPart` under `OWNER_KEY`; a reader lays it over for whom `viewer_owns`
     # holds, the submitter or an admin unless the run is private, never by key.

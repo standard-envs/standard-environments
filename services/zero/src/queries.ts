@@ -123,6 +123,13 @@ function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
     ...(passes.size ? [or(cmp('jobId', 'NOT IN', [...passes.values()].flat()),
       ...[...passes].map(([at, ids]) => and(cmp('jobId', 'IN', ids), cmp('computedAt', '>=', at))))] : []))) : rows;
 }
+/** Attach only the preference parts this reader's ordinary and live-share keys open. */
+function withRunPreferences(rows: RunRows, ctx: SyncContext) {
+  return rows.related('preferenceParts', parts => {
+    const preferences = parts.where('hasPreference', true);
+    return ctx.runKeys ? preferences.where('key', 'IN', [...ctx.runKeys, ...[...(ctx.runExtras ?? []), ...(ctx.runPreferenceSources ?? [])].map(id => `live:${id}`)]) : preferences;
+  });
+}
 /** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
   let scoped = rows;
@@ -251,16 +258,16 @@ export const queries = defineQueries({
       // Review finding (a purged rewardless run stays listed until its pass) does not hold as an access leak: the viewer still reads
       // that run (`include_purged` lists it) and its row shows nothing the purge hides, so the lag is that of every stored column.
       if (!args.includePurged) rows = rows.where('purged', false);
-      return pagedRuns(visibleRuns(rows, ctx), args);
+      return withRunPreferences(pagedRuns(visibleRuns(rows, ctx), args), ctx);
     }),
     // Every run in flight, newest first: the in-progress strip's whole content and its count.
     // Review (#2004), shown invalid: a bound here would be a cap, since the strip has no next page, and Code rule 12 admits none
     // without a measured or experienced incident; none is recorded, so every visible run in flight is read (`handler.test.ts`).
     active: defineQuery(runActiveArgs, ({args, ctx}) => {
       const rows = scopedRuns(zql.runList.where('status', 'IN', ['pending', 'running']).where('purged', false), args.scope, ctx);
-      return visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc');
+      return withRunPreferences(visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx);
     }),
     // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.
-    byIds: defineQuery(runByIdsArgs, ({args, ctx}) => visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx)),
+    byIds: defineQuery(runByIdsArgs, ({args, ctx}) => withRunPreferences(visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx), ctx)),
   },
 });

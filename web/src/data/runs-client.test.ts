@@ -817,6 +817,14 @@ describe("runFromZeroRow", () => {
     expect(runFromZeroRow(stored({ can_retry_agent: false }))).toHaveProperty("canRetryAgent", undefined);
   });
 
+  /** An explicit null part clears the row's preference instead of leaving it unchanged. */
+  it("distinguishes an explicit null preference part from no part", () => {
+    const preference = { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1, leading: true };
+    const row = stored({ human_preference: preference });
+    expect(runFromZeroRow(row).humanPreference).toMatchObject({ preferred: 1, leading: true });
+    expect(runFromZeroRow({ ...row, preferenceParts: [{ preference: { human_preference: null } }] }).humanPreference).toBeNull();
+  });
+
   it("refuses a row that is not a run", () => {
     expect(() => runFromZeroRow({ ...stored(), row: { job_id: "no" } })).toThrow();
   });

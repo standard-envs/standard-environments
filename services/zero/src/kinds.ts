@@ -16,6 +16,7 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'own_run_group_list', context: 'ownGroups'},
   // The runs a viewer reads beyond its keys, and the custom benchmarks it may filter runs to; no query names them.
   {kind: 'run_extra', context: 'runExtras'},
+  {kind: 'run_preference_source', context: 'runPreferenceSources'},
   {kind: 'run_benchmark_filter', context: 'runBenchmarkFilters'},
   // Runs with a waiting ask whose stored row the reader must not be served yet (`withheld_runs`), dropped on either path.
   {kind: 'run_withheld', context: 'runWithheld'},

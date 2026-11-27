@@ -37,7 +37,7 @@ from ge_api.services.run_list_rows import (
 from ge_api.services.run_visibility import (
     run_family,
     task_graded_counts,
-    viewer_run_extras,
+    viewer_run_grants,
     viewer_run_keys,
     withheld_runs,
 )
@@ -66,28 +66,32 @@ _CARRIED = ("job_id", "row", "shape", "submitted_by", "submitted_at", "status_ra
 
 
 class Viewer(NamedTuple):
-    """A reader of stored runs: who, the keys its rows and parts unlock by, and the runs
-    it shares only through `shared_job`'s per-reader check (`viewer_run_extras`)."""
+    """A reader's row keys, live-shared runs, and preference-only part keys."""
 
     principal: Principal | None
     keys: list[str]
     live: list[UUID]
+    preference_keys: Sequence[str] = ()
 
     @property
     def part_keys(self) -> list[str]:
         """The keys a part is stored under that this reader holds, and a `live:` key for
         each live share."""
+        # Review finding (preference-only key unlocks other fields) shown invalid:
+        # the real regrade writer's source-only part holds only human_preference.
         prefixes = tuple(prefix for part in PARTS for prefix in part.keys)
         return [
             *(key for key in self.keys if key.startswith(prefixes)),
             *(f"live:{job_id}" for job_id in self.live),
+            *self.preference_keys,
         ]
 
 
 async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
-    """The keys *principal* holds and the live-checked runs it reads beyond them."""
+    """The reader's row keys, live run grants, and preference-only part grants."""
     keys = await viewer_run_keys(session, principal)
-    return Viewer(principal, keys, await viewer_run_extras(session, principal))
+    extras, preference_keys = await viewer_run_grants(session, principal)
+    return Viewer(principal, keys, extras, preference_keys)
 
 
 def _has_key(keys: Sequence[str]) -> sa.ColumnElement[bool]:
@@ -111,7 +115,9 @@ def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bo
     """`list_runs`' visibility and filters over the stored columns and keys, less the
     asked runs no stored row serves this viewer yet (`withheld_runs`)."""
     # NOT IN over the primary key: `withheld_runs` is uncorrelated, over its own rows.
-    withheld = withheld_runs(viewer.principal, viewer.keys, viewer.live)
+    withheld = withheld_runs(
+        viewer.principal, viewer.keys, viewer.live, viewer.preference_keys
+    )
     where = [_readable(viewer), RunListRow.job_id.not_in(withheld)]
     if filters.graded_only:
         where.append(RunListRow.graded.is_(True))

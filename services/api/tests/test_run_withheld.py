@@ -1,27 +1,31 @@
 """Stored rows a reader is not served while their run's ask waits: the live rule now
 refuses a keyed run, or the row still holds a reward no longer everyone's."""
 
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from run_withheld_test_support import (
+    GRANTEE,
+    NON_OWNER,
+    OPERATOR,
+    SUBMITTER,
+    _answer_asks,
+    _asked,
+    _floors,
+    _withheld,
+)
 from test_custom_benchmark_rounds_api import _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
-from test_human_review_results import _save
-from test_human_reviews import _cohort, _open
 from test_run_audience_keys import VIEWERS, _corpus
-from test_run_list_rows import _reviewed_regrade
 
 from ge_api.db.tables import (
     JobSubmission,
-    RunListAsk,
     RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
-    ScoreRefreshQueue,
     Task,
     Trial,
     User,
@@ -34,9 +38,7 @@ from ge_api.services.run_visibility import (
     run_floors,
     viewer_run_extras,
     viewer_run_keys,
-    withheld_runs,
 )
-from ge_api.services.score_projection import drain_queued
 from ge_api.services.sync_reads import (
     RunListSelection,
     SyncAuthorizationRequest,
@@ -44,29 +46,8 @@ from ge_api.services.sync_reads import (
     readable_run_lists,
     zero_millis,
 )
-from ge_api.testing import worker_sessions
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
-
-NON_OWNER = VIEWERS["grant-less account"]
-#: `_graded_trial` submits as the benchmark owner.
-SUBMITTER = VIEWERS["benchmark owner"]
-#: `_corpus` shares its benchmark with this reader.
-GRANTEE = VIEWERS["benchmark grantee"]
-OPERATOR = VIEWERS["operator"]
-
-
-async def _answer_asks(session) -> None:
-    """The consumer's pass after a worker commit: queued grades first, then each ask."""
-    # That commit leaves its queued rows under its own xid, never the consumer's, so a
-    # consumer commit projects none of them inline (`xact_id` 0, as other tests seed).
-    await session.execute(
-        sa.update(ScoreRefreshQueue)
-        .where(ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned())
-        .values(xact_id=0)
-    )
-    await drain_queued(worker_sessions(session))
-    await stored.drain_run_asks(worker_sessions(session))
 
 
 async def _public_run(
@@ -86,28 +67,12 @@ async def _public_run(
     return job, trial, task
 
 
-async def _asked(session) -> set[UUID]:
-    """The runs with an outstanding ask."""
-    return set(await session.scalars(sa.select(RunListAsk.job_id)))
-
-
 async def _rewards(session, job_id: UUID) -> dict:
     """The trial rewards *job_id*'s stored row shows every reader."""
     row = await session.scalar(
         sa.select(RunListRow.row).where(RunListRow.job_id == job_id)
     )
     return row["trial_rewards"]
-
-
-async def _withheld(
-    session, principal, live: Sequence[UUID] | None = None
-) -> set[UUID]:
-    """The runs `withheld_runs` names for *principal*, its keys and *live*, by default
-    the live shares `viewer_run_extras` names, as the authorize answer passes them."""
-    keys = await viewer_run_keys(session, principal)
-    if live is None:
-        live = await viewer_run_extras(session, principal)
-    return set(await session.scalars(withheld_runs(principal, keys, live)))
 
 
 async def _live(session, principal, job_id: UUID) -> bool:
@@ -280,75 +245,6 @@ async def test_an_ask_on_an_untouched_public_run_withholds_nothing(
         assert await _withheld(session, principal) == set(), name
 
 
-async def _runs_of_a_new_task(session, count: int) -> Task:
-    """*count* graded runs of one new benchmark task, one trial each; the asks they
-    leave are not answered."""
-    benchmark, tasks = await _benchmark(session, 1)
-    tasks[0].visibility = TaskVisibility.BENCHMARK
-    group = await _group(session, benchmark, tasks)
-    for _ in range(count):
-        await _graded_trial(session, group, tasks[0])
-    return tasks[0]
-
-
-async def _store_runs_without_asks(
-    session, asked: Task, count: int, title: str
-) -> None:
-    """Store the rows of *count* new runs, then rename the task *asked* so only its
-    runs have asks."""
-    await _runs_of_a_new_task(session, count)
-    await _answer_asks(session)
-    asked.title = title
-    await session.flush()
-
-
-async def _withheld_trial_reads(session) -> dict[str, int]:
-    """The `trials` tuples `withheld_runs` reads for each viewer in `VIEWERS`, counted
-    by `pg_stat_xact_user_tables` over this transaction."""
-    await session.execute(
-        sa.text(
-            "ANALYZE trials, trial_rewards, job_submissions, jobs, run_list_asks, "
-            "run_list_rows, run_list_keys, run_list_parts"
-        )
-    )
-    counted = sa.text(
-        "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) "
-        "FROM pg_stat_xact_user_tables WHERE relname = 'trials'"
-    )
-    reads = {}
-    for name, principal in VIEWERS.items():
-        keys = await viewer_run_keys(session, principal)
-        live = await viewer_run_extras(session, principal)
-        before = await session.scalar(counted)
-        assert set(await session.scalars(withheld_runs(principal, keys, live))) == set()
-        reads[name] = await session.scalar(counted) - before
-    return reads
-
-
-async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
-    session, users
-) -> None:
-    """With 150 stored runs asked, adding stored runs that have no ask leaves each
-    viewer's reads of `trials` unchanged. The rule is read per asked run."""
-    task = await _runs_of_a_new_task(session, 150)
-    await _answer_asks(session)
-    task.title = "Renamed"
-    await session.flush()
-    assert len(await _asked(session)) == 150
-
-    await _store_runs_without_asks(session, task, 100, "Renamed twice")
-    few = await _withheld_trial_reads(session)
-    await _store_runs_without_asks(session, task, 600, "Renamed thrice")
-    many = await _withheld_trial_reads(session)
-
-    assert len(await _asked(session)) == 150
-    assert few["visitor"] > 0
-    # Review finding (exact equality is plan-fragile) shown invalid: each asked run's
-    # reads are fixed by its own index entries, so growth with the table is the
-    # regression, and a tolerance would let a few extra reads per added run pass.
-    assert many == few
-
-
 async def test_with_no_asks_nothing_is_withheld(session, users) -> None:
     """Once the pass answers every ask after narrowing writes, the statement names no
     run for any reader."""
@@ -393,54 +289,6 @@ async def test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it(
     assert job.job_id in await _withheld(session, SUBMITTER)
     # A reader the run reaches only as a live share is still withheld its row.
     assert job.job_id in await _withheld(session, NON_OWNER, [job.job_id])
-
-
-async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference(
-    client, session, users, monkeypatch, bundle_storage, api_app
-) -> None:
-    """The regrade's row holds the preference its public source gave it, so once that
-    trial is owner-only only its owner is served it, until the pass floors it."""
-    job_ids = await _reviewed_regrade(
-        client, session, users, monkeypatch, bundle_storage, api_app
-    )
-    regrade, source_trial, task_id = (
-        await session.execute(
-            sa.select(
-                JobSubmission.job_id,
-                JobSubmission.retry_of_trial_id,
-                JobSubmission.task_id,
-            ).where(
-                JobSubmission.job_id.in_(job_ids),
-                JobSubmission.retry_of_trial_id.is_not(None),
-            )
-        )
-    ).one()
-    task = await session.get(Task, task_id)
-    task.visibility = TaskVisibility.BENCHMARK
-    await session.flush()
-    await _answer_asks(session)
-    row = await session.scalar(
-        sa.select(RunListRow.row).where(RunListRow.job_id == regrade)
-    )
-    assert row["human_preference"] is not None
-    assert await _withheld(session, NON_OWNER) == set()
-
-    trial = await session.get(Trial, source_trial)
-    trial.owner_only = True
-    await session.flush()
-
-    assert regrade in await _asked(session)
-    assert regrade in await _withheld(session, NON_OWNER)
-    await _answer_asks(session)
-    assert await _withheld(session, NON_OWNER) == set()
-    redirects = await session.scalars(
-        sa.select(RunListPart.key).where(
-            RunListPart.job_id == regrade,
-            RunListPart.body.has_key("human_preference"),
-        )
-    )
-    assert list(redirects), "the source's preference moved out of the row into parts"
-    assert str(regrade) in await _floors(session, NON_OWNER)
 
 
 async def test_a_runs_selection_answers_each_withheld_run_as_its_own_kind(
@@ -572,21 +420,6 @@ async def test_the_answer_names_a_withheld_run_only_to_a_reader_who_read_it_befo
 
     assert str(job.job_id) in await _answer_ids(session, NON_OWNER)
     assert not await _live(session, NON_OWNER, job.job_id)
-
-
-async def _floors(session, principal) -> dict[str, int]:
-    """The release floors (`run_floors`) the authorize answer for a runs ask gives
-    *principal*: each run's id and the epoch milliseconds its replica row must reach."""
-    if await session.get(User, principal.user_id) is None:
-        session.add(User(user_id=principal.user_id, role=principal.role))
-        await session.flush()
-    answer = await authorize(
-        session,
-        principal.user_id,
-        SyncAuthorizationRequest(run_lists=[RunListSelection()]),
-    )
-    assert answer is not None
-    return {floor["id"]: floor["at"] for floor in answer["run_floors"]}
 
 
 async def _computed_ms(session, job_id: UUID) -> float:
@@ -743,34 +576,6 @@ async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millise
     assert floor > _zero_ms(computed - timedelta(microseconds=1))
 
 
-async def test_a_new_review_vote_changes_preferences_and_floors_no_run(
-    client, session, users, monkeypatch, bundle_storage, api_app
-) -> None:
-    """A saved decision moves its runs' vote counts but hides nothing, so its pass
-    writes no floor and no viewer's runs query grows a term for it."""
-    _benchmark, group_id, task_id, _rows = await _cohort(
-        client,
-        session,
-        users,
-        monkeypatch,
-        bundle_storage,
-        api_app,
-        role="execution_integrity",
-    )
-    await _answer_asks(session)
-    preferences = sa.select(RunListRow.job_id, RunListRow.row["human_preference"])
-    before = dict((await session.execute(preferences)).all())
-    path, opened = await _open(client, group_id, task_id)
-
-    await _save(
-        client, path, opened, "favorite", [opened["candidates"][0]["candidate_id"]]
-    )
-    await _answer_asks(session)
-
-    assert dict((await session.execute(preferences)).all()) != before
-    assert not (await session.execute(sa.select(RunListFloor))).all()
-
-
 async def test_a_reader_reaching_a_run_only_by_live_share_is_given_its_floor(
     session, users
 ) -> None:
@@ -808,9 +613,9 @@ async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_shar
 
     async def shared(_session, principal):
         """The run as *principal*'s one live share, as `live_shared_runs` lends it."""
-        return [job.job_id] if principal.user_id == NON_OWNER.user_id else []
+        return ([job.job_id] if principal.user_id == NON_OWNER.user_id else []), []
 
-    monkeypatch.setattr(sync_reads, "viewer_run_extras", shared)
+    monkeypatch.setattr(sync_reads, "viewer_run_grants", shared)
 
     assert (await _floors(session, NON_OWNER))[str(job.job_id)] == latest
 

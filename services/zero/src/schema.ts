@@ -94,18 +94,26 @@ const runList = table('runList').from('run_list_rows').columns({
 const runListKeys = table('runListKeys').from('run_list_keys').columns({
   jobId: string().from('job_id'), key: string(),
 }).primaryKey('jobId', 'key');
+// Only the generated preference projection is published; the part body stays private.
+// Review note (2026-11-26): PostgreSQL 18 publishes generated columns named in the
+// column list regardless of publish_generated_columns; a connected Zero walk confirmed
+// both the initial copy and a later update. https://www.postgresql.org/docs/18/logical-replication-col-lists.html
+const runListParts = table('runListParts').from('run_list_parts').columns({
+  jobId: string().from('job_id'), part: string(), key: string(), hasPreference: boolean().from('has_preference'), preference: json().optional(),
+}).primaryKey('jobId', 'part', 'key');
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
+  preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, runList, runListKeys, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [trialDisplayRelations, runListRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
-  runKeys?: string[]; runExtras?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]; runFloors?: RunFloor[]};
+  runKeys?: string[]; runExtras?: string[]; runPreferenceSources?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]; runFloors?: RunFloor[]};
 /** A run its replica row may serve only once computed at or after `at` (epoch ms), the pass that narrowed it. */
 export type RunFloor = {id: string; at: number};
 export const zql = createBuilder(schema);

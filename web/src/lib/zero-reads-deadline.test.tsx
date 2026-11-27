@@ -68,6 +68,26 @@ const deadlineCase = (row: keyof typeof DEADLINE_CASES, run: () => Promise<void>
 /** A test of one table row, run once for each of the three reads. */
 const deadlineCaseEach = (row: keyof typeof DEADLINE_CASES, run: (read: (typeof READS)[number]) => Promise<void>) => { covered.add(row); it.each(READS)(`row ${row}: ${DEADLINE_CASES[row]} ($name)`, run); };
 
+/** A run window retains preference parts as the replica sends updates. */
+it("keeps a run window's preference part as the replica updates it", async () => {
+  slowReplica();
+  try {
+    /** Show the parts on the run the real row picker delivers. */
+    function Probe() {
+      const rows = useZeroRunList({ scope: {} }, true);
+      return <span data-testid="preferences">{Array.isArray(rows) ? JSON.stringify(rows[0]?.preferenceParts) : "waiting"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0]([{ ...runRow("a1"), preferenceParts: [{ preference: { human_preference: { preferred_count: 2 } } }] }], "complete"));
+    expect(screen.getByTestId("preferences")).toHaveTextContent('"preferred_count":2');
+    act(() => sync.listeners[0]([{ ...runRow("a1"), preferenceParts: [{ preference: { human_preference: null } }] }], "complete"));
+    expect(screen.getByTestId("preferences")).toHaveTextContent('"human_preference":null');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 deadlineCase("3", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

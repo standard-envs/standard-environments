@@ -1,0 +1,161 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:36.625492Z"
+  kind: reread
+  status: pass
+  method: "Read the edited run-list passages against run_list_rows.py, the generated-column migration, Zero schema and queries, web row mapping, and the local before and after walks; did not re-read the rest of either note."
+  details: "The replica publishes only authorized preference projections and applies them to run rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:36.625492Z"
+  kind: reread
+  status: pass
+  method: "Read the edited run-list passages against run_list_rows.py, the generated-column migration, Zero schema and queries, web row mapping, and the local before and after walks; did not re-read the rest of either note."
+  details: "The replica publishes only authorized preference projections and applies them to run rows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:48.264410Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs guide block and documentation-authoring overview; the run-outcome execution-integrity paragraph; the WorkOS benchmark read boundary; the live-events Runs paragraph; and prepared-display-reads Zero paragraph against the changed code. Other passages were not re-read."
+  details: "The Runs guide and Zero row mapping describe viewer-readable preferences; identity, event subjects and editor behavior stay unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:48.264410Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs guide block and documentation-authoring overview; the run-outcome execution-integrity paragraph; the WorkOS benchmark read boundary; the live-events Runs paragraph; and prepared-display-reads Zero paragraph against the changed code. Other passages were not re-read."
+  details: "The Runs guide and Zero row mapping describe viewer-readable preferences; identity, event subjects and editor behavior stay unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:48.264410Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs guide block and documentation-authoring overview; the run-outcome execution-integrity paragraph; the WorkOS benchmark read boundary; the live-events Runs paragraph; and prepared-display-reads Zero paragraph against the changed code. Other passages were not re-read."
+  details: "The Runs guide and Zero row mapping describe viewer-readable preferences; identity, event subjects and editor behavior stay unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:48.264410Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs guide block and documentation-authoring overview; the run-outcome execution-integrity paragraph; the WorkOS benchmark read boundary; the live-events Runs paragraph; and prepared-display-reads Zero paragraph against the changed code. Other passages were not re-read."
+  details: "The Runs guide and Zero row mapping describe viewer-readable preferences; identity, event subjects and editor behavior stay unchanged."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:48.264410Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs guide block and documentation-authoring overview; the run-outcome execution-integrity paragraph; the WorkOS benchmark read boundary; the live-events Runs paragraph; and prepared-display-reads Zero paragraph against the changed code. Other passages were not re-read."
+  details: "The Runs guide and Zero row mapping describe viewer-readable preferences; identity, event subjects and editor behavior stay unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:57.511740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for human preference, run_list_parts, runs.list, runs.byIds and runs.active after the run-submission and Zero notes changed; the rest of each note was not read."
+  details: "Dependency-only: preference projection changes neither campaign, task QA, artifact preparation, worker, Temporal nor Zero comparison behavior described here."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:57.511740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for human preference, run_list_parts, runs.list, runs.byIds and runs.active after the run-submission and Zero notes changed; the rest of each note was not read."
+  details: "Dependency-only: preference projection changes neither campaign, task QA, artifact preparation, worker, Temporal nor Zero comparison behavior described here."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:57.511740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for human preference, run_list_parts, runs.list, runs.byIds and runs.active after the run-submission and Zero notes changed; the rest of each note was not read."
+  details: "Dependency-only: preference projection changes neither campaign, task QA, artifact preparation, worker, Temporal nor Zero comparison behavior described here."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:57.511740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for human preference, run_list_parts, runs.list, runs.byIds and runs.active after the run-submission and Zero notes changed; the rest of each note was not read."
+  details: "Dependency-only: preference projection changes neither campaign, task QA, artifact preparation, worker, Temporal nor Zero comparison behavior described here."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:57.511740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for human preference, run_list_parts, runs.list, runs.byIds and runs.active after the run-submission and Zero notes changed; the rest of each note was not read."
+  details: "Dependency-only: preference projection changes neither campaign, task QA, artifact preparation, worker, Temporal nor Zero comparison behavior described here."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:06:57.511740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for human preference, run_list_parts, runs.list, runs.byIds and runs.active after the run-submission and Zero notes changed; the rest of each note was not read."
+  details: "Dependency-only: preference projection changes neither campaign, task QA, artifact preparation, worker, Temporal nor Zero comparison behavior described here."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:31:19.418022Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-run, withholding and Zero runs passages against run_list_reads.py, run_visibility.py, sync_reads.py, the migration, Zero queries and the batched-query page walks; did not re-read the rest of either note."
+  details: "Preference projections are keyed by the live source grant; stale source preferences are withheld, and live source and run grants share one statement."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:31:19.418022Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-run, withholding and Zero runs passages against run_list_reads.py, run_visibility.py, sync_reads.py, the migration, Zero queries and the batched-query page walks; did not re-read the rest of either note."
+  details: "Preference projections are keyed by the live source grant; stale source preferences are withheld, and live source and run grants share one statement."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:35:23.341522Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed run-list, withholding and Zero passages against run_list_reads.py, run_visibility.py, sync_reads.py, the migration, Zero queries and the batched-query page walks; did not re-read the remaining passages."
+  details: "Live source keys and listed live runs share a read; authorized preference parts are withheld on source revocation and floored until the replica catches up."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-26T22:35:23.341522Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed run-list, withholding and Zero passages against run_list_reads.py, run_visibility.py, sync_reads.py, the migration, Zero queries and the batched-query page walks; did not re-read the remaining passages."
+  details: "Live source keys and listed live runs share a read; authorized preference parts are withheld on source revocation and floored until the replica catches up."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane5"
+  at: "2026-11-26T23:56:14.799599Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed preference projection, source-grant and withholding passages against the migration, run_visibility.py, run_list_reads.py, sync_reads.py and Zero queries; did not re-read the remaining passages."
+  details: "One ALTER backfills preference columns. Part-only source grants stay separate from row keys, and candidates come from live rows and preference parts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-26T23:56:14.799599Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed preference projection, source-grant and withholding passages against the migration, run_visibility.py, run_list_reads.py, sync_reads.py and Zero queries; did not re-read the remaining passages."
+  details: "One ALTER backfills preference columns. Part-only source grants stay separate from row keys, and candidates come from live rows and preference parts."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane5"
+  at: "2026-11-27T00:06:32.679819Z"
+  kind: reread
+  status: unknown
+  method: "Searched the Skill2Env note for migration, schema, and backfill, and compared its retirement and generated-origin passages with the new run-part migration test; did not re-read the remaining passages."
+  details: "The test adds run-part preference backfill coverage and does not change Skill2Env migration behavior.\nRetraction: Retract reread: only targeted searches were performed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane5"
+  at: "2026-11-27T01:37:52.745298Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env note for migration, schema and backfill, including its retirement and generated-origin passages; did not re-read the rest."
+  details: "Run-part preference tests do not change Skill2Env behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/lane5"
+  at: "2026-11-27T15:28:27.584093Z"
+  kind: reread
+  status: pass
+  method: "Read the shared lineage and stored-key paragraphs against benchmark_access.shared_job and the shared-job walk tests; did not re-read the rest of the note."
+  details: "The fenced source-trial lookup keeps the same shared lineage and pinned-version visibility decisions."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-27T16:29:04.955660Z"
+  kind: reread
+  status: pass
+  method: "Read the edited run-list and fallback sentences against runFromZeroRow, withLiveRows and the preference hook tests; did not re-read the rest of the note."
+  details: "Zero windows use the viewer-authorized preference part; search retains the REST preference until its next re-read."

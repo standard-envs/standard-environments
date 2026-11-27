@@ -538,6 +538,14 @@ function requireOpenTo(ast: QueryAST, keys: string[], extras: string[], withheld
   requireScalar(ast, 'job_id', 'NOT IN', withheld);
 }
 
+/** A preference-only grant attaches its part without granting the source run. */
+test('a preference-source grant reaches parts without opening a run', async () => {
+  const {asts: [ast]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: [taskId]}}],
+    {allowed: [{kind: 'run_preference_source', id: deniedId}], run_keys: ['audience:public']});
+  requireOpenTo(ast, ['audience:public'], []);
+  assert.ok(JSON.stringify(ast).includes(`live:${deniedId}`));
+});
+
 /** One endpoint round trip per batch, so a page's three runs queries cost one authorization. */
 test('a batch of runs queries makes one authorization call, naming each custom benchmark once', async () => {
   const {calls, asts} = await runsAsts([{name: 'runs.list', args: {scope: {customBenchmarkId: benchmarkId}}},

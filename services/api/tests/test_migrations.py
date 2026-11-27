@@ -30,6 +30,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from ge_api.db.migration_retry import MIGRATION_LOCK_TIMEOUT_SECONDS
 from ge_api.db.schema_revision import alembic_head
@@ -43,6 +44,107 @@ def _alembic_config(database_url: str) -> Config:
     config.set_main_option("sqlalchemy.url", sync_url)
     config.cmd_opts = Namespace(x=[f"url={sync_url}"])
     return config
+
+
+def test_preference_projection_backfills_existing_parts_in_one_rewrite(
+    migrated_database: str,
+) -> None:
+    """One rewrite preserves missing, null and valued preferences on upgrade."""
+    config = _alembic_config(migrated_database)
+    revision = ScriptDirectory.from_config(config).get_revision("e91a76c4b2d8")
+    assert revision is not None and isinstance(revision.down_revision, str)
+    command.downgrade(config, revision.down_revision)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    job_id = uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO job_submissions "
+                "(job_id, kind, status, environment, harbor_job_config) "
+                "VALUES (:id, 'harbor_run', 'pending', 'docker', '{}')"
+            ),
+            {"id": job_id},
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO run_list_rows (job_id, row, submitted_at, status, "
+                "status_rank, has_reward, grouped, graded, purged, live_check, "
+                "search_text, search_fields, digest, shape) VALUES (:id, '{}', now(), "
+                "'pending', 0, false, false, false, false, false, '', '{}', '', '')"
+            ),
+            {"id": job_id},
+        )
+        for key, body in [
+            ("bench:00000000-0000-4000-8000-000000000001", {"trial_rewards": {}}),
+            ("bench:00000000-0000-4000-8000-000000000002", {"human_preference": None}),
+            (
+                "live:00000000-0000-4000-8000-000000000003",
+                {
+                    "human_preference": {
+                        "machine_result_role": "execution_integrity",
+                        "review_enabled": True,
+                        "preferred_count": 1,
+                        "decided_count": 1,
+                        "leading": True,
+                    },
+                    "trial_rewards": {},
+                },
+            ),
+        ]:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_list_parts (job_id, part, key, body) "
+                    "VALUES (:id, 'share_part', :key, CAST(:body AS jsonb))"
+                ),
+                {"id": job_id, "key": key, "body": json.dumps(body)},
+            )
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        """Keep SQL sent by the upgrade for the rewrite assertion."""
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        command.upgrade(config, "head")
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+    with engine.connect() as connection:
+        rows = connection.execute(
+            sa.text(
+                "SELECT key, has_preference, preference FROM run_list_parts "
+                "WHERE job_id = :id ORDER BY key"
+            ),
+            {"id": job_id},
+        ).all()
+    engine.dispose()
+    assert rows == [
+        ("bench:00000000-0000-4000-8000-000000000001", False, None),
+        (
+            "bench:00000000-0000-4000-8000-000000000002",
+            True,
+            {"human_preference": None},
+        ),
+        (
+            "live:00000000-0000-4000-8000-000000000003",
+            True,
+            {
+                "human_preference": {
+                    "machine_result_role": "execution_integrity",
+                    "review_enabled": True,
+                    "preferred_count": 1,
+                    "decided_count": 1,
+                    "leading": True,
+                }
+            },
+        ),
+    ]
+    additions = [
+        statement
+        for statement in statements
+        if re.search(r"ALTER TABLE\s+run_list_parts\s+ADD", statement, re.I)
+    ]
+    assert len(additions) == 1
 
 
 def test_migration_round_trips(migrated_database: str) -> None:

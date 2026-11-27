@@ -249,7 +249,15 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
         .cte(recursive=True, nesting=True)
     )
     parent = aliased(JobSubmission)
-    source_trial = aliased(Trial)
+    # Keep each recursive lineage step's source lookup on its trial id, instead of
+    # hashing every trial when the planner chooses a set-based join.
+    source_trial = (
+        sa.select(Trial.job_id, Trial.task_id)
+        .where(Trial.trial_id == chain.c.retry_of_trial_id)
+        .correlate(chain)
+        .offset(0)
+        .lateral("shared_source_trial")
+    )
     readable_task = (
         sa.select(1)
         .where(Task.task_id == chain.c.task_id, visible_to(principal))
@@ -265,9 +273,9 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
             parent.retry_of_trial_id,
         )
         .select_from(chain)
-        .outerjoin(source_trial, source_trial.trial_id == chain.c.retry_of_trial_id)
-        .join(parent, lineage_parent(chain.c, parent, source_trial))
-        .where(sa.or_(same_task_step(chain.c, parent, source_trial), readable_task))
+        .outerjoin(source_trial, sa.true())
+        .join(parent, lineage_parent(chain.c, parent, source_trial.c))
+        .where(sa.or_(same_task_step(chain.c, parent, source_trial.c), readable_task))
     )
     # `start` is a separate row so Postgres can answer one job by its key, or many
     # jobs from one set built from the few jobs that name a parent.

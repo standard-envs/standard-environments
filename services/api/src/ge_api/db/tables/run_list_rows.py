@@ -101,7 +101,14 @@ class RunListPart(Base):
     since a filtering reader shares rows, never columns (`run_list_rows.PARTS`)."""
 
     __tablename__ = "run_list_parts"
-    __table_args__ = (sa.Index("ix_run_list_parts_key", "key", "job_id"),)
+    __table_args__ = (
+        sa.Index("ix_run_list_parts_key", "key", "job_id"),
+        sa.Index(
+            "ix_run_list_parts_preference_key",
+            "key",
+            postgresql_where=sa.text("has_preference IS TRUE"),
+        ),
+    )
 
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
@@ -112,6 +119,19 @@ class RunListPart(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: The `RunRead` fields this key changes, laid over `row`.
     body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: Only the preference is published; the body may hold restricted rewards.
+    has_preference: Mapped[bool] = mapped_column(
+        sa.Boolean, sa.Computed("body ? 'human_preference'", persisted=True)
+    )
+    preference: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        sa.Computed(
+            "CASE WHEN body ? 'human_preference' THEN "
+            "jsonb_set('{}'::jsonb, '{human_preference}', "
+            "body -> 'human_preference') END",
+            persisted=True,
+        ),
+    )
 
 
 class RunListState(Base):

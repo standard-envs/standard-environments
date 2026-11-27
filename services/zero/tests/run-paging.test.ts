@@ -17,20 +17,59 @@ const job = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0'
 const TASK = 'fedcba00-0000-4000-8000-000000000001', DATASET = 'fedcba00-0000-4000-8000-000000000002', BENCHMARK = 'fedcba00-0000-4000-8000-000000000003';
 
 /** An in-memory replica of the two run tables under the schema's own names, holding RUNS and their keys, the *running* ones in flight, each row computed at *computed* (else 0). */
-function replica(running: number[] = [], computed: Record<number, number> = {}): QueryDelegate {
+function replica(running: number[] = [], computed: Record<number, number> = {}, hidden: number[] = []): QueryDelegate {
   const db = new Database(silent, ':memory:');
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
+  db.exec('CREATE TABLE "runListParts" ("jobId" TEXT, "part" TEXT, "key" TEXT, "hasPreference" INTEGER, "preference" TEXT, PRIMARY KEY ("jobId", "part", "key"))');
   for (const [n, reward] of RUNS) {
     db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, ?)`)
       .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null, computed[n] ?? 0);
-    for (const key of ['audience:public', ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
+    for (const key of [...(hidden.includes(n) ? [] : ['audience:public']), ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     }
   }
+  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'submitter_part', 'user:alice', 1, JSON.stringify({human_preference: {preferred_count: 2}}));
+  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'submitter_part', 'user:bob', 1, JSON.stringify({human_preference: null}));
+  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'share_part', `live:${job(4)}`, 1, JSON.stringify({human_preference: {preferred_count: 7}}));
+  db.prepare('INSERT INTO "runListParts" VALUES (?, ?, ?, ?, ?)').run(job(1), 'evidence_part', 'audience:evidence', 0, null);
   return new QueryDelegate(silent, db, schema);
 }
+
+/** Each run query returns only the viewer's preference, including explicit nulls. */
+test('runs queries return only the viewer\'s preference parts, including an explicit null', async () => {
+  const delegate = replica([1]);
+  for (const [name, args] of [['runs.list', {}], ['runs.active', {}], ['runs.byIds', {jobIds: [job(1)]}]] as const) {
+    for (const [user, expected] of [['alice', {preferred_count: 2}], ['bob', null]] as const) {
+      const context = {userId: user, runKeys: ['audience:public', `user:${user}`], runExtras: []};
+      const rows = await delegate.run(mustGetQuery(queries, name).fn({args: args as any, ctx: context as any}) as any) as any[];
+      const row = rows.find(item => item.jobId === job(1));
+      assert.deepEqual(row.preferenceParts?.map((part: any) => part.preference), [{human_preference: expected}], `${name} for ${user}`);
+    }
+  }
+});
+
+/** A live source grant opens its preference only while the grant remains. */
+test('a live source grant opens its preference and removing the grant closes it', async () => {
+  const delegate = replica();
+  /** The delivered preference parts for a reader with these live-source grants. */
+  const read = async (extras: string[]) => {
+    const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1)]}, ctx: {userId: 'u', runKeys: ['audience:public'], runExtras: extras}}) as any) as any[];
+    return rows[0].preferenceParts.map((part: any) => part.preference);
+  };
+  assert.deepEqual(await read([job(4)]), [{human_preference: {preferred_count: 7}}]);
+  assert.deepEqual(await read([]), []);
+});
+
+/** A preference-only source grant does not open the source run itself. */
+test('a preference-source grant opens only its part, not a run', async () => {
+  const delegate = replica([], {}, [4]);
+  const context = {userId: 'u', runKeys: ['audience:public'], runExtras: [], runPreferenceSources: [job(4)]};
+  const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1), job(4)]}, ctx: context}) as any) as any[];
+  assert.deepEqual(rows.map(row => row.jobId), [job(1)]);
+  assert.deepEqual(rows[0].preferenceParts.map((part: any) => part.preference), [{human_preference: {preferred_count: 7}}]);
+});
 
 /** The listed runs a `runs.list` query returns on the replica, as {id, cursor} pairs in order. */
 async function listed(delegate: QueryDelegate, args: unknown, context: object = ctx) {

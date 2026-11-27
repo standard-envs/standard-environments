@@ -333,14 +333,52 @@ async def viewer_run_extras(
 ) -> list[UUID]:
     """The listed jobs *principal* reads beyond its keys (`live_shared_runs`, stored);
     a visitor and an operator have none, since their keys decide every run."""
+    extras, _preference_keys = await viewer_run_grants(session, principal)
+    return extras
+
+
+async def viewer_run_grants(
+    session: AsyncSession, principal: Principal | None
+) -> tuple[list[UUID], list[str]]:
+    """The viewer's live-shared listed runs and the live keys of preference sources."""
     if principal is None or principal.is_admin:
-        return []
-    return sorted(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                live_shared_runs(principal, stored=True)
-            )
+        return [], []
+    listed = JobSubmission.job_id.in_(stored_live_checks())
+    preference = (
+        sa.exists()
+        .where(
+            RunListPart.key
+            == sa.literal("live:") + sa.cast(JobSubmission.job_id, sa.Text),
+            RunListPart.has_preference.is_(True),
         )
+        .correlate(JobSubmission)
+    )
+    # Source keys are written from UUIDs by `_shares`. Ignore malformed old keys
+    # rather than casting them before the publisher can replace the part.
+    source_key = RunListPart.key.op("~")(
+        r"^live:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    source_id = sa.case(
+        (source_key, sa.cast(sa.func.substr(RunListPart.key, 6), sa.Uuid)),
+        else_=None,
+    )
+    candidates = sa.union(
+        stored_live_checks(),
+        sa.select(source_id).where(RunListPart.has_preference.is_(True), source_key),
+    )
+    rows = await session.execute(
+        sa.select(JobSubmission.job_id, listed, preference).where(
+            JobSubmission.job_id.in_(candidates),
+            AUDIENCES["evidence"](),
+            shared_job(principal, JobSubmission.job_id),
+        )
+    )
+    values = list(rows)
+    return (
+        sorted(job_id for job_id, is_listed, _ in values if is_listed),
+        sorted(
+            f"live:{job_id}" for job_id, _, has_preference in values if has_preference
+        ),
     )
 
 
@@ -486,10 +524,15 @@ async def task_graded_counts(
 
 
 def withheld_runs(
-    principal: Principal | None, keys: Sequence[str], live: Sequence[UUID]
+    principal: Principal | None,
+    keys: Sequence[str],
+    live: Sequence[UUID],
+    preference_keys: Sequence[str] = (),
 ) -> sa.Select:
-    """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
-    pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
+    """Asked runs withheld until the pass: a refused run, a narrowed reward, or an
+    unlocked preference whose source the reader can no longer read."""
+    # Review finding (no production caller) shown invalid: Zero's authorization and
+    # stored REST pages both call this rule via readable_run_lists and run_list_reads.
     # Review finding (`keyed` used twice) shown invalid: both uses predate the lateral,
     # and this change added neither.
     keyed = (
@@ -508,7 +551,12 @@ def withheld_runs(
     rule = (
         sa.select(
             sa.and_(
-                asked.c.job_id == RunListRow.job_id, sa.or_(refused, narrowed_row())
+                asked.c.job_id == RunListRow.job_id,
+                sa.or_(
+                    refused,
+                    narrowed_row(),
+                    stale_preference(principal, [*keys, *preference_keys], live),
+                ),
             ).label("withheld")
         )
         .correlate(asked, RunListRow, JobSubmission)
@@ -523,6 +571,49 @@ def withheld_runs(
         .join(rule, sa.true())
         .where(reached, rule.c.withheld)
         .correlate(None)
+    )
+
+
+def stale_preference(
+    principal: Principal | None, keys: Sequence[str], live: Sequence[UUID]
+) -> sa.ColumnElement[bool]:
+    """An unlocked preference part whose source the reader can no longer read."""
+    part = aliased(RunListPart, name="preference_part")
+    regrade = aliased(Trial, name="preference_regrade")
+    # OFFSET 0 keeps each lookup tied to this part and regrade rather than scanning
+    # every trial or grade when the planner has stale cardinality estimates.
+    regrades = (
+        sa.select(regrade.trial_id)
+        .where(regrade.job_id == part.job_id)
+        .correlate(part)
+        .offset(0)
+        .lateral("preference_regrades")
+    )
+    grades = (
+        sa.select(TrialGrade.run_trial_id)
+        .where(
+            TrialGrade.grade_trial_id == regrades.c.trial_id,
+            TrialGrade.run_trial_id != TrialGrade.grade_trial_id,
+        )
+        .correlate(regrades)
+        .offset(0)
+        .lateral("preference_grades")
+    )
+    held = [*keys, *(f"live:{job_id}" for job_id in live)]
+    readable = trial_visible_to(principal) if principal else public_task_trial_clause()
+    return sa.exists(
+        sa.select(1)
+        .select_from(part)
+        .join(regrades, sa.true())
+        .join(grades, sa.true())
+        .join(Trial, Trial.trial_id == grades.c.run_trial_id)
+        .where(
+            part.job_id == RunListRow.job_id,
+            part.has_preference.is_(True),
+            part.key == sa.any_(text_array(held)),
+            readable.is_not(True),
+        )
+        .correlate(RunListRow)
     )
 
 

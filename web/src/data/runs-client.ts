@@ -626,7 +626,10 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
 
 /** A stored run row read as the run REST returns for it; `canRetryAgent` stays unknown here, as the row holds no viewer. */
 export function runFromZeroRow(stored: ZeroRunRow): Run {
-  return { ...runFromWire(runWireSchema.parse(stored.row)), canRetryAgent: undefined };
+  const run = runFromWire(runWireSchema.parse(stored.row));
+  const part = stored.preferenceParts?.[0];
+  const preference = part && z.object({ human_preference: humanPreferenceWireSchema.nullable() }).parse(part.preference);
+  return { ...run, ...(preference ? { humanPreference: humanPreferenceFromWire(preference.human_preference) } : {}), canRetryAgent: undefined };
 }
 
 /** The cursor a page after this stored row starts from: the row's id and the values every sort reads. */
