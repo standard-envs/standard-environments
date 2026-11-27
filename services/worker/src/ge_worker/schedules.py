@@ -117,6 +117,13 @@ def housekeeping(
             "A build's finish seals its progress stream; this seals a missed one.",
         ),
         Sweep(
+            "relay-lapses",
+            timedelta(minutes=1),
+            "reconcile_relay_lapses",
+            Kind.OUTSIDE_SYSTEM | Kind.KNOWN_TIME,
+            "A relay can miss CloseProxy and lapse after its last heartbeat.",
+        ),
+        Sweep(
             "orphan-reconcile",
             timedelta(minutes=5),
             "reconcile_orphans",

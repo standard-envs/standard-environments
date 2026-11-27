@@ -12,8 +12,10 @@ from uuid import UUID
 import httpx
 import pytest
 import sqlalchemy as sa
+from test_endpoints_api import FakeServer
 
 from ge_api.db.tables import ModelEndpoint
+from ge_api.services.endpoints import reconcile_relay_lapses
 from ge_api.testing import as_user
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import RelaySettings
@@ -319,9 +321,11 @@ async def test_a_replaced_connectors_close_does_not_disconnect_its_successor(
     assert row["status"] == "disconnected"
 
 
+@pytest.mark.parametrize("reconciled", [False, True])
 async def test_a_silent_connector_loss_reads_as_disconnected(
-    client: httpx.AsyncClient, users: dict[str, str], session
+    client: httpx.AsyncClient, users: dict[str, str], session, reconciled: bool
 ) -> None:
+    """Only the bound connector can recover a silent lapse before or after reconcile."""
     user, token, port = await _registered(client, users["contributor"])
     headers = as_user(users["contributor"])
     plugin = f"/relay/plugin/{PLUGIN}"
@@ -339,6 +343,9 @@ async def test_a_silent_connector_loss_reads_as_disconnected(
 
     # Three missed heartbeats and no CloseProxy: the read says so.
     await _backdate_heartbeat(session, row["endpoint_id"], minutes=4)
+    if reconciled:
+        assert await reconcile_relay_lapses(session, now=datetime.now(UTC)) == 1
+        await session.commit()
     (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
     assert row["status"] == "disconnected"
     # A client whose proxy is not the bound one cannot heartbeat for it.
@@ -351,6 +358,53 @@ async def test_a_silent_connector_loss_reads_as_disconnected(
     assert (await client.post(plugin, json=owner)).json()["reject"] is False
     (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
     assert row["status"] == "connected"
+
+
+@pytest.mark.parametrize("transition", ["close", "failed-probe"])
+async def test_a_heartbeat_does_not_reverse_a_close_or_failed_probe(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    monkeypatch,
+    transition: str,
+) -> None:
+    """A close or failed probe clears the lapse marker and stays disconnected."""
+    user, token, port = await _registered(client, users["contributor"])
+    headers = as_user(users["contributor"])
+    plugin = f"/relay/plugin/{PLUGIN}"
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(plugin, json=bind)).json()["reject"] is False
+    (endpoint,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    endpoint_url = f"/settings/endpoints/{endpoint['endpoint_id']}"
+    await _backdate_heartbeat(session, endpoint["endpoint_id"], minutes=4)
+    assert await reconcile_relay_lapses(session, now=datetime.now(UTC)) == 1
+    await session.commit()
+
+    if transition == "close":
+        close = _proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models")
+        assert (await client.post(plugin, json=close)).json()["reject"] is False
+    else:
+        monkeypatch.setattr(
+            api_app.state, "endpoint_transport", FakeServer({}), raising=False
+        )
+        refreshed = await client.post(f"{endpoint_url}/refresh", headers=headers)
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["probe_reason"]
+        assert refreshed.json()["status"] == "disconnected"
+
+    ping = _proxy_op("Ping", user, token)
+    assert (await client.post(plugin, json=ping)).json()["reject"] is False
+    assert (await client.get(endpoint_url, headers=headers)).json()[
+        "status"
+    ] == "disconnected"
 
 
 async def test_a_fast_reconnect_with_a_new_session_drops_the_old_catalog(

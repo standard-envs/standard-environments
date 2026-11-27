@@ -8202,6 +8202,13 @@ class JobService:
             await reconcile_comparisons(session)
             return published
 
+    async def reconcile_relay_lapses(self) -> int:
+        """Commit silent relay disconnects and return the number of changed endpoints."""
+        from ge_api.services.endpoints import reconcile_relay_lapses
+
+        async with self._sessionmaker() as session, session.begin():
+            return await reconcile_relay_lapses(session, now=datetime.now(UTC))
+
     async def recover_image_build_progress(self) -> int:
         if IMAGE_BUILD_KIND not in self._settings.kinds:
             return 0

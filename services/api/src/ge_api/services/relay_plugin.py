@@ -88,13 +88,26 @@ async def decide(
     # committed; the lock only moves that wait ahead of the ownership check.
     await session.refresh(
         endpoint,
-        ["status", "last_seen_at", "relay_run_id", "last_probe_at", "probed_at"],
+        [
+            "status",
+            "last_seen_at",
+            "relay_lapsed_at",
+            "relay_run_id",
+            "last_probe_at",
+            "probed_at",
+        ],
         with_for_update=True,
     )
     # Dated once the row is held, so a probe or refresh it waited behind is older.
     now = datetime.now(UTC)
-    if request.op is PluginOp.LOGIN:
+    if request.op in (PluginOp.LOGIN, PluginOp.PING):
         if _owns_proxy(endpoint, request):
+            if (
+                endpoint.status is EndpointStatus.DISCONNECTED
+                and endpoint.relay_lapsed_at is not None
+            ):
+                endpoint.status = EndpointStatus.CONNECTED
+                endpoint.relay_lapsed_at = None
             endpoint.last_seen_at = now
             await session.flush()
         return accept()
@@ -121,6 +134,7 @@ async def decide(
                 endpoint.probed_at = now
             await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
         endpoint.status = EndpointStatus.CONNECTED
+        endpoint.relay_lapsed_at = None
         endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now
         await session.flush()
@@ -128,12 +142,8 @@ async def decide(
     if request.op is PluginOp.CLOSE_PROXY:
         if _owns_proxy(endpoint, request):
             endpoint.status = EndpointStatus.DISCONNECTED
+            endpoint.relay_lapsed_at = None
             endpoint.relay_run_id = None
             endpoint.last_seen_at = now
             await session.flush()
-        return accept()
-    # PING: the proxy owner's heartbeat.
-    if _owns_proxy(endpoint, request):
-        endpoint.last_seen_at = now
-        await session.flush()
     return accept()

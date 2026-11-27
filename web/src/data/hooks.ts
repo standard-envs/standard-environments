@@ -2417,13 +2417,12 @@ export function useVault(
 
   /**
    * Self-hosted servers (ticket 144). The list re-reads when an endpoint's stored
-   * status or probe changes; a relay dropped with no CloseProxy shows on focus.
+   * status or probe changes, including a disconnect recorded by reconcile.
    */
   useLiveSubjects([liveSubject.endpoints(devUserId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: ({ signal }) => api.fetchEndpoints(signal),
-    refetchOnWindowFocus: true,
   });
 
   const invalidatePrivateMetadata = useCallback(

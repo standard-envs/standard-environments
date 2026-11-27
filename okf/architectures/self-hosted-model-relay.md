@@ -210,10 +210,13 @@ rows are never rewritten.
 2. **Connect** — `frps` calls the plugin: `Login` (token must match a live
    endpoint), `NewProxy` (must be `tcp`, exactly the allocated port, proxy
    name `<user>.models` or bare `models`) → `connected`; `CloseProxy` →
-   `disconnected`; `Ping` and `Login` update `last_seen_at`. The owner's endpoint list
-   re-reads when a stored status or probe changes (an `endpoints:` live event,
-   `okf/architectures/live-events.md`) and on window focus; no trigger watches
-   `last_seen_at`, so a relay that drops with no `CloseProxy` shows on the next one.
+   `disconnected`. `Ping` and `Login` update `last_seen_at`. Once a minute the
+   shared reconcile sets a connected relay to `disconnected` if its heartbeat is absent
+   or older than `RELAY_LIVE` (three minutes). Its timestamp marks that disconnect as a
+   lapse, so a heartbeat from the owning connector can restore it. A bind, close,
+   probe that sets status, or revoke clears the lapse timestamp. The owner's endpoint
+   list re-reads on the stored status or probe change through `endpoints:<user>`
+   ([live events](live-events.md)), including when no `CloseProxy` arrives.
 3. **Refresh** — resolve the target (relay: `internal_host:port`; public:
    re-resolve, all addresses public), run the probe, upsert
    `endpoint_models`, register each model on LiteLLM

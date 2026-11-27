@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1484,6 +1484,51 @@ describe("useVault", () => {
     );
     await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
     expect(mounted.result.current.error).toBeNull();
+  });
+
+  it("reads self-hosted servers on their owner event and not on stale focus", async () => {
+    const user = "dev-contributor";
+    const endpoint: ModelEndpoint = {
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: false,
+      anthropicDialect: false,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      models: [],
+    };
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const list = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([endpoint]);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const defaults = client.getDefaultOptions();
+    client.setDefaultOptions({
+      ...defaults,
+      queries: { ...defaults.queries, refetchOnWindowFocus: false },
+    });
+    const mounted = renderHook(() => useVault(user), { wrapper: Wrapper });
+
+    try {
+      await waitFor(() => expect(mounted.result.current.resources.endpoints).toEqual([endpoint]));
+      await waitFor(() => expect(streamSubjects()).toContain(`endpoints:${user}`));
+      const disconnected = { ...endpoint, status: "disconnected" } as const;
+      list.mockResolvedValue([disconnected]);
+
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(mounted.result.current.resources.endpoints).toEqual([endpoint]);
+
+      await act(async () => { emitChange([`endpoints:${user}`]); });
+      await waitFor(() => expect(mounted.result.current.resources.endpoints).toEqual([disconnected]));
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      mounted.unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+    }
   });
 
   it("re-reads the servers after a refresh, so a failed probe states its reason", async () => {
