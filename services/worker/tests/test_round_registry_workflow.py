@@ -100,18 +100,17 @@ async def _finished(registrar: WorkflowHandle[Any, Any]) -> None:
 
 
 async def _timeline(registrar: WorkflowHandle[Any, Any]) -> list[str]:
-    """Each timer's seconds (" cancelled" if it ended early) and each pass, in history
-    order: the run's set durations, which dispatch delays cannot move."""
+    """Each timer's start (its seconds), end ("fired" or "cancelled") and each pass, in
+    history order, so dispatch delay cannot move a step and overlapping timers show."""
     steps: list[str] = []
-    timers: dict[int, int] = {}
     for event in (await registrar.fetch_history()).events:
         if event.HasField("timer_started_event_attributes"):
             fire = event.timer_started_event_attributes.start_to_fire_timeout
-            timers[event.event_id] = len(steps)
             steps.append(str(round(fire.ToTimedelta().total_seconds())))
+        elif event.HasField("timer_fired_event_attributes"):
+            steps.append("fired")
         elif event.HasField("timer_canceled_event_attributes"):
-            started = event.timer_canceled_event_attributes.started_event_id
-            steps[timers[started]] += " cancelled"
+            steps.append("cancelled")
         elif event.HasField("activity_task_scheduled_event_attributes"):
             steps.append("pass")
     return steps
@@ -159,7 +158,7 @@ async def test_each_pass_waits_the_gap_after_the_ask_that_earned_it() -> None:
         registrar = await _ask(env.client)
         await _finished(registrar)
         steps = await _timeline(registrar)
-    assert steps == ["300", "pass", "300", "pass"]
+    assert steps == ["300", "fired", "pass", "300", "fired", "pass"]
 
 
 async def test_cancelling_the_registrar_during_a_pass_ends_it() -> None:
@@ -234,7 +233,10 @@ async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
         await _ask(env.client)
         await _finished(registrar)
         steps = await _timeline(registrar)
-    assert steps == ["300", "pass", "30 cancelled", "300", "pass"]
+    assert steps == [
+        *["300", "fired", "pass", "30", "cancelled"],
+        *["300", "fired", "pass"],
+    ]
     assert len(set(passes.runs)) == 1
 
 
@@ -254,11 +256,11 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
         await _finished(registrar)
         steps = await _timeline(registrar)
     assert steps == [
-        *["300", "pass", "30"],
-        *["300", "pass", "60"],
-        *["300", "pass"],
-        *["300", "pass", "30"],
-        *["300", "pass"],
+        *["300", "fired", "pass", "30", "fired"],
+        *["300", "fired", "pass", "60", "fired"],
+        *["300", "fired", "pass"],
+        *["300", "fired", "pass", "30", "fired"],
+        *["300", "fired", "pass"],
     ]
 
 
