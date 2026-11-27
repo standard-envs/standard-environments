@@ -949,6 +949,8 @@ async def _age_public_projection(session, listing, task):
     discard_rebuild_frame(session.sync_session)
 
 
+# Review finding (PR 2873, commit dispatch) shown invalid: test_public_listing_asks
+# covers commit-to-starter dispatch; these witnesses check the writer and listing.
 async def _dispatch_listing_after_drain(session, listing, monkeypatch):
     """Run the commit listener and the listing pass it asks after a score drain."""
     await drain_score_queue(session, rebuild=False)
