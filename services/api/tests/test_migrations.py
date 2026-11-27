@@ -7046,3 +7046,94 @@ def test_harbor_check_run_active_trigger_releases_on_terminal_unrecorded_job(
                 )
         finally:
             engine.dispose()
+
+
+def test_harbor_check_run_active_trigger_clears_on_recorded_at(
+    database_url: str,
+) -> None:
+    """Setting HarborCheckRun.recorded_at on insert or update clears active."""
+    from uuid import uuid4
+
+    with temporary_migrated_database(database_url, purpose="harbor-recorded") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            task_id = uuid4()
+            inserted_job = uuid4()
+            updated_job = uuid4()
+            user_id = f"rec-user-{uuid4().hex[:8]}"
+            digest = "sha256:" + "c" * 64
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"
+                    ),
+                    {"u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, state, "
+                        "digest, archive_digest, contributor_id, title, domain, "
+                        "provenance) VALUES (:t, 'rec', :n, 1, 'draft', :d, :d, "
+                        ":u, 'T', 'd', 'contributed')"
+                    ),
+                    {
+                        "t": task_id,
+                        "n": f"t-{uuid4().hex[:6]}",
+                        "d": digest,
+                        "u": user_id,
+                    },
+                )
+                for jid in (inserted_job, updated_job):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                            "status, environment, harbor_job_config) VALUES "
+                            "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                        ),
+                        {"j": jid, "u": user_id},
+                    )
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
+                            "VALUES (:j, :t, :d)"
+                        ),
+                        {"j": jid, "t": task_id, "d": digest},
+                    )
+
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, task_id, agent, model, harbor_version, "
+                        "recorded_at, active) "
+                        "VALUES (:j, :t, 'claude-code', 'm', 'v', NOW(), TRUE)"
+                    ),
+                    {"j": inserted_job, "t": task_id},
+                )
+                inserted_active = conn.execute(
+                    sa.text("SELECT active FROM harbor_check_runs WHERE job_id = :j"),
+                    {"j": inserted_job},
+                ).scalar_one()
+                assert inserted_active is False
+
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, task_id, agent, model, harbor_version, active) "
+                        "VALUES (:j, :t, 'claude-code', 'm', 'v', TRUE)"
+                    ),
+                    {"j": updated_job, "t": task_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE harbor_check_runs SET recorded_at = NOW() "
+                        "WHERE job_id = :j"
+                    ),
+                    {"j": updated_job},
+                )
+                updated_active = conn.execute(
+                    sa.text("SELECT active FROM harbor_check_runs WHERE job_id = :j"),
+                    {"j": updated_job},
+                ).scalar_one()
+                assert updated_active is False
+        finally:
+            engine.dispose()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import tomllib
 from collections.abc import Iterator
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -67,6 +67,8 @@ from ge_api.services.harbor_check_sweeps import (
     HarborSweepNotFound,
     HarborSweepRefused,
     SweepRuntime,
+    SweepStatus,
+    SweepTaskState,
     _custom_tasks,
     _dataset_tasks,
     cancel_harbor_check_sweep,
@@ -573,7 +575,7 @@ class HarborCheckSweepTaskRead(BaseModel):
 
     task_id: UUID
     name: str
-    state: str
+    state: SweepTaskState
     job_id: UUID | None = None
     passed: bool | None = None
 
@@ -582,7 +584,7 @@ class HarborCheckSweepRead(BaseModel):
     """The sweep the benchmark page lists."""
 
     sweep_id: UUID
-    status: str
+    status: SweepStatus
     stop_reason: str | None
     tasks: list[HarborCheckSweepTaskRead]
 
@@ -608,7 +610,7 @@ async def _sweep_body(
     """The sweep and each task's card state."""
     return HarborCheckSweepRead(
         sweep_id=sweep.sweep_id,
-        status=sweep.status,
+        status=cast(SweepStatus, sweep.status),
         stop_reason=visible_stop_reason(sweep, principal),
         tasks=[
             HarborCheckSweepTaskRead(
@@ -758,7 +760,7 @@ async def cancel_dataset_harbor_checks(
     if not published:
         return HarborCheckSweepRead(
             sweep_id=sweep.sweep_id,
-            status=sweep.status,
+            status=cast(SweepStatus, sweep.status),
             stop_reason=visible_stop_reason(sweep, principal),
             tasks=[],
         )
@@ -856,7 +858,7 @@ async def cancel_custom_harbor_checks(
     if not has_access:
         return HarborCheckSweepRead(
             sweep_id=sweep.sweep_id,
-            status=sweep.status,
+            status=cast(SweepStatus, sweep.status),
             stop_reason=visible_stop_reason(sweep, principal),
             tasks=[],
         )

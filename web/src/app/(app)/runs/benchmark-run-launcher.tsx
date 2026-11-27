@@ -259,14 +259,14 @@ function BenchmarkRunLauncherIntent({
 }) {
   const queryClient = useQueryClient();
   const { capabilities } = useIdentity();
-  const offerHarborChecks = harborCheckSweepOffered(
+  const offerHarborChecks = harborCheckSweepOffered({
     source,
     taskSelection,
-    Boolean(campaign),
-    Boolean(promptArms),
-    capabilities.isAdmin,
-    harborChecksEnabled,
-  );
+    campaign: Boolean(campaign),
+    promptArms: Boolean(promptArms),
+    isAdmin: capabilities.isAdmin,
+    offered: harborChecksEnabled,
+  });
   const modelSettings = useModelSettings();
   const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);

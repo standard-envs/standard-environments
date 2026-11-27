@@ -630,9 +630,8 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-    # Admit last: the lane's admission may start an image publish, so every refusal
-    # (pick, key, options, judge, env, spend) comes before it, and inside the
-    # savepoint so a concurrent conflict rollback leaves no lane hold behind.
+    # Admit last after all preflight refusals, inside the nested savepoint so
+    # any concurrent conflict rollback leaves no lane hold behind.
     try:
         async with session.begin_nested():
             try:

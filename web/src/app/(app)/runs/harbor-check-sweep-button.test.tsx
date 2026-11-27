@@ -111,6 +111,56 @@ describe("Harbor checks sweep refresh", () => {
     ).toBe(true);
   });
 
+  it("subscribes to harborChecks for all tasks marked running elsewhere", async () => {
+    const spy = vi.spyOn(liveEvents, "useLiveSubjects");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          sweep_id: "sweep-elsewhere",
+          status: "done",
+          stop_reason: null,
+          tasks: [
+            {
+              task_id: "task-a",
+              name: "task-a",
+              state: "running elsewhere",
+              job_id: null,
+              passed: null,
+            },
+            {
+              task_id: "task-b",
+              name: "task-b",
+              state: "running elsewhere",
+              job_id: null,
+              passed: null,
+            },
+          ],
+        }),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HarborCheckSweepControl
+          source={source}
+          devUserId="dev-admin"
+          selection={{ mode: "all" }}
+          disabled={false}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("task-a · running elsewhere")).toBeInTheDocument();
+    expect(screen.getByText("task-b · running elsewhere")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        ["harbor_sweep:dataset-1", "harbor_checks:task-a", "harbor_checks:task-b"],
+        harborCheckSweepKey("dev-admin", source),
+      ),
+    );
+  });
+
   it("surfaces initial sweep query errors and lets the user retry", async () => {
     let fail = true;
     vi.stubGlobal(
@@ -143,14 +193,14 @@ describe("Harbor checks sweep refresh", () => {
 
   it("serializes subset task_ids in the POST request body and respects opt-out", async () => {
     expect(
-      harborCheckSweepOffered(
-        { kind: "custom", id: "bm-1" },
-        { mode: "subset", taskIds: ["t1"] },
-        false,
-        false,
-        false,
-        false,
-      ),
+      harborCheckSweepOffered({
+        source: { kind: "custom", id: "bm-1" },
+        taskSelection: { mode: "subset", taskIds: ["t1"] },
+        campaign: false,
+        promptArms: false,
+        isAdmin: false,
+        offered: false,
+      }),
     ).toBe(false);
 
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {

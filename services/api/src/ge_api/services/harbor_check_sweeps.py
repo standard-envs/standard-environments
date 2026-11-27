@@ -6,7 +6,8 @@ import logging
 import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -113,13 +114,26 @@ class _SweepStop(Exception):
     """A sweep-wide policy, credential, or account refusal stops remaining tasks."""
 
 
+SweepStatus = Literal["running", "done", "stopped", "cancelled"]
+SweepTaskState = Literal[
+    "passed",
+    "failed",
+    "running",
+    "waiting",
+    "skipped",
+    "stopped",
+    "cancelled",
+    "running elsewhere",
+]
+
+
 @dataclass(frozen=True, slots=True)
 class SweepTaskView:
     """One task on the sweep's list, and the card state the page shows."""
 
     task_id: UUID
     name: str
-    state: str
+    state: SweepTaskState
     job_id: UUID | None
     passed: bool | None
 
@@ -147,12 +161,7 @@ async def _pick(
     if launch == PluginLaunch.OFF:
         raise HarborSweepRefused(launch_refusal(launch, {}, principal) or "off")
     shared = pick_of(row)
-    if oss and checker_of(shared) is not None:
-        pick, paying = shared, PluginLaunch.ADMINS
-    elif oss and launch == PluginLaunch.EVERYONE:
-        pick = await own_checker_pick(session, principal.user_id)
-        paying = PluginLaunch.EVERYONE
-    elif oss:
+    if oss and launch != PluginLaunch.EVERYONE:
         pick, paying = shared, PluginLaunch.ADMINS
     else:
         pick = await own_checker_pick(session, principal.user_id)
@@ -333,7 +342,7 @@ async def _enqueue(
 
 
 async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Principal:
-    """Rehydrate the live presser and payer accounts and enforce sweep-wide policy."""
+    """Rehydrate presser/payer accounts and revalidate pick ownership via `_pick`."""
     presser = await DatabasePrincipalRepository.read_principal(
         session, sweep.pressed_by
     )
@@ -346,25 +355,14 @@ async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Pri
         raise _SweepStop("the payer's account is no longer active")
     if sweep.publish_images and not presser.is_admin:
         raise _SweepStop("only an admin can publish benchmark images for Harbor checks")
-    launch, row = await checks_launch(session)
-    if launch == PluginLaunch.OFF:
-        raise _SweepStop(
-            launch_refusal(launch, {}, presser)
-            or "an admin has switched this plugin off"
+    try:
+        pick, owner_id = await _pick(
+            session, presser, oss=sweep.source_kind == "dataset"
         )
-    if launch == PluginLaunch.ADMINS:
-        if not presser.is_admin:
-            raise _SweepStop("an admin has limited this plugin to admins")
-        if pick_of(row).credential_id != sweep.credential_id:
-            raise _SweepStop(
-                "an admin withdrew the credential this sweep was queued with"
-            )
-    elif sweep.submitted_by != sweep.pressed_by:
-        raise _SweepStop(
-            "this sweep was queued on someone else's credential; launch it again"
-        )
-    if sweep.source_kind == "dataset" and not presser.is_admin:
-        raise _SweepStop(_OSS_FORBIDDEN)
+    except HarborSweepRefused as exc:
+        raise _SweepStop(str(exc)) from exc
+    if pick.credential_id != sweep.credential_id or owner_id != sweep.submitted_by:
+        raise _SweepStop("an admin withdrew the credential this sweep was queued with")
     return presser
 
 
@@ -591,6 +589,7 @@ async def reconcile_harbor_check_sweeps(
     runtime_factory: Callable[[], Awaitable[SweepRuntime]] | None = None,
     deployment: str | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
+    cancel_page_size: int = 50,
 ) -> int:
     """Continue sweeps needing advance and finish stranded cancelled-sweep jobs."""
     deployed = (
@@ -629,23 +628,43 @@ async def reconcile_harbor_check_sweeps(
             .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
         )
     ).all()
-    stranded = list(
-        await session.scalars(
-            sa.select(JobSubmission.job_id)
-            .join(
-                HarborCheckSweep,
-                HarborCheckSweep.current_job_id == JobSubmission.job_id,
-            )
-            .where(*cancel_filters)
-            .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
-        )
-    )
-    if not rows and not stranded:
-        return 0
 
-    moved = await _cancel_stranded_jobs(
-        session, stranded, session_factory=session_factory
-    )
+    moved = 0
+    after: tuple[datetime, UUID] | None = None
+    while True:
+        page_filters = list(cancel_filters)
+        if after is not None:
+            page_filters.append(
+                sa.tuple_(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
+                > after
+            )
+        page_rows = (
+            await session.execute(
+                sa.select(
+                    JobSubmission.job_id,
+                    HarborCheckSweep.created_at,
+                    HarborCheckSweep.sweep_id,
+                )
+                .join(
+                    HarborCheckSweep,
+                    HarborCheckSweep.current_job_id == JobSubmission.job_id,
+                )
+                .where(*page_filters)
+                .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
+                .limit(cancel_page_size)
+            )
+        ).all()
+        if not page_rows:
+            break
+        moved += await _cancel_stranded_jobs(
+            session,
+            [row[0] for row in page_rows],
+            session_factory=session_factory,
+        )
+        if len(page_rows) < cancel_page_size:
+            break
+        after = (page_rows[-1][1], page_rows[-1][2])
+
     if not rows:
         return moved
 
@@ -699,9 +718,7 @@ async def start_harbor_check_sweep(
     task_ids = [task.task_id for task in tasks]
     blocked = [task.name for task in tasks if not may_run_task(principal, task)]
     if blocked:
-        preview = ", ".join(blocked[:3])
-        extra = f", +{len(blocked) - 3} more" if len(blocked) > 3 else ""
-        raise HarborSweepRefused(f"{_MAY_NOT_RUN}: {preview}{extra}")
+        raise HarborSweepRefused(f"{_MAY_NOT_RUN}: {', '.join(blocked)}")
     running = await session.scalar(
         sa.select(HarborCheckSweep).where(
             HarborCheckSweep.source_kind == source_kind,
@@ -855,7 +872,7 @@ def _state(
     job_status: RunStatus | None,
     *,
     running_elsewhere: bool = False,
-) -> str:
+) -> SweepTaskState:
     """The word the page shows for the task at *index*."""
     if run is None and index >= sweep.next_index and sweep.status == "stopped":
         return "stopped"
@@ -907,9 +924,8 @@ async def cancel_harbor_check_sweep(
         .values(status="cancelled")
         .returning(HarborCheckSweep.current_job_id)
     )
-    # Release the sweep row lock before taking JobSubmission's lock so cancel
-    # never deadlocks with worker completion (job -> sweep). Reconcile finishes
-    # cancelling `current_job_id` if a crash lands between these two commits.
+    # Commit sweep cancel before locking JobSubmission (job -> sweep order).
+    # Reconcile cancels `current_job_id` if a crash lands between commits.
     await session.commit()
     target_job_id = job_id if job_id is not None else sweep.current_job_id
     if target_job_id is not None:

@@ -54,7 +54,7 @@ async def _admin_pick(session, user_id: str) -> None:
     session.add(
         PluginSettings(
             plugin="harbor-checks",
-            launch="everyone",
+            launch="admins",
             agent="claude-code",
             model="anthropic/claude-sonnet-5-5",
             picked_model="claude-sonnet-5-5",
@@ -2020,7 +2020,7 @@ async def test_worker_sweep_continuation_starts_image_publish_and_holds_task(
 async def test_ack_terminal_persists_record_and_ack_when_sweep_advance_raises(
     isolated_engine, api_app, monkeypatch
 ) -> None:
-    """R2-17: a raising sweep advance never rolls back record_harbor_checks or ack."""
+    """A raising sweep advance never rolls back record_harbor_checks or ack."""
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
@@ -2121,3 +2121,325 @@ async def test_ack_terminal_persists_record_and_ack_when_sweep_advance_raises(
         refreshed_sweep = await verify.get(HarborCheckSweep, sweep_id)
         assert refreshed_sweep is not None
         assert refreshed_sweep.current_job_id not in (None, first_job_id)
+
+
+async def test_active_presser_matches_pick_source_for_custom_and_library(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """_active_presser matches _pick across custom/ADMINS and library/EVERYONE."""
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings
+    from ge_api.services.harbor_checks import PICK_PLUGIN, record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    shared_cred = await _claude(session, users["contributor"], pick=False)
+    personal_cred = await _claude(session, users["admin"])
+    assert shared_cred.credential_id is not None
+    assert personal_cred.credential_id is not None
+
+    settings_row = PluginSettings(
+        plugin=PICK_PLUGIN,
+        launch=PluginLaunch.ADMINS.value,
+        agent="claude-code",
+        model="anthropic/claude-sonnet-5-5",
+        picked_model="claude-sonnet-5-5",
+        credential_id=shared_cred.credential_id,
+        agent_options={},
+    )
+    session.add(settings_row)
+    bm_id, _ = await _custom_benchmark(
+        session, users["admin"], "admins-personal", count=2
+    )
+    dataset_id, _ = await _benchmark(session, count=2)
+    await session.commit()
+
+    custom_started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert custom_started.status_code == 202, custom_started.text
+    custom_body = custom_started.json()
+    assert custom_body["status"] == "running"
+    assert [task["state"] for task in custom_body["tasks"]] == ["running", "waiting"]
+
+    settings_row.launch = PluginLaunch.EVERYONE.value
+    await session.commit()
+
+    dataset_started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert dataset_started.status_code == 202, dataset_started.text
+    dataset_body = dataset_started.json()
+    assert dataset_body["status"] == "running"
+    assert [task["state"] for task in dataset_body["tasks"]] == ["running", "waiting"]
+
+    first_ds_job_id = UUID(dataset_body["tasks"][0]["job_id"])
+    first_ds_job = await session.get(JobSubmission, first_ds_job_id)
+    assert first_ds_job is not None and first_ds_job.submitted_by == users["admin"]
+    first_ds_sweep = await session.get(HarborCheckSweep, dataset_body["sweep_id"])
+    assert (
+        first_ds_sweep is not None
+        and first_ds_sweep.credential_id == personal_cred.credential_id
+    )
+    await record_harbor_checks(
+        session, first_ds_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_ds_job_id
+    )
+    assert moved == 1
+
+
+async def test_ack_terminal_ships_local_gate_output_before_ack_commit(
+    isolated_engine, api_app, tmp_path, monkeypatch
+) -> None:
+    """Worker exit after _ack_terminal still ships local gate output first."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
+    from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
+    from ge_core.ports.identity import Principal
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    allow_only_lanes(api_app, "docker")
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.checks_lane",
+        lambda *_a, **_k: "docker",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox",
+        lambda selection, **_k: _return_async((selection.provider, {})),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"ship-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Ship"))
+        await seed.flush()
+        await _claude(seed, owner)
+        task = Task(
+            task_id=uuid4(),
+            org="ship-org",
+            name=f"ship-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"ship-{uuid4()}"),
+            archive_digest=_digest(f"ship-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Ship gate output",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Ship BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([task, bm])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as start_session:
+        sweep = await start_harbor_check_sweep(
+            start_session,
+            api_app.state.services,
+            principal,
+            source_kind="custom",
+            source_id=bm.benchmark_id,
+            tasks=[task],
+            estimated_usd=0.10,
+        )
+        await start_session.commit()
+        first_job_id = sweep.current_job_id
+        assert first_job_id is not None
+
+    job_dir = tmp_path / str(first_job_id)
+    out_dir = job_dir / "jobs" / str(first_job_id)
+    out_dir.mkdir(parents=True)
+    (out_dir / "trace.txt").write_text("gate output")
+
+    worker = JobService(factory, api_app.state.services, WorkerSettings())
+    monkeypatch.setattr(worker, "_phase_report", lambda _j: _return_async(None))
+
+    async with factory() as ack_session:
+        job = await ack_session.get(JobSubmission, first_job_id)
+        assert job is not None
+        job.output_dir = str(out_dir)
+        await worker._ack_terminal(ack_session, job, status=RunStatus.CANCELLED)
+
+    async with factory() as verify:
+        shipped = await verify.scalar(
+            sa.select(JobProviderPhase).where(
+                JobProviderPhase.job_id == first_job_id,
+                JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+            )
+        )
+        assert shipped is not None and shipped.output_digest
+        assert not job_dir.exists()
+
+
+async def test_reconcile_pages_stranded_cancellations_by_page_size(
+    session, users, api_app, monkeypatch
+) -> None:
+    """Stranded cancelled-sweep job recovery queries in bounded pages."""
+    from ge_api.services.harbor_check_sweeps import (
+        _enqueue,
+        start_harbor_check_sweep,
+    )
+    from ge_core.ports.identity import Principal
+
+    _ = _enqueue
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    principal = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+
+    job_ids: list[UUID] = []
+    for i in range(3):
+        bm_id, tasks = await _custom_benchmark(
+            session, users["contributor"], f"page-cancel-{i}", count=1
+        )
+        sweep = await start_harbor_check_sweep(
+            session,
+            api_app.state.services,
+            principal,
+            source_kind="custom",
+            source_id=bm_id,
+            tasks=tasks,
+            estimated_usd=0.10,
+        )
+        assert sweep.current_job_id is not None
+        sweep.status = "cancelled"
+        job_ids.append(sweep.current_job_id)
+    await session.flush()
+
+    page_sizes: list[int] = []
+    real_execute = session.execute
+
+    async def spy_execute(statement, *args, **kwargs):
+        """Record any LIMIT clauses applied to stranded cancellation queries."""
+        sql_text = str(statement)
+        if "harbor_check_sweeps" in sql_text and "LIMIT" in sql_text:
+            limit_clause = getattr(statement, "_limit_clause", None)
+            if limit_clause is not None and hasattr(limit_clause, "value"):
+                page_sizes.append(limit_clause.value)
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy_execute)
+    moved = await reconcile_harbor_check_sweeps(
+        session, api_app.state.services, cancel_page_size=2
+    )
+    assert moved == 3
+    assert page_sizes == [2, 2]
+    for jid in job_ids:
+        job = await session.get(JobSubmission, jid)
+        assert job is not None and job.cancel_requested_at is not None
+
+
+async def test_concurrent_advance_harbor_check_sweep_enqueues_next_task_once(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Two concurrent sessions racing advance enqueue one next job and advance once."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"race-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Race"))
+        await seed.flush()
+        await _claude(seed, owner)
+        tasks = [
+            Task(
+                task_id=uuid4(),
+                org="race-org",
+                name=f"race-{i}-{uuid4().hex[:6]}",
+                version=1,
+                digest=_digest(f"race-{i}-{uuid4()}"),
+                archive_digest=_digest(f"race-b-{i}-{uuid4()}"),
+                contributor_id=owner,
+                title=f"Race {i}",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+            for i in range(2)
+        ]
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Race BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([*tasks, bm])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as start_session:
+        sweep = await start_harbor_check_sweep(
+            start_session,
+            api_app.state.services,
+            principal,
+            source_kind="custom",
+            source_id=bm.benchmark_id,
+            tasks=tasks,
+            estimated_usd=0.10,
+        )
+        await start_session.commit()
+        first_job_id = sweep.current_job_id
+        sweep_id = sweep.sweep_id
+        assert first_job_id is not None
+
+    async with factory() as term_session:
+        await record_harbor_checks(
+            term_session, first_job_id, run_status=RunStatus.FAILED, output_dir=None
+        )
+        job = await term_session.get(JobSubmission, first_job_id)
+        assert job is not None
+        job.status = RunStatus.FAILED
+        await term_session.commit()
+
+    barrier = asyncio.Barrier(2)
+
+    async def racer() -> int:
+        """Open an isolated DB session and race to claim the next sweep task."""
+        async with factory() as race_session:
+            await barrier.wait()
+            moved = await advance_harbor_check_sweep(
+                race_session,
+                api_app.state.services,
+                first_job_id,
+                sweep_id=sweep_id,
+            )
+            await race_session.commit()
+            return moved
+
+    results = await asyncio.gather(racer(), racer())
+    assert sorted(results) == [0, 1]
+
+    async with factory() as verify:
+        sweep_row = await verify.get(HarborCheckSweep, sweep_id)
+        assert sweep_row is not None
+        assert sweep_row.next_index == 1
+        assert len(sweep_row.job_ids) == 2
+        jobs = list(await verify.scalars(sa.select(JobSubmission)))
+        assert len(jobs) == 2

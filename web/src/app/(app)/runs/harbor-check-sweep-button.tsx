@@ -14,15 +14,25 @@ import {
 import type { BenchmarkSource, SubmitRunGroupInput } from "@/data/run-groups-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
+/** Named flags controlling whether a launch panel offers Run Harbor Checks. */
+export interface HarborCheckSweepOfferedOptions {
+  source: BenchmarkSource;
+  taskSelection: SubmitRunGroupInput["selection"] | undefined;
+  campaign: boolean;
+  promptArms: boolean;
+  isAdmin: boolean;
+  offered?: boolean;
+}
+
 /** Whether this launch panel offers Run Harbor Checks. */
-export function harborCheckSweepOffered(
-  source: BenchmarkSource,
-  taskSelection: SubmitRunGroupInput["selection"] | undefined,
-  campaign: boolean,
-  promptArms: boolean,
-  isAdmin: boolean,
+export function harborCheckSweepOffered({
+  source,
+  taskSelection,
+  campaign,
+  promptArms,
+  isAdmin,
   offered = true,
-): boolean {
+}: HarborCheckSweepOfferedOptions): boolean {
   return (
     offered &&
     !campaign &&
@@ -68,11 +78,10 @@ export function HarborCheckSweepControl({
     queryKey,
     queryFn: ({ signal }) => fetchHarborCheckSweep(source, signal),
   });
-  const running = sweep.data?.tasks.find((task) => task.state === "running");
-  useLiveSubjects(
-    [liveSubject.harborSweep(source.id), ...(running ? [liveSubject.harborChecks(running.taskId)] : [])],
-    queryKey,
-  );
+  const watchedTaskSubjects = (sweep.data?.tasks ?? [])
+    .filter((task) => task.state === "running" || task.state === "running elsewhere")
+    .map((task) => liveSubject.harborChecks(task.taskId));
+  useLiveSubjects([liveSubject.harborSweep(source.id), ...watchedTaskSubjects], queryKey);
   const press = useMutation({
     mutationFn: () => runHarborCheckSweep(source, selection),
     onSuccess: (next) => queryClient.setQueryData(queryKey, next),

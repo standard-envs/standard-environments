@@ -13808,6 +13808,12 @@
         "description": "The sweep the benchmark page lists.",
         "properties": {
           "status": {
+            "enum": [
+              "running",
+              "done",
+              "stopped",
+              "cancelled"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -13897,6 +13903,16 @@
             "title": "Passed"
           },
           "state": {
+            "enum": [
+              "passed",
+              "failed",
+              "running",
+              "waiting",
+              "skipped",
+              "stopped",
+              "cancelled",
+              "running elsewhere"
+            ],
             "title": "State",
             "type": "string"
           },

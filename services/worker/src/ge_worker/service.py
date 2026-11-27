@@ -4290,8 +4290,9 @@ class JobService:
         await self._end_judge_route(session, job.job_id)
         await self._discard_grading_retry_wrapper(job)
         if job.kind == GATE_KIND:
-            # Record and ack the terminal gate job in its own transaction before
-            # advancing a benchmark sweep; failed advances stay for reconcile.
+            # Ship local gate output and commit the recorded checks + ack in one
+            # transaction before advancing any benchmark sweep.
+            await self._discard_run_output(session, job)
             await session.commit()
             try:
                 async with self._sessionmaker() as sweep_session:
@@ -8281,6 +8282,7 @@ class JobService:
                 runtime_factory=self._harbor_sweep_runtime,
                 deployment=deployment,
                 session_factory=self._sessionmaker,
+                cancel_page_size=RELEASE_PAGE,
             )
             await session.commit()
             return moved
