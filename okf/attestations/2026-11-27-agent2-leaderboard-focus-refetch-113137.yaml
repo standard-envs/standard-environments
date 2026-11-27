@@ -71,3 +71,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-outcome-classification.md gained sentences on dataset leaderboard wakes. Searched the note for leaderboard, wake, effort, backfill, re-key, round id, ready report and ingest_job_result: none appears, and its reference is to the reward contract, which this change does not touch. The rest was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T15:38:57.080762Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed Closest incomplete round refresh sentence against useDatasetLeaderboard in web/src/data/hooks.ts (one subscription for both sections on leaderboard:<dataset id>, and on scores while either section says scores are updating; refetchOnWindowFocus false) and the notify_leaderboard_pages callers that send the same subject, code as at 60325bcd27. It matches. The rest of the note, including #2867's Library sentences, was not read."
+  details: "The panel's refresh sentence now counts the writers' wake beside the header build."

@@ -615,7 +615,8 @@ The "Closest incomplete round" section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor
 can launch only the work needed to complete that configuration. An open panel
-re-reads when the dataset's rounds header is built (`leaderboard:<dataset id>`) or while
+re-reads when the dataset's rounds header is built or a writer sends
+`leaderboard:<dataset id>` ([live-events.md](../architectures/live-events.md)), or while
 scores are updating (`scores`), not when its browser window regains focus (2026-11-27),
 and clamps a selection whose round completed between refreshes so remaining incomplete
 rounds stay reachable.
