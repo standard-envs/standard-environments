@@ -1193,7 +1193,11 @@ async def test_a_visibility_change_moves_only_its_key_and_ends_as_a_full_rebuild
     }
 
     await _redrained(
-        factory, Task, Task.task_id == task.task_id, visibility=TaskVisibility.BENCHMARK
+        factory,
+        Task,
+        Task.task_id == task.task_id,
+        visibility=TaskVisibility.BENCHMARK,
+        state=ReviewState.ACCEPTED,
     )
 
     after = await _row_versions(session, job.job_id)
