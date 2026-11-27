@@ -1113,6 +1113,7 @@ async def _row_versions(
 async def _drained_run(session) -> tuple[JobSubmission, Task, Any]:
     """One private-task run stored by a drain, its task, and the worker factory."""
     benchmark, tasks = await _benchmark(session, 1)
+    tasks[0].visibility = TaskVisibility.PRIVATE
     group = await _group(session, benchmark, tasks)
     job, _trial = await _graded_trial(session, group, tasks[0])
     await session.flush()
@@ -1157,6 +1158,9 @@ async def test_a_moved_part_body_rewrites_that_part_alone(session, users) -> Non
     job, _task, factory = await _drained_run(session)
     before = await _row_versions(session, job.job_id)
     assert sum(name[0] == "part" for name in before) > 1
+    assert {"evidence_part", "submitter_part"} <= {
+        name[1] for name in before if name[0] == "part"
+    }
 
     await _redrained(
         factory,
@@ -1184,6 +1188,9 @@ async def test_a_visibility_change_moves_only_its_key_and_ends_as_a_full_rebuild
     trial-gated parts, and the rows end equal to storing the run from nothing."""
     job, task, factory = await _drained_run(session)
     before = await _row_versions(session, job.job_id)
+    assert {"evidence_part", "submitter_part"} <= {
+        name[1] for name in before if name[0] == "part"
+    }
 
     await _redrained(
         factory, Task, Task.task_id == task.task_id, visibility=TaskVisibility.BENCHMARK
