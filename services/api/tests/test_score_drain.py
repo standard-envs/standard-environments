@@ -37,18 +37,21 @@ from ge_api.services.score_projection import (
     queue_waits,
 )
 from ge_api.testing import HANG_GUARD_S
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
 
 
 @pytest.fixture
 async def world(isolated_engine):
-    """Committed users, a two-task benchmark and its group, with nothing queued."""
+    """Committed users, two public task families on one benchmark, and their group."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
         seed.add(User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"))
         await seed.flush()
         benchmark, tasks = await _benchmark(seed, 2)
+        for task in tasks:
+            task.visibility = TaskVisibility.BENCHMARK
         group = await _group(seed, benchmark, tasks)
         await seed.commit()
     return factory, tasks, group
@@ -108,15 +111,16 @@ async def test_a_change_to_several_families_leaves_its_rows_for_one_drain(world,
 
 
 async def test_the_drain_writes_the_scores_the_commit_would_have(world, asks):
-    """Every family projects one per commit, and a fresh projection finds no drift."""
+    """The drain commits each public family and a fresh projection finds no drift."""
     factory, tasks, group = world
+    assert all(task.visibility.is_public for task in tasks)
     runs = await _write_both(factory, tasks, group)
 
     assert await drain_queued(factory) == 2
 
     stored = await _outcomes(factory, runs)
     assert sorted(row.score_reward for row in stored) == [0.3, 0.6]
-    assert not await queue_waits(factory)
+    assert await _queue(factory) == []
     async with factory() as check:
         differences, skipped = await projection_differences(
             check, [(task.org, task.name) for task in tasks]
