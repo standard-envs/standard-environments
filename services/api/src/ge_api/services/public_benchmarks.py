@@ -341,6 +341,8 @@ async def _fingerprints(
     # Review (PR 1529, invalidate chunks on run evidence) does not hold: the backfills'
     # trial columns feed the score queue, whose drain deletes and reinserts the family's
     # outcomes with that drain's `projected_at`, hashed here, and asks for this pass.
+    # Review finding (PR 2873, trial evidence) shown invalid: token, pricing-summary
+    # and same-authority cost writers reach the listing through that drain on main.
     job_columns = tuple(
         column for column in RUN_JOB_COLUMNS if column.key != "harbor_job_config"
     )
