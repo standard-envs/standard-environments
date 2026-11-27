@@ -871,10 +871,10 @@ async def test_a_run_start_rebuilds_only_its_chunk_before_score_projection(
     assert built == [[tasks[0].task_id]]
 
 
-async def test_a_cost_authority_change_rebuilds_the_public_run_without_scoring(
-    session, users
+async def test_a_cost_authority_change_rebuilds_the_public_run_through_score_drain(
+    session, users, monkeypatch
 ):
-    """A measured zero is visible even when only its cost authority changed."""
+    """An authority-only change queues scores and makes a measured zero visible."""
     listing, _, tasks, _ = await _listed(session)
     trial = await session.scalar(
         sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
@@ -883,7 +883,7 @@ async def test_a_cost_authority_change_rebuilds_the_public_run_without_scoring(
     trial.cost_usd = 0
     trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
     await session.flush()
-    await _refresh(session, listing)
+    await _age_public_projection(session, listing, tasks[0])
     before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
     trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
     await session.flush()
@@ -895,11 +895,11 @@ async def test_a_cost_authority_change_rebuilds_the_public_run_without_scoring(
             ScoreRefreshQueue.task_name == tasks[0].name,
         )
     )
-    assert waiting == 0
-    await refresh_listing(session, listing)
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
     assert before == "Not recorded"
     assert after == "$0.00"
+    assert waiting > 0
 
 
 async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
@@ -951,11 +951,11 @@ async def _age_public_projection(session, listing, task):
 
 # Review finding (PR 2873, commit dispatch) shown invalid: test_public_listing_asks
 # covers commit-to-starter dispatch; these witnesses check the writer and listing.
-async def _dispatch_listing_after_drain(session, listing, monkeypatch):
+async def _dispatch_listing_after_drain(session, listing, monkeypatch, *, require=True):
     """Run the commit listener and the listing pass it asks after a score drain."""
     await drain_score_queue(session, rebuild=False)
     frame = root_rebuild_frame(session.sync_session)
-    assert ("benchmark", listing.benchmark_id) in frame.owners
+    benchmark_asked = ("benchmark", listing.benchmark_id) in frame.owners
     asked = set()
     real = public_benchmarks.request_rebuilds
 
@@ -968,8 +968,77 @@ async def _dispatch_listing_after_drain(session, listing, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(public_benchmarks, "request_rebuilds", record)
         await session.run_sync(public_benchmarks.ask_listings_on_commit)
-    assert (LISTING, listing.benchmark_id) in asked
-    await refresh_listed(worker_sessions(session), listing.benchmark_id)
+    listing_asked = (LISTING, listing.benchmark_id) in asked
+    if require:
+        assert benchmark_asked and listing_asked
+    if listing_asked:
+        await refresh_listed(worker_sessions(session), listing.benchmark_id)
+    return benchmark_asked, listing_asked
+
+
+async def test_zero_cost_authority_backfill_reaches_the_public_run(
+    session, users, tmp_path, monkeypatch
+):
+    """A real ATIF zero backfill queues and publishes the changed cost authority."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    trial.cost_usd = 0
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    trial.trial_uri = tmp_path.as_uri()
+    _trajectory(tmp_path, {"total_cost_usd": 0.0})
+    await session.flush()
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    unchanged = (
+        trial.cost_usd,
+        trial.n_input_tokens,
+        trial.n_cache_tokens,
+        trial.n_output_tokens,
+        dict(trial.harbor_payload),
+    )
+    report = await backfill_cost_metrics(session, agent_name="codex")
+    await session.flush()
+    queue = (
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+            ScoreRefreshQueue.job_id == trial.job_id,
+        )
+    )
+    waiting = await session.scalar(queue)
+    benchmark_asked, listing_asked = await _dispatch_listing_after_drain(
+        session, listing, monkeypatch, require=False
+    )
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    assert before == "Not recorded"
+    assert after == "$0.00"
+    assert report.updated == 1 and waiting > 0
+    assert benchmark_asked and listing_asked
+    assert (
+        trial.cost_usd,
+        trial.n_input_tokens,
+        trial.n_cache_tokens,
+        trial.n_output_tokens,
+        trial.harbor_payload,
+    ) == unchanged
+    assert trial.cost_measurement_source == CostMeasurementSource.ATIF_FINAL_METRICS
+
+    # A repeated backfill and a no-op SQL update must not enqueue another score.
+    repeated = await backfill_cost_metrics(session, agent_name="codex")
+    await session.flush()
+    assert repeated.already_current == 1
+    assert await session.scalar(queue) == 0
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trial.trial_id)
+        .values(cost_measurement_source=Trial.cost_measurement_source)
+    )
+    assert await session.scalar(queue) == 0
 
 
 async def test_a_token_backfill_reaches_the_public_run_through_score_drain(
