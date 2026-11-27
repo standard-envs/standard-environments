@@ -177,3 +177,10 @@
   status: pass
   method: "Reread the workbench change-judge and retry passages against the saved workbench panel, shared retry control and narrow DocsDock. Other sections were not reread."
   details: "The saved workbench places the picker and shows the refusal once. It appears in the panel while open and in the toolbar after closing."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T22:21:37.966894Z"
+  kind: reread
+  status: pass
+  method: "Compared the readiness and relay paragraphs with both migrations, the deployment listener and the committed-wake tests. Other sections were not reread."
+  details: "Lane readiness now follows the relay lapse revision. The two changes keep their deployment readiness subject and owner-scoped endpoint subject."
