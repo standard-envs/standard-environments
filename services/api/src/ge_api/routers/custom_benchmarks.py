@@ -29,6 +29,7 @@ from ge_api.deps import (
     DbSession,
     LiveRelays,
     Storage,
+    WorkflowWakerDep,
 )
 from ge_api.routers.follow_origin_http import (
     FOLLOW_ORIGIN_ERRORS,
@@ -498,6 +499,7 @@ async def confirm_delete_benchmark(
     session: DbSession,
     services: CoreServices,
     relays: LiveRelays,
+    wake_workflow: WorkflowWakerDep,
 ) -> BenchmarkDeletionRead:
     """Deletes the previewed runs; the benchmark goes once none of its runs is left."""
     try:
@@ -513,7 +515,14 @@ async def confirm_delete_benchmark(
         raise http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    return BenchmarkDeletionRead(**asdict(result))
+    for workflow_id in result.deleted_task_qa_workflow_ids:
+        await wake_workflow(workflow_id=workflow_id)
+    return BenchmarkDeletionRead(
+        deleted_job_ids=result.deleted_job_ids,
+        failed_job_ids=result.failed_job_ids,
+        remaining=result.remaining,
+        outcome=result.outcome,
+    )
 
 
 @router.get(

@@ -675,6 +675,25 @@ def get_workflow_canceller(request: Request) -> WorkflowCanceller:
 WorkflowCancellerDep = Annotated[WorkflowCanceller, Depends(get_workflow_canceller)]
 
 
+#: Signals one workflow to reread its stored row after a committed change.
+WorkflowWaker = Callable[..., Awaitable[None]]
+
+
+def get_workflow_waker(request: Request) -> WorkflowWaker:
+    """The workflow waker on this app; tests put a fake on `app.state` first."""
+    configured = getattr(request.app.state, "workflow_waker", None)
+    if configured is not None:
+        return cast(WorkflowWaker, configured)
+    from ge_api.services.temporal_control import dataset_workflow_client
+
+    wake = dataset_workflow_client(get_settings().job_temporal).wake_workflow
+    request.app.state.workflow_waker = wake
+    return wake
+
+
+WorkflowWakerDep = Annotated[WorkflowWaker, Depends(get_workflow_waker)]
+
+
 async def get_optional_github_app(request: Request) -> AsyncIterator[GithubApp | None]:
     """Create a GitHub client only when configured, for mixed-source workspaces."""
     injected = getattr(request.app.state, "github_app", None)

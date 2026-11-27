@@ -1065,17 +1065,18 @@ and the SCHEDULED placement timeout, None once RUNNING or held for preparation, 
 worker stores it as the row's `due_at`. `RunHandle.placement_held` marks a phase holding no
 live Batch job, waiting for capacity or a runner image, including a zone hop that still carries
 its ended job's name until the next job exists; no event can wake such a phase, so the
-`held_heads` sweep retries it. `PhaseRecord.events_seen` counts the status events `_merge_view` has
+five-minute remote-lane reconcile retries one oldest held row per run group through
+`held_heads`. `PhaseRecord.events_seen` counts the status events `_merge_view` has
 read. `batch_views(external_refs)` reads the job each running handle names, by name and
 concurrently. `batch_look(external_ref, views)` then reports a job whose view shows events
 or a state its handle has not seen, or no job at all. The remote-lane reconcile wakes that
 job's row every `reconcile_interval_seconds` (300 s; `temporal-orchestration.md`,
-Schedules). Until 2026-11-27 the batch status sweep also ran this look every 10 s, one
-`GetJob` per running row, and production made 41,607 `GetJob` calls in the 24 h to 01:10Z
-that day. Batch publishes only state changes, so a status event that leaves the state
+Schedules). The 10 s batch-status sweep schedule was removed on 2026-11-27; it did not run
+the Batch look. Production made 41,607 `GetJob` calls in the 24 h to 01:10Z that day from
+the remote-lane reconcile's running-row look. Batch publishes only state changes, so a status event that leaves the state
 unchanged (`QUOTA_CHECK`, or `RESOURCE_POOL_EXHAUSTED` on a lane without reserve-first) is
-now found at the next reconcile pass instead of within 10 s: passes start every 300 s, a pass
-still running delays the next one, and `wake_due` then wakes the row. Such an event logs no
+found at the next reconcile pass: passes start every 300 s, a pass still running delays the
+next one, and `wake_due` then wakes the row. Such an event logs no
 `batch event missed`, since it sent no message to lose (`BatchLook.moved`). A stack with no
 `batch_events_subscription` (a laptop; the setting is production-only) finds every Batch
 change at the reconcile, live state moves included. In the 30 days to that date, none of

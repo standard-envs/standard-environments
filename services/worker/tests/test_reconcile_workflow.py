@@ -195,32 +195,40 @@ def test_a_row_is_due_exactly_once_per_period_and_a_late_tick_loses_none() -> No
 
 
 def test_every_default_row_runs_at_least_as_often_as_before() -> None:
-    """Each row keeps its cadence: ticks times the tick never exceeds its old period."""
+    """The shared 30 s nudge tick still runs every registry row by its cadence."""
     seconds = tick(ALL_ROWS).total_seconds()
-    assert seconds == 10.0
+    assert seconds == 30.0
     cadence = {row.method: row.every.total_seconds() for row in ALL_ROWS}
     request = reconcile_input(ALL_ROWS, "prod", 120.0)
     for row in request.rows:
         assert row.every_ticks >= 1
         assert row.every_ticks * seconds <= cadence[row.method]
     ticks = {row.method: row.every_ticks for row in request.rows}
-    assert ticks["sweep_batch_status"] == 1
+    assert "sweep_batch_status" not in ticks
     assert "sweep_live_previews" not in ticks
-    assert ticks["prepare_human_reviews"] == 6
+    assert ticks["prepare_human_reviews"] == 2
     assert "refresh_credentials" not in ticks
-    assert ticks["sync_harness_releases"] == 360
-    assert ticks["close_usage_attempts"] == 2160
-    assert ticks["collect_orphaned_secrets"] == 60480
-    assert ticks["sync_workos_identities"] == 30
+    assert ticks["sync_harness_releases"] == 120
+    assert ticks["close_usage_attempts"] == 720
+    assert ticks["collect_orphaned_secrets"] == 20160
+    assert ticks["sync_workos_identities"] == 10
 
 
-def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() -> None:
-    """The 30 s nudge no longer starts a child: it is the loop's own signal."""
+def test_batch_status_sweep_schedule_is_removed() -> None:
+    """The 10 s pass reread unchanged candidates; only the 5 min reconcile remains."""
+    rows = {row.schedule_id: row for row in ALL_ROWS}
+
+    assert "batch-status-sweep" not in rows
+    assert rows["remote-lane-reconcile"].every == timedelta(minutes=5)
+
+
+def test_the_dispatcher_nudge_is_a_signal_every_tick_not_a_registry_row() -> None:
+    """The 30 s reconcile tick sends its own dispatcher nudge without a child row."""
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}
     request = reconcile_input(ALL_ROWS, "prod", 120.0, "job-dispatcher.prod")
     assert (request.dispatcher_id, request.wake_every_ticks) == (
         "job-dispatcher.prod",
-        3,
+        1,
     )
     start = datetime(2026, 11, 7, tzinfo=UTC)
     woken = [
@@ -228,11 +236,11 @@ def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() 
         for slot in range(12)
         if wake_due(
             request,
-            start + timedelta(seconds=10 * slot),
-            start + timedelta(seconds=10 * (slot + 1)),
+            start + timedelta(seconds=30 * slot),
+            start + timedelta(seconds=30 * (slot + 1)),
         )
     ]
-    assert len(woken) == 4 and woken[1] - woken[0] == 3
+    assert len(woken) == 12 and woken[1] - woken[0] == 1
     quiet = reconcile_input(ALL_ROWS, "prod", 120.0)
     assert not wake_due(quiet, start, start + timedelta(hours=1))
 

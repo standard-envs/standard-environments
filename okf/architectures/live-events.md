@@ -1109,8 +1109,8 @@ authorization and durable evidence rules.
    head now and leaves an armed head untouched. A busy group or row-locked head keeps
    its asks for a later pass while other groups proceed; a successful release wakes
    the dispatcher after commit. The existing reconcile wake recovers a lost signal;
-   under default settings it runs every 30 s (three 10 s ticks); the interval follows
-   the reconcile tick and is 60 s when its shortest configured row is 60 s.
+   under default settings its tick is 30 s; the interval follows the reconcile tick
+   and is 60 s when its shortest configured row is 60 s.
    Normal cancellation transfers the timer atomically and adds no probe here; after
    a crash the committed ask arms an unarmed successor on a dispatcher pass. A departure
    without an ask relies on startup recovery.
@@ -1182,12 +1182,12 @@ authorization and durable evidence rules.
    `exited` step below runs only in a worker serving both `host` and `control`. Because
    only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group `INACTIVE`
    and the last member's exit event fires while that member is still an unreaped zombie,
-   `sweep_batch_status` retains its `exited` step (`JobService.mark_exited_supervisors`,
-   waking unscheduled `RUNNING` local rows whose supervisor is dead) in the same shape as
-   the Zero timers in Code rule 11, only until ticket `zombie-fence` provides the
-   post-reap event, and removes it in that ticket's PR. A row whose runtime is still live
-   under an armed waiter is woken again on every pass, because its status pass sets no
-   `due_at`.
+   the legacy `sweep_batch_status` activity retains its `exited` step
+   (`JobService.mark_exited_supervisors`) for an already-open history until ticket
+   `zombie-fence` provides the post-reap event. Since 2026-11-27 no registry row starts
+   that 10 s sweep; production serves no local runner on its control plane. A row whose
+   runtime is still live under an armed waiter is woken again by the legacy status pass,
+   because its status pass sets no `due_at`.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. Removed on 2026-11-21 with the Skill2Env conversion: its local runner and runtime
     rechecked child and runtime state every 200 ms, and its vendored generator checked a
@@ -1260,20 +1260,18 @@ authorization and durable evidence rules.
   both streams' one-second batch hold are marked allowed waits.
 - `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
-  one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
-  registry rows whose period it crossed as `HousekeepingWorkflow` children without
-  awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 13 unconditional rows and seven that settings gate (`remote-lane-reconcile`,
-  `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
-  when the WorkOS key and client id are set, `plugin-trigger-renew` when
-  `plugin_trigger_project` is set, and `review-runner-relaunch` while the review-runner App's
-  settings are set, `okf/architectures/review-runners.md`). An owner that
-  needs lost-notice recovery adds a `Sweep(row id, cadence, method, kind, reason)` line
-  (the kinds are in `okf/architectures/temporal-orchestration.md`) and a method,
-  never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
-  `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
-  recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
-  Campaign, orphan, status, credential and repair reads remain registry rows.
+  one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
+  registry rows whose periods it crossed as `HousekeepingWorkflow` children without
+  awaiting them. The registry has six unconditional rows and seven settings-gated rows;
+  remote-lane reconcile, secret GC and harness release sync are enabled by default, while
+  usage close, WorkOS identity sync, plugin-trigger renewal and review-runner relaunch need
+  their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27: access
+  revocations use their write's `look_at` event, delete routes wake exact workflows after
+  commit, and the 5 min remote-lane reconcile recovers a failed delete wake and wakes held group
+  heads. A failed wake may take up to five minutes to recover.
+  `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
+  stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
+  (`wake_dispatcher` starts one).
 - WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
   service and its shell loop are deleted). A signed `user.deleted` webhook
   (`web/src/app/api/workos/webhook/route.ts` relays it to

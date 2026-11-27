@@ -7428,8 +7428,8 @@ class JobService:
         )
 
     async def held_heads(self) -> list[UUID]:
-        """The oldest held row of each run group: the one row per group the batch
-        sweep retries, since a zone's capacity returning sends no event."""
+        """The oldest held row of each run group: the one row per group the remote
+        reconcile retries, since a zone's capacity returning sends no event."""
         group = self._held_group()
         async with self._sessionmaker() as session:
             return list(

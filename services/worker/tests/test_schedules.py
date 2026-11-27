@@ -179,7 +179,7 @@ async def test_startup_deletes_the_per_row_schedules_and_runs_one_reconcile_loop
     assert second.status == WorkflowExecutionStatus.RUNNING
     assert second.workflow_type == "ReconcileWorkflow"
     started = (await _configs(temporal.client, "reconcile.prod"))[0]
-    assert started["tick_seconds"] == 10 and started["dispatcher_id"] == DISPATCHER
+    assert started["tick_seconds"] == 30 and started["dispatcher_id"] == DISPATCHER
 
 
 async def test_the_tick_schedule_of_the_previous_design_is_deleted_too(
@@ -238,11 +238,10 @@ async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
     assert described.status == WorkflowExecutionStatus.RUNNING
 
 
-async def test_a_changed_poll_interval_reaches_the_running_loop_in_place(
+async def test_poll_interval_does_not_change_the_reconcile_tick(
     temporal,
 ) -> None:
-    """The loop outlives the process: a settings change is signalled to the run that
-    is already going, not a restart of it."""
+    """The poll backoff setting no longer sets a second deployment-wide timer."""
     for seconds in (10, 20):
         await ensure_reconcile(
             temporal.client,
@@ -253,7 +252,7 @@ async def test_a_changed_poll_interval_reaches_the_running_loop_in_place(
         )
 
     configs = await _configs(temporal.client, "reconcile.prod")
-    assert [c["tick_seconds"] for c in configs] == [10, 10, 20]
+    assert [c["tick_seconds"] for c in configs] == [30]
     handle = temporal.client.get_workflow_handle("reconcile.prod")
     assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
@@ -439,11 +438,11 @@ def test_a_retry_skipped_under_its_groups_lock_is_left_to_no_sweep() -> None:
     assert "automatic-retry-sweep" not in rows
 
 
-def test_a_sub_second_poll_interval_stays_at_temporals_schedule_floor() -> None:
-    """Temporal refuses a Schedule under a second, which stopped the worker starting."""
+def test_a_sub_second_poll_interval_does_not_add_a_batch_status_schedule() -> None:
+    """Batch state waits for events or the deployment reconcile, not a poll timer."""
     settings = WorkerSettings(poll_interval_seconds=0.1)
     rows = {row.schedule_id: row for row in housekeeping(settings)}
-    assert rows["batch-status-sweep"].every == timedelta(seconds=1)
+    assert "batch-status-sweep" not in rows
 
 
 def test_the_secret_gc_is_scheduled_weekly_unless_disabled() -> None:
@@ -597,7 +596,6 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 #: to the registry fails the test below until someone lists it here on purpose.
 OWN_EVENT_ROWS = frozenset(
     {
-        "batch-status-sweep",
         "campaign-reconcile",
         "gateway-sync-asks",
         "image-build-progress",

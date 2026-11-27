@@ -64,7 +64,9 @@ SweepStep = Literal["revoked", "exited", "deleted", "held", "wake"]
 RoundCount = Literal["datasets", "rounds"]
 RoundStep = Literal["datasets", "lock", "rounds", "stored", "apply", "flush", "commit"]
 #: The remote-lane reconcile's counts and steps, in its line's order.
-LaneCount = Literal["lanes", "active", "known", "live", "listed", "due"]
+LaneCount = Literal[
+    "lanes", "active", "known", "live", "listed", "due", "held", "woken"
+]
 LaneStep = Literal[
     "publish",
     "lane_rows",
@@ -74,6 +76,8 @@ LaneStep = Literal[
     "batch_marks",
     "cloud_run",
     "refinements",
+    "held",
+    "wake",
 ]
 #: Every label a tally counts, and every label it laps.
 Counted = Count | SweepCount | RoundCount | LaneCount

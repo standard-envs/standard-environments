@@ -283,8 +283,7 @@ async def test_wake_exited_beside_marks_and_wakes_at_start_and_retries_a_failed_
 async def test_a_failed_mark_looks_retries_until_committed_and_woken(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With `exited` out of the 10-second sweep, a supervisor exit whose `mark_looks`
-    write fails retries on failure-only backoff instead of losing the exit."""
+    """A failed local exit mark retries on failure-only backoff instead of losing it."""
     monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.01)
     runner = LocalHarborRunner(tmp_path / "runs")
     row = _running()

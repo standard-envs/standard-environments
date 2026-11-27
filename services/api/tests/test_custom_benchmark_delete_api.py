@@ -41,6 +41,16 @@ OWNER, STRANGER, ADMIN = rounds.OWNER, rounds.STRANGER, rounds.ADMIN
 
 
 @pytest.fixture(autouse=True)
+def no_workflow_wakes(api_app):
+    """Keep deletion tests off Temporal unless they assert the wake contract."""
+
+    async def ignore(**_: str) -> None:
+        """Discard cascaded workflow wakes in tests without a Temporal server."""
+
+    api_app.state.workflow_waker = ignore
+
+
+@pytest.fixture(autouse=True)
 def no_files(monkeypatch):
     """Bucket and local cleanup stay hermetic; the database lifecycle is real."""
 
@@ -805,6 +815,48 @@ async def test_saved_comparisons_block_benchmark_deletion_before_purge(
             is None
         )
     assert await session.scalar(sa.select(sa.func.count()).select_from(RunPurge)) == 0
+
+
+async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
+    client, session, users, api_app
+) -> None:
+    """A deleted benchmark signals each cascaded active Task QA generation afterward."""
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    benchmark, _ = await rounds._benchmark(session, count=1)
+    chat = TaskQaSession(
+        owner_id=OWNER,
+        benchmark_id=benchmark.benchmark_id,
+        plugin_version="1",
+        model="fixture",
+        status="running",
+        generation=2,
+        execution="projects/p/locations/l/jobs/ge-task-qa/executions/e1",
+    )
+    session.add(chat)
+    await session.commit()
+    workflow_id = f"task-qa/{chat.session_id}/{chat.generation}"
+    woken: list[str] = []
+
+    async def wake(*, workflow_id: str) -> None:
+        """Check the FK cascade completed before its generation receives the wake."""
+        assert (
+            await session.scalar(
+                sa.select(TaskQaSession.session_id).where(
+                    TaskQaSession.session_id == chat.session_id
+                )
+            )
+            is None
+        )
+        woken.append(workflow_id)
+
+    api_app.state.workflow_waker = wake
+    preview = await _preview(client, benchmark)
+    confirm = await _confirm(client, benchmark, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["outcome"] == "deleted"
+    assert woken == [workflow_id]
 
 
 @pytest.mark.parametrize("stage", ["preview", "confirm", "final"])

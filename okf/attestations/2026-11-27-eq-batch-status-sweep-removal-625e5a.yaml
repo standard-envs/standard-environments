@@ -1,0 +1,90 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T09:59:54.037625Z"
+  kind: reread
+  status: pass
+  method: "Read the dispatcher tick, batch-sweep removal, and legacy exited-history paragraphs against schedules.py, reconcile.py, start_local_supervisors, and JobActivities; the rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T09:59:55.036634Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run deletion paragraph against confirm_delete_analysis, delete_analysis commit, and the post-commit exact workflow signal; the rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T09:59:56.042643Z"
+  kind: reread
+  status: pass
+  method: "Read the credential-event and benchmark-delete paragraphs against existing mark_access_looks writers, TaskQaSession cascade selection, and the post-commit generation wake; the rest of the note was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T09:59:57.086930Z"
+  kind: reread
+  status: pass
+  method: "Read the reconcile cadence, row registry, timing labels, and batch-status removal sections against schedules.py, ReconcileWorkflow, JobActivities, and pass_timing.py; the rest of the note was not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T09:59:58.065706Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch look and held-head reconciliation paragraphs against mark_batch_looks, reconcile_remote_lanes, and held_heads; the rest of the note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T09:59:59.029170Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark deletion outcome and Task QA cascade paragraph against benchmark_deletion.delete_benchmark and confirm_delete_benchmark; the rest of the note was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:19.328135Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for batch-status sweep, deletion wakes, and remote reconcile claims; none describe the changed behavior, and the rest of the note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:20.296145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: checked the built_benchmark_id delete paragraph and searched for TaskQaSession cascade or wake claims; its SET NULL relation is unchanged and the rest of the note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:21.264450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for benchmark deletion, TaskQaSession cascade, and workflow wake claims; the comparison lifecycle does not describe them, and the note was not otherwise read."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:22.225065Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for the batch-status row, held-head recovery, and deployment reconcile cadence; the poll hits concern DB connections, not this timer, and the rest was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:23.201843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for analysis deletion, missing Analysis rows, and plugin-run workflow wake claims; none describe this route change, and the rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:24.164255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for custom-benchmark deletion, Task QA cascade, and confirm_delete_benchmark; no claim covers this deletion behavior, and the rest was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:25.147601Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: checked the timed_pass/timed_row label discussion and custom-group no-delete clause against the added remote-lane labels and benchmark deletion; neither changes, and the rest of the note was not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:26.173766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for custom-benchmark deletion, Task QA sessions, and workflow signals; this research README makes no claim about them and was not otherwise read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:00:27.201259Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched TM-30 and wake_workflow; credential revocation/cancellation claims are unchanged and the rest of the threat model was not re-read."

@@ -20,7 +20,7 @@ from temporalio.exceptions import ApplicationError
 from test_look_at import _Client
 from test_run_group_concurrency import _seed_capped_group
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.services import pass_timing
 from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
@@ -448,6 +448,94 @@ async def _housekeeping_line(
     return line
 
 
+async def test_remote_reconcile_wakes_oldest_held_group_heads(
+    session: AsyncSession,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The five-minute deployment reconcile wakes only one held row per group."""
+    service = _service(session)
+    order: list[str] = []
+
+    async def reconcile() -> None:
+        """Record the remote reconcile before held rows are examined."""
+        order.append("reconcile")
+
+    async def heads() -> list[UUID]:
+        """Return the actual oldest held rows selected by the shared service."""
+        order.append("held")
+        return await JobService.held_heads(service)
+
+    monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
+    monkeypatch.setattr(service, "held_heads", heads)
+    client = _Client()
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    await activities.housekeeping("reconcile_remote_lanes")
+
+    assert order == ["reconcile", "held"]
+    assert client.signals == [
+        job_workflow_id(held.first.job_id),
+        job_workflow_id(held.alone.job_id),
+    ]
+
+
+async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One reconcile pass wakes a deleted-row workflow after its delete signal fails."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    analysis_id = uuid4()
+    workflow_id = f"plugin-run/{analysis_id}"
+    session.add(
+        Analysis(
+            analysis_id=analysis_id,
+            target_kind="run_group",
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="queued",
+            deployment=DEPLOYMENT,
+        )
+    )
+    await session.commit()
+    await session.execute(
+        sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+    )
+    await session.commit()
+    client = _Client()
+    client.listed = [workflow_id]
+    client.failures[workflow_id] = 1
+    with pytest.raises(RPCError):
+        await client.get_workflow_handle(workflow_id).signal("wake")
+
+    service = _service(session)
+    order: list[str] = []
+
+    async def reconcile() -> None:
+        """Record the existing shared reconcile before deleted-row recovery."""
+        order.append("reconcile")
+
+    async def heads() -> list[UUID]:
+        """Record the held-row step after deleted-row recovery."""
+        order.append("held")
+        return []
+
+    async def signaled(_workflow_id: str) -> None:
+        """Record the recovered deleted-row signal."""
+        order.append("deleted")
+
+    monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
+    monkeypatch.setattr(service, "held_heads", heads)
+    client.during[workflow_id] = lambda: signaled(workflow_id)
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    await activities.housekeeping("reconcile_remote_lanes")
+
+    assert order == ["reconcile", "deleted", "held"]
+    assert client.signals == [workflow_id]
+
+
 async def test_a_sweep_run_logs_each_step_and_what_it_read(
     session: AsyncSession,
     batch: SimpleNamespace,
@@ -544,8 +632,16 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
     steps: tuple[str, ...] = ("publish", "lane_rows", "lane_reconcile", "batch_rows")
-    steps += ("batch_list", "batch_marks", "cloud_run", "refinements")
-    counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2"
+    steps += (
+        "batch_list",
+        "batch_marks",
+        "cloud_run",
+        "refinements",
+        "deleted",
+        "held",
+        "wake",
+    )
+    counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2 deleted=0 held=0 woken=0"
     assert re.fullmatch(
         _timed("reconcile_remote_lanes", "None", counts, steps), line
     ), line

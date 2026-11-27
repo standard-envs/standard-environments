@@ -26,6 +26,7 @@ from ge_api.deps import (
     UploadSlot,
     WorkflowCanceller,
     WorkflowCancellerDep,
+    WorkflowWakerDep,
     analysis_delete_slot,
 )
 from ge_api.plugin_run_files import PluginRunFiles
@@ -668,10 +669,12 @@ async def confirm_delete_analysis(
     principal: CurrentUser,
     session: DbSession,
     files: PluginRunFiles,
+    wake_workflow: WorkflowWakerDep,
     analysis_id: UUID,
     body: DeletionConfirm,
 ) -> AnalysisDeletionRead:
-    """Deletes the previewed set; refused (409) once the set has changed."""
+    """Delete the previewed set and wake its workflows after commit; refuse
+    stale sets."""
     row, _ = await _analysis(session, analysis_id, principal)
     try:
         deleted = await delete_analysis(
@@ -679,6 +682,8 @@ async def confirm_delete_analysis(
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
+    for deleted_id in deleted:
+        await wake_workflow(workflow_id=plugin_run_workflow_id(deleted_id))
     return AnalysisDeletionRead(deleted_analysis_ids=deleted)
 
 

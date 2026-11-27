@@ -33,13 +33,13 @@ from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
+from ge_core.task_qa import task_qa_workflow_id
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.plugin_runs import plugin_run_workflow_id
 from ge_worker.schedules import HELD_PREPARATION_RETRY
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.store import StaleRun, current_group_cancel_at, current_group_pause_at
-from ge_worker.task_qa import task_qa_workflow_id
 from ge_worker.workflows.payloads import (
     AwaiterInput,
     AwaiterOutcome,
@@ -114,6 +114,7 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 _ACTIVITY_SWEEPS = frozenset(
     {
         "reconcile_orphans",
+        "reconcile_remote_lanes",
         "sweep_batch_status",
         "wake_dispatcher",
     }
@@ -825,8 +826,8 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Wake what changes with no event: lost access, post-reap local exits, deleted
-        rows and held heads; the reconcile's look finds Batch status events."""
+        """Legacy child for an open history: wake lost access, local exits, deleted rows
+        and held heads; new runs use events and the shared remote reconcile."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
         # Review finding shown invalid: `wake` is one kind of work, signalling workflows
@@ -849,9 +850,20 @@ class JobActivities:
         with pass_lap("wake"):
             return woken + await self._wake(heads)
 
+    async def reconcile_remote_lanes(self) -> None:
+        """Run the deployment recovery, including deleted workflows and held heads."""
+        await self._service.reconcile_remote_lanes()
+        with pass_lap("deleted"):
+            deleted = await self.wake_deleted_rows()
+        pass_count("deleted", deleted)
+        with pass_lap("held"):
+            heads = await self._service.held_heads()
+        pass_count("held", len(heads))
+        with pass_lap("wake"):
+            await self._wake(heads)
+
     async def wake_deleted_rows(self) -> int:
-        """Wake open plugin and Task QA workflows whose row a delete removed, which
-        sends no event and may leave no tombstone; each poll then stops its run."""
+        """Recover open plugin and Task QA workflows whose deleted row left no tombstone."""
         query = (
             f"TaskQueue = '{self._temporal.control_task_queue}'"
             " AND ExecutionStatus = 'Running'"

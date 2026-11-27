@@ -130,16 +130,6 @@ def housekeeping(
             Kind.OUTSIDE_SYSTEM,
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
-        # A held phase's zone sends no message when capacity returns, and a run losing
-        # its access sends no event at all. Temporal's floor is 1 s.
-        Sweep(
-            "batch-status-sweep",
-            timedelta(seconds=max(settings.poll_interval_seconds, 1)),
-            "sweep_batch_status",
-            Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "A held phase's zone sends no message when capacity returns; lost access "
-            "and deletes are this system's own events.",
-        ),
     ]
     if settings.reconcile_interval_seconds > 0:
         rows.append(
@@ -223,8 +213,10 @@ def housekeeping(
 
 
 def tick(rows: tuple[Sweep, ...]) -> timedelta:
-    """The reconcile's interval: the finest row, never under Temporal's one second."""
-    return max(min(row.every for row in rows), timedelta(seconds=1))
+    """The finest row or dispatcher nudge, never under Temporal's one second."""
+    return max(
+        min(min(row.every for row in rows), DISPATCHER_NUDGE), timedelta(seconds=1)
+    )
 
 
 def reconcile_input(

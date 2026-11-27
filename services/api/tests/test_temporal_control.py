@@ -11,6 +11,7 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api import temporal_client
+from ge_api.services import temporal_control
 from ge_api.services.dataset_pipelines import (
     PipelineWorkflowClosed,
     PipelineWorkflowMissing,
@@ -602,3 +603,83 @@ async def test_another_cancel_error_is_not_a_missing_execution() -> None:
     with pytest.raises(RPCError) as caught:
         await control.cancel(workflow_id="dataset-publish-x")
     assert not isinstance(caught.value, PipelineWorkflowMissing)
+
+
+async def test_waking_a_deleted_row_signals_its_workflow_and_ignores_not_found() -> (
+    None
+):
+    """A committed row delete needs no retry when its workflow already closed."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    calls: list[tuple[str, str]] = []
+
+    class Handle:
+        """A Temporal handle whose run closed before the row-delete wake."""
+
+        async def signal(self, name: str) -> None:
+            """Record the signal, then answer as Temporal does for no open run."""
+            calls.append((workflow_id, name))
+            raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+
+    class Recording:
+        """The one client whose lookup records the exact workflow id."""
+
+        def get_workflow_handle(self, selected_id: str) -> Handle:
+            """Return the fake handle for the requested workflow."""
+            assert selected_id == workflow_id
+            return Handle()
+
+    workflow_id = "plugin-run/9a7a9f26-e2ec-4db8-90e0-f1e5d1c33ee0"
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=Recording(),  # type: ignore[arg-type]
+    )
+
+    await control.wake_workflow(workflow_id=workflow_id)
+
+    assert calls == [(workflow_id, "wake")]
+
+
+async def test_wake_retries_a_temporal_unavailable_failure_with_backoff(
+    monkeypatch,
+) -> None:
+    """A transient signal error waits before retrying the exact wake."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    calls = 0
+    waits: list[float] = []
+
+    class Handle:
+        """Fail the first signal with a transient service error."""
+
+        async def signal(self, name: str) -> None:
+            nonlocal calls
+            assert name == "wake"
+            calls += 1
+            if calls == 1:
+                raise RPCError(
+                    "temporarily unavailable", RPCStatusCode.UNAVAILABLE, b""
+                )
+
+    class Recording:
+        """Return the fake handle for the selected workflow."""
+
+        def get_workflow_handle(self, selected_id: str) -> Handle:
+            assert selected_id == workflow_id
+            return Handle()
+
+    async def sleep(seconds: float) -> None:
+        """Record failure backoff without delaying the test."""
+        waits.append(seconds)
+
+    monkeypatch.setattr(temporal_control.asyncio, "sleep", sleep)
+    workflow_id = "plugin-run/9a7a9f26-e2ec-4db8-90e0-f1e5d1c33ee0"
+    control = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=Recording(),  # type: ignore[arg-type]
+    )
+
+    await control.wake_workflow(workflow_id=workflow_id)
+
+    assert calls == 2
+    assert waits == [1.0]

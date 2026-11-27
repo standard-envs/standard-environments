@@ -21,6 +21,16 @@ ADMIN = "dev-admin"
 TREE = "sha256:" + "d" * 64
 
 
+@pytest.fixture(autouse=True)
+def no_workflow_wakes(api_app):
+    """Keep deletion tests off Temporal unless they assert the wake contract."""
+
+    async def ignore(**_: str) -> None:
+        """Discard a deleted row's wake in tests without a Temporal server."""
+
+    api_app.state.workflow_waker = ignore
+
+
 @pytest.fixture
 def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
     """The bucket's named objects as a local folder, for the delete route."""
@@ -126,6 +136,34 @@ async def test_the_launcher_deletes_a_finished_analysis(client, session, users) 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["deleted_analysis_ids"] == [str(row.analysis_id)]
     assert not await _exists(session, row.analysis_id)
+
+
+async def test_deleted_analyses_wake_their_exact_workflows_after_commit(
+    client, session, users, api_app
+) -> None:
+    """The committed delete signals the exact workflow for every deleted comparison."""
+    from ge_core.run_plugins import plugin_run_workflow_id
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    comparison = await _comparison(session, row)
+    await session.commit()
+    woken: list[str] = []
+
+    async def wake(*, workflow_id: str) -> None:
+        """Check the row is gone before its workflow receives the wake."""
+        assert not await _exists(session, UUID(workflow_id.split("/")[1]))
+        woken.append(workflow_id)
+
+    api_app.state.workflow_waker = wake
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert set(woken) == {
+        plugin_run_workflow_id(row.analysis_id),
+        plugin_run_workflow_id(comparison.analysis_id),
+    }
 
 
 async def test_a_queued_analysis_is_cancelled_before_it_is_deleted(

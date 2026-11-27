@@ -276,6 +276,28 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 raise PipelineWorkflowMissing(workflow_id) from exc
             raise
 
+    async def wake_workflow(self, *, workflow_id: str) -> None:
+        """Signal a workflow after its source row commits; no open run is a no-op."""
+        client = await self._client()
+        retry_wait = 1.0
+        while True:
+            try:
+                await client.get_workflow_handle(workflow_id).signal("wake")
+                return
+            except RPCError as exc:
+                if exc.status == RPCStatusCode.NOT_FOUND:
+                    return
+                if exc.status not in {
+                    RPCStatusCode.ABORTED,
+                    RPCStatusCode.DEADLINE_EXCEEDED,
+                    RPCStatusCode.INTERNAL,
+                    RPCStatusCode.RESOURCE_EXHAUSTED,
+                    RPCStatusCode.UNAVAILABLE,
+                }:
+                    raise
+                await asyncio.sleep(retry_wait)
+                retry_wait *= 2
+
     async def sync_catalog(self) -> SyncedCatalog:
         """The catalog is read where the dataset worker runs (beast), which also
         writes the definitions; the report comes back to the caller (D7)."""
