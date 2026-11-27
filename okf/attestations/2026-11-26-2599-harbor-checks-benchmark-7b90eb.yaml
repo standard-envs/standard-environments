@@ -58,6 +58,12 @@
   by: "lane7/2599-harbor-checks-benchmark"
   at: "2026-11-27T01:31:10.940344Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the inventory paragraph and the kind rules. Searched for harbor-checks. The note lists no operations. The rest of the note was not re-read."
-  details: "Six Harbor checks sweep rows are ordinary inventory rows. The note still describes the file, not each route."
+  details: "Six Harbor checks sweep rows are ordinary inventory rows. The note still describes the file, not each route.\nRetraction: Retract overstated reread stamp: rest-inventory.md was not re-read in full."
+- note: "okf/architectures/rest-inventory.md"
+  by: "lane9/2599-harbor-checks-benchmark"
+  at: "2026-11-27T23:14:26.367668Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/rest-inventory.md for harbor-check (0 matches) and checked git diff web/rest-inventory.json against okf/architectures/rest-inventory.md (unchanged); note prose was not re-read."
