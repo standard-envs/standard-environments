@@ -714,7 +714,33 @@ async def _write_projection(
     fields = [
         column for column in table.columns if column.name not in keys | {"projected_at"}
     ]
-    statement = insert(model)
+    columns = [column for column in table.columns if column.name != "projected_at"]
+    proposed = (
+        sa.func.unnest(
+            *(
+                sa.literal(
+                    [row[column.name] for row in rows.values()],
+                    type_=sa.ARRAY(column.type),
+                )
+                for column in columns
+            )
+        )
+        .table_valued(*(column.name for column in columns))
+        .render_derived()
+    )
+    equal = sa.exists(
+        sa.select(1)
+        .select_from(table)
+        .where(
+            *(
+                column.is_not_distinct_from(proposed.c[column.name])
+                for column in columns
+            )
+        )
+        .correlate(proposed)
+    )
+    incoming = sa.select(*(proposed.c[column.name] for column in columns)).where(~equal)
+    statement = insert(table).from_select([column.name for column in columns], incoming)
     values = {column.name: statement.excluded[column.name] for column in fields}
     if "projected_at" in table.c:
         values["projected_at"] = sa.func.clock_timestamp()
@@ -728,8 +754,7 @@ async def _write_projection(
                     for column in fields
                 )
             ),
-        ),
-        list(rows.values()),
+        )
     )
 
 

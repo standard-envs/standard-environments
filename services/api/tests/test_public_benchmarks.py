@@ -1167,13 +1167,14 @@ async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
     """A committed retained-effort change dispatches only its affected run chunk."""
     monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
     listing, _, tasks, _ = await _listed(session)
-    await _age_public_projection(session, listing, tasks[0])
-    await drain_beside()
-    before = await _parts(session, listing)
     trial = await session.scalar(
         sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
     )
     assert trial is not None
+    await patch_payload(session, trial, {"agent_info": {"name": "codex"}})
+    await _age_public_projection(session, listing, tasks[0])
+    await drain_beside()
+    before = await _parts(session, listing)
     trial_id = trial.trial_id
     expected = await compute_family(session, tasks[0].org, tasks[0].name)
     sessions = worker_sessions(session)

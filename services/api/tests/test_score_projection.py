@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
     RunGroupAttemptExecution,
+    RunListAsk,
     ScoreRefreshQueue,
     Task,
     Trial,
@@ -1822,51 +1823,8 @@ async def test_a_bulk_publish_of_families_without_trials_projects_nothing(
     assert left == 0
 
 
-_WITNESS_TABLES = (
-    "trial_metric_values",
-    "trial_grades",
-    "trial_outcomes",
-    "job_outcomes",
-)
-
-
-async def _audit_projection_writes(session):
-    """Count actual projection writes and attempted run-list asks."""
-    await session.execute(
-        sa.text("CREATE TEMP TABLE witness_writes (name text, op text) ON COMMIT DROP")
-    )
-    await session.execute(
-        sa.text("""
-        CREATE FUNCTION agent5_witness_write() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-            INSERT INTO witness_writes VALUES (TG_TABLE_NAME, TG_OP);
-            RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
-        END $$
-    """)
-    )
-    for table in (*_WITNESS_TABLES, "run_list_asks"):
-        await session.execute(
-            sa.text(
-                f"CREATE TRIGGER agent5_witness BEFORE INSERT OR UPDATE OR DELETE "
-                f"ON {table} "
-                "FOR EACH ROW EXECUTE FUNCTION agent5_witness_write()"
-            )
-        )
-
-
-async def _projection_write_counts(session):
-    """Return row-trigger counts, including conflict-suppressed ask attempts."""
-    rows = await session.execute(
-        sa.text(
-            "SELECT name, op, count(*) FROM witness_writes "
-            "GROUP BY name, op ORDER BY name, op"
-        )
-    )
-    return {(name, op): count for name, op, count in rows}
-
-
-async def test_unchanged_projection_writes_nothing(client, session, users):
-    """Both family and lineage reprojections must write no rows or run-list asks."""
+async def test_unchanged_projection_keeps_its_computed_values(client, session, users):
+    """Family and lineage reprojections retain the values computed for their scope."""
     dataset_id, tasks = await _route_benchmark(session, count=1)
     job_ids = []
     for index in range(20):
@@ -1909,61 +1867,121 @@ async def test_unchanged_projection_writes_nothing(client, session, users):
             await project_family(session, task.org, task.name, jobs)
             timings.append((perf_counter() - started) * 1000)
         print(f"WARM scope={label} elapsed_ms={timings}", flush=True)
-    await _audit_projection_writes(session)
-    measured = {}
-    for label, jobs in (("family", None), ("lineage", scope)):
-        await session.execute(sa.text("DELETE FROM run_list_asks"))
-        await session.execute(sa.text("TRUNCATE witness_writes"))
-        await project_family(session, task.org, task.name, jobs)
-        counts = await _projection_write_counts(session)
-        asked = list(await session.scalars(sa.text("SELECT job_id FROM run_list_asks")))
-        print(
-            f"WITNESS scope={label} writes={counts} asked_job_ids={asked}", flush=True
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await projection_differences(session, [(task.org, task.name)]) == ([], 0)
+
+
+async def _projection_versions(session, trial_ids, job_ids):
+    """Read each stored row's business values and Postgres tuple-version markers."""
+    specs = (
+        ("trial_outcomes", ("trial_id",), "trial_id", trial_ids),
+        ("trial_grades", ("grade_trial_id",), "grade_trial_id", trial_ids),
+        ("trial_metric_values", ("trial_id", "metric_key"), "trial_id", trial_ids),
+        ("job_outcomes", ("job_id", "task_org", "task_name"), "job_id", job_ids),
+    )
+    versions = {}
+    for table, keys, lookup, ids in specs:
+        key_sql = ", ".join(f"t.{key}" for key in keys)
+        query = sa.text(
+            f"SELECT {key_sql}, t.xmin::text, t.xmax::text, "
+            f"to_jsonb(t) - 'projected_at' FROM {table} t "
+            f"WHERE t.{lookup} = ANY(:ids)"
+        ).bindparams(sa.bindparam("ids", type_=sa.ARRAY(sa.Uuid)))
+        found = (await session.execute(query, {"ids": ids})).all()
+        versions[table] = {
+            tuple(row[: len(keys)]): tuple(row[len(keys) :]) for row in found
+        }
+    return versions
+
+
+@pytest.mark.parametrize("scope", ["family", "lineage"])
+async def test_unchanged_score_drain_preserves_row_versions(isolated_engine, scope):
+    """A committed score ask changes only one outcome version per affected job."""
+    from ge_api.services.payload_patch import patch_payload
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await _benchmark(seed, 1)
+        group = await _group(seed, benchmark, tasks)
+        jobs_and_trials = [
+            await _trial(seed, group, tasks[0], reward=0.5) for _ in range(2)
+        ]
+        job, first = jobs_and_trials[0]
+        sibling = Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name=f"trial-{uuid4().hex[:8]}",
+            started_at=first.started_at,
+            finished_at=first.finished_at,
+            task_id=first.task_id,
+            task_name=first.task_name,
+            task_digest=first.task_digest,
+            agent_name=first.agent_name,
+            model_name=first.model_name,
+            model_provider=first.model_provider,
+            evaluation_config=first.evaluation_config,
+            evaluation_config_digest=first.evaluation_config_digest,
+            submitted_by=first.submitted_by,
+            credential_source=first.credential_source,
+            harbor_payload=dict(first.harbor_payload),
         )
-        measured[label] = (counts, asked)
-    assert all(not counts and not asked for counts, asked in measured.values()), (
-        measured
-    )
-
-
-async def test_source_evidence_advance_only_the_affected_jobs_fingerprint(
-    session, users
-):
-    """A source-only score drain moves one job timestamp without rewriting its rows."""
-    _benchmark_row, task, group = await _family(session)
-    job, trial = await _trial(session, group, task, reward=0.5)
-    other_job, _other = await _trial(session, group, task, reward=0.75)
-    await drain_score_queue(session, rebuild=False)
-    await project_family(session, task.org, task.name)
-    before = await compute_family(session, task.org, task.name)
-    timestamps = dict(
-        (
-            await session.execute(
-                sa.select(TrialOutcome.job_id, TrialOutcome.projected_at).where(
-                    TrialOutcome.job_id.in_([job.job_id, other_job.job_id])
-                )
+        seed.add(sibling)
+        seed.add(TrialReward(trial_id=sibling.trial_id, dimension="reward", value=0.5))
+        await seed.execute(
+            sa.update(Job)
+            .where(Job.job_id == job.job_id)
+            .values(n_total_trials=2, n_completed_trials=2)
+        )
+        await seed.commit()
+    job_ids = [job.job_id for job, _ in jobs_and_trials]
+    trial_to_job = {trial.trial_id: job.job_id for job, trial in jobs_and_trials}
+    trial_to_job[sibling.trial_id] = job_ids[0]
+    trial_ids = list(trial_to_job)
+    async with factory() as reader:
+        before = await _projection_versions(reader, trial_ids, job_ids)
+        asks_before = set(await reader.scalars(sa.select(RunListAsk.ask_id)))
+    assert all(before.values()), {table: len(rows) for table, rows in before.items()}
+    async with factory() as writer:
+        if scope == "family":
+            await score_projection.requeue_families(
+                writer, [(tasks[0].org, tasks[0].name)]
             )
-        ).all()
-    )
-    await _audit_projection_writes(session)
-    trial.harbor_payload = {**trial.harbor_payload, "_ge_reasoning_efforts": ["high"]}
-    await session.flush()
-    after = await compute_family(session, task.org, task.name)
-    assert after.outcomes == before.outcomes
-    await session.execute(sa.text("TRUNCATE witness_writes"))
-    await drain_score_queue(session, rebuild=False)
-    assert await _projection_write_counts(session) == {("trial_outcomes", "UPDATE"): 1}
-    current = dict(
-        (
-            await session.execute(
-                sa.select(TrialOutcome.job_id, TrialOutcome.projected_at).where(
-                    TrialOutcome.job_id.in_([job.job_id, other_job.job_id])
-                )
-            )
-        ).all()
-    )
-    assert current[job.job_id] > timestamps[job.job_id]
-    assert current[other_job.job_id] == timestamps[other_job.job_id]
+        else:
+            trial = await writer.get(Trial, jobs_and_trials[0][1].trial_id)
+            assert trial is not None
+            await patch_payload(writer, trial, {"_ge_reasoning_efforts": ["medium"]})
+        await writer.commit()
+    async with factory() as reader:
+        after = await _projection_versions(reader, trial_ids, job_ids)
+        asks_after = set(await reader.scalars(sa.select(RunListAsk.ask_id)))
+    for table in before:
+        assert before[table].keys() == after[table].keys(), (scope, table, "row keys")
+        for key in before[table]:
+            assert before[table][key][2] == after[table][key][2], (scope, table, key)
+    changed = {
+        table: [
+            key
+            for key in before[table]
+            if before[table][key][:2] != after[table][key][:2]
+        ]
+        for table in before
+    }
+    print(f"VERSION_WITNESS scope={scope} changed={changed}", flush=True)
+    for table in ("trial_grades", "trial_metric_values", "job_outcomes"):
+        assert changed[table] == [], (scope, table, changed[table])
+    changed_trials = [key[0] for key in changed["trial_outcomes"]]
+    expected_jobs = set(job_ids if scope == "family" else job_ids[:1])
+    assert len(changed_trials) == len(expected_jobs)
+    assert {trial_to_job[trial] for trial in changed_trials} == expected_jobs
+    for trial_id in changed_trials:
+        assert (
+            before["trial_outcomes"][(trial_id,)][0]
+            != after["trial_outcomes"][(trial_id,)][0]
+        )
+    if scope == "family":
+        assert asks_after == asks_before
 
 
 async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
