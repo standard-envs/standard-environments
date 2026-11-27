@@ -294,8 +294,6 @@ async def _runs_of_a_new_task(session, count: int) -> Task:
 async def _withheld_trial_reads(session) -> dict[str, int]:
     """The `trials` tuples `withheld_runs` reads for each viewer in `VIEWERS`, counted
     by `pg_stat_xact_user_tables` over this transaction."""
-    # No sequential scan, so this small table is read by its index as production's is.
-    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
     await session.execute(
         sa.text(
             "ANALYZE trials, trial_rewards, job_submissions, jobs, run_list_asks, "
