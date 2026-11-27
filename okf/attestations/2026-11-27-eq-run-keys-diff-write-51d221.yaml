@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched each for run_list_keys, run_list_parts, store_runs, Stored run rows, reinsert, run_list and stored run; none describes how the stored run consumer writes keys or parts. The notes were not reread."
   details: "Named because run-submission.md's Stored run rows now says a rewrite writes only rows that differ."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T02:05:38.782263Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stored run rows consumer paragraph after adding the second baseline window, against the orchestrator's read-only pg_stat_user_tables and pg_current_wal_lsn probe (01:59:56-02:04:59Z) and store_runs and _store_changed in services/run_list_rows.py. The rest of the note was not reread."
+  details: "Records a second baseline window with no key or part writes and about 14 MB/min WAL, and says the re-measure compares windows with store_runs passes, per rewritten run."

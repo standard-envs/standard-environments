@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import QueryableAttribute
 
+from ge_api.db.base import in_arrays
 from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmarkTask,
@@ -990,13 +991,13 @@ def _rows_bound(
     """*columns* equal one of *rows*, sent as one array bind per column however many
     rows there are, where an expanding IN sends a bind per value."""
     ordered = list(rows)
-    given = sa.func.unnest(
+    return in_arrays(
+        columns,
         *(
             sa.literal([row[at] for row in ordered], sa.ARRAY(column.type))
             for at, column in enumerate(columns)
-        )
-    ).table_valued(*(f"c{at}" for at in range(len(columns))))
-    return sa.tuple_(*columns).in_(sa.select(*given.render_derived().c))
+        ),
+    )
 
 
 async def _store_changed(

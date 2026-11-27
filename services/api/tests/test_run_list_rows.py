@@ -1273,6 +1273,44 @@ async def test_a_rewrite_dropping_more_rows_than_binds_allow_deletes_them_all(
     assert await _contents(session, job.job_id) == plain
 
 
+async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
+    session, users, monkeypatch
+) -> None:
+    """Two runs rewritten in one store each drop the key and part the other keeps, and
+    each keeps the other's: a delete matches whole rows, never column by column."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    runs = [(await _graded_trial(session, group, task))[0].job_id for task in tasks]
+    await session.flush()
+    factory = worker_sessions(session)
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    calculate = stored.calculate_runs
+    pair = [f"dataset:{uuid4()}" for _ in runs]
+    dropped: dict[UUID, str] = {}
+
+    async def extended(db, job_ids):
+        """The real calculation, with both extra keys and their parts on every run, less
+        the one that run drops."""
+        result = {}
+        for job_id, (values, held, bodies) in (await calculate(db, job_ids)).items():
+            extra = [key for key in pair if key != dropped.get(job_id)]
+            shares = [("share_part", key, {"trial_rewards": {}}) for key in extra]
+            result[job_id] = (values, sorted([*held, *extra]), [*bodies, *shares])
+        return result
+
+    monkeypatch.setattr(stored, "calculate_runs", extended)
+    async with factory() as writer, writer.begin():
+        assert await stored.store_runs(writer, runs) == 2
+    dropped.update(zip(runs, pair, strict=True))
+    async with factory() as writer, writer.begin():
+        assert await stored.store_runs(writer, runs) == 2
+    for job_id, gone, kept in ((runs[0], *pair), (runs[1], *reversed(pair))):
+        keys, parts = await _contents(session, job_id)
+        assert kept in keys and gone not in keys
+        assert ("share_part", kept) in parts and ("share_part", gone) not in parts
+
+
 async def test_worker_start_asks_for_each_run_with_no_row_or_an_older_shape(
     session, users
 ) -> None:
