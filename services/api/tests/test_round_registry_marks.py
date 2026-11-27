@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     TaskRunReturn,
+    Trial,
 )
 from ge_api.services import completed_rounds as completed_rounds_service
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -215,6 +216,54 @@ async def test_a_purged_member_marks_its_dataset_and_ends_the_round(
     )
 
     assert await _sweep(session) == 1
+
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert stored.incomplete_since is not None
+
+
+async def test_a_task_made_private_marks_its_dataset_and_ends_the_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A member task made private after the sweep queues its family, so the next drain
+    marks the dataset and the sweep ends the round that task no longer fills."""
+    alpha = two_publications["alpha"]
+    trials = await _complete_round(session, alpha, seed="private", finished_at=FINISHED)
+    assert await _sweep(session) == 1
+    assert await _marked(session) == []
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == trials[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+
+    await drain_score_queue(session)
+    assert await _marked(session) == [alpha]
+    assert await register_completed_rounds(session) == 1
+
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert stored.incomplete_since is not None
+
+
+async def test_a_trial_made_owner_only_marks_its_dataset_and_ends_the_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A trial made owner-only after the sweep queues its family, so the next drain
+    marks the dataset and the sweep ends the round that trial filled."""
+    alpha = two_publications["alpha"]
+    trials = await _complete_round(session, alpha, seed="owner", finished_at=FINISHED)
+    assert await _sweep(session) == 1
+    assert await _marked(session) == []
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trials[0].trial_id)
+        .values(owner_only=True)
+    )
+
+    await drain_score_queue(session)
+    assert await _marked(session) == [alpha]
+    assert await register_completed_rounds(session) == 1
 
     [stored] = (await session.scalars(sa.select(CompletedRound))).all()
     assert stored.incomplete_since is not None

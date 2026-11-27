@@ -1941,9 +1941,9 @@ it projects, in the same savepoint as the projection and the queue delete, it ma
 dataset that pins a task of the family or the parent a returned fork in it counts on, so
 a graded, regraded, retried or purged run, a task visibility or state change, an
 `owner_only` flip and a member added to a dataset (each queues its family by trigger)
-reach the registry. The worker's start pass marks every dataset once (marks of workers
+reach the registry. The worker's start pass marks every dataset with tasks once (marks of workers
 starting together coalesce, so a restart costs one pass), and the migration seeded one
-mark per dataset. The sweep deletes exactly the mark ids it read after each
+mark per dataset with tasks. The sweep deletes exactly the mark ids it read after each
 dataset's commit, so a mark written meanwhile waits for the next sweep, a dataset that
 fails keeps its marks, and marks of a dataset with no tasks are dropped. It
 records each complete round in `completed_rounds` under its position (dataset,
