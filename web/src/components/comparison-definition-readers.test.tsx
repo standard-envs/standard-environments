@@ -1,8 +1,9 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
+import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -97,7 +98,7 @@ function StandardCacheReaders() {
 /** Mount the real readers with a query client, authenticated cache provider and controllable HTTP state. */
 function mountReaders({
   initialSettings = settings(), viewer = VIEWER, ownerKind = "custom" as OwnerKind,
-  audience = "custom" as "custom" | "public", includeAnalyze = false, pageBuilding = false, initialPageReady,
+  audience = "custom" as "custom" | "public", includeAnalyze = false, pageBuilding = false, initialPageReady, holdSettingsRead,
 }: {
   initialSettings?: ReturnType<typeof settings>;
   viewer?: string;
@@ -106,6 +107,7 @@ function mountReaders({
   includeAnalyze?: boolean;
   pageBuilding?: boolean;
   initialPageReady?: Promise<void>;
+  holdSettingsRead?: (kind: "summary" | "settings") => Promise<void> | undefined;
 } = {}) {
   let currentSettings = initialSettings;
   let currentPage: Record<string, unknown> = pageBuilding ? { ...page(), building: true } : page();
@@ -123,10 +125,14 @@ function mountReaders({
       return jsonResponse({ audience: currentSettings.settings_id ? audience : null, settings_ids: settingsIds });
     }
     if (path.endsWith("/leaderboard/model-groups/summary")) {
-      return revoked ? jsonResponse({ detail: "Access revoked" }, 404) : jsonResponse(summaryOf(currentSettings));
+      const answer = revoked ? jsonResponse({ detail: "Access revoked" }, 404) : jsonResponse(summaryOf(currentSettings));
+      if (holdSettingsRead) await holdSettingsRead("summary");
+      return answer;
     }
     if (path.endsWith("/leaderboard/model-groups/settings")) {
-      return revoked ? jsonResponse({ detail: "Access revoked" }, 403) : jsonResponse(currentSettings);
+      const answer = revoked ? jsonResponse({ detail: "Access revoked" }, 403) : jsonResponse(currentSettings);
+      if (holdSettingsRead) await holdSettingsRead("settings");
+      return answer;
     }
     if (path.endsWith("/leaderboard/model-groups")) {
       if (initialPageReady) await initialPageReady;
@@ -333,6 +339,100 @@ it("refreshes the summary and open editor after consecutive page-only rebuilds",
     expect(modelReads(harness, "summary")).toBe(summaries + step);
     expect(modelReads(harness, "settings")).toBe(choices + step);
   }
+});
+
+it("shows fresh Standard metadata after a page wake crosses an older read", /** A completed page must refresh the selector even with a cached summary read in flight. */ async () => {
+  const [group] = standardGroups.groups;
+  const freshName = "Rebuilt Standard comparison";
+  const release = Promise.withResolvers<void>();
+  let name = group.name;
+  let pageAnswer = standardPage;
+  let held = false;
+  let hold = false;
+  vi.stubGlobal("fetch", /** Capture the read's definition before waiting on its response. */ async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (!path.endsWith("/leaderboard/groups/summary")) return jsonResponse(pageAnswer);
+    const answer = jsonResponse({ ...standardGroups, groups: [{ ...group, name }] });
+    if (hold) {
+      held = true;
+      await release.promise;
+    }
+    return answer;
+  });
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
+  await screen.findByRole("option", { name });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await waitFor(() => {
+    expect(client.isFetching()).toBe(0);
+    expect(streamSubjects()).toContain(LEADERBOARD_SUBJECT);
+  });
+
+  hold = true;
+  const olderRead = client.refetchQueries({ queryKey: summaryKey, exact: true });
+  try {
+    await waitFor(() => expect(held).toBe(true));
+    hold = false;
+    name = freshName;
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + 1_000);
+    pageAnswer = { ...standardPage, items: standardPage.items.map(/** Advance the visible scored page. */ (item) => ({ ...item, mean_score: 0.73 })) };
+    await settleChange([LEADERBOARD_SUBJECT]);
+    await waitFor(() => expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300"));
+  } finally {
+    await act(async () => { release.resolve(); await olderRead; });
+  }
+
+  await waitFor(() => expect(screen.queryByRole("option", { name: freshName }), "IN_FLIGHT_STANDARD_SUMMARY").toBeInTheDocument());
+});
+
+it("shows fresh Model metadata after a page wake crosses older reads", /** A completed page refreshes the group list and the open editor's live choices. */ async () => {
+  const release = Promise.withResolvers<void>();
+  const held = new Set<string>();
+  let hold = false;
+  const harness = mountReaders({ holdSettingsRead: /** Hold both metadata reads until the new page is visible. */ (kind) => {
+    if (!hold) return undefined;
+    held.add(kind);
+    return release.promise;
+  } });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await openEditor();
+  const editor = within(screen.getByRole("region", { name: "Model group editor" }));
+  expect(editor.getByRole("checkbox", { name: "Task A" })).toBeInTheDocument();
+  await waitFor(() => {
+    expect(harness.client.isFetching()).toBe(0);
+    expect(streamSubjects()).toContain(LEADERBOARD_SUBJECT);
+  });
+
+  hold = true;
+  const ownerKey = modelGroupKey("custom", VIEWER, ID, "custom");
+  const olderReads = Promise.all([
+    harness.client.refetchQueries({ queryKey: [...ownerKey, "summary"], exact: true }),
+    harness.client.refetchQueries({ queryKey: [...ownerKey, "settings"], exact: true }),
+  ]);
+  const freshName = "Rebuilt Model group";
+  const freshTask = "Updated task title";
+  try {
+    await waitFor(() => expect(held).toEqual(new Set(["summary", "settings"])));
+    hold = false;
+    const initial = settings();
+    harness.setSettings(settings({ version: "rebuilt", groups: [{ ...saved, name: freshName }], tasks: [
+      { ...initial.tasks[0], task_name: freshTask }, initial.tasks[1],
+    ] }));
+    harness.setPage(page({ items: [row({ mean_score: 0.73 })] }));
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + 1_000);
+    await settleChange([LEADERBOARD_SUBJECT]);
+    await waitFor(() => expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300"));
+  } finally {
+    await act(async () => { release.resolve(); await olderReads; });
+  }
+
+  await waitFor(() => expect({
+    summary: !!screen.queryByRole("button", { name: `Edit ${freshName}` }),
+    editorChoices: !!editor.queryByRole("checkbox", { name: freshTask }),
+  }, "IN_FLIGHT_MODEL_METADATA").toEqual({ summary: true, editorChoices: true }));
 });
 
 it.each([
