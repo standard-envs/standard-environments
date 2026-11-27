@@ -1,0 +1,261 @@
+"""Shared trial access and projection rules for stored run-group values."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
+from ge_api.schemas import RunGroupRead
+from ge_api.services.benchmark_access import shared_group
+from ge_api.services.trial_policy import authoritative_trial, complete_grade
+from ge_api.services.visibility import trial_visible_to
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+
+def group_list_filters(
+    principal: Principal,
+    dataset_id: UUID | None,
+    custom_benchmark_id: UUID | None,
+) -> list[sa.ColumnElement[bool]]:
+    """The groups of one source *principal* may list, the rule every group list uses."""
+    source = (
+        RunGroup.dataset_id == dataset_id
+        if dataset_id is not None
+        else RunGroup.custom_benchmark_id == custom_benchmark_id
+    )
+    return [source, *group_list_visibility(principal)]
+
+
+def group_list_visibility(principal: Principal) -> list[sa.ColumnElement[bool]]:
+    """Which groups of any source *principal* may list; `group_list_filters` adds the
+    source, and a read over many sources applies this once."""
+    filters = [
+        sa.or_(
+            RunGroup.owner_only.is_(False), RunGroup.submitted_by == principal.user_id
+        )
+    ]
+    if not principal.is_admin:
+        filters.append(
+            sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))
+        )
+    return filters
+
+
+def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None]:
+    """Return the identity-free operator or benchmark-share audience for one group."""
+    if group.dataset_id is not None:
+        return Principal(user_id="", role=Role.ADMIN), None
+    return None, group.custom_benchmark_id
+
+
+def _contributing_trials(
+    *, group: Any = RunGroup, group_ids: Sequence[UUID] | None = None
+) -> sa.CompoundSelect[Any]:
+    """One inventory of a group's authoritative source and replacement trials."""
+    source_query = (
+        sa.select(
+            RunGroupAttemptExecution.group_id.label("group_id"),
+            Trial.trial_id.label("trial_id"),
+        )
+        .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
+        .distinct()
+    )
+    source_query = (
+        source_query.where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        if group_ids is not None
+        else source_query.where(
+            RunGroupAttemptExecution.group_id == group.group_id
+        ).correlate(group)
+    )
+    sources = source_query.subquery()
+    authoritative_sources = (
+        sa.select(sources.c.group_id, sources.c.trial_id)
+        .join(Trial, Trial.trial_id == sources.c.trial_id)
+        .where(authoritative_trial(Trial))
+    )
+    replacement = sa.orm.aliased(JobSubmission)
+    replacement_trial = sa.orm.aliased(Trial)
+    regrades = (
+        sa.select(sources.c.group_id, replacement_trial.trial_id.label("trial_id"))
+        .join(
+            replacement,
+            sa.and_(
+                replacement.retry_of_trial_id == sources.c.trial_id,
+                replacement.replaces_grade,
+            ),
+        )
+        .join(replacement_trial, replacement_trial.job_id == replacement.job_id)
+        .where(
+            replacement.status == RunStatus.SUCCEEDED,
+            replacement.purged_at.is_(None),
+            complete_grade(replacement_trial),
+            authoritative_trial(replacement_trial),
+        )
+        .correlate(group)
+    )
+    return sa.union(authoritative_sources, regrades)
+
+
+async def _contributing_trial_ids(
+    session: AsyncSession, group_ids: Sequence[UUID]
+) -> dict[UUID, set[UUID]]:
+    """The trials behind group outcomes, including authoritative external regrades."""
+    if not group_ids:
+        return {}
+    rows = await session.execute(_contributing_trials(group_ids=group_ids))
+    by_group: dict[UUID, set[UUID]] = {group_id: set() for group_id in group_ids}
+    for group_id, trial_id in rows:
+        by_group.setdefault(group_id, set()).add(trial_id)
+    return by_group
+
+
+async def _has_hidden_trial(
+    session: AsyncSession,
+    trial_ids: set[UUID],
+    principal: Principal | None,
+    *,
+    benchmark_id: UUID | None = None,
+) -> bool:
+    """Whether any contributing trial is unreadable to *principal*."""
+    if not trial_ids:
+        return False
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    Trial.trial_id.in_(trial_ids),
+                    ~trial_visible_to(principal, benchmark_id=benchmark_id),
+                )
+            )
+        )
+    )
+
+
+async def _hidden_trial_ids(
+    session: AsyncSession,
+    trial_ids: set[UUID],
+    principal: Principal | None,
+) -> set[UUID]:
+    """Return contributing trials unreadable to *principal* in one query."""
+    if not trial_ids:
+        return set()
+    rows = await session.scalars(
+        sa.select(Trial.trial_id).where(
+            Trial.trial_id.in_(trial_ids),
+            ~trial_visible_to(principal),
+        )
+    )
+    return set(rows)
+
+
+async def trial_data_visible_to_group_list(
+    session: AsyncSession,
+    group: RunGroup,
+    *,
+    principal: Principal | None = None,
+    trial_ids: set[UUID] | None = None,
+) -> bool:
+    """Whether the viewer or the complete shared list audience can open all trials."""
+    if principal is None and group.owner_only:
+        return True
+    audience, benchmark_id = (
+        (principal, None) if principal is not None else _group_list_audience(group)
+    )
+    if trial_ids is not None:
+        return not await _has_hidden_trial(
+            session, trial_ids, audience, benchmark_id=benchmark_id
+        )
+    contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
+    hidden = (
+        sa.select(1)
+        .select_from(contributing)
+        .join(Trial, Trial.trial_id == contributing.c.trial_id)
+        .where(~trial_visible_to(audience, benchmark_id=benchmark_id))
+        .exists()
+    )
+    return not bool(await session.scalar(sa.select(hidden)))
+
+
+def group_trial_data_readable_to(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Whether *principal* can open each trial behind this group's stored values."""
+    contributing = _contributing_trials(group=group).subquery()
+    hidden = (
+        sa.select(1)
+        .select_from(Trial)
+        .join(contributing, contributing.c.trial_id == Trial.trial_id)
+        .where(~trial_visible_to(principal))
+        .correlate(group)
+        .exists()
+    )
+    return sa.or_(group.submitted_by == principal.user_id, ~hidden)
+
+
+def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
+    """Remove every outcome, error, usage and aggregate value derived from trials."""
+    counts = {
+        name: None
+        for name in (
+            "complete_count",
+            "scored_count",
+            "void_count",
+            "unscored_count",
+            "failed_count",
+            "no_answer_count",
+            "refusal_count",
+        )
+    }
+    return read.model_copy(
+        update={
+            "trial_data_visible": False,
+            "root_error": None,
+            "root_error_trial_id": None,
+            "children": [
+                child.model_copy(
+                    update={"error": None, "outcomes": None, "void_trials": []}
+                )
+                for child in read.children
+            ],
+            "attempts": read.attempts.model_copy(update=counts),
+            "leaderboard_unrecorded": [],
+            "retained_metrics": None,
+            "cost_usd": None,
+            "harbor_aggregates": [],
+        }
+    )
+
+
+async def _hidden_shared_group_ids(
+    session: AsyncSession, groups: tuple[RunGroup, ...]
+) -> set[UUID]:
+    """Find groups whose shared audience cannot read every authoritative trial."""
+    checked = tuple(group for group in groups if not group.owner_only)
+    if not checked:
+        return set()
+    contributing = _contributing_trials(
+        group_ids=tuple(group.group_id for group in checked)
+    ).subquery()
+    audience_access_terms = []
+    for group in checked:
+        audience, benchmark_id = _group_list_audience(group)
+        audience_access_terms.append(
+            sa.and_(
+                contributing.c.group_id == group.group_id,
+                trial_visible_to(audience, benchmark_id=benchmark_id),
+            )
+        )
+    audience_access = sa.or_(*audience_access_terms)
+    hidden = await session.scalars(
+        sa.select(contributing.c.group_id)
+        .join(Trial, Trial.trial_id == contributing.c.trial_id)
+        .where(~audience_access)
+        .distinct()
+    )
+    return set(hidden)

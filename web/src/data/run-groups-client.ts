@@ -875,8 +875,8 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
         }
       : null,
   };
-  // Review finding 6 (PR 2871): an absent marker may come from an old server whose
-  // response still contains private trial data, so keep REST parsing fail-closed.
+  // Review finding (restore details from a marker-less response) shown invalid: an old
+  // server may return private trial data, so keep REST parsing fail-closed.
   return group.trialDataVisible ? group : withholdTrialData(group);
 }
 

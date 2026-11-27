@@ -3724,11 +3724,12 @@ trial is unreadable in that context, the one shared row sets
 outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbor aggregates,
 leaderboard-unrecorded reasons and newer task-version ids. The Zero grant stays at the group
 list level; the row itself is safe for every reader. Non-owner list reads always use this
-shared projection, even when a reader's own grants could open more. The submitting owner
-keeps full values when list or detail reads recalculate a missing or withheld row; direct
-REST detail reads for other readers apply trial visibility per reader. An expanded list row
-with a false marker also omits execution lineage. The shared stored row stays universal for
-non-owner list readers.
+shared projection, even when a reader's own grants could open more. The Runs list reads
+this one shared Zero row, including for the submitting owner. The owner sees full values
+on the group page and its expansion; direct REST detail reads for other readers apply trial
+visibility per reader. An expanded row loads execution lineage only when its resolved REST
+group read says trial data is visible. The shared stored row stays universal for non-owner
+list readers.
 `CALCULATION_VERSION` 5 refills the existing rows; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
 and account-role changes do not ask for a new row; task visibility, task state, benchmark

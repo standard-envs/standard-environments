@@ -50,6 +50,15 @@ SELECT e.group_id FROM run_group_attempt_executions e
 JOIN trials source ON source.job_id = e.job_id
 JOIN task_run_returns returned ON returned.fork_task_id = source.task_id
 WHERE returned.parent_task_id = task_key
+UNION
+SELECT e.group_id FROM run_group_attempt_executions e
+JOIN trials source ON source.job_id = e.job_id
+JOIN job_submissions replacement
+  ON replacement.retry_of_trial_id = source.trial_id
+ AND replacement.grading_purpose = 'replace'
+JOIN trials regrade ON regrade.job_id = replacement.job_id
+JOIN task_run_returns returned ON returned.fork_task_id = regrade.task_id
+WHERE returned.parent_task_id = task_key
 """
 
 
@@ -131,6 +140,20 @@ def _task_ask_functions() -> None:
         $$"""
     )
     op.execute(
+        f"""CREATE FUNCTION ask_run_groups_for_tasks(task_keys uuid[]) RETURNS void
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO run_group_summary_asks (group_id)
+            SELECT DISTINCT affected.group_id
+            FROM unnest(task_keys) AS target(task_key)
+            CROSS JOIN LATERAL (
+                {_TASK_GROUPS.replace("task_key", "target.task_key")}
+            ) AS affected(group_id)
+            WHERE affected.group_id IS NOT NULL;
+        END;
+        $$"""
+    )
+    op.execute(
         """CREATE FUNCTION run_group_ask_task_update() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
@@ -181,15 +204,24 @@ def _task_ask_functions() -> None:
         LANGUAGE plpgsql AS $$
         BEGIN
             IF TG_OP = 'DELETE' THEN
-                PERFORM ask_run_groups_for_task(OLD.fork_task_id);
-                PERFORM ask_run_groups_for_task(OLD.parent_task_id);
+                PERFORM ask_run_groups_for_tasks(
+                    ARRAY[OLD.fork_task_id, OLD.parent_task_id]
+                );
                 RETURN NULL;
             END IF;
-            PERFORM ask_run_groups_for_task(NEW.fork_task_id);
-            PERFORM ask_run_groups_for_task(NEW.parent_task_id);
             IF TG_OP = 'UPDATE' THEN
-                PERFORM ask_run_groups_for_task(OLD.fork_task_id);
-                PERFORM ask_run_groups_for_task(OLD.parent_task_id);
+                PERFORM ask_run_groups_for_tasks(
+                    ARRAY[
+                        NEW.fork_task_id,
+                        NEW.parent_task_id,
+                        OLD.fork_task_id,
+                        OLD.parent_task_id
+                    ]
+                );
+            ELSE
+                PERFORM ask_run_groups_for_tasks(
+                    ARRAY[NEW.fork_task_id, NEW.parent_task_id]
+                );
             END IF;
             RETURN NULL;
         END;
@@ -235,6 +267,7 @@ def downgrade() -> None:
     """Restore prior update asks and remove the Zero marker."""
     op.execute("DROP TRIGGER run_group_ask_task_return ON task_run_returns")
     op.execute("DROP FUNCTION run_group_ask_task_return()")
+    op.execute("DROP FUNCTION ask_run_groups_for_tasks(uuid[])")
     op.execute("DROP TRIGGER run_group_ask_benchmark_task ON custom_benchmark_tasks")
     op.execute("DROP FUNCTION run_group_ask_benchmark_task()")
     op.execute("DROP TRIGGER run_group_ask_task_update ON tasks")

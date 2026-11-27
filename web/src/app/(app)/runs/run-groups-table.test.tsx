@@ -118,6 +118,79 @@ it("does not fetch or render lineage for a withheld list row", async () => {
   ).toBe(false);
 });
 
+it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
+  const summary: Record<string, unknown> = {
+    ...groupWire({ trial_data_visible: false }),
+  };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  replica.rows = [{
+    groupId: GROUP_ID,
+    summary: {
+      ...summary,
+      has_nonterminal_child: false,
+      has_analyzable_slots: false,
+    },
+  }];
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(new Response(JSON.stringify(groupWire({
+        trial_data_visible: true,
+      })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        items: [], total: 0, limit: 50, next_cursor: null,
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+      status: 200, headers: { "content-type": "application/json" },
+    }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(true);
+});
+
+it("does not render or fetch lineage when the fresh group read is withheld", async () => {
+  const summary: Record<string, unknown> = {
+    ...groupWire({ trial_data_visible: true }),
+  };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  replica.rows = [{
+    groupId: GROUP_ID,
+    summary: {
+      ...summary,
+      has_nonterminal_child: false,
+      has_analyzable_slots: false,
+    },
+  }];
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(new Response(JSON.stringify(groupWire({
+        trial_data_visible: false,
+      })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+      status: 200, headers: { "content-type": "application/json" },
+    }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  await waitFor(() => expect(screen.queryByText("execution lineage")).toBeNull());
+
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(false);
+});
+
 it("names the owner with a role label and never prints the account id", async () => {
   namesAre({ "dev-admin": { name: "Ada Lovelace", role: "admin" } });
   vi.stubGlobal(

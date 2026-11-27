@@ -61,8 +61,11 @@ from ge_api.services import run_group_summaries as summaries
 from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import (
     _run_group_reads,
-    group_trial_data_readable_to,
     read_run_group,
+)
+from ge_api.services.run_group_visibility import (
+    _group_list_audience,
+    group_trial_data_readable_to,
     trial_data_visible_to_group_list,
 )
 from ge_api.services.score_projection import project_family
@@ -570,6 +573,54 @@ async def test_group_list_visibility_uses_one_query_regardless_of_share_count(
     assert await _asked(session, group.group_id) == 0
 
 
+async def test_dataset_group_uses_operator_audience_after_task_goes_private(
+    client, session, users
+) -> None:
+    """Dataset summaries use the identity-free operator audience for private tasks."""
+    group_id, _job, task, _trials = await _group_with_voids(
+        client, session, key="dataset-private-task-audience"
+    )
+    await drain_group_asks(session)
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    group = await session.get(RunGroup, group_id)
+
+    audience, benchmark_id = _group_list_audience(group)
+    assert audience is not None
+    assert (audience.user_id, audience.role) == ("", Role.ADMIN)
+    assert benchmark_id is None
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+
+    assert (await _row(session, group_id)).trial_data_visible is True
+
+
+async def test_refresh_checks_shared_trial_visibility_once(session, users) -> None:
+    """A summary refresh reuses its calculator's visibility verdict when storing."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    await _shared_job(session, group, tasks[0], rewards=(0.5,), voids=0)
+    await drain_group_asks(session)
+    session.add(RunGroupSummaryAsk(group_id=group.group_id))
+    await session.flush()
+
+    visibility_statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Count SQL statements that check a contributing trial's visibility."""
+        if "trials.owner_only" in statement.lower():
+            visibility_statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        assert await summaries.refresh_group(session, group.group_id)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+    assert len(visibility_statements) == 1
+
+
 async def test_none_principal_recalculation_uses_the_shared_withheld_view(
     client, session, users
 ) -> None:
@@ -738,6 +789,68 @@ async def test_removing_a_benchmark_member_recalculates_the_group_marker(
     assert (await _row(session, group.group_id)).trial_data_visible is False
 
 
+async def test_outranked_private_regrade_does_not_hide_readable_group(
+    session, users
+) -> None:
+    """Only the authoritative regrade controls whether the shared row is withheld."""
+    group, _parent, fork, member = await _group_with_external_private_regrade(
+        session, seed="authoritative-regrade-visibility"
+    )
+    await session.delete(member)
+    await session.flush()
+    await drain_group_asks(session)
+    assert (await _row(session, group.group_id)).trial_data_visible is False
+
+    private_regrade = await session.scalar(
+        sa.select(JobSubmission).where(
+            JobSubmission.task_id == fork.task_id,
+            JobSubmission.grading_purpose == REPLACE_GRADING,
+        )
+    )
+    assert private_regrade is not None
+    assert private_regrade.retry_of_trial_id is not None
+    public_task = _parent
+    public_task.visibility = TaskVisibility.BENCHMARK
+    readable_regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=public_task.task_id,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=datetime.now(UTC) + timedelta(seconds=2),
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=private_regrade.retry_of_trial_id,
+        grading_purpose=REPLACE_GRADING,
+    )
+    session.add(readable_regrade)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=readable_regrade.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    trial = _api_trial(readable_regrade.job_id, public_task, 1, void=False)
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=0.9,
+            status=RewardStatus.SCORED,
+        )
+    )
+    session.add(RunGroupSummaryAsk(group_id=group.group_id))
+    await session.flush()
+    await drain_group_asks(session)
+
+    assert (await _row(session, group.group_id)).trial_data_visible is True
+
+
 async def test_benchmark_publication_recalculates_groups_with_external_regrades(
     session, users
 ) -> None:
@@ -791,6 +904,48 @@ async def test_task_run_return_changes_recalculate_the_group_marker(
     await drain_group_asks(session)
 
     assert (await _row(session, group.group_id)).trial_data_visible is False
+
+
+async def test_parent_visibility_change_recalculates_returned_regrade_marker(
+    session, users
+) -> None:
+    """A returned replacement's parent visibility change asks its stored group."""
+    group, parent, fork, member = await _group_with_external_private_regrade(
+        session, seed="returned-regrade-parent-visibility"
+    )
+    await session.delete(member)
+    parent.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    returned = await session.get(TaskRunReturn, fork.task_id)
+    if returned is None:
+        returned = TaskRunReturn(
+            fork_task_id=fork.task_id,
+            fork_digest=fork.digest,
+            parent_task_id=parent.task_id,
+            parent_org=parent.org,
+            parent_name=parent.name,
+            parent_version=parent.version,
+        )
+        session.add(returned)
+    await session.flush()
+    task_groups = _migration(ASK_COLUMN_CHANGES[-1])._TASK_GROUPS
+    affected = await session.scalars(
+        sa.text(
+            f"SELECT group_id FROM ({task_groups.replace('task_key', ':task_key')}) "
+            "AS affected(group_id)"
+        ).bindparams(task_key=parent.task_id)
+    )
+    assert group.group_id in set(affected)
+    await drain_group_asks(session)
+    assert (await _row(session, group.group_id)).trial_data_visible is False
+
+    # Keep the return row fixed: only the parent task's reader set changes.
+    parent.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    assert await _asked(session, group.group_id) == 1
+    await drain_group_asks(session)
+
+    assert (await _row(session, group.group_id)).trial_data_visible is True
 
 
 async def test_group_page_batches_trial_visibility_queries(session, users) -> None:

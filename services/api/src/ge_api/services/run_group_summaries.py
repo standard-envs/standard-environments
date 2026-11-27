@@ -32,9 +32,11 @@ from ge_api.services.run_groups import (
     _run_group_reads,
     canonical_run_group_digest,
     evidence_readable_group_ids,
+    stockout_read,
+)
+from ge_api.services.run_group_visibility import (
     group_list_filters,
     group_trial_data_readable_to,
-    stockout_read,
     trial_data_visible_to_group_list,
     withhold_trial_derived_data,
 )
@@ -148,11 +150,19 @@ async def _newer_versions(session: AsyncSession, group: RunGroup) -> list[UUID] 
 
 
 async def store_run_group(
-    session: AsyncSession, group: RunGroup, read: RunGroupRead
+    session: AsyncSession,
+    group: RunGroup,
+    read: RunGroupRead,
+    *,
+    shared_trial_data_visible: bool | None = None,
 ) -> None:
     """Write *read* when it differs from the stored row; a pass that changes nothing
     writes nothing, so `computed_at` moves only when the numbers do."""
-    if await trial_data_visible_to_group_list(session, group):
+    if shared_trial_data_visible is None:
+        shared_trial_data_visible = await trial_data_visible_to_group_list(
+            session, group
+        )
+    if shared_trial_data_visible:
         read = read.model_copy(update={"trial_data_visible": True})
     else:
         read = withhold_trial_derived_data(read)
@@ -221,7 +231,9 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
     group = await session.get(RunGroup, group_id, populate_existing=True)
     if group is not None:
         [read] = await _run_group_reads(session, (group,))
-        await store_run_group(session, group, read)
+        await store_run_group(
+            session, group, read, shared_trial_data_visible=read.trial_data_visible
+        )
         if (
             group.paused_at is not None
             and await unsettled(session, [group_id])

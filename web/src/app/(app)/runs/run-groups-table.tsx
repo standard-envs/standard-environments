@@ -309,6 +309,9 @@ function GroupRow({
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
   const group = listed.summaryFacts && detail.data ? detail.data : listed;
+  const lineageVisible = listed.summaryFacts
+    ? detail.data?.trialDataVisible === true
+    : listed.trialDataVisible === true;
   const hasNonterminalChild = group.summaryFacts?.hasNonterminalChild ?? group.children.some((child) =>
     isActiveRunStatus(child.status),
   );
@@ -323,7 +326,7 @@ function GroupRow({
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
-    expanded && listed.trialDataVisible,
+    expanded && lineageVisible,
   );
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
@@ -1108,7 +1111,7 @@ function GroupRow({
               ))}
             </ul></FourRowScroll></div>
             )}
-            {listed.trialDataVisible ? (
+            {lineageVisible ? (
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
               {lineage.error ? (
