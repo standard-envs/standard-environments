@@ -40,7 +40,10 @@ export class PreparedDisplayReadError extends Error {
 }
 
 /** Distinguish an older server from an authorized missing trajectory. */
-export class PreparedDisplayUnsupported extends Error {}
+export class PreparedDisplayUnsupported extends Error {
+  /** The 404 the route answered, which the live stream reads as a refusal. */
+  readonly status = 404;
+}
 
 /** Request one bounded display response through the authenticated API transport. */
 async function readDisplay(path: string, signal?: AbortSignal): Promise<unknown> {

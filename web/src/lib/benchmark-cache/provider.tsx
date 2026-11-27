@@ -229,7 +229,7 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         await client.cancelQueries({ predicate: affected });
         for (const query of client.getQueryCache().findAll({ predicate: affected })) {
           query.setState({ data: undefined, dataUpdatedAt: 0, status: "error",
-            error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401 }) });
+            error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401, purged: true }) });
         }
       };
       if (channel) channel.onmessage = (event) => {

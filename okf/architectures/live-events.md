@@ -188,13 +188,17 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A failed re-read is tried again at the stream's next heartbeat, every 15 s, until it
-  succeeds. The exception is an API refusal: an error whose `status` is 400 to 499, other
-  than 408 and 429, is not asked again, whichever web client threw it (`refused` in
-  `web/src/lib/live-events.tsx`). Only a
-  query a page has mounted is retried: an error left under a key the viewer paged away from
-  is skipped, so it cannot keep the page's other reads repeating.
+  succeeds; the tab asks each failed query alone, by its exact key. An API refusal is not
+  retried: an error whose `status` is 400 to 499, other than 408 and 429, whichever web client
+  threw it (`refused` in `web/src/lib/live-events.tsx`). The rule reads that status, so a web
+  read that runs again on an event puts the response's status on the error it throws for a
+  failed response. When the benchmark cache clears results after a 401, 403 or 404, it gives a
+  query with no error of its own a stand-in marked `purged`. The stand-in is not a refusal, so
+  that query is asked again. Only a query a page has mounted is retried: an error left under a
+  key the viewer paged away from is skipped, so it cannot keep the page's other reads repeating.
   A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden
-  wait, and showing the tab re-reads only the subscriptions whose subjects changed, once.
+  wait. Showing the tab re-reads the subscriptions whose subjects changed, once, and retries
+  the other failed queries.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
@@ -217,11 +221,13 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   sections share one subscription on the `leaderboard` key prefix, so one event runs the
   benchmark cache wrapper once for both; a subscription per section would run it twice,
   clearing the persistent cache and messaging the account's other tabs each time. They no
-  longer re-read on window focus (2026-11-27). A first load of the progress section tries
-  twice. A re-read over progress the page already holds tries once, so a failing refresh does
-  not delay the completed section's next re-read with a second attempt. After that one failure
-  the page keeps the held progress figures and shows "Could not refresh round progress" with a
-  "Retry progress" button until a progress read succeeds. The page ranks the community pool only, so a
+  longer re-read on window focus (2026-11-27). Only the progress section's first load keeps
+  the client default of two tries (`firstLoadRetries` in `web/src/data/hooks.ts`). Every read
+  after its first success or final failure tries once, so a failing refresh does not delay the
+  completed section's next re-read with a second attempt. When a refresh over held figures
+  fails, the page keeps them and shows "Could not refresh round progress" with a "Retry
+  progress" button until a progress read succeeds. On a 401, 403 or 404 the benchmark cache
+  clears the held figures instead. The page ranks the community pool only, so a
   viewer's own private run is never in it. Four
   things the page reads on each request mark no header, so their writers send
   `leaderboard:<dataset id>` themselves (`notify_leaderboard_pages` in
@@ -745,7 +751,7 @@ remain independent of that one-shot batch wait. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
 runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
-tab retries any subscription whose last read failed.
+tab retries each query whose last read failed.
 
 ## Worker cancellation
 
@@ -814,8 +820,9 @@ they did before, which is why this is the one consumer with a row (PR 35a kept i
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
 re-reads that key when one changes, through one gate per key, held only while a re-read runs or
-waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
-heartbeat skips a failed read already being retried. `useLiveReads` does the same for a list of
+waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`). A
+heartbeat retries each failed query alone, through a gate for that query, and skips one already
+being read. `useLiveReads` does the same for a list of
 queries (`useQueries`), one subscription and gate per query, so one query's change re-reads no
 other. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
@@ -848,8 +855,9 @@ delay, and the Task QA transcript stream reuses it, starting over once its sourc
 same file holds `retryableStatus` (408, 429 and 5xx), which the failed-read rule and the live
 trial stream share. A hidden tab keeps its stream open and holds
 the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them), and a
-subscriber added while hidden holds the change it missed. Showing the tab re-reads, once, those
-subscriptions and any whose read failed; a hidden tab's heartbeats retry nothing.
+subscriber added while hidden holds the change it missed. Showing the tab re-reads those
+subscriptions once and retries every other failed query on its own; a hidden tab's
+heartbeats retry nothing.
 Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so the tab keeps its replica too.
 
 A page reads a row and then subscribes, so a change can land in between. Two rules close

@@ -9,6 +9,7 @@ import {
   type SandboxStage,
 } from "./runs-client";
 import {
+  ApiRequestError,
   credentialSourceWireSchema,
   judgeSelectorsWireSchema,
   launchRequestError,
@@ -917,7 +918,7 @@ export async function fetchRunGroups(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(`Run groups request failed with HTTP ${response.status}`);
+    throw new ApiRequestError(`Run groups request failed with HTTP ${response.status}`, response.status);
   }
   const wire = pageWireSchema.parse(payload);
   return {
@@ -936,8 +937,9 @@ export async function fetchRunGroupLaneReadiness(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(
+    throw new ApiRequestError(
       requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
     );
   }
   const wire = laneReadinessWireSchema.parse(payload);
@@ -964,7 +966,7 @@ export async function fetchRunGroup(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Run group"), response.status);
   }
   return fromWire(groupWireSchema.parse(payload));
 }
@@ -988,7 +990,7 @@ export async function fetchRunGroupCohort(
     return { ineligibleReason: requestErrorDetail(payload, 409, "Run group") };
   }
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Run group"), response.status);
   }
   const wire = cohortWireSchema.parse(payload);
   return {
@@ -1023,7 +1025,7 @@ export async function fetchRunGroupLineage(
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(`Run-group lineage request failed with HTTP ${response.status}`);
+    throw new ApiRequestError(`Run-group lineage request failed with HTTP ${response.status}`, response.status);
   }
   const wire = lineagePageWireSchema.parse(payload);
   return {
@@ -1065,7 +1067,7 @@ export async function fetchRunGroupRetryState(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(`Run-group retry state request failed with HTTP ${response.status}`);
+    throw new ApiRequestError(`Run-group retry state request failed with HTTP ${response.status}`, response.status);
   }
   const wire = operatorRetryStateWireSchema.parse(payload);
   return {

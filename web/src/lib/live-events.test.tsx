@@ -120,7 +120,7 @@ describe("LiveEvents", () => {
     await tick();
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate.mock.calls, "RED-WITNESS a refusal from any client is final")
-      .toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
+      .toEqual(["a", "d", "e"].map((id) => [{ queryKey: ["job", id], exact: true }, reread]));
   });
 
   it("re-reads a timeout, a rate limit and a failure with no status, whichever client threw", async () => {
@@ -136,7 +136,7 @@ describe("LiveEvents", () => {
     await tick();
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate.mock.calls, "RED-WITNESS 408 and 429 are asked again")
-      .toEqual(errors.map((_, index) => [{ queryKey: ["job", String(index)] }, reread]));
+      .toEqual(errors.map((_, index) => [{ queryKey: ["job", String(index)], exact: true }, reread]));
   });
 
   it("ignores a failed read nobody mounts, which a re-read would not refetch", async () => {
@@ -160,6 +160,20 @@ describe("LiveEvents", () => {
     live.setHidden(true);
     FakeSource.instances[0].emit("heartbeat");
     expect(invalidate).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"], exact: true }, reread]]);
+  });
+
+  it("leaves a failed read under a changed key to that key's re-read when the tab is shown", async () => {
+    await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: () => Promise.reject(new ApiRequestError("down", 503)), retry: false });
+    mounted(["job", "a"]);
+    const live = new LiveEvents(client, "/live");
+    // A second subscriber of the same key hears nothing while the tab is hidden.
+    live.add(["job:a"], ["job", "a"]);
+    live.add(["job:b"], ["job", "a"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].changed(["job:a"]);
     live.setHidden(false);
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
   });

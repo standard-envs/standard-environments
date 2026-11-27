@@ -17,10 +17,14 @@ export async function afterCurrentQueryReads(client: QueryClient, filters: Query
   await read();
 }
 
-/** Whether a read's error, from any API client, is a refusal that asking again cannot change. */
+/** What one re-read invalidates: a key's queries, or with `exact` one query alone. */
+type Reread = { readonly queryKey: QueryKey; readonly exact?: boolean };
+
+/** Whether a read's error, from any API client, is a refusal that asking again cannot change.
+ *  The benchmark cache's `purged` stand-in is not one: no request got that answer. */
 function refused(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" && status >= 400 && !retryableStatus(status);
+  const { status, purged } = (error ?? {}) as { status?: unknown; purged?: unknown };
+  return !purged && typeof status === "number" && status >= 400 && !retryableStatus(status);
 }
 
 /** One tab's live stream: queries register the subjects they wait on, and a changed
@@ -118,7 +122,9 @@ export class LiveEvents {
     this.heldAll = false;
     this.held = new Set();
     this.heldReads = new Set();
-    this.rerun((s) => all || reads.has(s) || [...s.subjects].some((subject) => held.has(subject)) || this.failed(s));
+    const changed = (s: Subscription) => all || reads.has(s) || [...s.subjects].some((subject) => held.has(subject));
+    this.rerun(changed);
+    this.retryFailed(changed);
   }
 
   /** Re-read the subscriptions hearing these subjects (all of them when none are named),
@@ -191,7 +197,7 @@ export class LiveEvents {
     // The server's one heartbeat timer retries a failed read, so a change whose re-read failed
     // is not lost; an API refusal (a 4xx except 408 and 429) is final and is not asked again.
     stream.addEventListener("heartbeat", () => {
-      if (!this.hidden) this.rerun((s) => this.failed(s));
+      if (!this.hidden) this.retryFailed();
     });
     stream.onmessage = (event: MessageEvent<string>) => {
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
@@ -227,15 +233,24 @@ export class LiveEvents {
       .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < changed);
   }
 
-  /** Whether a mounted query of this subscription failed for a reason a retry can fix. */
+  /** The mounted queries of this subscription that failed for a reason a retry can fix. */
   // Review note: a failed background refetch keeps its data but still sets `status: "error"`
   // (query-core 5.104.4's reducer), so it is retried here too. Test: "re-reads a read that
   // failed on the server's next heartbeat". A query nobody mounts is skipped, as `invalidateQueries`
   // refetches only mounted ones. Test: "ignores a failed read nobody mounts".
-  private failed(subscription: Subscription): boolean {
-    if (typeof subscription.key === "function") return false;
-    return this.client.getQueryCache().findAll({ queryKey: subscription.key, type: "active" }).some(({ state }) =>
+  private failed(subscription: Subscription) {
+    if (typeof subscription.key === "function") return [];
+    return this.client.getQueryCache().findAll({ queryKey: subscription.key, type: "active" }).filter(({ state }) =>
       state.status === "error" && state.fetchStatus === "idle" && !refused(state.error));
+  }
+
+  /** Re-read each failed query alone, so no refused neighbor is asked; a query under a `changed`
+   *  subscription's key is left to that key's own re-read. */
+  private retryFailed(changed: (s: Subscription) => boolean = () => false): void {
+    const covered = new Set([...this.subscriptions].filter(changed).flatMap((s) =>
+      typeof s.key === "function" ? [] : this.client.getQueryCache().findAll({ queryKey: s.key })).map((query) => query.queryHash));
+    const queries = new Map([...this.subscriptions].flatMap((s) => this.failed(s)).map((query) => [query.queryHash, query.queryKey]));
+    for (const [hash, queryKey] of queries) if (!covered.has(hash)) this.gate(`=${hash}`, { queryKey, exact: true })();
   }
 
   /** Re-read every matching subscription once: run its read, or re-read its key, once per key. */
@@ -246,26 +261,26 @@ export class LiveEvents {
       if (typeof subscription.key === "function") subscription.key();
       else keys.set(hashKey(subscription.key), subscription.key);
     }
-    for (const [hash, key] of keys) this.gate(hash, key)();
+    for (const [hash, queryKey] of keys) this.gate(hash, { queryKey })();
   }
 
-  /** The key's one-at-a-time re-read, shared by its subscriptions and held only while it has work. */
-  private gate(hash: string, key: QueryKey): () => void {
+  /** The filter's one-at-a-time re-read, shared by its callers and held only while it has work. */
+  private gate(hash: string, filters: Reread): () => void {
     const held = this.gates.get(hash);
     if (held) return held;
-    const gate = oneAtATime((covered) => this.reread(key, covered), () => {
+    const gate = oneAtATime((covered) => this.reread(filters, covered), () => {
       if (this.gates.get(hash) === gate) this.gates.delete(hash);
     });
     this.gates.set(hash, gate);
     return gate;
   }
 
-  /** Read the key's queries after any read already running, which began before this change:
+  /** Read the matching queries after any read already running, which began before this call:
    *  restarting it abandons work the server keeps doing, and joining it would lose the change. */
-  private reread(key: QueryKey, covered: () => void): Promise<void> {
-    return afterCurrentQueryReads(this.client, { queryKey: key }, /** Cover only changes waiting when the new read starts. */ () => {
+  private reread(filters: Reread, covered: () => void): Promise<void> {
+    return afterCurrentQueryReads(this.client, filters, /** Cover only changes waiting when the new read starts. */ () => {
       covered();
-      return this.client.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
+      return this.client.invalidateQueries(filters, { cancelRefetch: false });
     });
   }
 }
