@@ -331,6 +331,9 @@ async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
     many = await _withheld_trial_reads(session)
 
     assert few["visitor"] > 0
+    # Review finding (exact equality is plan-fragile) shown invalid: each asked run's
+    # reads are fixed by its own index entries, so growth with the table is the
+    # regression, and a tolerance would let a few extra reads per added run pass.
     assert many == few
 
 

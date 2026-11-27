@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched the note for withheld_runs, narrowed_row, run_list_asks, completed_graded_run, job_visible_to, readable_run_lists, lateral and sync/authorize: no match. The note was not read through."
   details: "No change; this PR changed one paragraph of run-submission.md and run_visibility.py."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/authorize-withheld-plan"
+  at: "2026-11-27T07:34:53.497374Z"
+  kind: reread
+  status: pass
+  method: "Reread the section 'The build record and the withheld runs' against run_visibility.py withheld_runs and narrowed_row at 8b6219ca71 and the compiled SQL for a visitor, a signed-in reader and an operator. Planning claim: the slot run's EXPLAIN (ANALYZE, BUFFERS) on a 4,660-trial seed shows main scanning trials or trial_rewards in 4 nodes of 1,000+ rows (9,836 trials tuples read) and the head in none (656 trials tuples read). The 1,741-2,741 ms figure is the orchestrator's production probe in plans/orchestrator-runlist-asks-evidence.md and was not reproduced here. The note claims no time after this change; production speed stays unverified until the post-deploy EXPLAIN. The rest of run-submission.md was not re-read."
+  details: "Records the slot run's result for the planning claim and that no after-change timing is claimed; the paragraph was not edited after the first record."
