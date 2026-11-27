@@ -418,17 +418,28 @@ async def test_raced_account_revocation_inside_admit_stops_sweep_without_job(
         assert second_gates == []
 
 
+@pytest.mark.parametrize("source_kind", ["dataset", "custom"])
 async def test_dev_operator_sweep_admits_first_task(
-    client, session, users, api_app, monkeypatch
+    client, session, users, api_app, monkeypatch, source_kind: str
 ) -> None:
-    """Dev operators (in ADMIN_ROLES) can launch a dataset sweep and queue task 1."""
+    """Dev operators in ADMIN_ROLES queue task 1 for dataset and custom sweeps."""
+    from harbor_check_sweep_test_support import _custom_benchmark
+
     allow_only_lanes(api_app, "gcpbatch")
     _patch_lane(monkeypatch)
-    dataset_id, tasks = await _benchmark(session, count=2)
-    await _admin_pick(session, users["admin"])
+    if source_kind == "dataset":
+        source_id, tasks = await _benchmark(session, count=2)
+        await _admin_pick(session, users["admin"])
+        url = f"/datasets/{source_id}/harbor-checks"
+    else:
+        source_id, tasks = await _custom_benchmark(
+            session, users["contributor"], "dev-publish-sweep", count=2
+        )
+        await _claude(session, users["dev"])
+        url = f"/custom-benchmarks/{source_id}/harbor-checks"
 
     started = await client.post(
-        f"/datasets/{dataset_id}/harbor-checks",
+        url,
         headers=as_user(users["dev"]),
         json={"selection": {"mode": "all"}},
     )
