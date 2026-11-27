@@ -733,6 +733,7 @@ export interface SubmitRunGroupInput {
   };
 }
 
+/** Remove trial-derived values before a list or old REST response reaches the UI. */
 function withholdTrialData(group: RunGroup): RunGroup {
   return {
     ...group,
@@ -874,6 +875,8 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
         }
       : null,
   };
+  // Review finding 6 (PR 2871): an absent marker may come from an old server whose
+  // response still contains private trial data, so keep REST parsing fail-closed.
   return group.trialDataVisible ? group : withholdTrialData(group);
 }
 

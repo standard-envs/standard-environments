@@ -101,6 +101,23 @@ it("uses the missing-value marker when trial results are withheld", async () => 
   expect(screen.queryByText("1 no answer")).toBeNull();
 });
 
+it("does not fetch or render lineage for a withheld list row", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    pageResponse(groupWire({ trial_data_visible: false })),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  await waitFor(() =>
+    expect(screen.queryByText("execution lineage")).toBeNull(),
+  );
+  expect(
+    fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?")),
+  ).toBe(false);
+});
+
 it("names the owner with a role label and never prints the account id", async () => {
   namesAre({ "dev-admin": { name: "Ada Lovelace", role: "admin" } });
   vi.stubGlobal(

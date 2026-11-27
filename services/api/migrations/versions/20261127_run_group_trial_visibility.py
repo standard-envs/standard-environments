@@ -13,7 +13,24 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _BENCHMARK_GROUPS = (
-    "SELECT g.group_id FROM run_groups g WHERE g.custom_benchmark_id = r.benchmark_id"
+    """
+SELECT g.group_id FROM run_groups g WHERE g.custom_benchmark_id = r.benchmark_id
+UNION
+SELECT e.group_id FROM custom_benchmark_tasks member
+JOIN run_group_attempt_executions e ON e.task_id = member.task_id
+JOIN trials source ON source.job_id = e.job_id
+WHERE member.benchmark_id = r.benchmark_id AND source.task_id = member.task_id
+UNION
+SELECT e.group_id FROM run_group_attempt_executions e
+JOIN trials source ON source.job_id = e.job_id
+JOIN job_submissions replacement
+  ON replacement.retry_of_trial_id = source.trial_id
+ AND replacement.grading_purpose = 'replace'
+JOIN trials regrade ON regrade.job_id = replacement.job_id
+JOIN custom_benchmark_tasks member
+  ON member.benchmark_id = r.benchmark_id
+ AND member.task_id = regrade.task_id
+"""
 )
 
 # Source trials, regrades and returned forks whose reader set can change with a task.

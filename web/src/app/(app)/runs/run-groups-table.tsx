@@ -323,7 +323,7 @@ function GroupRow({
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
-    expanded,
+    expanded && listed.trialDataVisible,
   );
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
@@ -1108,6 +1108,7 @@ function GroupRow({
               ))}
             </ul></FourRowScroll></div>
             )}
+            {listed.trialDataVisible ? (
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
               {lineage.error ? (
@@ -1243,6 +1244,7 @@ function GroupRow({
                 </>
               )}
             </div>
+            ) : null}
           </div>
         </td>
       </tr>

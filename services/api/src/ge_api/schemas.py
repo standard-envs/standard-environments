@@ -1933,7 +1933,7 @@ class RunGroupRead(BaseModel):
     children: list[RunGroupChildRead]
     progress: RunGroupProgressRead
     #: Whether this read includes every trial-derived value; shared rows fail closed.
-    trial_data_visible: bool = False
+    trial_data_visible: bool
     attempts: RunGroupAttemptsRead
     #: Scored trials no leaderboard can record, by the check that stopped each.
     leaderboard_unrecorded: list[UnrecordedReasonCountRead] = Field(

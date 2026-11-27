@@ -26797,7 +26797,6 @@
             "title": "Total Task Count"
           },
           "trial_data_visible": {
-            "default": false,
             "title": "Trial Data Visible",
             "type": "boolean"
           }
@@ -26820,6 +26819,7 @@
           "targets",
           "children",
           "progress",
+          "trial_data_visible",
           "attempts",
           "elapsed_seconds",
           "cost_usd",

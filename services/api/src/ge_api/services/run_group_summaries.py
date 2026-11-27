@@ -337,6 +337,7 @@ async def _reads(
     rows: Sequence[sa.Row[Any]],
     *,
     principal: Principal | None = None,
+    shared_projection: bool = False,
 ) -> list[RunGroupRead]:
     """Each row's stored read, in order; a group with no usable row is calculated."""
     reads: dict[UUID, RunGroupRead] = {}
@@ -347,19 +348,27 @@ async def _reads(
         read = _stored_read(group.group_id, stored, now)
         owner = principal is not None and group.submitted_by == principal.user_id
         can_read_trials = principal is not None and row[3]
-        if (
-            read is None
-            or (owner and not read.trial_data_visible)
-            or (can_read_trials and not read.trial_data_visible)
-        ):
+        if read is None or (owner and not read.trial_data_visible):
             (owner_missing if owner else missing).append(group)
+        elif not shared_projection and can_read_trials and not read.trial_data_visible:
+            missing.append(group)
         else:
-            if principal is not None and read.trial_data_visible and not row[3]:
+            if (
+                principal is not None
+                and not owner
+                and read.trial_data_visible
+                and not row[3]
+            ):
                 read = withhold_trial_derived_data(read)
             reads[group.group_id] = read
-    for read in await _run_group_reads(session, tuple(owner_missing)):
+    for read in await _run_group_reads(
+        session, tuple(owner_missing), principal=principal
+    ):
         reads[read.group_id] = read
-    for read in await _run_group_reads(session, tuple(missing), principal=principal):
+    missing_principal = None if shared_projection else principal
+    for read in await _run_group_reads(
+        session, tuple(missing), principal=missing_principal
+    ):
         reads[read.group_id] = read
     return [reads[row[0].group_id] for row in rows]
 
@@ -405,7 +414,10 @@ async def list_run_groups(
         )
     ).all()
     if rows:
-        return await _reads(session, rows, principal=principal), rows[0][4]
+        return (
+            await _reads(session, rows, principal=principal, shared_projection=True),
+            rows[0][4],
+        )
     # A page past the end returns no row to carry the total.
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(RunGroup).where(*filters)

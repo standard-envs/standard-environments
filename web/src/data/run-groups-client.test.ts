@@ -1242,3 +1242,40 @@ it("reads the failed execution's trial id only as the UUID the API declares", ()
   expect(read(null).data?.root_error_trial_id).toBeNull();
   expect(read("../files/archive").success).toBe(false);
 });
+
+it("fails closed on a markerless REST group response", () => {
+  const wire: Record<string, unknown> = groupWire({
+    root_error: "private failure",
+    root_error_trial_id: TASK_ID,
+    children: [
+      {
+        task_id: TASK_ID,
+        task_name: "acme/private-task",
+        job_id: JOB_ID,
+        current_job_id: JOB_ID,
+        status: "failed",
+        error: "private child error",
+        outcomes: { scored: 1, void: 0, unscored: 0, failed: 0 },
+        void_trials: [
+          {
+            trial_id: TASK_ID,
+            exception_type: "private trial",
+            outcome: "void",
+          },
+        ],
+      },
+    ],
+  });
+  delete wire.trial_data_visible;
+
+  const group = fromWire(groupWireSchema.parse(wire));
+
+  expect(group.trialDataVisible).toBe(false);
+  expect(group.rootError).toBeNull();
+  expect(group.rootErrorTrialId).toBeNull();
+  expect(group.children[0]).toMatchObject({
+    error: null,
+    outcomes: null,
+    voidTrials: [],
+  });
+});
