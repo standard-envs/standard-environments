@@ -156,15 +156,15 @@ async def test_an_ask_during_a_failing_build_is_served_by_a_later_build() -> Non
 
 
 async def test_a_build_that_always_fails_is_rerun_after_a_doubling_wait() -> None:
-    """Over an hour a build that never lands still runs again, far less often than the
-    34 tries a 2 min retry ceiling made."""
+    """Over an hour a build that never lands runs 7 times, each failure wait doubled
+    and followed by the 2 min gap, where a 2 min retry ceiling made 34 tries."""
     builds = _Builds(failures=1_000)
     async with _environment(builds) as env:
         handle = await _ask(env.client)
         await env.sleep(timedelta(hours=1))
-        attempts = builds.calls
+        waits = builds.waits()
         await env.client.get_workflow_handle(handle.id).terminate()
-    assert 1 < attempts <= 10
+    assert waits == pytest.approx([150, 180, 240, 360, 600, 1080], abs=5)
 
 
 async def test_asks_during_failing_builds_keep_to_the_gap_after_a_failure() -> None:

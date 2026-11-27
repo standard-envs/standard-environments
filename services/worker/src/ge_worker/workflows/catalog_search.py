@@ -17,8 +17,8 @@ SUGGESTED_HAND_OVER = "catalog-search-suggested-hand-over"
 #: The wait before a build, so a burst of catalog commits shares one snapshot.
 # polling-allowed: event-batch CatalogSearchIndexWorkflow.run one wait after an ask
 BUILD_GAP = timedelta(seconds=60)
-#: The gap after a failed build: the 2 min ceiling of the retry it replaces, so asks,
-#: which end the failure wait, cannot rerun a failing build more than once in 2 min.
+#: The gap after a failed build, the old retry's 2 min ceiling: asks end the failure
+#: wait, and a build reads the whole catalog (28.5 s measured 2026-11-09).
 FAILED_BUILD_GAP = timedelta(minutes=2)
 
 
@@ -71,6 +71,9 @@ class CatalogSearchIndexWorkflow:
                 if is_cancelled_exception(error):
                     raise
                 # Run again until it lands: nothing else asks again after a failure.
+                # Review (headless, no ceiling, ask-cut failures count) stands: every
+                # owner of this wait does both, a ceiling needs a measured incident
+                # (Code rule 12); a catalog change, API start or NOTIFY ends the wait.
                 failed += 1
                 await wait_after_failure(failed, lambda: self.asked)
                 continue

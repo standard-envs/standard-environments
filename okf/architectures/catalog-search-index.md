@@ -112,6 +112,10 @@ With an ask during every build it runs 30 times an hour. A landed build resets t
 and continue-as-new carries it. A build cut by a worker restart counts as a failure. Cancelling the
 workflow still ends it.
 
+The wait has no limit, and a failure counts even when an ask ended its wait. After many failures
+with asks, the next failure with no ask can leave the build waiting days or longer, until the next
+catalog change, API start, listener reconnect or hand-sent notice.
+
 With no usable index, a search answers 503 and there is no fallback to a database scan.
 
 ## Rebuild by hand
@@ -122,8 +126,10 @@ Send the same notice the triggers send, from any connection to the application d
 NOTIFY catalog_search_changed;
 ```
 
-The build starts within about a minute. `SELECT digest, task_count, built_at FROM
-catalog_search_indexes ORDER BY built_at DESC` shows the versions.
+The build starts within about a minute, or about 2 min when the last build failed; a build already
+running finishes first. Send the notice after fixing whatever made builds fail, because the next
+rerun may be far off. `SELECT digest, task_count, built_at FROM catalog_search_indexes ORDER BY
+built_at DESC` shows the versions.
 
 ## Rules users see
 
