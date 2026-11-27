@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IdentityProvider } from "@/lib/identity";
@@ -9,6 +9,8 @@ import type { CacheEntry } from "./protocol";
 const DETAIL = ["custom-benchmarks", "owner", "apex"] as const;
 const LEADERBOARD = ["custom-benchmarks", "owner", "apex", "leaderboard", "snapshot"] as const;
 const DATASET = ["datasets", "owner", "apex", "leaderboard", "snapshot"] as const;
+/** A fourth cacheable read the pages below never mount, so only the store can answer for it. */
+const UNMOUNTED = ["custom-benchmarks", "owner", "list"] as const;
 const READS = [
   { key: DETAIL, name: "detail" },
   { key: LEADERBOARD, name: "leaderboard" },
@@ -20,11 +22,17 @@ const fake = vi.hoisted(() => ({
   epoch: 1,
   /** Set to a promise to hold the next pass inside synchronize(). */
   waiter: null as Promise<void> | null,
+  /** How many passes skip the hold, so a witness chooses which pass it suspends. */
+  letThrough: 0,
+  /** Posts made on a channel that was already closed, which a real BroadcastChannel rejects. */
+  postsAfterClose: 0,
+  /** The mocked port itself, so a witness can open a cache the way a fresh tab does. */
+  Cache: null as unknown,
 }));
 
-vi.mock("./client", () => ({
-  setBenchmarkCache: vi.fn(),
-  BenchmarkCache: class {
+vi.mock("./client", () => {
+  /** The cache port over the fixtures above: the operations the worker answers for a tab. */
+  class FakeCache {
     epoch = fake.epoch;
     /** Bind the fake cache to its verified identity scope. */
     constructor(readonly scope: string) {}
@@ -33,8 +41,12 @@ vi.mock("./client", () => ({
       this.epoch = fake.epoch;
       return false;
     }
-    /** Wait when a witness holds this pass; the hold is consumed once. */
+    /** Wait when a witness holds this pass; the hold is consumed once, after any pass-through. */
     async hold() {
+      if (fake.letThrough > 0) {
+        fake.letThrough -= 1;
+        return;
+      }
       const held = fake.waiter;
       fake.waiter = null;
       if (held) await held;
@@ -44,9 +56,10 @@ vi.mock("./client", () => ({
       await this.hold();
       this.epoch = fake.epoch;
     }
-    /** Read a persisted fixture. */
+    /** Serve only an entry of the live generation, as the worker does before answering a read. */
     async get(key: string) {
-      return fake.entries.get(key);
+      const entry = fake.entries.get(key);
+      return entry?.epoch === this.epoch ? entry : undefined;
     }
     /** Persist a fixture while its generation is current. */
     async put(entry: CacheEntry) {
@@ -60,8 +73,10 @@ vi.mock("./client", () => ({
     }
     /** Mirror the production port cleanup boundary. */
     close() {}
-  },
-}));
+  }
+  fake.Cache = FakeCache;
+  return { setBenchmarkCache: vi.fn(), BenchmarkCache: FakeCache };
+});
 
 const calls = new Map<string, number>();
 /** Per tab, so a witness can count the tab that sent an event. */
@@ -94,8 +109,12 @@ class Tabs {
   constructor() {
     Tabs.open.push(this);
   }
-  /** Deliver to every other tab. */
+  /** Deliver to every other tab, or record a post a closed channel would have thrown on. */
   postMessage(data: Record<string, unknown>) {
+    if (!Tabs.open.includes(this)) {
+      fake.postsAfterClose += 1;
+      return;
+    }
     for (const tab of Tabs.open) if (tab !== this) tab.onmessage?.({ data });
   }
   /** Leave the pair. */
@@ -131,6 +150,20 @@ function mount() {
   return { client, tab, ...rendered };
 }
 
+/** Mount the provider over the one read a fresh tab asks the store for. */
+function mountOne(queryKey: readonly unknown[], name: string) {
+  const tab = `tab${++mounts}`;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}>
+        <BenchmarkCacheProvider><Read queryKey={queryKey} name={name} tab={tab} /></BenchmarkCacheProvider>
+      </IdentityProvider>
+    </QueryClientProvider>,
+  );
+  return tab;
+}
+
 /** Wait for one tab's page to show every read — restored or fetched — then forget the counts. */
 async function settled(tab: string): Promise<void> {
   for (const read of READS) await screen.findByText(`${tab}:${read.name}:data-${read.name}`);
@@ -152,6 +185,8 @@ beforeEach(() => {
   fake.entries.clear();
   fake.epoch = 1;
   fake.waiter = null;
+  fake.letThrough = 0;
+  fake.postsAfterClose = 0;
   calls.clear();
   byTab.clear();
   mounts = 0;
@@ -365,4 +400,98 @@ it("a remote whole pass never re-reads the reads it covers in another tab", asyn
 
   expect(ranIn(tabB.tab, "detail"), "RED-WITNESS whole echo: the other tab read detail once").toBe(1);
   expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS whole echo: the other tab read the key twice").toBe(2);
+});
+
+it("a local scope queued behind a remote whole pass does not re-read its key in the sending tab", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+  const held = tabA.client.invalidateQueries({ queryKey: DATASET, exact: true });
+  const localChild = tabA.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
+  await act(async () => {
+    await tabB.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  });
+  await act(async () => { release(); await Promise.allSettled([held, localChild]); });
+
+  // The whole pass already re-read every cacheable read here, so the key it must announce to the
+  // other tabs is not read a second time in this one.
+  expect(ranIn(tabA.tab, "leaderboard"), "RED-WITNESS whole replay read: the sending tab read the key once").toBe(1);
+  expect(ranIn(tabA.tab, "detail"), "RED-WITNESS whole replay read: the sending tab read detail once").toBe(1);
+  expect(ranIn(tabB.tab, "leaderboard"), "the receiving tab still reads the key twice").toBe(2);
+});
+
+it("a pre-write payload for the queued key is not served after the drain", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+  // Tab B's clear lets through, and the pass it broadcasts reaches tab A as a remote adopt, which
+  // clears nothing — a suspended local pass would wipe the payload on release and hide the difference.
+  fake.letThrough = 1;
+  const opening = tabB.client.invalidateQueries({ queryKey: DETAIL, exact: true });
+  // The broadcast crosses one microtask after the call returns, so wait for tab A to take the hold.
+  await waitFor(() => expect(fake.waiter, "tab A adopted tab B's pass and is suspended in it").toBeNull());
+  // The local write lands after that clear and names a key this tab does not hold.
+  const localKey = tabA.client.invalidateQueries({ queryKey: UNMOUNTED, exact: true });
+  // Tab B's whole pass reaches tab A as a queued remote whole request, behind the suspended pass.
+  const whole = tabB.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  await act(async () => { await whole; });
+  // A response from before that write, stored in the generation the suspended pass adopted.
+  const key = hashKey(UNMOUNTED);
+  fake.entries.set(key, { key, value: "pre-write", updatedAt: Date.now(), epoch: fake.epoch });
+
+  await act(async () => { release(); await Promise.allSettled([opening, localKey, whole]); });
+
+  // The port first: what a tab opening after the drain is served. The mount below cannot answer
+  // this, because its own fetch stores the key and would then look like a servable payload.
+  const fresh = new (fake.Cache as new (scope: string) => {
+    open(): Promise<boolean>;
+    get(key: string): Promise<CacheEntry | undefined>;
+  })(JSON.stringify(["owner", "contributor", false]));
+  await fresh.open();
+  expect(await fresh.get(key), "RED-WITNESS stale store: the pre-write payload is not servable at the live generation").toBeUndefined();
+
+  // And the consequence a reader sees: a tab that opens after the drain still resolves its read.
+  let tab = "";
+  await act(async () => { tab = mountOne(UNMOUNTED, "exclusive"); });
+  /** Which value the fresh tab shows for that key, or "none" while it has not resolved. */
+  const shown = () => screen.queryByText(`${tab}:exclusive:pre-write`) ? "pre-write"
+    : screen.queryByText(`${tab}:exclusive:data-exclusive`) ? "post-write" : "none";
+  await waitFor(() => expect(shown(), "RED-WITNESS stale store: the fresh tab shows the post-write value").toBe("post-write"), { timeout: 3000 });
+});
+
+it("a tab that unmounts mid-pass posts nothing on its closed channel", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let releaseAdopt = () => {};
+  fake.waiter = new Promise<void>((done) => { releaseAdopt = done; });
+  fake.letThrough = 1;
+  const opening = tabB.client.invalidateQueries({ queryKey: DETAIL, exact: true });
+  await waitFor(() => expect(fake.waiter).toBeNull());
+  const localKey = tabA.client.invalidateQueries({ queryKey: UNMOUNTED, exact: true });
+  const whole = tabB.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  await act(async () => { await whole; });
+
+  // Hold the drain's own whole pass, take the tab away while it is in flight, then let it finish.
+  let releaseDrain = () => {};
+  fake.waiter = new Promise<void>((done) => { releaseDrain = done; });
+  await act(async () => { releaseAdopt(); });
+  await waitFor(() => expect(fake.waiter, "the drain's whole pass is held").toBeNull());
+  tabA.unmount();
+  await act(async () => { releaseDrain(); await Promise.allSettled([opening, localKey, whole]); });
+
+  expect(fake.postsAfterClose, "RED-WITNESS closed channel: no post went out after the tab closed").toBe(0);
 });

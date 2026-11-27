@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "deepseek/eq-keyed-broadcast-no-reread"
+  at: "2026-11-27T18:41:12.332032Z"
+  kind: reread
+  status: pass
+  method: "read the browser-cache paragraph at 2638-2670 against the merged provider drain, then added what a remote whole pass does with the generation when a local key is queued; the rest of the note was not re-read"
+  details: "a whole pass reaching a tab that queued a local key now clears instead of adopting the sending tab's generation"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "deepseek/eq-keyed-broadcast-no-reread"
+  at: "2026-11-27T19:16:53.646239Z"
+  kind: reread
+  status: pass
+  method: "re-read the browser-cache paragraph at 2658-2672 against the drain after the review fix, then qualified the sentence about adopting so it no longer contradicts the queued-local-key clear; nothing else in the note was re-read"
+  details: "the adopt sentence now names the queued-local-key exception"
