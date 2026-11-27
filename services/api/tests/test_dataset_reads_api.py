@@ -1206,6 +1206,76 @@ async def test_incomplete_round_prefers_the_earliest_reachable_coverage_tie(
     assert next_body["nearest_incomplete_round"]["round_number"] == 2
 
 
+async def test_a_held_round_is_read_by_its_key_wherever_it_now_sits(
+    client, session, two_publications
+) -> None:
+    """A card holding a round sends its key and reads that round at its current
+    place; a key no incomplete round carries reads the round at the offset."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    # Two round 1s: a plain one on two tasks, then a Studio load's on one, whose
+    # published digest is not its stored one.
+    for version, covered in (("1.0.0", tasks[:2]), ("2.0.0", tasks[:1])):
+        for index, task in enumerate(covered):
+            job = await _run(session, task, status=RunStatus.SUCCEEDED)
+            trial = await _score(
+                session,
+                job,
+                task,
+                seed=f"held-{version}-{index}",
+                config_version=version,
+            )
+            if version == "2.0.0":
+                trial.evaluation_config = {
+                    **trial.evaluation_config,
+                    "model_load_settings": {"cache_type_kv": "q8_0"},
+                }
+    await session.flush()
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+
+    async def read(params: dict[str, object]) -> dict[str, object]:
+        """One progress read as the reader, checked for success."""
+        response = await client.get(url, headers=as_user(READER), params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    keys = [
+        (await read({"incomplete_offset": offset}))["nearest_incomplete_round"][
+            "round_key"
+        ]
+        for offset in (0, 1)
+    ]
+    assert keys[1]["config_digest"] != _digest("evaluation-2.0.0")
+    for key, sent, found in (
+        (keys[1], 0, 1),
+        (keys[0], 1, 0),
+        ({**keys[0], "round_number": 9}, 1, 1),
+    ):
+        body = await read({"incomplete_offset": sent, **key, "missing_limit": 1})
+        assert body["incomplete_round_offset"] == found
+        progress = body["nearest_incomplete_round"]
+        assert progress["round_key"] == keys[found]
+        # The missing-task window is that round's own: round 2.0.0 lacks task 1.
+        first_missing = memberships[1 if found == 1 else 2]
+        assert progress["missing_tasks"][0] == {
+            "task_id": str(first_missing.task_id),
+            "name": first_missing.harbor_name,
+            "task_version": 1,
+        }
+
+    partial = await client.get(
+        url, headers=as_user(READER), params={"round_pool": keys[0]["round_pool"]}
+    )
+    assert partial.status_code == 422, partial.text
+
+
 async def test_leaderboard_preserves_import_provenance_after_regrade(
     client, session, two_publications
 ) -> None:
@@ -1333,9 +1403,11 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         incomplete_offset,
         missing_limit,
         missing_offset,
+        held_round=None,
     ):
         nonlocal calls, active, maximum_active
         assert seen_principal == principal
+        assert held_round is None
         assert (limit, offset, incomplete_offset, missing_limit, missing_offset) == (
             20,
             0,
