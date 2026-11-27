@@ -142,3 +142,10 @@
   status: pass
   method: "Reread the saved-workbench grading and guide paragraphs against the workbench picker panel, the explicit-lane submit guard and the Retry and rerun seed. The other sections were not reread."
   details: "The viewport-bounded panel scrolls independently of task.toml. The guide lists pending and failed checks and the automatic preparation exception."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:33:02.278524Z"
+  kind: reread
+  status: pass
+  method: "Reread lane-readiness subscriptions and their draft workbench caller against the pending and running EmptyRun branch. Other sections were not reread."
+  details: "A pending or running draft job hides the picker and suspends readiness-change refetches."

@@ -573,6 +573,32 @@ describe("DraftWorkbench", () => {
     expect(readiness).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["pending", "running"] as const)(
+    "does not read readiness on a notice while a draft run is %s",
+    async (status) => {
+      const job: api.PlatformJob = {
+        id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+        submittedAt: "2026-08-29T12:00:00Z",
+        kind: "harbor_run", status, environment: "docker",
+        cancelRequestedAt: null, estimatedUsd: 1, trialIds: [], liveTrialIds: [],
+      };
+      vi.spyOn(api, "fetchActiveJob").mockResolvedValue(job);
+      vi.spyOn(api, "fetchJob").mockResolvedValue(job);
+      vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
+      vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+      const readiness = vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness")
+        .mockResolvedValue({ lanes: [] });
+      render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+      expect(await screen.findByRole("heading", { name: "Run in progress" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Recheck readiness" })).not.toBeInTheDocument();
+      expect(readiness).toHaveBeenCalled();
+      const reads = readiness.mock.calls.length;
+      await act(async () => { emitChange(["lane_readiness"]); });
+      expect(readiness).toHaveBeenCalledTimes(reads);
+    },
+  );
+
   it("hides a lane that refuses draft subjects from the run-on select (229d)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
     vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({

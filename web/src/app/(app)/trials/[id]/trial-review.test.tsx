@@ -160,18 +160,26 @@ const JUDGE_CREDENTIAL: Credential = {
   createdAt: "2026-08-31T12:00:00Z",
 };
 
-it.each(["Retry grading", "Regrade with this judge"])(
-  "does not POST from %s after the selected Docker lane stops",
-  async (submit) => {
+it.each([
+  ["Retry grading", "an unavailable Docker result", false],
+  ["Regrade with this judge", "an unavailable Docker result", false],
+  ["Retry grading", "a failed readiness recheck", true],
+  ["Regrade with this judge", "a failed readiness recheck", true],
+] as const)(
+  "does not POST from %s after %s",
+  async (submit, _case, recheckFails) => {
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([JUDGE_CREDENTIAL]);
-    let available = true;
+    let recheck = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "POST") return Response.json({ detail: "unavailable" }, { status: 409 });
       if (String(input).endsWith("/run-groups/readiness")) {
+        if (recheck && recheckFails) {
+          return Response.json({ detail: "Lane readiness check failed" }, { status: 503 });
+        }
         return Response.json({ lanes: [{
           provider: "docker", label: "Local Docker", description: "", accepts_drafts: true,
-          ready: available, reason: available ? null : "daemon stopped",
+          ready: !recheck, reason: recheck ? "daemon stopped" : null,
         }] });
       }
       return Response.json({ ...TRIAL_DETAIL, grading_retryable: true, grading_retry_reason: null, grading_retry_job_id: null });
@@ -194,11 +202,17 @@ it.each(["Retry grading", "Regrade with this judge"])(
     const button = screen.getByRole("button", { name: submit });
     expect(button).toBeEnabled();
 
-    available = false;
+    recheck = true;
     await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
-    await screen.findByRole("option", { name: "Local Docker — unavailable: daemon stopped" });
+    if (recheckFails) {
+      expect(await screen.findByText("Lane readiness check failed")).toBeVisible();
+      expect(screen.getByRole("option", { name: "Local Docker" })).toBeEnabled();
+    } else {
+      await screen.findByRole("option", { name: "Local Docker — unavailable: daemon stopped" });
+    }
     await userEvent.click(button);
-    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts, `Unexpected grading POSTs: ${JSON.stringify(posts)}`).toEqual([]);
     expect(lane).toHaveValue("docker");
   },
 );
