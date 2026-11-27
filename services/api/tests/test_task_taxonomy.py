@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import TaskTaxonomySuggestion, TaskTaxonomyTerm
 from ge_api.services.task_taxonomy import (
@@ -10,6 +13,7 @@ from ge_api.services.task_taxonomy import (
     TaxonomyCandidate,
     extract_taxonomy,
     normalize_taxonomy_key,
+    resolve_taxonomies,
     resolve_taxonomy,
     set_taxonomy_alias,
 )
@@ -440,3 +444,112 @@ async def test_re_resolving_an_existing_near_match_suggestion_is_idempotent(
         )
         == 1
     )
+
+
+def _requests() -> list[tuple[ExtractedTaxonomy, str | None, str | None]]:
+    """Exact, aliased, near-miss and new labels; one new label is asked twice, spelled
+    two ways."""
+    pairs = [
+        ("finance", "research"),
+        ("financee", None),
+        ("Data Ops", "Investigation"),
+        ("data-ops", None),
+    ]
+    return [
+        (
+            ExtractedTaxonomy(
+                domain=TaxonomyCandidate(domain, "task.metadata.domain"),
+                category=(
+                    TaxonomyCandidate(category, "task.metadata.category")
+                    if category
+                    else None
+                ),
+            ),
+            "dataset/one",
+            f"task-{index}",
+        )
+        for index, (domain, category) in enumerate(pairs)
+    ]
+
+
+async def test_a_batch_resolves_as_one_call_per_request_does(session, users) -> None:
+    """`resolve_taxonomies` answers each request as `resolve_taxonomy` called on it in
+    turn does, terms it creates included."""
+    session.add_all(
+        [
+            TaskTaxonomyTerm(
+                kind="domain", normalized_key="finance", canonical_label="Finance"
+            ),
+            TaskTaxonomyTerm(
+                kind="category",
+                normalized_key="investigation",
+                canonical_label="Investigation",
+            ),
+        ]
+    )
+    await session.flush()
+    await set_taxonomy_alias(
+        session,
+        kind="category",
+        alias="Research",
+        canonical_label="Investigation",
+        created_by=users["admin"],
+    )
+    one_by_one = await session.begin_nested()
+    expected = [
+        await resolve_taxonomy(
+            session,
+            extracted,
+            catalog_dataset_id=dataset,
+            source_task_id=source,
+            persist=True,
+        )
+        for extracted, dataset, source in _requests()
+    ]
+    await one_by_one.rollback()
+
+    assert await resolve_taxonomies(session, _requests(), persist=True) == expected
+    assert [item.domain for item in expected] == [
+        "Finance",
+        "Financee",
+        "Data Ops",
+        "Data Ops",
+    ]
+
+
+async def test_a_batch_takes_a_term_committed_after_its_read_as_found(
+    isolated_engine,
+) -> None:
+    """When another publish commits a term after the batch reads the terms, the batch
+    takes it as found with that publish's label, as a fresh read would have."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as other, factory() as batch:
+        other.add(
+            TaskTaxonomyTerm(
+                kind="domain", normalized_key="data ops", canonical_label="DATA OPS"
+            )
+        )
+        await other.flush()
+        inserting = asyncio.Event()
+
+        def note(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001
+            """Mark the batch's term insert, sent after its read."""
+            if statement.startswith("INSERT INTO task_taxonomy_terms"):
+                inserting.set()
+
+        connection = (await batch.connection()).sync_connection
+        assert connection is not None
+        sa.event.listen(connection, "before_cursor_execute", note)
+        request = ExtractedTaxonomy(
+            domain=TaxonomyCandidate("Data Ops", "task.metadata.domain"), category=None
+        )
+        pending = asyncio.create_task(
+            resolve_taxonomies(batch, [(request, None, None)], persist=True)
+        )
+        await inserting.wait()
+        await other.commit()
+        [resolved] = await pending
+        await batch.rollback()
+
+    assert resolved.domain == "DATA OPS"
+    assert resolved.suggestions == ()

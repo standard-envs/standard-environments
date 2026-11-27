@@ -64,3 +64,17 @@
   status: pass
   method: "Read 'Test polling families' (lines 1218-1232), which names test_harbor_dataset_import.py, against the PR's diff of that file; searched the diff for while, sleep, wait and is_set. The rest of the 1,246 lines was not read."
   details: "The changed late-index-failure test wraps index_prepared_bundles and adds no loop, so the polling-family entry is unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:54:45.733057Z"
+  kind: reread
+  status: pass
+  method: "Searched for org_refusal, is_member, membership and taxonomy; read the TM-28 row against orgs.org_refusals and member_orgs. The rest of the note was not re-read."
+  details: "org_refusals reads org existence and membership once per list (member_orgs, which is_member now asks); it refuses and exempts the same names, so TM-28's guard text stands."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:54:47.696191Z"
+  kind: reread
+  status: pass
+  method: "Read the org_refusal/org_refusals paragraph (line 64) and the membership list under it against orgs.py. The rest of the note was not re-read."
+  details: "The org_refusals paragraph now says existence and membership are one statement each however many orgs a list spans, via member_orgs."

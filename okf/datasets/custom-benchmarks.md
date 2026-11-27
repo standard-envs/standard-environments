@@ -480,7 +480,7 @@ pair's tasks it scored, given as its `scored`, so it can rest on fewer than five
 the benchmark's groups whatever its task version's visibility, as the leaderboard does, so a round run on a member's
 private newer version moves the means as it moves the leaderboard, but that version's labels are never read: the task
 stays in its member's domain and pairs. A pinned version never classified under the registry shows its legacy label
-(written by `task_taxonomy.resolve_taxonomy`) in the task list and counts in `unlabelled` in the charts, which group by
+(written by `task_taxonomy.resolve_taxonomy`, or `resolve_taxonomies` for a publish's tasks) in the task list and counts in `unlabelled` in the charts, which group by
 registry keys alone; a family run in the groups that is no longer a member counts in `unlabelled` too. The app's `_trim_hidden_sectors` is not applied: the part reads no hidden version's
 label and carries no figure per term and no pair under five. The part is absent while the app's
 sector gate fails (fewer than 30 tasks with a domain, or fewer than 3 domains of 5 or more) or the domain axis is not

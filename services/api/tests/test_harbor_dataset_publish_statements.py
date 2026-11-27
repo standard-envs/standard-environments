@@ -3,6 +3,7 @@ transaction stays short; on 2026-11-26 a 14,042-task publish stayed open 139 min
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,10 @@ from harbor_dataset_test_support import (
     validated_import,
     write_n_task_fixture,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import Org, TaskTaxonomyTerm
 from ge_api.services import harbor_dataset_publish as publishing
 from ge_core.task_taxonomy import (
     OPENROUTER_JEV_MODEL,
@@ -62,43 +65,95 @@ def _accepted_report(validated: Any) -> dict[str, object]:
     }
 
 
-async def _statements(session: AsyncSession, admin: str, root: Path, count: int) -> int:
-    """The statements one accepted publish of a `count`-task dataset sends, rolled
-    back afterwards so each count starts from the same rows."""
+ORGS = ("fixture", "fixture-b", "fixture-c")
+LABELS = (("Finance", "Audit"), ("Healthcare", "Triage"), ("Logistics", "Routing"))
+
+
+def _edit(revision: int) -> Callable[[int, bytes], bytes]:
+    """Member *i*'s `task.toml` in org and label pair `i % 3`, with even members'
+    description naming *revision*, so revision 2 changes half the members."""
+
+    def edit(ordinal: int, toml: bytes) -> bytes:
+        """One member's `task.toml`, moved to its org, labelled and revised."""
+        domain, category = LABELS[ordinal % 3]
+        text = toml.decode().replace('"fixture/', f'"{ORGS[ordinal % 3]}/', 1)
+        if ordinal % 2 == 0:
+            text = text.replace("fixture.", f"fixture, revision {revision}.", 1)
+        labels = f'\n[metadata]\ndomain = "{domain}"\ncategory = "{category}"\n'
+        return (text + labels).encode()
+
+    return edit
+
+
+async def _publish(
+    session: AsyncSession, admin: str, root: Path, count: int, revision: int
+):  # noqa: ANN202
+    """Publish revision *revision* of the varied `count`-task dataset."""
     validated = await validated_import(
-        write_n_task_fixture(root / "tasks", count), root
+        write_n_task_fixture(root / "tasks", count, _edit(revision)), root
     )
     publisher = publishing.PostgresDatasetPublisher(
         principal=admin_principal(admin),
         storage=valid_storage(),
         session_scope=session_scope_for(session),
         taxonomy_report=_accepted_report(validated),
-        taxonomy_report_digest="sha256:" + "1" * 64,
+        taxonomy_report_digest="sha256:" + str(revision) * 64,
     )
+    result = await publisher.publish(validated)
+    assert result.status == "accepted", [item.code for item in result.diagnostics]
+
+
+async def _statements(session: AsyncSession, admin: str, root: Path, count: int) -> int:
+    """The statements a publish of a `count`-task dataset and then of its revision 2
+    send, rolled back afterwards so each count starts from the same rows."""
     sent: list[str] = []
 
     def note(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001
         """Keep each statement the connection sends."""
         sent.append(statement)
 
+    # Each count starts as a fresh request's session would, holding no loaded rows.
+    session.expire_all()
     savepoint = await session.begin_nested()
     connection = (await session.connection()).sync_connection
     assert connection is not None
     sa.event.listen(connection, "before_cursor_execute", note)
     try:
-        result = await publisher.publish(validated)
+        await _publish(session, admin, root / "1", count, 1)
+        # Version 2 of the changed half reaches `_supersede`; the rest keep a digest.
+        await _publish(session, admin, root / "2", count, 2)
     finally:
         sa.event.remove(connection, "before_cursor_execute", note)
         await savepoint.rollback()
-    assert result.status == "accepted", [item.code for item in result.diagnostics]
     return len(sent)
 
 
 async def test_six_tasks_publish_in_as_many_statements_as_two(
     session: AsyncSession, users: dict[str, str], tmp_path: Path
 ) -> None:
-    """Six tasks send as many statements as two; the first publish also sends what a
-    session sends only once, so only the last two counts are compared."""
+    """Six tasks in three orgs and label pairs send as many statements as two tasks
+    in two; the first count holds once-per-session setup, so it is not compared."""
+    # Seed the orgs and terms so per-org claims and new-term inserts stay uncounted.
+    await session.execute(
+        pg_insert(Org)
+        .values([{"name": org, "created_by": users["admin"]} for org in ORGS])
+        .on_conflict_do_nothing()
+    )
+    await session.execute(
+        pg_insert(TaskTaxonomyTerm)
+        .values(
+            [
+                {
+                    "kind": kind,
+                    "normalized_key": label.casefold(),
+                    "canonical_label": label,
+                }
+                for pair in LABELS
+                for kind, label in zip(("domain", "category"), pair, strict=True)
+            ]
+        )
+        .on_conflict_do_nothing()
+    )
     counts = [
         await _statements(session, users["admin"], tmp_path / str(index), count)
         for index, count in enumerate((2, 6, 2))

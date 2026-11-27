@@ -77,10 +77,9 @@ from ge_api.services.task_runtime import (
 )
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
-    ResolvedTaxonomy,
     TaxonomyCandidate,
     extract_taxonomy,
-    resolve_taxonomy,
+    resolve_taxonomies,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES
@@ -854,24 +853,37 @@ async def index_prepared_bundles(
 
     # Only a canonical dataset publication persists terms into the shared vocabulary;
     # one resolution per raw pair, in first-seen order, writes what one per task did.
-    resolved: dict[tuple[str | None, ...], ResolvedTaxonomy] = {}
+    def labels_of(item: PreparedBundle) -> tuple[str | None, ...]:
+        """The raw pair, with its dataset, that one taxonomy resolution answers."""
+        domain, category = item.metadata.domain, item.metadata.category
+        return (
+            item.catalog_dataset_id,
+            domain.raw_value if domain else None,
+            category.raw_value if category else None,
+        )
+
+    firsts: dict[tuple[str | None, ...], PreparedBundle] = {}
+    for item in fresh:
+        firsts.setdefault(labels_of(item), item)
+    answers = await resolve_taxonomies(
+        session,
+        [
+            (
+                ExtractedTaxonomy(
+                    domain=item.metadata.domain, category=item.metadata.category
+                ),
+                item.catalog_dataset_id,
+                item.metadata.qualified_name,
+            )
+            for item in firsts.values()
+        ],
+        persist=persist_taxonomy,
+    )
+    resolved = dict(zip(firsts, answers, strict=True))
     created: dict[str, Task] = {}
     for item in fresh:
         metadata = item.metadata
-        labels = (
-            item.catalog_dataset_id,
-            metadata.domain.raw_value if metadata.domain else None,
-            metadata.category.raw_value if metadata.category else None,
-        )
-        if labels not in resolved:
-            resolved[labels] = await resolve_taxonomy(
-                session,
-                ExtractedTaxonomy(domain=metadata.domain, category=metadata.category),
-                catalog_dataset_id=item.catalog_dataset_id,
-                source_task_id=metadata.qualified_name,
-                persist=persist_taxonomy,
-            )
-        taxonomy = resolved[labels]
+        taxonomy = resolved[labels_of(item)]
         prior = newest.get((metadata.org, metadata.name))
         # A new version stays on its fork's line, as a saved draft's does (`review.py`).
         # Review (#1338): a dataset publish onto a fork's name would land private here,

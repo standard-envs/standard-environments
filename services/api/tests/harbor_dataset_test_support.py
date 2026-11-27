@@ -20,6 +20,7 @@ import asyncio
 import json
 import shutil
 import tempfile
+import tomllib
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
@@ -332,31 +333,40 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
     return write_n_task_fixture(root, 2)
 
 
-def write_n_task_fixture(root: Path, count: int) -> CanonicalFixture:
+def write_n_task_fixture(
+    root: Path, count: int, edit: Callable[[int, bytes], bytes] | None = None
+) -> CanonicalFixture:
     """The M1 fixture with `count` members: the original, then copies named
-    `minimal-no-app-2` onward, each renamed as `write_two_task_fixture` says."""
+    `minimal-no-app-2` onward; *edit* rewrites each member's `task.toml` by ordinal."""
     write_base_fixture(root)
     document = _read_manifest(root)
     original = document["tasks"][0]
     source_dir = root / original["bundle_path"]
     members = [original]
-    for number in range(2, count + 1):
-        name = f"minimal-no-app-{number}"
+    pristine = (source_dir / "task.toml").read_bytes()
+    first = 1 if edit is not None else 2
+    for number in range(first, count + 1):
+        name = "minimal-no-app" if number == 1 else f"minimal-no-app-{number}"
         target_dir = root / f"tasks/{name}"
-        shutil.copytree(source_dir, target_dir)
+        if number > 1:
+            shutil.copytree(source_dir, target_dir)
         task_toml = target_dir / "task.toml"
-        renamed = task_toml.read_bytes().replace(
+        renamed = pristine.replace(
             b'name = "fixture/minimal-no-app"', f'name = "fixture/{name}"'.encode()
         )
+        if edit is not None:
+            renamed = edit(number - 1, renamed)
         task_toml.write_bytes(renamed)
         renamed_digest = write_object(root, renamed)
         entries = tree_entries(target_dir)
         layer_bytes = encode_layer_manifest(entries)
         layer_digest = write_object(root, layer_bytes)
         member = dict(original)
+        if number == 1:
+            members.remove(original)
         member["ordinal"] = number - 1
         member["source_task_id"] = name
-        member["harbor_name"] = f"fixture/{name}"
+        member["harbor_name"] = tomllib.loads(renamed.decode())["task"]["name"]
         member["bundle_path"] = f"tasks/{name}"
         member["bundle_digest"] = harbor_content_digest(target_dir)
         member["bundle_manifest_digest"] = layer_digest

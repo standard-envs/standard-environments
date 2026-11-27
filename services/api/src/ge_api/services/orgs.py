@@ -122,19 +122,21 @@ def _github_member_clause(user_id: str) -> sa.ColumnElement[bool]:
 
 async def is_member(session: AsyncSession, user_id: str, org: str) -> bool:
     """Whether the user has a membership row or a recent grant on its GitHub install."""
-    named = await session.scalar(
-        sa.select(sa.literal(True)).where(
-            sa.exists().where(OrgMember.org == org, OrgMember.user_id == user_id)
-        )
+    return org in await member_orgs(session, user_id, [org])
+
+
+async def member_orgs(
+    session: AsyncSession, user_id: str, orgs: Iterable[str]
+) -> set[str]:
+    """The orgs among *orgs* `is_member` accepts the user in, in one statement."""
+    asked = text_array(orgs)
+    named = sa.select(OrgMember.org).where(
+        OrgMember.user_id == user_id, OrgMember.org == sa.any_(asked)
     )
-    if named:
-        return True
-    linked = await session.scalar(
-        sa.select(sa.literal(True)).where(
-            sa.exists().where(Org.name == org, _github_member_clause(user_id))
-        )
+    linked = sa.select(Org.name).where(
+        Org.name == sa.any_(asked), _github_member_clause(user_id)
     )
-    return bool(linked)
+    return set(await session.scalars(sa.union(named, linked)))
 
 
 _ORG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -247,14 +249,23 @@ async def org_refusals(
     await _lock_orgs(session, (org for org, _, _ in names))
     newest = await _versions(session, [(o, n) for o, n, _ in names], newest=True)
     first = {} if admin else await _versions(session, list(newest), newest=False)
-    claimed: dict[str, bool] = {}
-    members: dict[str, bool] = {}
-
-    async def member(org: str) -> bool:
-        """Whether the user is a member of *org*, asked once per org."""
-        if org not in members:
-            members[org] = await is_member(session, user_id, org)
-        return members[org]
+    # One statement reads which asked orgs exist and one which hold the user, for any
+    # number of orgs.
+    unversioned = sorted({org for org, name, _ in names if (org, name) not in newest})
+    claimed = (
+        set(
+            await session.scalars(
+                sa.select(Org.name).where(Org.name == sa.any_(text_array(unversioned)))
+            )
+        )
+        if unversioned
+        else set()
+    )
+    members = (
+        set()
+        if admin
+        else await member_orgs(session, user_id, {o for o, _, _ in names})
+    )
 
     refusals: list[str | None] = [None] * len(names)
     for index, (org, name, fork) in enumerate(names):
@@ -275,7 +286,7 @@ async def org_refusals(
                 )
             elif first[(org, name)].contributor_id == user_id or (
                 # A fork skipped membership to land here, so membership can't reach it.
-                first[(org, name)].forked_from_digest is None and await member(org)
+                first[(org, name)].forked_from_digest is None and org in members
             ):
                 continue
             else:
@@ -285,15 +296,14 @@ async def org_refusals(
                 )
         else:
             if org not in claimed:
-                claimed[org] = await session.get(Org, org) is not None
-            if not claimed[org]:
                 # A fork kept in its parent's org lands without claiming it.
                 if fork:
                     continue
                 refusal = await _claim(session, user_id, org, admin)
                 if refusal is None:
-                    claimed[org] = members[org] = True
-            elif not admin and not await member(org):
+                    claimed.add(org)
+                    members.add(org)
+            elif not admin and org not in members:
                 refusal = (
                     f"{org!r} is an organization you are not a member of: publish "
                     "under one of yours, or ask an owner to add you"

@@ -192,7 +192,10 @@ async def _hold_identity(session, name: str) -> int:
     return await _backend(session)
 
 
-# Bounded like `_some_lock_waits`, whose note says why a lock wait has no event.
+# Review (headless Sonnet, this PR) invalid: no PostgreSQL event marks a held lock
+# another session waits on; this is `_some_lock_waits`' bounded check (its note in
+# test_benchmark_delete_push_lock_order.py), and `runtime_source` in
+# `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
 async def _holds_first(observer, blocker: int, name: str, pending) -> int:
     """The backend holding `ORG/name`'s identity lock while it waits on `blocker`: a
     side inside its one identity statement, between its first lock and its second."""
