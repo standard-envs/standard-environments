@@ -494,7 +494,9 @@ then import `~/.codex-platform/auth.json` on the credentials page, or with
 `~/.codex/auth.json` only an API key. The command also imports Claude Code's
 short-lived sign-in, described below, and has no flag to leave it out, so once a
 `claude setup-token` token is saved, import the Codex file on the credentials page
-instead. The command saves to `dev-contributor` (`GE_SECRETS__DEFAULT_USER_ID`), so
+instead. It prints a line for each credential it finds, with the reason beneath any it
+refused, already holds, or could not read from a file or the keychain, and exits 2 when
+one was refused or could not be read. The command saves to `dev-contributor` (`GE_SECRETS__DEFAULT_USER_ID`), so
 pass `--as-user <user id>` when you sign in to the app as anyone else, such as
 through WorkOS. The laptop CLI keeps `~/.codex` and never rotates the platform's
 token. Delete `~/.codex-platform` once its `auth.json` is imported, since a Codex

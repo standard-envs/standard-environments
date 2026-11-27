@@ -5247,7 +5247,7 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
     print(f"imported           {report.imported}")
     print(f"refused            {report.refused}\n")
     # No in-app guide documents this output or exit: `ge-ingest` runs from a checkout
-    # against the database, so CONTRIBUTING.md and the dev-stack runbook document it.
+    # against the database, so the dev-stack runbook and the vaulting note do.
     for outcome in report.outcomes:
         line = (
             f"  [{outcome.status}] {outcome.provider}/{outcome.kind} "

@@ -801,7 +801,8 @@ async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_fin
         f"no Codex sign-in found in {path}; unless one is already saved, sign in with "
         "the platform login CONTRIBUTING.md shows"
     )
-    assert (missing in out.splitlines()) is notice
+    notices = [line for line in out.splitlines() if "no Codex sign-in" in line]
+    assert notices == ([missing] if notice else [])
     assert [
         line.strip() for line in out.splitlines() if line.startswith(" " * 6)
     ] == details
