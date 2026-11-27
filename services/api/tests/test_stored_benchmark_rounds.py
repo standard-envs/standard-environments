@@ -298,7 +298,8 @@ def _covers(comparison_id: UUID, name: str, run_id: UUID, task_id: UUID) -> dict
 
 
 async def _save_comparisons(session, benchmark, definitions: list[dict]) -> None:
-    """Replace the benchmark's saved groups, as an editor's save does."""
+    """Replace the benchmark's saved groups by inserting rows directly, without the
+    task_families that stored_definition adds."""
     owner = benchmark_owner(benchmark)
     await session.execute(sa.delete(LeaderboardGroup).where(owner.holds()))
     session.add_all(
@@ -335,6 +336,21 @@ async def _remove_member(client, benchmark, members: list[Task], removed: Task) 
         },
     )
     assert response.status_code == 200, response.text
+
+
+async def _partition_row(session, benchmark_id, group_id):
+    """The group's board row with an empty partition id."""
+    return (
+        await session.execute(
+            sa.select(
+                AnalyzeGroupStats.board_id, AnalyzeGroupStats.run_group_ids
+            ).where(
+                AnalyzeGroupStats.benchmark_id == benchmark_id,
+                AnalyzeGroupStats.group_id == group_id,
+                AnalyzeGroupStats.partition_id == "",
+            )
+        )
+    ).one()
 
 
 async def test_a_held_mark_keeps_stored_rounds_updating(client, session, users) -> None:
@@ -375,31 +391,24 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
             _covers(quiet_id, "Quiet", second.group_id, tasks[1].task_id),
         ],
     )
-    await mark_saved_groups(session, benchmark, {loud_id, quiet_id})
-    await session.flush()
-    # The loud group's only task leaves membership after the save, as an owner's
-    # removal does; the pass then drops that task and blanks the group's partition row.
-    await _remove_member(client, benchmark, tasks, tasks[0])
     benchmark_id = benchmark.benchmark_id
     first_id, second_id = first.group_id, second.group_id
     queued_org, queued_name = tasks[0].org, tasks[0].name
     page = SimpleNamespace(benchmark_id=benchmark_id)
+    # Build the board first, so the blank below comes from the removal.
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.expire_all()
+    listed = await _partition_row(session, benchmark_id, loud_id)
+    assert list(listed.run_group_ids) == [first_id]
+    # The loud group's only task leaves membership after the save, as an owner's
+    # removal does. The rebuild then drops that task and blanks its partition row.
+    await _remove_member(client, benchmark, tasks, tasks[0])
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
     # Review finding (the blank-partition lookup fails) shown invalid: the loud group's
     # task left membership, so `without_removed_members` leaves it empty and
     # `_blank_board` keeps its row blank rather than listing the run.
-    found = (
-        await session.execute(
-            sa.select(
-                AnalyzeGroupStats.board_id, AnalyzeGroupStats.run_group_ids
-            ).where(
-                AnalyzeGroupStats.benchmark_id == benchmark_id,
-                AnalyzeGroupStats.group_id == loud_id,
-                AnalyzeGroupStats.partition_id == "",
-            )
-        )
-    ).one()
+    found = await _partition_row(session, benchmark_id, loud_id)
     assert list(found.run_group_ids) == []
     session.info["score_projector"] = False  # the harness's drain is no part of a read
     session.add(ScoreRefreshQueue(task_org=queued_org, task_name=queued_name))
