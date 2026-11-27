@@ -168,7 +168,8 @@ the commit (see "Marks and the rebuild"). The writers:
   16383 jobs exceeded asyncpg's 32767-parameter limit; as arrays, a drain of any size, such as
   an automatic retry's replacements for one large source, still finds their comparisons. Each `drain`
   call given rows logs one `score drain` line, even when it raises and even when the
-  unscored skip removes every row (then `families=0`): its families, its projected jobs, the
+  unscored skip removes every row or the re-read under the family locks finds each
+  already projected (then `families=0`): its families, its projected jobs, the
   statements its connection sent (counted by a listener for the call only; the jobs
   read and its planner and savepoint statements are gone, folded into the family read), and the milliseconds of the
   unscored skip, the projection, the run-end reads
@@ -1554,10 +1555,14 @@ version's removal would queue a family after the first one's marks began. A drai
 family while it skips the unscored ones and blocks on the families it projects after that.
 It takes those locks under `_isolated`, so its transient retry (`TRANSIENT_ATTEMPTS`)
 applies. A lock that still fails leaves the rows queued and stamped, and the caller's
-write commits. Every row a drain fails (the family lock, one family's projection, or the
-skipped families' marks) is left by its own commit (`FAILED_KEY`, set in `_fail`), since it
-cannot lock or mark a family after the marks or a campaign follow began, and the next
-change to the family projects them.
+write commits. Once it holds the locks it reads the queue rows it selected again by
+`queue_id` (`_still_queued`) and drops those another drain projected and dequeued while
+it waited, so two drains over one family project it once. A selected row the other drain
+never read is still there and projects, and a row queued after this drain's own
+selection stays queued for the next drain. Every row a drain fails (the family lock, one
+family's projection, or the skipped families' marks) is left by its own commit
+(`FAILED_KEY`, set in `_fail`), since it cannot lock or mark a family after the marks
+or a campaign follow began, and the next change to the family projects them.
 The drain inserts a placeholder row for a saved group that has none (`_held_boards`), under
 the owner lock, and that insert key-shares the benchmark row. A member edit holds that row
 `FOR UPDATE` and then asks for the owner lock, so a drain that inserts would wait on an edit

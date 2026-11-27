@@ -2,12 +2,14 @@
 drain, and the drain writes the scores the commit would have written."""
 
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     OWNER,
@@ -16,6 +18,7 @@ from test_custom_benchmark_rounds_api import (
     _group,
     _trial,
 )
+from test_drain_timing import _drain_lines, _fields
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -33,6 +36,7 @@ from ge_api.services.score_projection import (
     projection_differences,
     queue_waits,
 )
+from ge_api.testing import HANG_GUARD_S
 from ge_core.ports.identity import Role
 
 
@@ -416,3 +420,151 @@ async def test_the_sweep_locks_and_commits_a_chunk_of_families_at_a_time(
     await drain_queued(factory)
 
     assert sizes == [2, 2, 1] and await _queue(factory) == []
+
+
+def _spy_projection(monkeypatch):
+    """Wrap `project_family`: log each call's family and jobs, and hold the first open
+    until released; returns the log and its two events."""
+    real = score_projection.project_family
+    calls: list[tuple[str, set | None]] = []
+    inside, release = asyncio.Event(), asyncio.Event()
+
+    async def spy(session, org, name, jobs):
+        """Log the call, hold the first one inside its projection, then project."""
+        calls.append((name, None if jobs is None else set(jobs)))
+        if len(calls) == 1:
+            inside.set()
+            await release.wait()
+        return await real(session, org, name, jobs)
+
+    monkeypatch.setattr(score_projection, "project_family", spy)
+    return calls, inside, release
+
+
+async def _drain_family(factory, task, pid=None):
+    """Drain one family as `_project_families` does, reading its rows and then draining
+    them; *pid* gets this transaction's backend pid before the read."""
+    async with factory() as session, session.begin():
+        if pid is not None:
+            pid.set_result(await session.scalar(sa.text("SELECT pg_backend_pid()")))
+        queued = (
+            await session.execute(
+                sa.select(*score_projection.QUEUE_COLUMNS).where(
+                    ScoreRefreshQueue.task_org == task.org,
+                    ScoreRefreshQueue.task_name == task.name,
+                )
+            )
+        ).all()
+        return await score_projection.drain(session, queued)
+
+
+async def _stop_drains(release, *drains):
+    """Release the held drain, then cancel any drain a failed test left running."""
+    release.set()
+    for drain in drains:
+        if drain is not None and not drain.done():
+            drain.cancel()
+            with suppress(asyncio.CancelledError):
+                await drain
+
+
+async def test_a_second_drain_over_a_projected_family_does_not_project_it_again(
+    world, asks, monkeypatch, caplog
+):
+    """A drain that waited on the family lock finds the first drain's rows gone: the
+    family projects once and the second drain's line reports families=0."""
+    factory, tasks, group = world
+    runs = await _write_both(factory, tasks, group)
+    calls, inside, release = _spy_projection(monkeypatch)
+    pid = asyncio.get_running_loop().create_future()
+    caplog.clear()
+
+    first = asyncio.create_task(_drain_family(factory, tasks[0]))
+    second = None
+    try:
+        await asyncio.wait_for(inside.wait(), HANG_GUARD_S)
+        second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+        async with factory() as observer:
+            backend = await asyncio.wait_for(pid, HANG_GUARD_S)
+            await _wait_locked(observer, backend, second)
+        release.set()
+        results = await asyncio.gather(first, second)
+    finally:
+        await _stop_drains(release, first, second)
+
+    assert results == [0, 0]
+    assert [name for name, _ in calls] == [tasks[0].name]
+    assert {row.task_name for row in await _queue(factory)} == {tasks[1].name}
+    assert len(await _outcomes(factory, runs[:1])) == 1
+    families = [_fields(line)["families"] for line in _drain_lines(caplog)]
+    assert sorted(families) == [0, 1]
+
+
+async def test_a_second_drain_still_projects_a_row_the_first_never_read(
+    world, asks, monkeypatch
+):
+    """The re-read drops only the rows already projected, so a row queued while the
+    first drain ran still projects."""
+    factory, tasks, group = world
+    earlier = await _write_both(factory, tasks, group)
+    calls, inside, release = _spy_projection(monkeypatch)
+    pid = asyncio.get_running_loop().create_future()
+
+    first = asyncio.create_task(_drain_family(factory, tasks[0]))
+    second = None
+    try:
+        await asyncio.wait_for(inside.wait(), HANG_GUARD_S)
+        later = await asyncio.wait_for(_write_both(factory, tasks, group), HANG_GUARD_S)
+        second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+        async with factory() as observer:
+            backend = await asyncio.wait_for(pid, HANG_GUARD_S)
+            await _wait_locked(observer, backend, second)
+        release.set()
+        results = await asyncio.gather(first, second)
+    finally:
+        await _stop_drains(release, first, second)
+
+    assert results == [0, 0]
+    assert calls == [
+        (tasks[0].name, {earlier[0][0].job_id}),
+        (tasks[0].name, {later[0][0].job_id}),
+    ]
+    assert len(await _outcomes(factory, [earlier[0], later[0]])) == 2
+    assert {row.task_name for row in await _queue(factory)} == {tasks[1].name}
+
+
+async def test_a_row_queued_while_a_drain_waits_stays_for_the_next_drain(
+    world, asks, monkeypatch
+):
+    """A row committed after the waiting drain read its rows stays queued through both
+    drains and the next drain projects it."""
+    factory, tasks, group = world
+    earlier = await _write_both(factory, tasks, group)
+    calls, inside, release = _spy_projection(monkeypatch)
+    pid = asyncio.get_running_loop().create_future()
+
+    first = asyncio.create_task(_drain_family(factory, tasks[0]))
+    second = None
+    try:
+        await asyncio.wait_for(inside.wait(), HANG_GUARD_S)
+        second = asyncio.create_task(_drain_family(factory, tasks[0], pid))
+        async with factory() as observer:
+            backend = await asyncio.wait_for(pid, HANG_GUARD_S)
+            await _wait_locked(observer, backend, second)
+        later = await asyncio.wait_for(_write_both(factory, tasks, group), HANG_GUARD_S)
+        release.set()
+        results = await asyncio.gather(first, second)
+    finally:
+        await _stop_drains(release, first, second)
+
+    assert results == [0, 0]
+    kept = {
+        row.job_id for row in await _queue(factory) if row.task_name == tasks[0].name
+    }
+    assert later[0][0].job_id in kept and earlier[0][0].job_id not in kept
+    assert calls == [(tasks[0].name, {earlier[0][0].job_id})]
+
+    assert await _drain_family(factory, tasks[0]) == 0
+    assert calls[1:] == [(tasks[0].name, {later[0][0].job_id})]
+    assert len(await _outcomes(factory, [earlier[0], later[0]])) == 2
+    assert tasks[0].name not in {row.task_name for row in await _queue(factory)}

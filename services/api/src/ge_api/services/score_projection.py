@@ -1071,6 +1071,23 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     )
 
 
+async def _still_queued(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
+    """*queued* without the rows a drain that held the family lock first already
+    projected and dequeued; read under that lock."""
+    if not queued:
+        return []
+    ids = [row.queue_id for row in queued]
+    alive = set(
+        await session.scalars(
+            sa.select(ScoreRefreshQueue.queue_id).where(
+                ScoreRefreshQueue.queue_id
+                == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+            )
+        )
+    )
+    return [row for row in queued if row.queue_id in alive]
+
+
 def _lap(laps: dict[str, float], step: str) -> AbstractContextManager[None]:
     """`lap` on this module's clock, which the drain's tests replace."""
     return lap(laps, step, lambda: time.monotonic())
@@ -1404,6 +1421,11 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         ids = [row.queue_id for row in queued]
         await _fail(session, ids, "families", error)
         failed, queued = len(families), []
+    else:
+        # A drain that held these locks first may have projected these rows; drop them.
+        # Review finding shown invalid (2026-11-26): `_isolated` retries only 40001,
+        # 40P01 and 55P03, which a plain select at READ COMMITTED does not raise.
+        queued = await _still_queued(session, queued)
     tally.looping = time.monotonic()
     DRAIN_BOARD_TIMING.set(tally.board)
     by_family: dict[tuple[str, str], list[Any]] = {}
