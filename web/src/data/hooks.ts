@@ -633,8 +633,9 @@ export function useDatasetLeaderboard(
     },
     enabled: enabled && allCompleted && !!completed.data,
     refetchOnWindowFocus: false,
-    // Only a first load retries: a retried refresh would delay the completed section's re-read; the heartbeat asks again.
-    retry: (failures) => failures < 1 && queryClient.getQueryData(progressKey) === undefined,
+    // A refresh over held data tries once, so it cannot delay the completed section's re-read; the heartbeat asks again.
+    // A first load keeps the client's retry setting.
+    ...(queryClient.getQueryData(progressKey) === undefined ? {} : { retry: false }),
   });
   // Both sections re-read on the dataset's wake and, while either says scores are updating, on the drain, which can complete a round.
   // One subscription on their shared key: one per section would make the cache wrapper clear storage and notify other tabs twice.
