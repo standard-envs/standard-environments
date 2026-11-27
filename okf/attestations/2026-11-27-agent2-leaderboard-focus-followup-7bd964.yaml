@@ -1,0 +1,49 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:41.331328Z"
+  kind: reread
+  status: pass
+  method: "Read the failed-read, dataset leaderboard and stream-reopen passages against refused and failed in web/src/lib/live-events.tsx, retryableStatus in web/src/lib/stream-backoff.ts, useDatasetLeaderboard in web/src/data/hooks.ts and the notice in benchmarks-index.tsx. The rest of the note was not re-read."
+  details: "Failed reads: a 4xx other than 408 and 429 is final for every client's error. Dataset leaderboard: one failed progress refresh with data held now shows the refresh notice, and a first load still tries twice. retryableStatus lives in stream-backoff.ts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:42.701569Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for re-read, retry, backoff, failed read and live-events; read the image preview passage, whose bounded retries are the reader's own onError timer in docs-blocks.tsx. The rest of the note was not read."
+  details: "Attestation only: live-events.md's failed-read and leaderboard passages changed; nothing this note describes changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:43.941886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for 408, 429, retryable, re-read, trial stream and live-events; the hits are ingest, grading retry and regrade rules, none of which this diff touches. The rest of the note was not read."
+  details: "Attestation only: hooks.ts changes the dataset leaderboard progress retry and trial-stream.ts calls retryableStatus for the same statuses; nothing this note describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:45.224592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for useDatasetLeaderboard, round progress, re-read, retry, backoff and live-events and found no passage on them. The rest of the note was not read."
+  details: "Attestation only: hooks.ts changes the dataset leaderboard progress retry; nothing this note describes changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:46.665972Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for retry, re-read, backoff and live-events; read the Closest incomplete round paragraph against useDatasetLeaderboard and benchmarks-index.tsx. The rest of the note was not read."
+  details: "Attestation only: hooks.ts changes the dataset leaderboard progress retry; the closest incomplete round panel still re-reads on the same wakes and clamps after a successful read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:48.021856Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for 408, 429, retry, re-read, trial stream and failed read; read the failed task-list passage, which this diff does not touch. The rest of the note was not read."
+  details: "Attestation only: trial-stream.ts calls retryableStatus, which names the same statuses as the removed inline test; nothing this note describes changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/agent2-leaderboard-focus-followup"
+  at: "2026-11-27T21:16:49.259017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for 408, 429, retry, trial stream and stream-backoff; the hits are upload and key limits, which this diff does not touch. The rest of the note was not read."
+  details: "Attestation only: trial-stream.ts calls retryableStatus for the same statuses; nothing this note describes changed."
