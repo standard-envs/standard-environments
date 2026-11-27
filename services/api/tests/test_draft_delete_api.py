@@ -966,3 +966,53 @@ async def test_an_accepted_submission_of_a_published_version_is_uncounted_too(
     )
     await session.refresh(contributor)
     assert contributor.accepted_task_count == 1
+
+
+async def test_a_draft_with_harbor_check_history_deletes_without_fk_conflict(
+    client, session, users, bundle_storage
+) -> None:
+    """Deleting a draft that ran Harbor checks succeeds without FK conflict."""
+    from ge_api.db.tables import HarborCheckRun
+    from ge_core.harbor.pin import HARBOR_PINNED_VERSION
+    from ge_core.ports.runner import RunStatus
+
+    _, revision = await _draft(session, bundle_storage)
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="validity_gate",
+        submitted_by=OWNER,
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        harbor_job_config={},
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=job.job_id,
+            draft_revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+            rung=None,
+            oracle_authorized=True,
+        )
+    )
+    await session.flush()
+    session.add(
+        HarborCheckRun(
+            job_id=job.job_id,
+            draft_revision_id=revision.revision_id,
+            active=False,
+            agent="claude-code",
+            model="claude-sonnet-5-5",
+            harbor_version=HARBOR_PINNED_VERSION,
+            passed=True,
+            recorded_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, HarborCheckRun, HarborCheckRun.job_id == job.job_id)

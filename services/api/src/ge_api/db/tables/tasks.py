@@ -756,7 +756,7 @@ class HarborCheckRun(Base):
     )
     draft_revision_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("draft_revisions.revision_id", ondelete="RESTRICT"),
+        sa.ForeignKey("draft_revisions.revision_id", ondelete="SET NULL"),
         nullable=True,
     )
     active: Mapped[bool] = mapped_column(

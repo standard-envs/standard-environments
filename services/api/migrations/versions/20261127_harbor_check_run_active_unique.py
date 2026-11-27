@@ -25,7 +25,7 @@ def upgrade() -> None:
         sa.Column(
             "draft_revision_id",
             sa.Uuid(),
-            sa.ForeignKey("draft_revisions.revision_id", ondelete="RESTRICT"),
+            sa.ForeignKey("draft_revisions.revision_id", ondelete="SET NULL"),
             nullable=True,
         ),
     )
@@ -40,13 +40,34 @@ def upgrade() -> None:
     )
     op.execute(
         """
+WITH ranked AS (
+    SELECT
+        h.job_id,
+        g.task_id,
+        g.draft_revision_id,
+        (
+            h.recorded_at IS NULL
+            AND j.status IN ('pending', 'running')
+            AND ROW_NUMBER() OVER (
+                PARTITION BY
+                    (g.task_id IS NULL),
+                    COALESCE(g.task_id, g.draft_revision_id)
+                ORDER BY
+                    (h.recorded_at IS NULL AND j.status IN ('pending', 'running')) DESC,
+                    h.created_at DESC,
+                    h.job_id DESC
+            ) = 1
+        ) AS is_active
+    FROM harbor_check_runs h
+    JOIN validity_gate_runs g ON g.job_id = h.job_id
+    JOIN job_submissions j ON j.job_id = g.job_id
+)
 UPDATE harbor_check_runs h
-SET task_id = g.task_id,
-    draft_revision_id = g.draft_revision_id,
-    active = (h.recorded_at IS NULL AND j.status IN ('pending', 'running'))
-FROM validity_gate_runs g
-JOIN job_submissions j ON j.job_id = g.job_id
-WHERE h.job_id = g.job_id
+SET task_id = ranked.task_id,
+    draft_revision_id = ranked.draft_revision_id,
+    active = ranked.is_active
+FROM ranked
+WHERE h.job_id = ranked.job_id
 """
     )
     op.create_index(

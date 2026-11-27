@@ -6864,3 +6864,88 @@ def test_stored_dataset_rounds_round_trip(database_url: str) -> None:
             assert_built()
         finally:
             engine.dispose()
+
+
+def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
+    database_url: str,
+) -> None:
+    """Two live runs for one subject mark only the newest active on upgrade."""
+    from uuid import uuid4
+
+    with temporary_migrated_database(database_url, purpose="harbor-dedup") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            command.downgrade(config, "b4e2c8a91d07")
+            task_id = uuid4()
+            older_job = uuid4()
+            newer_job = uuid4()
+            user_id = f"mig-user-{uuid4().hex[:8]}"
+            digest = "sha256:" + "a" * 64
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"
+                    ),
+                    {"u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, state, "
+                        "digest, archive_digest, contributor_id, title, domain, "
+                        "provenance) VALUES (:t, 'mig', :n, 1, 'draft', :d, :d, "
+                        ":u, 'T', 'd', 'contributed')"
+                    ),
+                    {
+                        "t": task_id,
+                        "n": f"t-{uuid4().hex[:6]}",
+                        "d": digest,
+                        "u": user_id,
+                    },
+                )
+                for job_id in (older_job, newer_job):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                            "status, environment, harbor_job_config) VALUES "
+                            "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                        ),
+                        {"j": job_id, "u": user_id},
+                    )
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
+                            "VALUES (:j, :t, :d)"
+                        ),
+                        {"j": job_id, "t": task_id, "d": digest},
+                    )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version, created_at) "
+                        "VALUES (:j, 'claude-code', 'm', 'v', '2026-11-26T00:00:00Z')"
+                    ),
+                    {"j": older_job},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version, created_at) "
+                        "VALUES (:j, 'claude-code', 'm', 'v', '2026-11-26T01:00:00Z')"
+                    ),
+                    {"j": newer_job},
+                )
+            command.upgrade(config, "head")
+            with engine.connect() as conn:
+                rows = dict(
+                    conn.execute(
+                        sa.text(
+                            "SELECT job_id, active FROM harbor_check_runs "
+                            "WHERE job_id IN (:older, :newer)"
+                        ),
+                        {"older": older_job, "newer": newer_job},
+                    ).all()
+                )
+                assert rows == {older_job: False, newer_job: True}
+        finally:
+            engine.dispose()
