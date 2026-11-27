@@ -58,6 +58,11 @@ def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
             if model.price.input_cache_write_usd_per_token is not None
             else None
         ),
+        "input_cost_per_request": (
+            float(model.price.request_usd)
+            if model.price.request_usd is not None
+            else None
+        ),
     }
     litellm_params: dict[str, object] = {
         "model": f"{_PROVIDER.upstream_model_prefix}/{model.provider_model_id}",

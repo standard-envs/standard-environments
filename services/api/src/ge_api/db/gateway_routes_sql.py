@@ -28,7 +28,7 @@ def render_funding_route_check(providers: Iterable[ModelProvider] | None = None)
         f"deployment_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}') "
         "AND input_cost_per_token IS NULL AND "
         "output_cost_per_token IS NULL AND cache_read_input_token_cost IS NULL "
-        "AND cache_creation_input_token_cost IS NULL "
+        "AND cache_creation_input_token_cost IS NULL AND request_cost IS NULL "
         "AND catalog_endpoint IS NULL AND "
         "catalog_observed_at IS NULL) OR "
         "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL AND "
@@ -40,6 +40,7 @@ def render_funding_route_check(providers: Iterable[ModelProvider] | None = None)
         "OR cache_read_input_token_cost >= 0) "
         "AND (cache_creation_input_token_cost IS NULL "
         "OR cache_creation_input_token_cost >= 0) "
+        "AND (request_cost IS NULL OR request_cost >= 0) "
         "AND catalog_endpoint IS NOT NULL AND "
         "catalog_observed_at IS NOT NULL)"
     )

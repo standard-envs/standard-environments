@@ -68,6 +68,7 @@ from ge_core.ports.gateway_route import (
     GatewayUsage,
     LoginModelRegistration,
 )
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import DEFAULT_ROLE, plugin, role_route_id
 from ge_core.storage_stream import CorruptObject
@@ -2534,6 +2535,7 @@ def _route_row(
         deployment_alias="ge-own-test-gpt-6-luna",
         input_cost_per_token=1e-6,
         output_cost_per_token=4e-6,
+        request_cost_known=True,
         catalog_observed_at=datetime.now(UTC),
     )
 
@@ -2589,8 +2591,9 @@ async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_
     assert route.minted_at is not None
 
 
+@pytest.mark.parametrize("legacy", [False, True])
 async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
-    sessions, store, tmp_path, monkeypatch
+    sessions, store, tmp_path, monkeypatch, legacy
 ) -> None:
     """A run queued past the price's freshness gets a fresh price for the CLI's model
     before its key is minted, so no key bills a stale price."""
@@ -2602,7 +2605,10 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
     await _route(sessions, analysis_id, gateway)
     async with sessions() as session, session.begin():
         route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
-        route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+        if legacy:
+            route.request_cost_known = False
+        else:
+            route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
     asked: list[str] = []
 
     async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
@@ -2616,7 +2622,17 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
             cache_creation_input_token_cost=None,
             catalog_endpoint="https://api.openai.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
-            model=None,  # type: ignore[arg-type]
+            model=CatalogModel(
+                provider_model_id=model_id,
+                harbor_model_name=f"openai/{model_id}",
+                display_name=model_id,
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000002"),
+                    output_usd_per_token=Decimal("0.000008"),
+                    request_usd=Decimal("0.01"),
+                    observed_at=datetime.now(UTC),
+                ),
+            ),
         )
 
     monkeypatch.setattr(plugin_runs_module, "admit_own_key_price", price)
@@ -2634,9 +2650,12 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
     assert asked == ["gpt-6-luna"]
     ((registration,),) = [gateway.registered]
     assert registration.input_cost_per_token == 2e-6
+    assert registration.input_cost_per_request == pytest.approx(0.01)
     async with sessions() as session:
         route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None and route.input_cost_per_token == 2e-6
+    assert route.request_cost == pytest.approx(0.01)
+    assert route.request_cost_known
 
 
 async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(
@@ -2666,7 +2685,11 @@ async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(
             cache_creation_input_token_cost=None,
             catalog_endpoint="https://api.openai.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
-            model=None,  # type: ignore[arg-type]
+            model=CatalogModel(
+                provider_model_id=model_id,
+                harbor_model_name=f"openai/{model_id}",
+                display_name=model_id,
+            ),
         )
 
     monkeypatch.setattr(plugin_runs_module, "admit_own_key_price", price)

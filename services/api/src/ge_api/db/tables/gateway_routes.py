@@ -177,6 +177,9 @@ class JobGatewayRoute(Base):
     output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    #: One request fee, in USD. A resubmit rebuilds the quote from this row;
+    #: reprice writes the fee here; zero is fee-free, NULL is unknown on legacy rows.
+    request_cost: Mapped[float | None] = mapped_column(sa.Float)
     catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
     catalog_observed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
@@ -267,6 +270,8 @@ class GatewayLoginModel(Base):
     output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    #: One request fee, in USD, last sent on this entry. Null where no fee applies.
+    request_cost: Mapped[float | None] = mapped_column(sa.Float)
     #: Whether the entry carries LiteLLM cache markers (provider row, probe 2026-10-18).
     cache_markers: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false(), default=False
@@ -414,6 +419,11 @@ class PluginRunGatewayRoute(Base):
     output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    request_cost: Mapped[float | None] = mapped_column(sa.Float)
+    #: Legacy routes must refresh before their first fee-aware registration.
+    request_cost_known: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
     catalog_observed_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     created_at: Mapped[datetime] = created_at()

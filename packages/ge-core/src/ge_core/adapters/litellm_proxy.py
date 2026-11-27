@@ -51,6 +51,7 @@ _PRICING_INFO_KEYS = (
     "output_cost_per_token",
     "cache_read_input_token_cost",
     "cache_creation_input_token_cost",
+    "input_cost_per_request",
 )
 
 
@@ -172,6 +173,10 @@ class ByokModelRegistration(BaseModel):
     cache_creation_input_token_cost: float | None = Field(
         default=None, ge=0, allow_inf_nan=False
     )
+    #: Flat fee for one request. None sends no per-request rate.
+    input_cost_per_request: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
     #: LiteLLM marks the request's cache points when the client marked none.
     cache_markers: bool = False
     #: The rule's points. Absent keeps the default pair when cache_markers is set.
@@ -195,6 +200,8 @@ class ByokModelRegistration(BaseModel):
             params["cache_creation_input_token_cost"] = (
                 self.cache_creation_input_token_cost
             )
+        if self.input_cost_per_request is not None:
+            params["input_cost_per_request"] = self.input_cost_per_request
         points = self.cache_control_injection_points
         if points is None and self.cache_markers:
             points = [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
@@ -645,6 +652,7 @@ class LiteLlmProxyClient:
                 input_cache_write_usd_per_token=cls._decimal(
                     info.get("cache_creation_input_token_cost")
                 ),
+                request_usd=cls._decimal(info.get("input_cost_per_request")),
                 observed_at=observed_at,
             )
         except ValueError:

@@ -9,6 +9,7 @@ import os
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +24,7 @@ from ge_api.services.jobs import OwnKeyPrice
 from ge_api.testing import as_user
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_shapes import login_deployment_alias
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import DEFAULT_ROLE
 
@@ -1809,7 +1811,17 @@ def _with_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
             cache_creation_input_token_cost=None,
             catalog_endpoint="https://api.openai.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
-            model=None,  # type: ignore[arg-type]
+            model=CatalogModel(
+                provider_model_id=model_id,
+                harbor_model_name=f"openai/{model_id}",
+                display_name=model_id,
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000004"),
+                    request_usd=Decimal("0.01"),
+                    observed_at=datetime.now(UTC),
+                ),
+            ),
         )
 
     monkeypatch.setattr(plugin_runs, "admit_own_key_price", price)
@@ -1831,6 +1843,7 @@ async def test_an_api_key_launch_freezes_a_gateway_route_for_the_clis_model(
     analysis_id = UUID(launched.json()["analysis_id"])
     route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None
+    assert route.request_cost == pytest.approx(0.01)
     assert (route.model, route.cli_model, route.protocol, route.upstream_model) == (
         "openai/gpt-6-luna",
         "gpt-6-luna",

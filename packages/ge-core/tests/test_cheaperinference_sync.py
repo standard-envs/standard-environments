@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,11 +11,40 @@ import httpx
 import pytest
 
 from ge_core.adapters.cheaperinference_catalog import (
+    CheaperInferenceCatalog,
     cheaperinference_price_is_fresh,
     normalize_cheaperinference_catalog,
 )
-from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
+from ge_core.adapters.cheaperinference_sync import (
+    _registration,
+    sync_cheaperinference_catalog,
+)
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+
+def test_a_priced_request_fee_is_registered() -> None:
+    """A catalog price's request fee is sent as LiteLLM's per-request rate."""
+    observed = datetime(2026, 9, 10, 21, 1, 9, tzinfo=UTC)
+    model = CatalogModel(
+        provider_model_id="gpt-4.1-nano",
+        harbor_model_name="cheaperinference/gpt-4.1-nano",
+        display_name="gpt-4.1-nano",
+        price=ModelPrice(
+            input_usd_per_token=Decimal("0.000000085"),
+            output_usd_per_token=Decimal("0.00000034"),
+            request_usd=Decimal("0.01"),
+            observed_at=observed,
+        ),
+    )
+    catalog = CheaperInferenceCatalog(
+        pricing_version="v",
+        pricing_checked_at="2026-09-10T21:01:09Z",
+        models=(model,),
+    )
+    info = _registration(model, catalog)["model_info"]
+    assert isinstance(info, dict)
+    assert info["input_cost_per_request"] == pytest.approx(0.01)
 
 
 def test_cheaperinference_price_freshness_bounds() -> None:

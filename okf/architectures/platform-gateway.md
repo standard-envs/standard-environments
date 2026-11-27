@@ -450,9 +450,13 @@ A user-funded route also records the key it was admitted on
 Only a held campaign pledge whose own-key quote was fresh at submission and
 expired by `fired_at` can be repriced; the route must still be unminted and
 unreleased. New jobs store `ge_own_key_budget` in the existing
-`harbor_job_config`, with the base estimate, total token allowance and
-additional estimate. The worker closes its read transaction before fetching a
-fresh quote from the original account. When that account lists an eligible model
+`harbor_job_config`, with the base estimate, total token allowance,
+additional estimate and trial count. A campaign join replay returns its existing
+group, including a legacy pledge without that field. The worker closes its read transaction
+before fetching a fresh quote from the original account. The reprice reads
+the fresh catalog's request fee and that stored trial count, one fee per
+trial, through the same attempt helper as admission. It writes the fresh fee
+onto `job_gateway_routes.request_cost` with the other refreshed prices. When that account lists an eligible model
 without a fresh price, admission can borrow its matching public OpenRouter rate.
 Before minting, the worker rechecks the route and credential and recomputes the
 estimate from those inputs. The worker checks the ceiling against that estimate
@@ -462,9 +466,16 @@ The balance check uses spend supplied to the configured meter. The worker stores
 trial cost attribution separately. When the check passes, the worker stores the
 refreshed route prices and revised `JobSubmission.estimated_usd` together.
 Each child of a multi-child pledge is limited to its admitted estimate even
-when siblings refresh concurrently. A legacy job without saved inputs can
+when siblings refresh concurrently. A rebuilt own-key estimate equal to the stored one
+at one hundred-millionth of a dollar keeps that stored number, so a fee-free
+resubmit does not 409 and the pledge is not refused; a larger difference still is.
+A finite estimate the decimal context cannot quantize compares as itself, so
+that replay does not 500.
+An ordinary submission compares `estimated_usd` exactly, except that an estimate difference does not block the replay when both sides already have a model route.
+The activation reread includes the request fee in the route identity. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write
-price is no higher than its stored counterpart; the existing estimate remains
+price is no higher than its stored counterpart, and a fresh request fee
+refuses the refresh because the stored route has none; the existing estimate remains
 the upper bound checked against the same account ceiling before minting. If the
 account listing returns a retryable error such as throttling or a timeout, the
 worker uses the existing gateway transport backoff and restores the unstarted
@@ -653,9 +664,26 @@ Credential revocation refreshes the locked row before its idempotency check so a
 concurrent completed revoke never repeats secret deletion.
 
 The login's gateway entry carries every available cache-read and
-cache-creation token rate. Admission budgets the conservative highest applicable
-normal/cache input rate plus the output rate; cache prices remain optional because
-not every provider model publishes them.
+cache-creation token rate. Admission budgets each trial with the direct
+OpenRouter attempt helper: the token allowance at the highest of the normal,
+cache-read and cache-write input rates, plus the output rate, plus one request
+fee. Cache prices remain optional because not every provider model publishes
+them. The fee is `job_gateway_routes.request_cost`: zero means a fee-free quote,
+and NULL on a pre-deploy job means the fee is unknown. An unminted job with an
+unknown fee is refused unless an eligible held pledge is safely repriced. Plugin
+and judge routes freeze and refresh the fee too. A matching standalone replay
+can save a freshly checked price before minting; an already-minted route keeps
+its stored quote. They share the login entry with
+jobs on that model, so a later route with a different fee can still change the
+entry under an active key; fee isolation is a follow-up. An admitted zero is sent
+explicitly to clear a previous fee. A plugin or judge route created before fees
+were recorded refreshes before its next registration. The login entry sends that fee as LiteLLM's
+`input_cost_per_request` and stores it on `gateway_login_models.request_cost`,
+so a changed fee rewrites the entry. A platform row's `input_cost_per_request`
+is read back into `ModelPrice.request_usd`. CheaperInference's catalog pricing
+object publishes no per-request rate, so its parser leaves `request_usd` unset. A held pledge stores its trial count on
+`ge_own_key_budget` inside `harbor_job_config`, because the stored agent list is
+the unique harnesses and cannot recover a gateway order's target count.
 Paid admission lists the credential's catalog live on every read and decides on
 that listing; a refresh whose CheaperInference price is past its 24-hour proof
 window reads stale (`cache_expired`), never fresh.
@@ -1362,14 +1390,14 @@ records their provider. The bypass is the direct OpenRouter route's nine CLI age
 `direct_route_records_no_provider`): each makes its own calls with the user's key and the
 direct job has a `JobModelRoute` and no gateway route. Since #1610 an order of such CLIs on
 the submitter's OpenRouter key that names no gateway takes the own-key gateway route anyway
-(`_own_key_gateway_model` in `submit_task_job`), so its calls log a provider. It stays direct,
+(`_own_key_gateway_model` in `submit_task_job`), so its calls log a provider. A catalog
+price with a per-request charge still takes that route: the quote adds the fee once
+per trial and the route stores it as `request_cost`. It stays direct,
 as before and with no new refusal, when own-key routing is off, the order names several
 models or the CLIs' registry plans differ, no smoke-proven registry plan fits, a named
 launch option is not carried by every CLI of the order or not listed for the model in the
 gateway catalog, the key is not the submitter's OpenRouter key, the launch names no
-`credential_id`, the model's price carries a per-request charge (the route's own-key
-budget prices tokens only, and the stored route keeps no such charge to replay), a cloud
-lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
+`credential_id`, a cloud lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
 mirrors the worker's launch check, so local Docker is never held back), the own-key budget
 (`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
 ceiling (an active gateway job of the same order skips that check: the order is answered

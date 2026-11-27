@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-fee-sources"
+  at: "2026-11-25T02:06:39.055765Z"
+  kind: reread
+  status: pass
+  method: "Read the request-fee sentences against gateway_login_models, ByokModelRegistration.payload, litellm_proxy._model_price, openrouter_sync._registration, and cheaperinference_catalog. The rest of the note was not re-read."
+  details: "Login entries send the route request fee as input_cost_per_request and store it. Platform rows read that rate back. CheaperInference's catalog publishes no per-request rate."

@@ -370,6 +370,8 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     "case",
     [
         "expired",
+        "request-fee",
+        "request-fee-two-trials",
         "fresh",
         "late",
         "post-fire",
@@ -384,11 +386,13 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
         "borrowed",
         "legacy-lower",
         "legacy-higher",
+        "legacy-request-fee",
         "stale-at-pledge",
         "legacy-cache-read-higher",
         "legacy-cache-write-higher",
         "multi-higher",
         "multi-within",
+        "multi-rounding",
         "multi-ceiling-over",
         "multi-ceiling-within",
         "additional-over-ceiling",
@@ -411,6 +415,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         in {
             "multi-higher",
             "multi-within",
+            "multi-rounding",
             "multi-ceiling-over",
             "multi-ceiling-within",
             "multi-ceiling-first-fails",
@@ -435,6 +440,11 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         task_count = 6
         original_estimate = 0.01
         ceiling_usd = balance_usd = 0.06
+    elif case == "multi-rounding":
+        task_count = 2
+        original_estimate = (0.00001875 + 0.000075) * 100_000
+        ceiling_usd = 20.0
+        balance_usd = None
     else:
         task_count = 2 if multiple_children else 1
         original_estimate = 0.5 if multiple_children else 1.5
@@ -572,11 +582,14 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         )
         legacy = case.startswith("legacy-")
         if not legacy:
-            job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = {
+            budget = {
                 "base_estimated_usd": original_base_estimate,
                 "estimated_tokens": 100_000,
                 "additional_estimated_usd": additional_estimated_usd,
             }
+            if case == "request-fee-two-trials":
+                budget["trial_count"] = 2
+            job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = budget
         route = JobGatewayRoute(
             job_id=job.job_id,
             gateway_id=lifecycle.gateway_id,
@@ -592,6 +605,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             deployment_alias=login_deployment_alias(credential.credential_id, upstream),
             input_cost_per_token=original_model_rates[0],
             output_cost_per_token=original_model_rates[1],
+            request_cost=None if legacy else 0,
             cache_read_input_token_cost=original_cache_rates[0],
             cache_creation_input_token_cost=original_cache_rates[1],
             catalog_endpoint=endpoint,
@@ -638,11 +652,15 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         ).allowed
     elif case == "multi-within":
         refreshed_rates = (0.5e-6, 4e-6)
+    elif case == "multi-rounding":
+        refreshed_rates = (0.00001875, 0.000075)
     elif case == "legacy-lower":
         refreshed_rates = (0.5e-6, 2.5e-6)
     elif case == "legacy-higher":
         # The output rate rose even though the sum of the two rates fell.
         refreshed_rates = (0.5e-6, 3.2e-6)
+    elif case == "legacy-request-fee":
+        refreshed_rates = (0.5e-6, 2.5e-6)
     elif case == "legacy-cache-read-higher":
         refreshed_rates = (0.5e-6, 2.5e-6)
         refreshed_cache_rates = (0.3e-6, 0.2e-6)
@@ -779,6 +797,16 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                                 else None
                             ),
                             observed_at=now,
+                            **(
+                                {"request_usd": Decimal("0.01")}
+                                if case
+                                in {
+                                    "request-fee",
+                                    "request-fee-two-trials",
+                                    "legacy-request-fee",
+                                }
+                                else {}
+                            ),
                         ),
                     ),
                 ),
@@ -1001,6 +1029,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         or case
         in {
             "expired",
+            "request-fee",
+            "request-fee-two-trials",
             "provider-rate-limited-retry",
             "provider-timeout-retry",
             "provider-unavailable-retry",
@@ -1025,10 +1055,13 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     )
     repriced = case in {
         "expired",
+        "request-fee",
+        "request-fee-two-trials",
         "borrowed",
         "legacy-lower",
         *retryable_catalog_cases,
         "multi-within",
+        "multi-rounding",
         "multi-ceiling-within",
         "six-cent-ceiling",
     }
@@ -1096,14 +1129,24 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             if job_repriced
             else (*original_model_rates, *original_cache_rates)
         )
+        # Review finding shown invalid: each amount is that case's quote, and the
+        # order is the case order. A map would restate the same names beside the assert.
         expected_estimate = (
             0.4
             if case == "multi-ceiling-within"
+            else 1.82
+            if case == "request-fee-two-trials"
+            else 1.81
+            if case == "request-fee"
             else 1.8
             if repriced and not legacy and not multiple_children
             else original_estimate
         )
+        if case in {"request-fee", "request-fee-two-trials"}:
+            assert route.request_cost == pytest.approx(0.01)
         assert job.estimated_usd == pytest.approx(expected_estimate)
+        if case == "multi-rounding":
+            assert job.estimated_usd == original_estimate
         if case == "budget-changed-during-listing":
             assert (
                 job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY]["estimated_tokens"]

@@ -55,11 +55,17 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
-The Campaigns guide explains when an expired pledge quote is checked again
+The Campaigns guide explains when an expired pledge quote is checked again,
+that the quote includes one request fee for each trial, that an older pledge
+with no stored trial budget is refused when the fresh price has a request fee,
 and when that task returns to the board. Its Start or join section also gives the
 15-minute recovery window for interrupted starts and claims without a run.
 Its rules table has a Tasks added later row: a task added to a Community benchmark joins its live
 campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
+The Run setup guide's who-pays row
+for a saved key says a gateway launch includes a request fee once for each
+trial when that key's catalog price has one. Its CLI route says that same fee
+is in the gateway quote for those redirected orders.
 The Evaluations guide's fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and

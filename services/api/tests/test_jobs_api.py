@@ -322,7 +322,9 @@ async def _with_cheaperinference_byok(
     catalog_calls: list[object] | None = None,
     fail_catalog_after: int | None = None,
     cache_write_usd_per_token: str = "0.00000002",
+    request_usd: str | None = None,
 ) -> UserCredential:
+    """One cheaperinference own-key catalog. `request_usd` is its per-request fee."""
     from decimal import Decimal
 
     from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -379,6 +381,11 @@ async def _with_cheaperinference_byok(
                                 cache_write_usd_per_token
                             ),
                             observed_at=observed - price_age,
+                            **(
+                                {}
+                                if request_usd is None
+                                else {"request_usd": Decimal(request_usd)}
+                            ),
                         ),
                     ),
                 ),
@@ -8606,6 +8613,7 @@ async def test_duplicate_cheaperinference_submission_reuses_active_gateway_inten
     assert len(catalog_calls) == 1
     route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
     assert route is not None
+    assert route.request_cost == 0
     assert route.cache_read_input_token_cost == 0.00000001
     assert route.cache_creation_input_token_cost == 0.00000002
     assert (
@@ -8668,6 +8676,207 @@ async def test_cheaperinference_replay_rehydrates_after_the_active_job_terminali
     assert not rerun_route.model.startswith("ge-")
     assert rerun_route.catalog_observed_at is not None
     assert len(catalog_calls) == 2
+
+
+async def test_a_pre_deploy_own_key_quote_does_not_replay_a_missing_request_fee(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A fresh legacy quote must re-read the fee before accepting a replay."""
+    catalog_calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app, session, tmp_path, catalog_calls=catalog_calls, request_usd="0.01"
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "cheaperinference/gpt-4.1-nano"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = UUID(first.json()["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    route = await session.get(JobGatewayRoute, job_id)
+    assert job is not None and route is not None and job.estimated_usd is not None
+    job.estimated_usd -= 0.01
+    route.request_cost = None
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 409, replay.text
+    assert len(catalog_calls) == 2
+    assert route.token_id is None
+
+
+async def test_a_fee_free_legacy_replay_saves_its_verified_fee(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """An accepted replay makes the old unminted quote usable by the worker."""
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "cheaperinference/gpt-4.1-nano"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = UUID(first.json()["job_id"])
+    route = await session.get(JobGatewayRoute, job_id)
+    assert route is not None and route.request_cost == 0 and route.token_id is None
+    route.request_cost = None
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == str(job_id)
+    await session.refresh(route)
+    assert route.request_cost == 0
+
+
+@pytest.mark.parametrize(
+    ("expired", "key_replaced"), [(False, False), (True, False), (False, True)]
+)
+async def test_a_minted_legacy_own_key_replay_keeps_its_running_quote(
+    client, api_app, session, task, tmp_path, expired, key_replaced
+) -> None:
+    """Today's fee cannot turn an identical running-job replay into a conflict."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        catalog_calls=calls,
+        cache_write_usd_per_token="0.0000005",
+        request_usd="0.01",
+    )
+    settings = get_api_settings().model_copy(
+        update={"job_blended_usd_per_million_tokens": 0.01}
+    )
+    api_app.dependency_overrides[get_api_config] = lambda: settings
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "cheaperinference/gpt-4.1-nano"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    try:
+        first = await client.post(
+            "/jobs", json=payload, headers=as_user("dev-contributor")
+        )
+        assert first.status_code == 202, first.text
+        assert first.json()["estimated_usd"] == pytest.approx(0.094)
+        job_id = UUID(first.json()["job_id"])
+        route = await session.get(JobGatewayRoute, job_id)
+        job = await session.get(JobSubmission, job_id)
+        assert route is not None and job is not None
+        route.request_cost = None
+        route.token_id = "legacy-minted-token"
+        if expired:
+            route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+        job.estimated_usd = 0.084
+        if key_replaced:
+            await replace_credential_secret(
+                session,
+                api_app.state.services.secrets,
+                credential_id=credential.credential_id,
+                user_id="dev-contributor",
+                secret="ci-replaced-legacy-key-Qn4t8rP2b6v5",
+                salt="jobs-api-legacy-rotation",
+            )
+        await session.commit()
+        replay = await client.post(
+            "/jobs", json=payload, headers=as_user("dev-contributor")
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_api_config)
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == str(job_id)
+    assert replay.json()["estimated_usd"] == pytest.approx(0.084)
+    assert len(calls) == 1
+
+
+async def test_a_matching_legacy_reprice_saves_the_full_price(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A matching floor must not combine a new fee with stale token rates."""
+    credential = await _with_cheaperinference_byok(
+        api_app, session, tmp_path, request_usd="0.01"
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "cheaperinference/gpt-4.1-nano"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = UUID(first.json()["job_id"])
+    route = await session.get(JobGatewayRoute, job_id)
+    assert route is not None
+    route.request_cost = None
+    route.input_cost_per_token = 0.0000001
+    route.output_cost_per_token = 0.0000001
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    await session.refresh(route)
+    assert route.request_cost == pytest.approx(0.01)
+    assert route.input_cost_per_token == pytest.approx(0.000000085)
+    assert route.output_cost_per_token == pytest.approx(0.00000034)
+
+
+async def test_a_cancelled_legacy_route_is_not_repriced_as_launchable(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A replay cannot make a stopping legacy run look ready to launch."""
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "cheaperinference/gpt-4.1-nano"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = UUID(first.json()["job_id"])
+    route = await session.get(JobGatewayRoute, job_id)
+    job = await session.get(JobSubmission, job_id)
+    assert route is not None and job is not None
+    route.request_cost = None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 409, replay.text
+    await session.refresh(route)
+    assert route.request_cost is None
 
 
 async def test_cheaperinference_active_replay_refreshes_an_expired_price_snapshot(
@@ -8833,6 +9042,93 @@ async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
 
     assert response.status_code == 202, response.text
     assert response.json()["estimated_usd"] == pytest.approx(0.084)
+
+
+async def test_cheaperinference_budget_adds_one_request_fee_per_trial(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A litellm own-key quote adds the catalog's per-request fee once per trial."""
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        cache_write_usd_per_token="0.0000005",
+        request_usd="0.01",
+    )
+    api_settings = get_api_settings().model_copy(
+        update={"job_blended_usd_per_million_tokens": 0.01}
+    )
+    api_app.dependency_overrides[get_api_config] = lambda: api_settings
+
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "cheaperinference/gpt-4.1-nano",
+            }
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    try:
+        response = await client.post(
+            "/jobs", json=payload, headers=as_user("dev-contributor")
+        )
+        assert response.status_code == 202, response.text
+        assert response.json()["estimated_usd"] == pytest.approx(0.094)
+        route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+        assert route is not None
+        assert route.request_cost == pytest.approx(0.01)
+        replay = await client.post(
+            "/jobs", json=payload, headers=as_user("dev-contributor")
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_api_config)
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == response.json()["job_id"]
+    assert replay.json()["estimated_usd"] == pytest.approx(0.094)
+
+
+async def test_cheaperinference_budget_adds_the_request_fee_for_every_trial(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Two attempts each add 100_000 tokens at 0.00000084 plus one 0.01 fee, 0.188."""
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        cache_write_usd_per_token="0.0000005",
+        request_usd="0.01",
+    )
+    api_settings = get_api_settings().model_copy(
+        update={"job_blended_usd_per_million_tokens": 0.01}
+    )
+    api_app.dependency_overrides[get_api_config] = lambda: api_settings
+
+    try:
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "targets": [
+                    {
+                        "harness": "goose",
+                        "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                    }
+                ],
+                "n_attempts": 2,
+                "credential_id": str(credential.credential_id),
+                "gateway": "litellm",
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_api_config)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["estimated_usd"] == pytest.approx(0.188)
 
 
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "cheaperinference/"])

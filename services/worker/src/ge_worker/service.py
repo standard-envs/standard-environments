@@ -164,10 +164,14 @@ from ge_api.services.jobs import (
     bounded_tree_digest,
     own_key_budget,
     own_key_estimated_usd,
+    own_key_quote_bounds,
+    own_key_request_cost,
     prepare_grading_retry,
     prepare_task_job,
     publish_org,
+    same_stored_estimate,
     shipped_regrade_root,
+    stored_estimate_rose,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.platform_catalogs import (
@@ -456,6 +460,7 @@ _BUNDLE_SWEEP_SECONDS = 60.0
 #: First wait before a preview retirement that raised is tried again, doubling.
 _PREVIEW_RETIRE_RETRY_SECONDS = 1.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+_UNKNOWN_REQUEST_FEE = "request fee is unknown on the pre-deploy quote; resubmit"
 #: Marks a transaction as the owning workflow's, so `mark_look_at` sets no look.
 _MARK_LOOK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
 #: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
@@ -827,6 +832,7 @@ def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
         route.output_cost_per_token,
         route.cache_read_input_token_cost,
         route.cache_creation_input_token_cost,
+        route.request_cost,
         route.catalog_observed_at,
         route.catalog_endpoint,
     )
@@ -1060,8 +1066,9 @@ class JobService:
         except JobSubmissionRefused:
             return None
         if budget is None:
+            fresh_fee = own_key_request_cost(price.model.price)
             fresh_prices = _pledge_price_components(price)
-            if (
+            if fresh_fee or (
                 previous_estimated_usd is None
                 or fresh_prices is None
                 or previous_prices is None
@@ -1076,11 +1083,15 @@ class JobService:
             estimated_usd = previous_estimated_usd
         else:
             try:
+                tokens_per_trial, trials = own_key_quote_bounds(
+                    budget, job.harbor_job_config
+                )
                 estimated_usd = (
                     own_key_estimated_usd(
                         budget.base_estimated_usd,
                         price,
-                        estimated_tokens=budget.estimated_tokens,
+                        tokens_per_trial=tokens_per_trial,
+                        trial_count=trials,
                     )
                     + budget.additional_estimated_usd
                 )
@@ -1088,8 +1099,13 @@ class JobService:
                 return None
         if not math.isfinite(estimated_usd):
             return None
+        if previous_estimated_usd is not None and same_stored_estimate(
+            estimated_usd, previous_estimated_usd
+        ):
+            estimated_usd = previous_estimated_usd
         if child_count > 1 and (
-            previous_estimated_usd is None or estimated_usd > previous_estimated_usd
+            previous_estimated_usd is None
+            or stored_estimate_rose(estimated_usd, previous_estimated_usd)
         ):
             return None
         return _PledgeQuote(
@@ -1215,6 +1231,12 @@ class JobService:
                         f"{name} price expired before gateway launch"
                     ) from exc
                 approved_quote = pledge_quote
+            if (
+                row.token_id is None
+                and row.request_cost is None
+                and approved_quote is None
+            ):
+                raise CredentialUnusable(f"{name} {_UNKNOWN_REQUEST_FEE}")
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
@@ -2561,6 +2583,21 @@ class JobService:
                         session, job, error=error
                     )
             else:
+                if isinstance(exc, CredentialUnusable) and str(exc).endswith(
+                    _UNKNOWN_REQUEST_FEE
+                ):
+                    # _gateway_runtime holds the job row through this failure write.
+                    unknown = await session.scalar(
+                        sa.select(JobGatewayRoute.job_id).where(
+                            JobGatewayRoute.job_id == job.job_id,
+                            JobGatewayRoute.token_id.is_(None),
+                            JobGatewayRoute.request_cost.is_(None),
+                        )
+                    )
+                    if unknown is None:
+                        raise store.StaleRun(
+                            "gateway fee changed before launch failure"
+                        ) from exc
                 await store.fail_unstarted_launch(
                     session,
                     job,

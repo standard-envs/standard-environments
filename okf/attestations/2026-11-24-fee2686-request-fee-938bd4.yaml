@@ -1,0 +1,175 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:28.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the admission budget and held-pledge paragraphs against budgeted_attempt_usd, job_gateway_routes.request_cost and ge_own_key_budget.trial_count. Did not reread the rest of these notes."
+  details: "A litellm own-key quote adds one request fee per trial through the direct attempt helper. The fee is stored on the route. A held pledge stores the trial count because the job spec's agent list is unique harnesses."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:28.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the admission budget and held-pledge paragraphs against budgeted_attempt_usd, job_gateway_routes.request_cost and ge_own_key_budget.trial_count. Did not reread the rest of these notes."
+  details: "A litellm own-key quote adds one request fee per trial through the direct attempt helper. The fee is stored on the route. A held pledge stores the trial count because the job spec's agent list is unique harnesses."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:28.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the admission budget and held-pledge paragraphs against budgeted_attempt_usd, job_gateway_routes.request_cost and ge_own_key_budget.trial_count. Did not reread the rest of these notes."
+  details: "A litellm own-key quote adds one request fee per trial through the direct attempt helper. The fee is stored on the route. A held pledge stores the trial count because the job spec's agent list is unique harnesses."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:30.470063Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched skill2env-authoring.md for request fee, own-key budget, trial count and quote; hits are the jobs.py source entry and older attestation text. Searched local-workos-setup.md for the same words and test_jobs_api; hits are older attestation records and dotenv quoting. Neither note's body was read."
+  details: "jobs.py and test_jobs_api.py are listed sources. Nothing these notes describe changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:30.470063Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched skill2env-authoring.md for request fee, own-key budget, trial count and quote; hits are the jobs.py source entry and older attestation text. Searched local-workos-setup.md for the same words and test_jobs_api; hits are older attestation records and dotenv quoting. Neither note's body was read."
+  details: "jobs.py and test_jobs_api.py are listed sources. Nothing these notes describe changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:28:35.345707Z"
+  kind: reread
+  status: pass
+  method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
+  details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:28:35.345707Z"
+  kind: reread
+  status: pass
+  method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
+  details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:28:35.345707Z"
+  kind: reread
+  status: pass
+  method: "Reread the legacy pledge sentences against the refusal when a fresh catalog request fee is present and the stored route has none. Did not reread the rest of these notes."
+  details: "A legacy held pledge cannot refresh onto a request fee its estimate does not include."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:15:57.338311Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and resubmit paragraphs against same_stored_estimate, stored_estimate_rose and _pledge_price_identity. Did not reread the rest of these notes."
+  details: "A rebuilt estimate equal at one hundred-millionth of a dollar keeps the stored number, so a fee-free resubmit does not 409 and a multi-task pledge is not refused. The activation reread includes the request fee."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:15:57.338311Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and resubmit paragraphs against same_stored_estimate, stored_estimate_rose and _pledge_price_identity. Did not reread the rest of these notes."
+  details: "A rebuilt estimate equal at one hundred-millionth of a dollar keeps the stored number, so a fee-free resubmit does not 409 and a multi-task pledge is not refused. The activation reread includes the request fee."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:15:57.338311Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and resubmit paragraphs against same_stored_estimate, stored_estimate_rose and _pledge_price_identity. Did not reread the rest of these notes."
+  details: "A rebuilt estimate equal at one hundred-millionth of a dollar keeps the stored number, so a fee-free resubmit does not 409 and a multi-task pledge is not refused. The activation reread includes the request fee."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:18:44.162359Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns guide sentence against docs_seed/campaigns.json. Did not reread the rest of the note."
+  details: "The Campaigns guide now says the quote includes one request fee per trial and that an older pledge with no stored trial budget is refused when the fresh price has a request fee."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:18:46.182860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for route_price and request_cost. No hits. Did not read the note bodies."
+  details: "plugin_runs.route_price gained a shown-invalid note. Neither note describes that dict."
+- note: "okf/architectures/task-qa.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:18:46.182860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for route_price and request_cost. No hits. Did not read the note bodies."
+  details: "plugin_runs.route_price gained a shown-invalid note. Neither note describes that dict."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:37:09.022981Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate comparison sentences against _incompatible_active_fields. Did not reread the rest of these notes."
+  details: "The 1e-8 comparison is the own-key resubmit and the multi-task pledge. An ordinary submission compares estimated_usd exactly."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:37:09.022981Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate comparison sentences against _incompatible_active_fields. Did not reread the rest of these notes."
+  details: "The 1e-8 comparison is the own-key resubmit and the multi-task pledge. An ordinary submission compares estimated_usd exactly."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T07:37:13.500892Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup who-pays sentence against docs_seed/run-setup.json. Did not reread the rest of the note."
+  details: "The Run setup guide says a gateway launch on a saved key includes one request fee for each trial."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T12:03:44.458029Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
+  details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T12:03:44.458029Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
+  details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T12:03:44.458029Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
+  details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T13:23:37.070821Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI redirect paragraph in platform-gateway.md and the Run setup CLI sentence in docs-authoring.md against submit_task_job and the run-setup guide. Did not reread the rest of these notes."
+  details: "A redirected CLI order with a per-request charge stays on the gateway route. The quote adds the fee once per trial and the route stores request_cost."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T13:23:37.070821Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI redirect paragraph in platform-gateway.md and the Run setup CLI sentence in docs-authoring.md against submit_task_job and the run-setup guide. Did not reread the rest of these notes."
+  details: "A redirected CLI order with a per-request charge stays on the gateway route. The quote adds the fee once per trial and the route stores request_cost."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T17:43:31.382683Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and estimate-compare paragraphs in these three notes against _stored_estimate and the replay fanout compare. Did not reread the rest of each note."
+  details: "A pledge stored before trial_count still replays when a resubmit only adds that field. A finite estimate the decimal context cannot quantize compares as itself."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T17:43:31.382683Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and estimate-compare paragraphs in these three notes against _stored_estimate and the replay fanout compare. Did not reread the rest of each note."
+  details: "A pledge stored before trial_count still replays when a resubmit only adds that field. A finite estimate the decimal context cannot quantize compares as itself."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T17:43:31.382683Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge and estimate-compare paragraphs in these three notes against _stored_estimate and the replay fanout compare. Did not reread the rest of each note."
+  details: "A pledge stored before trial_count still replays when a resubmit only adds that field. A finite estimate the decimal context cannot quantize compares as itself."

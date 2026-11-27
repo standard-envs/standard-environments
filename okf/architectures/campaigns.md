@@ -102,15 +102,22 @@ replayed join keeps its original quote.
 Only an unminted, unreleased held pledge whose own-key quote was fresh at
 submission and expired by the campaign's `fired_at` can be repriced. New jobs
 store estimate inputs in `ge_own_key_budget` inside the existing
-`harbor_job_config`; at launch the worker fetches from the original account,
-recomputes the estimate, and checks the account ceiling before minting. On
-acceptance it stores the fresh route prices and revised estimate together.
+`harbor_job_config`, including the trial count. A pledge stored before that
+field still replays when a resubmit only adds it. At launch the worker fetches
+from the original account, recomputes the estimate with one fresh request fee
+per trial, and checks the account ceiling before minting. On acceptance it
+stores the fresh route prices, that fee on `job_gateway_routes.request_cost`,
+and the revised estimate together.
 Each child of a multi-task pledge stays at or below its admitted estimate,
-preserving the original total across concurrent refreshes. The ceiling check
+preserving the original total across concurrent refreshes. A rebuilt estimate
+equal at one hundred-millionth of a dollar keeps the admitted number.
+A finite estimate the decimal context cannot quantize compares as itself, so
+that replay does not 500. The ceiling check
 includes estimates for tasks that can still launch with unminted keys. It skips
 finished tasks and tasks marked for cancellation.
 Legacy pledges without those inputs can refresh only when every refreshed price
-component is no higher than its stored counterpart; the worker checks their
+component is no higher than its stored counterpart, and a fresh request fee
+refuses the refresh because the stored route has none; the worker checks their
 original estimate against the account ceiling as the upper bound. A retryable
 account listing failure delays launch. A nonretryable listing failure, missing
 price, ceiling refusal, higher legacy price, or missing, unusable or replaced

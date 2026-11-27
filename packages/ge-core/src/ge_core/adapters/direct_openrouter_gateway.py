@@ -483,6 +483,15 @@ def _budget_input_rate(price: ModelPrice) -> Decimal:
     )
 
 
+# Shown invalid: the quote calls this adapter attempt price so both stay one
+# formula. A separate pricing module would be a second home for the same rule.
+def budgeted_attempt_usd(price: ModelPrice, token_bound: int) -> Decimal:
+    """One attempt at the highest input rate plus output, and one request fee."""
+    return Decimal(token_bound) * (
+        _budget_input_rate(price) + price.output_usd_per_token
+    ) + (price.request_usd or Decimal(0))
+
+
 class DirectOpenRouterGateway(ModelGateway):
     def __init__(
         self,
@@ -647,9 +656,7 @@ class DirectOpenRouterGateway(ModelGateway):
             )
         estimate = Decimal(selection.attempts) * sum(
             (
-                Decimal(selection.token_bound)
-                * (_budget_input_rate(target.price) + target.price.output_usd_per_token)
-                + (target.price.request_usd or Decimal(0))
+                budgeted_attempt_usd(target.price, selection.token_bound)
                 for target in route_targets
             ),
             start=Decimal(0),
