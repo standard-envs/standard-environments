@@ -4427,7 +4427,7 @@ async def test_another_version_on_the_same_lane_takes_its_own_grader_resources(
     client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """A fix that gives its grader a GPU regrades with that GPU: on the source's lane,
-    the newer version's admission shapes the machine, not the old run's sandbox."""
+    the newer version's admission sets the grader machine, not the old run's sandbox."""
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="admit-gpu"
     )

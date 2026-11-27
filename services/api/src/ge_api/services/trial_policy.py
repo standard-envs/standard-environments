@@ -30,6 +30,9 @@ from ge_core.lanes import WORKER_LOCAL_ENVIRONMENTS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
+#: A replacement in these statuses blocks another regrade.
+GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     """Exclude a trial once a successful, completely graded retry replaced it, and a

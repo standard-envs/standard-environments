@@ -136,9 +136,17 @@ async def _match_slot(
             else "execution_failed"
         )
     # One run's own evidence problem leaves that run out, never the other groups' runs.
-    if len(matches) != 1 or matches[0].task_digest != executed_digest:
+    if len(matches) != 1:
         return _UnavailableSlot("ambiguous_execution")
     trial = matches[0]
+    ran = trial.task_digest
+    if ran != executed_digest and job.replaces_grade and job.retry_of_trial_id:
+        # A regrade on a newer version copies the regraded trial's agent output, so
+        # the version that agent ran is the one this slot's review compares.
+        regraded = await session.get(Trial, job.retry_of_trial_id)
+        ran = regraded.task_digest if regraded is not None else None
+    if ran != executed_digest:
+        return _UnavailableSlot("ambiguous_execution")
     # A run the preparer cannot see stays in coverage only as its slot id, a key no
     # route accepts, so an export names no output, model or trial of it; no review
     # scope in production holds a generated task either (0 of 4 groups, 2026-11-01).

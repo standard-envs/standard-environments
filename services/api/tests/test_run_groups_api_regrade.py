@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     Task,
     Trial,
@@ -1165,7 +1166,7 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
 
     # The task page's regrade settles the slot, so the group has no failure to retry.
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == "retry reason codes must be nonempty and unique"
+    assert response.json()["detail"] == "no slot in this run can be regraded now"
     counts = ("retryable_count", "regradable_count", "unavailable_count")
     assert [state[name] for name in counts] == [0, 0, 0]
     assert state["regrade_skipped_details"] == {}
@@ -2403,11 +2404,11 @@ async def test_regrade_grades_the_newest_version_its_root_may_run_as_the_press_d
         assert by_root[roots[0].trial_id] == graded
 
 
-async def test_regrade_grades_a_fixed_version_beside_its_slot_without_a_new_run(
+async def test_regrade_grades_a_fixed_version_on_its_slot_without_a_new_run(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """A task fixed in a newer version: Regrade grades its kept agent output on that
-    version, as the trial page does, starts no agent run, and replays its key."""
+    version on the slot, starts no agent run, replays its key, and Cancel stops it."""
     group_id, tasks, jobs = await _group(
         client, session, count=2, key="regrade-fixed", archive=stored_bundle
     )
@@ -2444,11 +2445,26 @@ async def test_regrade_grades_a_fixed_version_beside_its_slot_without_a_new_run(
         assert job.harbor_job_config["source_jobs"] == [
             {"action": "regrade", "type": "local", "path": None}
         ]
-    # A slot holds one version, so the fix's grade sits beside the failed run.
-    current = set(
-        await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
+    # The fix's regrade is its slot's current run; the slot keeps its own version.
+    rows = await session.execute(
+        sa.select(
+            RunGroupAttemptCurrentExecution.job_id,
+            RunGroupAttemptExecution.task_id,
+        ).join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+            ),
+        )
     )
-    assert current == {jobs[0].job_id, on_slot.job_id}
+    current = {job_id: task_id for job_id, task_id in rows}
+    assert current == {
+        on_fix.job_id: tasks[0].task_id,
+        on_slot.job_id: tasks[1].task_id,
+    }
     assert replay.status_code == 202, replay.text
     assert replay.json()["replayed"] is True
     assert sorted(replay.json()["replacement_job_ids"]) == sorted(
@@ -2456,6 +2472,12 @@ async def test_regrade_grades_a_fixed_version_beside_its_slot_without_a_new_run(
     )
     assert await session.scalar(count) == jobs_before + 2
     assert await session.scalar(groups) == groups_before
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code in (200, 202), cancelled.text
+    await session.refresh(on_fix)
+    assert on_fix.cancel_requested_at is not None
 
 
 async def test_a_slot_whose_trial_a_regrade_graded_is_no_longer_failed(
@@ -2523,6 +2545,73 @@ async def test_a_slot_whose_trial_a_regrade_graded_is_no_longer_failed(
         JobSubmission, UUID(pressed.json()["replacement_job_ids"][0])
     )
     assert regrade.retry_of_trial_id == trials[1].trial_id
+
+
+async def test_automatic_retry_leaves_a_slot_a_regrade_holds(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A grader failure the scheduler would retry is neither due nor pending once the
+    trial page's regrade grades its trial, so no agent reruns beside that regrade."""
+    from ge_api.services.run_group_retries import automatic_retry_due
+
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-due", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_capacity_unavailable")
+    jobs[0].failure_retryable = True  # a registry reason the scheduler retries
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    due = sa.select(JobSubmission.job_id).where(automatic_retry_due())
+    due_before = set(await session.scalars(due))
+    before = await _state(client, group_id)
+    standalone = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert standalone.status_code == 202, standalone.text
+
+    due_after = set(await session.scalars(due))
+    after = await _state(client, group_id)
+
+    assert jobs[0].job_id in due_before
+    assert jobs[0].job_id not in due_after
+    assert (before["pending_count"], after["pending_count"]) == (1, 0)
+
+
+async def test_lineage_names_no_retry_reason_for_a_slot_a_regrade_holds(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A slot whose trial the trial page's regrade grades names no operator retry
+    reason in its lineage, since Retry failed no longer reruns it."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-lineage", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_capacity_unavailable")
+    jobs[0].failure_retryable = True
+    # The scheduler gave up on it, as production records, so Retry failed reruns it.
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == jobs[0].job_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    lineage = f"/run-groups/{group_id}/lineage"
+    before = await client.get(lineage, headers=as_user(USER))
+    standalone = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert standalone.status_code == 202, standalone.text
+
+    after = await client.get(lineage, headers=as_user(USER))
+
+    assert before.status_code == after.status_code == 200, after.text
+    assert [i["operator_retry_reason"] for i in before.json()["items"]] == [
+        "capacity_unavailable"
+    ]
+    assert [i["operator_retry_reason"] for i in after.json()["items"]] == [None]
 
 
 async def test_a_source_only_retry_is_offered_without_its_own_trial(

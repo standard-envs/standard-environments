@@ -327,6 +327,7 @@ async def test_regrade_evidence_counts_a_source_only_regrades_jobs_once(
         owner=USER,
         source_id=jobs[0].job_id,
         provenance=None,
+        slot_id=uuid4(),
     )
     statements: list[str] = []
     connection = (await session.connection()).sync_connection

@@ -1,56 +1,56 @@
-- note: "okf/architectures/analyze-board.md"
-  by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:20.438472Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each for Use latest version, newer version, settled_failed_or_void_tasks, admit_version, version_admission, resolve_sandbox, latest_regrade_choice, operator_regrade and active_task_job; no hits, so nothing they state depends on the changed exclusion or regrade admission. Not read in full."
-  details: "custom-benchmarks.md and run-outcome-classification.md gained the Use latest version exclusion and the active_task_job exemption for off-slot regrades."
-- note: "okf/architectures/benchmark-builder.md"
-  by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:20.438472Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each for Use latest version, newer version, settled_failed_or_void_tasks, admit_version, version_admission, resolve_sandbox, latest_regrade_choice, operator_regrade and active_task_job; no hits, so nothing they state depends on the changed exclusion or regrade admission. Not read in full."
-  details: "custom-benchmarks.md and run-outcome-classification.md gained the Use latest version exclusion and the active_task_job exemption for off-slot regrades."
-- note: "okf/research/randombench-hardening-2026-11/README.md"
-  by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:20.438472Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched each for Use latest version, newer version, settled_failed_or_void_tasks, admit_version, version_admission, resolve_sandbox, latest_regrade_choice, operator_regrade and active_task_job; no hits, so nothing they state depends on the changed exclusion or regrade admission. Not read in full."
-  details: "custom-benchmarks.md and run-outcome-classification.md gained the Use latest version exclusion and the active_task_job exemption for off-slot regrades."
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:20.438472Z"
+  at: "2026-11-27T21:49:05.445516Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched each for Use latest version, newer version, settled_failed_or_void_tasks, admit_version, version_admission, resolve_sandbox, latest_regrade_choice, operator_regrade and active_task_job; no hits, so nothing they state depends on the changed exclusion or regrade admission. Not read in full."
-  details: "custom-benchmarks.md and run-outcome-classification.md gained the Use latest version exclusion and the active_task_job exemption for off-slot regrades."
-- note: "okf/architectures/docs-authoring.md"
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/architectures/analyze-board.md"
   by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:21.429125Z"
+  at: "2026-11-27T21:49:05.445516Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Checked the two edited guides against its format rules: one compact JSON line per block, no em dashes (rg found none), source_refs unchanged and test_docs_seed.py passing (27 passed). Not read in full."
-  details: "retry-and-rerun.json and read-a-trial.json text now say the group Regrade grades on the newest version and which slots Use latest version leaves to it."
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:05.445516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:05.445516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:22.428595Z"
+  at: "2026-11-27T21:49:08.729040Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: trials.py only moved its regrade admission into sandbox.version_admission with the same resolve_sandbox call; searched both for admit_version, version_admission, resolve_sandbox and retry_trial_grading with no hits. Read live-events.md lines 244-280 on summary asks and checked migration 20261106_run_group_summaries: a job_submissions row asks its retry_of_trial_id's group, which covers off-slot regrades. Rest not read."
-  details: "Off-slot regrades ask the slot's group summary through retry_of_trial_id; no note text changes."
+  method: "Dependency-only: trials.py moved its regrade admission into sandbox.version_admission with the same resolve_sandbox call. Searched both for the changed terms; read live-events.md lines 220-232, 244-252, 274-286 and 492-500 and checked the summary-ask and run-list triggers join run_group_attempt_executions by job_id, slot_id or group_id, never task_id. Rest not re-read."
+  details: "A newer-version regrade is now the slot's own replacement execution (its task_id stays the slot's after migration b4d81f3c6e27 drops the (job_id, task_id) key), so its job, trial and grade writes wake the group through run_group_attempt_executions as line 226 says; a trial-page regrade still names the groups of the trial it regrades. No note text changes."
 - note: "okf/architectures/live-events.md"
   by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:22.428595Z"
+  at: "2026-11-27T21:49:08.729040Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: trials.py only moved its regrade admission into sandbox.version_admission with the same resolve_sandbox call; searched both for admit_version, version_admission, resolve_sandbox and retry_trial_grading with no hits. Read live-events.md lines 244-280 on summary asks and checked migration 20261106_run_group_summaries: a job_submissions row asks its retry_of_trial_id's group, which covers off-slot regrades. Rest not read."
-  details: "Off-slot regrades ask the slot's group summary through retry_of_trial_id; no note text changes."
+  method: "Dependency-only: trials.py moved its regrade admission into sandbox.version_admission with the same resolve_sandbox call. Searched both for the changed terms; read live-events.md lines 220-232, 244-252, 274-286 and 492-500 and checked the summary-ask and run-list triggers join run_group_attempt_executions by job_id, slot_id or group_id, never task_id. Rest not re-read."
+  details: "A newer-version regrade is now the slot's own replacement execution (its task_id stays the slot's after migration b4d81f3c6e27 drops the (job_id, task_id) key), so its job, trial and grade writes wake the group through run_group_attempt_executions as line 226 says; a trial-page regrade still names the groups of the trial it regrades. No note text changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:12.476831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: checked the two edited guides against its format rules: one compact JSON line per block (jq -e . parses both), no em dashes (rg found none), source_refs unchanged. Body not re-read."
+  details: "retry-and-rerun.json says the group Regrade grades on the newest version on the slot, and that Use latest version still reruns an agent-stage or stage-less failure and a fix that adds steps; read-a-trial.json says a regraded slot stops counting as failed."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "claude/worktree-regrade-latest-version"
-  at: "2026-11-27T18:16:23.421593Z"
+  at: "2026-11-27T21:49:13.703990Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: test_jobs_api.py changed only regrade assertions (admission and 409 text); searched the runbook for regrade, admission and Use latest version terms with no hits. Not read."
+  method: "Dependency-only: test_jobs_api.py changed only regrade assertions (newer-version admission sets the grader machine, 409 text); searched the runbook for regrade, admission, sandbox and test_jobs_api, and no setup step reads them. Body not re-read."
   details: "No runbook step depends on the changed tests."

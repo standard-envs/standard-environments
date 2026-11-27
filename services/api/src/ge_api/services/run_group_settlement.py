@@ -1,13 +1,15 @@
 """Whether a run group's current executions are settled. This module imports no
-service, so any service can import it without an import cycle."""
+service but the leaf `trial_policy`, so any service can import it without a cycle."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.batch_handle_sql import batch_handle_parked
@@ -17,6 +19,11 @@ from ge_api.db.tables import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    Trial,
+)
+from ge_api.services.trial_policy import (
+    GRADING_REPLACEMENT_ACTIVE,
+    authoritative_trial,
 )
 from ge_core.config import RunnerEnvironment
 from ge_core.ports.runner import RunStatus
@@ -48,14 +55,64 @@ def _retained_retryable_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def _ran_for_one_slot() -> sa.ColumnElement[bool]:
+    """Whether the current job ran for exactly one slot, counting slots it was since
+    replaced on, so every trial it kept is that slot's."""
+    sibling = aliased(RunGroupAttemptExecution)
+    return (
+        sa.select(sa.func.count())
+        .select_from(sibling)
+        .where(sibling.job_id == JobSubmission.job_id)
+        .scalar_subquery()
+        == 1
+    )
+
+
+def _slot_trial(
+    rule: Callable[[type[Trial]], sa.ColumnElement[bool]],
+) -> sa.ColumnElement[bool]:
+    """Whether *rule* holds for a trial the current job ran or regraded (its lineage
+    root), when that job ran for one slot."""
+    kept = aliased(Trial)
+    return sa.and_(
+        _ran_for_one_slot(),
+        sa.exists().where(
+            sa.or_(
+                kept.job_id == JobSubmission.job_id,
+                kept.trial_id == JobSubmission.retry_of_trial_id,
+            ),
+            rule(kept),
+        ),
+    )
+
+
+def _regraded(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """A regrade grades *trial*: one is queued or running (`replacement_gradings`), or
+    one replaced its grade (`authoritative_trial`)."""
+    regrade = aliased(JobSubmission)
+    in_flight = sa.exists().where(
+        regrade.retry_of_trial_id == trial.trial_id,
+        regrade.replaces_grade,
+        regrade.status.in_(GRADING_REPLACEMENT_ACTIVE),
+    )
+    return sa.or_(in_flight, ~authoritative_trial(trial))
+
+
+def _regrade_holds_slot() -> sa.ColumnElement[bool]:
+    """A regrade off the slot, such as the trial page's, grades the slot's trial, so
+    the slot is neither failed nor retried while it runs or once it scored."""
+    return _slot_trial(_regraded)
+
+
 def awaiting_automatic_retry() -> sa.ColumnElement[bool]:
     """A failed, uncancelled current execution with a registry reason the automatic
-    scheduler has not decided on: it may yet be replaced."""
+    scheduler has not decided on and no regrade holds: it may yet be replaced."""
     return sa.and_(
         JobSubmission.status == RunStatus.FAILED,
         JobSubmission.cancel_requested_at.is_(None),
         _retained_retryable_clause(),
         RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+        ~_regrade_holds_slot(),
     )
 
 

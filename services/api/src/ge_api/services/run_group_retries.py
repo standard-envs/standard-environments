@@ -75,7 +75,6 @@ from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
     GRADING_LINEAGE_CYCLIC,
     GRADING_OUTPUTS_UNAVAILABLE,
-    GRADING_REPLACEMENT_ACTIVE,
     RETAINED_AGENT_RESULT_MISSING,
     AdmitTaskVersion,
     JobSubmissionRefused,
@@ -116,7 +115,10 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.run_group_settlement import (
     _RETAINED_SYSTEM_FAILURES,
+    _ran_for_one_slot,
+    _regrade_holds_slot,
     _retained_retryable_clause,
+    _slot_trial,
     awaiting_automatic_retry,
 )
 from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
@@ -133,6 +135,7 @@ from ge_api.services.runs import config_agent_entries
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import (
+    GRADING_REPLACEMENT_ACTIVE,
     authoritative_trial,
     regradable_trial,
     rerunnable_trial,
@@ -145,6 +148,7 @@ from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
     agent_outputs_recorded,
+    recorded_step_names,
     source_agent_failure_refusal,
     source_agent_refusal,
 )
@@ -267,55 +271,6 @@ def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
             ),
         ),
     )
-
-
-def _ran_for_one_slot() -> sa.ColumnElement[bool]:
-    """Whether the current job ran for exactly one slot, counting slots it was since
-    replaced on, so every trial it kept is that slot's."""
-    sibling = aliased(RunGroupAttemptExecution)
-    return (
-        sa.select(sa.func.count())
-        .select_from(sibling)
-        .where(sibling.job_id == JobSubmission.job_id)
-        .scalar_subquery()
-        == 1
-    )
-
-
-def _slot_trial(
-    rule: Callable[[type[Trial]], sa.ColumnElement[bool]],
-) -> sa.ColumnElement[bool]:
-    """Whether *rule* holds for a trial the current job ran or regraded (its lineage
-    root), when that job ran for one slot."""
-    kept = aliased(Trial)
-    return sa.and_(
-        _ran_for_one_slot(),
-        sa.exists().where(
-            sa.or_(
-                kept.job_id == JobSubmission.job_id,
-                kept.trial_id == JobSubmission.retry_of_trial_id,
-            ),
-            rule(kept),
-        ),
-    )
-
-
-def _regraded(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    """A regrade grades *trial*: one is queued or running (`replacement_gradings`), or
-    one replaced its grade (`authoritative_trial`)."""
-    regrade = aliased(JobSubmission)
-    in_flight = sa.exists().where(
-        regrade.retry_of_trial_id == trial.trial_id,
-        regrade.replaces_grade,
-        regrade.status.in_(GRADING_REPLACEMENT_ACTIVE),
-    )
-    return sa.or_(in_flight, ~authoritative_trial(trial))
-
-
-def _regrade_holds_slot() -> sa.ColumnElement[bool]:
-    """A regrade off the slot, such as one on a newer version, grades the slot's trial,
-    so the slot is neither failed nor retried while it runs or once it scored."""
-    return _slot_trial(_regraded)
 
 
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
@@ -505,9 +460,12 @@ async def settled_failed_or_void_tasks(
         # A run the group's cancel stopped, stamped or left to finish, is no failure; a
         # stamp after a reopen, or on another group, is left to the check above.
         sa.not_(sa.func.coalesce(_cancel_stopped_clause(group), sa.false())),
-        # Regrade grades a slot it takes on the newest version, so no agent reruns it.
         ~_regrade_holds_slot(),
-        ~sa.and_(_operator_regrade_candidates(group), _slot_trial(regradable_trial)),
+        # Regrade grades a slot it takes on the newest version, so no agent reruns it.
+        sa.not_(
+            RunGroupAttemptCurrentExecution.slot_id
+            == sa.any_(uuid_array(await _slots_regrade_takes(session, group)))
+        ),
     )
     if void_pairs is None:
         void_pairs = await _void_rerun_pairs(session, group)
@@ -693,6 +651,7 @@ class _RegradeCandidate:
     status: RunStatus
     terminal_status: RunStatus | None
     owner: str  # the user a press regrades as, and whose task access it applies
+    slot_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -996,15 +955,14 @@ class _RegradeEvidence:
 # Review (PR 2618): moving the Regrade preview into its own module is a separate
 # refactor (Git rule 3: one purpose per PR); it reads this module's candidate clause
 # and refusal constants, which a split would have to move or import back.
-async def _withheld_regrades(
+async def _regrade_candidates(
     session: AsyncSession,
     group: RunGroup,
-    current_join: sa.ColumnElement[bool],
-    storage: ObjectStorage,
-    principal: Principal,
-) -> Counter[str]:
-    """The slots the Regrade count holds that a press would skip, by the refusal it
-    would name, so the panel offers none of them and names each reason (#2436)."""
+    pressed_by: str,
+    *only: sa.ColumnElement[bool],
+) -> list[_RegradeCandidate]:
+    """The current slots the Regrade count holds, each with the trial a press grades;
+    *only* narrows them."""
     kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
     own = kept.job_id == JobSubmission.job_id
     rows = await session.execute(
@@ -1020,11 +978,22 @@ async def _withheld_regrades(
             JobSubmission.status,
             JobSubmission.terminal_status,
             # A press regrades as the job's owner, else as whoever pressed it.
-            sa.func.coalesce(JobSubmission.submitted_by, principal.user_id),
+            sa.func.coalesce(JobSubmission.submitted_by, pressed_by),
+            RunGroupAttemptCurrentExecution.slot_id,
         )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
-        .join(RunGroupAttemptExecution, current_join)
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+                RunGroupAttemptExecution.job_id
+                == RunGroupAttemptCurrentExecution.job_id,
+            ),
+        )
         .join(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
@@ -1034,10 +1003,54 @@ async def _withheld_regrades(
         .where(
             RunGroupAttemptExecution.group_id == group.group_id,
             _operator_regrade_candidates(group),
+            *only,
         )
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
-    found = [_RegradeCandidate(*row) for row in rows.tuples()]
+    return [_RegradeCandidate(*row) for row in rows.tuples()]
+
+
+async def _slots_regrade_takes(session: AsyncSession, group: RunGroup) -> list[UUID]:
+    """The failed slots whose kept trial a Regrade press grades on the newest version,
+    read without task.toml; Use latest version leaves these to it."""
+    found = await _regrade_candidates(
+        session, group, group.submitted_by, _slot_trial(regradable_trial)
+    )
+    if not found:
+        return []  # a quiet group's summary pass sends no evidence reads
+    evidence = await _RegradeEvidence.read(session, found)
+    taken: list[UUID] = []
+    for candidate in found:
+        graded, task = evidence.graded(candidate), evidence.version(candidate)
+        if evidence.withheld(candidate) is not None or graded is None or task is None:
+            continue
+        if evidence.reads_toml(candidate) and (
+            # Harbor's same-steps rule reads the version's task.toml; with no steps on
+            # either side it cannot refuse, else Use latest version keeps the task.
+            task.runtime_has_explicit_steps is not False
+            or recorded_step_names(graded.harbor_payload)
+            or recorded_version_refusal(
+                task.task_id, graded, evidence.regrades_of(candidate)
+            )
+        ):
+            continue
+        taken.append(candidate.slot_id)
+    return taken
+
+
+async def _withheld_regrades(
+    session: AsyncSession,
+    group: RunGroup,
+    storage: ObjectStorage,
+    principal: Principal,
+) -> Counter[str]:
+    """The slots the Regrade count holds that a press would skip, by the refusal it
+    would name, so the panel offers none of them and names each reason (#2436)."""
+    # Review (the count holds runs the newest version's lane admission refuses) stands:
+    # admission resolves images and may start a publish, which a read must not; the
+    # press names that refusal in `skipped_details`, and a launch of that version on
+    # that lane is refused alike, so Use latest version could not run it either.
+    found = await _regrade_candidates(session, group, principal.user_id)
     evidence = await _RegradeEvidence.read(session, found)
     withheld: Counter[str] = Counter()
     to_read: list[tuple[Trial, Task, list[Trial]]] = []
@@ -1159,14 +1172,6 @@ class ResultRecoveryResult:
 class AttemptReplacementResult:
     execution: AttemptExecutionRead
     replayed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class _OffSlotRegrade:
-    """A Regrade queued on another task version than its slot's, so no slot holds it
-    and scoring credits the slot through the regraded trial's lineage."""
-
-    job_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -1340,8 +1345,9 @@ async def list_run_group_attempt_execution_history(
             JobSubmission,
             RunGroupAttemptCurrentExecution.attempt_number,
             RunGroupAttemptCurrentExecution.job_id,
-            # The retry's own rule, so lineage names a reason only for slots it reruns.
+            # The retry's own rules, so lineage names a reason only for slots it reruns.
             _cancel_stopped_clause(group).label("cancel_stopped"),
+            _regrade_holds_slot().label("held"),
         )
         .join(
             RunGroupAttemptSlot,
@@ -1402,6 +1408,7 @@ async def list_run_group_attempt_execution_history(
                     source,
                     group=group,
                     cancel_stopped=bool(cancel_stopped),
+                    held=bool(held),
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -1415,6 +1422,7 @@ async def list_run_group_attempt_execution_history(
                     execution,
                     source,
                     group_cancelled=group.cancel_requested_at is not None,
+                    held=bool(held),
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -1434,6 +1442,7 @@ async def list_run_group_attempt_execution_history(
                 current_attempt_number,
                 current_job_id,
                 cancel_stopped,
+                held,
             ) in zip(first_rows, page_rows, strict=True)
         ),
         total,
@@ -1446,12 +1455,16 @@ def _automatic_retry_state(
     source: JobSubmission,
     *,
     group_cancelled: bool,
+    held: bool,
     is_current: bool,
 ) -> Literal["pending", "evaluated", "not_applicable"]:
+    """The automatic scheduler's state for this execution, as `awaiting_automatic_retry`
+    reads it, so a slot a regrade holds is not pending."""
     if execution.automatic_retry_decision is not None:
         return "evaluated"
     if (
         is_current
+        and not held
         and not group_cancelled
         and source.status == RunStatus.FAILED
         and source.cancel_requested_at is None
@@ -1469,10 +1482,11 @@ def _operator_retry_reason(
     *,
     group: RunGroup,
     cancel_stopped: bool,
+    held: bool,
     is_current: bool,
 ) -> SystemErrorKind | None:
     """The reason an operator retry would rerun this execution under, if it would;
-    *cancel_stopped* is `_cancel_stopped_clause` read for this row."""
+    *cancel_stopped* and *held* are its candidate clauses read for this row."""
     if is_current and cancel_stopped:
         # The slots `_operator_retry_candidates` reruns after a group cancel.
         cancelled_reason = _operator_retry_classification(source).reason
@@ -1481,6 +1495,7 @@ def _operator_retry_reason(
         )
     if (
         not is_current
+        or held
         or group.cancel_requested_at is not None
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
@@ -1592,9 +1607,7 @@ async def read_run_group_operator_retry_state(
     ended = sa.or_(failed, _cancel_stopped_clause(group))
     # A cancelled group retries nothing, including trials it let finish.
     pending = (
-        sa.and_(awaiting_automatic_retry(), ~held)
-        if group.cancel_requested_at is None
-        else sa.false()
+        awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
     runnable = _runnable_retry_task(
         principal, RunGroupAttemptExecution.task_id, group.campaign_id
@@ -1637,9 +1650,7 @@ async def read_run_group_operator_retry_state(
         regradable_count,
         void_rerun_count,
     ) = (int(value) for value in row)
-    withheld = await _withheld_regrades(
-        session, group, current_join, storage, principal
-    )
+    withheld = await _withheld_regrades(session, group, storage, principal)
     regradable_count -= sum(withheld.values())
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
@@ -2694,8 +2705,14 @@ async def _trial_regrade_job(
             # The task page hands that job back; a slot takes only a job made for it.
             raise RunGroupRefused(_REGRADE_ALREADY_ACTIVE)
         # Review note: the task-wide active-job gate inside does not block a second
-        # slot of the same task: `active_task_job` ignores a regrade of a run-group
-        # execution's agent run (test_one_press_regrades_two_slots_of_the_same_task).
+        # slot of the same task. `active_task_job` ignores a job that backs a run-group
+        # execution, and each regrade is registered on its slot before the next call
+        # (test_one_press_regrades_two_slots_of_the_same_task).
+
+        # Review (admission per slot under the group's locks) stands: a press admits
+        # once per slot it replaces, at most its replacement limit; an outage refuses
+        # the whole press (503, rolled back) as it does a launch, and batching waits on
+        # a measured slow press (Evidence rule 4).
         return await retry_grading_job(
             session,
             trial_id,
@@ -2777,7 +2794,7 @@ async def create_run_group_attempt_replacement(
         source_snapshots = await _prefetch_source_provenance(
             session, [source_id] if source_id is not None else [], storage
         )
-    result = await _create_run_group_attempt_replacement(
+    return await _create_run_group_attempt_replacement(
         session,
         slot_id,
         principal,
@@ -2791,8 +2808,6 @@ async def create_run_group_attempt_replacement(
         source_snapshots=source_snapshots,
         operator_request_id=None,
     )
-    assert isinstance(result, AttemptReplacementResult)  # only a Regrade moves version
-    return result
 
 
 async def _create_run_group_attempt_replacement(
@@ -2812,7 +2827,7 @@ async def _create_run_group_attempt_replacement(
     replaces_trial_id: UUID | None = None,
     storage: ObjectStorage | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
-) -> AttemptReplacementResult | _OffSlotRegrade:
+) -> AttemptReplacementResult:
     """Create the replacement job for a failed attempt slot under the retry policy, or
     for *replaces_trial_id*, a void or failed trial of a succeeded job."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
@@ -3108,10 +3123,11 @@ async def _create_run_group_attempt_replacement(
     replacement.available_at = schedule.next_attempt_at
     session.add(replacement)
     await session.flush()
-    if replacement.task_id != slot.task_id:
-        # A slot's keys pin its version, so another version's regrade gets no slot.
-        return _OffSlotRegrade(replacement.job_id)
-    if (draft_run := await session.get(DraftRevisionRun, source.job_id)) is not None:
+    # A regrade on a newer version grades its published bytes; the execution keeps the
+    # slot's task id, and scoring credits the slot through the trial's lineage.
+    same_version = replacement.task_id == source.task_id
+    draft_run = await session.get(DraftRevisionRun, source.job_id)
+    if same_version and draft_run is not None:
         # The replacement replays the source's draft bytes: it runs that revision too.
         session.add(
             DraftRevisionRun(
@@ -3436,7 +3452,7 @@ async def _retry_run_group_failures(
                     RunGroupAttemptSlot.sample_ordinal,
                 )
             )
-        ) + tuple(existing.regraded_job_ids)
+        )
         return OperatorRetryResult(
             group_id=group_id,
             affected_count=existing.affected_count,
@@ -3455,7 +3471,9 @@ async def _retry_run_group_failures(
             session, group, void_reruns=bool(void_pairs)
         )
     if not reason_codes:
-        raise RunGroupRefused("retry reason codes must be nonempty and unique")
+        # Codes the caller sent were checked above; none found means no slot qualifies.
+        action = "regraded" if regrade is not None else "retried"
+        raise RunGroupRefused(f"no slot in this run can be {action} now")
     digest = _operator_retry_request_digest(
         group_id=group_id,
         reason_codes=reason_codes,
@@ -3508,7 +3526,6 @@ async def _retry_run_group_failures(
         affected_count=affected_count,
         created_count=0,
         skipped_count=affected_count,
-        regraded_job_ids=[],
     )
     session.add(request)
     await session.flush()
@@ -3579,7 +3596,6 @@ async def _retry_run_group_failures(
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []
-        source_regrades: list[UUID] = []
         try:
             async with session.begin_nested():
                 for candidate in source_rows:
@@ -3603,11 +3619,7 @@ async def _retry_run_group_failures(
                         replaces_trial_id=void_pairs.get(candidate.slot.slot_id),
                         source_snapshots=source_snapshots,
                     )
-                    if isinstance(result, _OffSlotRegrade):
-                        source_regrades.append(result.job_id)
-                        source_replacements.append(result.job_id)
-                    else:
-                        source_replacements.append(result.execution.job_id)
+                    source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
             credential_refusal = exc
             skipped_reasons[_CREDENTIAL_REFUSAL_PREFIX.rstrip(": ")] += len(source_rows)
@@ -3631,7 +3643,6 @@ async def _retry_run_group_failures(
             skipped_details[str(exc)] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)
-        request.regraded_job_ids = [*request.regraded_job_ids, *source_regrades]
         remaining -= len(source_replacements)
     if reopened_from is not None and not replacement_job_ids:
         # Nothing reran, so the group stays cancelled, and paused if it was.
@@ -3769,7 +3780,10 @@ def automatic_retry_due() -> sa.ColumnElement[bool]:
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
-    return sa.and_(_automatic_retryable_source(), eligible_current)
+    # A held slot waits: once its regrade fails, the source is due again.
+    return sa.and_(
+        _automatic_retryable_source(), eligible_current, ~_regrade_holds_slot()
+    )
 
 
 async def _still_due_sources(

@@ -1,6 +1,6 @@
 """A task's review compares its runs across every run group on the benchmark."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,11 +19,13 @@ from test_human_reviews import (
 
 from ge_api.db.tables import (
     DraftRevision,
+    Job,
     JobSubmission,
     RunGroup,
     RunGroupJob,
     RunGroupTask,
     RunGroupTaskRevision,
+    Task,
     TaskDraft,
     Trial,
 )
@@ -33,6 +35,7 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
     HumanReviewSample,
 )
+from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.db.tables.run_groups import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -44,6 +47,7 @@ from ge_api.services.human_review_access import _inventory
 from ge_api.services.human_review_bindings import executed_review_snapshot
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.testing import as_user
+from ge_core.ports.runner import RunStatus
 
 
 async def _groups(client, session, monkeypatch, bundle_storage, api_app, *agents):
@@ -848,6 +852,82 @@ async def test_every_version_of_a_task_compares_in_one_round(
     runs = await _run_reviews(client, session, groups)
     assert {read["collection_id"] for read in runs} == {opened[0]["collection_id"]}
     assert {(read["state"], read["eligible_count"]) for read in runs} == {("ready", 2)}
+
+
+async def test_a_slot_regraded_on_a_newer_version_still_compares(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A slot whose current run regrades its version 1 agent run on version 2 reviews
+    that agent's copied output, so it stays eligible beside version 2's own run."""
+    first, second, groups = await _versions(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    slot, current = (
+        await session.execute(
+            sa.select(RunGroupAttemptSlot, RunGroupAttemptCurrentExecution)
+            .join(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+            )
+            .where(RunGroupAttemptSlot.group_id == groups[0])
+        )
+    ).one()
+    source = await session.get(JobSubmission, current.job_id)
+    agent_run = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    newer = await session.get(Task, second)
+    # As `retry_grading_job` writes a version 2 regrade and a group press seats it.
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind=source.kind,
+        submitted_by=OWNER,
+        task_id=second,
+        status=RunStatus.SUCCEEDED,
+        finished_at=datetime.now(UTC),
+        harbor_job_config=source.harbor_job_config,
+        estimated_usd=None,
+        log_redaction_by_pattern=False,
+        grading_purpose=REPLACE_GRADING,
+        retry_of_trial_id=agent_run.trial_id,
+        source_agent_job_id=source.job_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade.job_id, n_total_trials=1, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=regrade.job_id,
+            task_id=second,
+            task_digest=newer.digest,
+            task_name=newer.name,
+            trial_name="regraded-0",
+            agent_name=agent_run.agent_name,
+            submitted_by=OWNER,
+            credential_source="unknown",
+            harbor_payload=agent_run.harbor_payload,
+            finished_at=datetime.now(UTC),
+        )
+    )
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=1,
+            group_id=slot.group_id,
+            task_id=slot.task_id,
+            job_id=regrade.job_id,
+            predecessor_attempt_number=current.attempt_number,
+            predecessor_job_id=current.job_id,
+        )
+    )
+    await session.flush()
+    current.attempt_number, current.job_id = 1, regrade.job_id
+    await session.commit()
+
+    prepared = await prepare_as_worker(client, groups[0], first, OWNER)
+
+    assert (prepared["state"], prepared["eligible_count"]) == ("ready", 2)
 
 
 async def test_one_group_running_two_versions_holds_one_review(

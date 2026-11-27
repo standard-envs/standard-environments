@@ -1755,9 +1755,9 @@ async def test_an_archived_benchmark_offers_no_newer_version_and_keeps_its_state
 async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
     client, session, users
 ) -> None:
-    """A failed slot whose agent kept its answer, or whose trial a regrade already
-    graded, is Regrade's: only the slot whose agent left no output reruns on the fix."""
-    benchmark_id, forks = await _custom_benchmark(session, count=3)
+    """A failed slot whose agent kept its answer, or whose trial a regrade graded, is
+    Regrade's; a slot with no agent output, or whose fix adds steps, reruns."""
+    benchmark_id, forks = await _custom_benchmark(session, count=4)
     # One attempt, so each job ran for one slot, the only shape Regrade grades.
     first = await _launch(
         client, benchmark_id, {"mode": "all"}, "latest-regradable", n_attempts=1
@@ -1785,7 +1785,7 @@ async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
         }
         session.add(trial)
         trials.append(trial)
-        if index == 0:  # the worker-local run tree a regrade reads
+        if index in (0, 3):  # the worker-local run tree a regrade reads
             job.output_dir = f"/srv/ge/runs/{job_id}/jobs/{job_id}"
             session.add(
                 JobProviderPhase(
@@ -1796,6 +1796,8 @@ async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
                     output_digest=_digest(f"run-tree-{job_id}"),
                 )
             )
+            # The launch cached this job's empty phases; the API reads via this session.
+            session.expire(job, ["provider_phases"])
     await session.flush()
     # The third slot kept no tree, but a trial-page regrade graded it before that.
     regrade = JobSubmission(
@@ -1823,26 +1825,27 @@ async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
         )
     )
     await session.commit()
-    for fork in forks:
-        moved = await _repoint(session, fork)
-        if fork is forks[1]:
-            fixed = moved
+    moved = [await _repoint(session, fork) for fork in forks]
+    # The ingest's runtime index: the fourth fix declares steps its run never had.
+    for task, steps in zip(moved, (False, False, False, True), strict=True):
+        task.runtime_has_explicit_steps = steps
+    await session.commit()
+    rerun = sorted(str(moved[index].task_id) for index in (1, 3))
 
     offered = await _newer_ids(client, first)
     latest = await _use_latest(client, first, "latest-regradable-again")
 
-    assert offered == [str(fixed.task_id)]
+    assert sorted(offered) == rerun
     assert latest.status_code == 202, latest.text
-    assert [child["task_id"] for child in latest.json()["children"]] == [
-        str(fixed.task_id)
-    ]
+    assert sorted(child["task_id"] for child in latest.json()["children"]) == rerun
 
 
+@pytest.mark.parametrize("stage", ["agent", None])
 async def test_use_latest_version_reruns_an_agent_failure_regrade_does_not_take(
-    client, session, users
+    client, session, users, stage: str | None
 ) -> None:
-    """An agent-stage failure is rerun, not regraded, even when its trial kept an
-    answer the trial page could grade, so Use latest version still offers its fix."""
+    """An agent-stage or stage-less failure is rerun, not regraded, even when its trial
+    kept an answer the trial page could grade, so Use latest version offers its fix."""
     benchmark_id, forks = await _custom_benchmark(session, count=1)
     # One attempt, so its job ran for one slot, as a slot Regrade could take.
     first = await _launch(
@@ -1852,7 +1855,7 @@ async def test_use_latest_version_reruns_an_agent_failure_regrade_does_not_take(
     job_id = (await _jobs(first))[forks[0].task_id]
     await _fail(session, job_id)
     job = await session.get(JobSubmission, job_id)
-    job.failure_stage, job.failure_reason = "agent", "agent_exit"
+    job.failure_stage, job.failure_reason = stage, "agent_exit"
     job.output_dir = f"/srv/ge/runs/{job_id}/jobs/{job_id}"
     session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
     trial = _api_trial(job_id, forks[0], 0, void=True)

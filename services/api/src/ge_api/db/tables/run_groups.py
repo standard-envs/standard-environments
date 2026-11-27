@@ -569,10 +569,10 @@ class RunGroupAttemptExecution(Base):
             name="fk_run_group_attempt_executions_lineage",
             ondelete="RESTRICT",
         ),
+        # A regrade on a slot may grade a newer version of the slot's task, so the job
+        # alone is pinned; `task_id` stays the slot's.
         sa.ForeignKeyConstraint(
-            ("job_id", "task_id"),
-            ("job_submissions.job_id", "job_submissions.task_id"),
-            ondelete="RESTRICT",
+            ("job_id",), ("job_submissions.job_id",), ondelete="RESTRICT"
         ),
         sa.UniqueConstraint("slot_id", "attempt_number", "job_id"),
         sa.UniqueConstraint("slot_id", "job_id"),
@@ -708,10 +708,6 @@ class RunGroupOperatorRetryRequest(Base):
     affected_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     created_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     skipped_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    # Regrades on another task version, which no slot can hold, so a replay names them.
-    regraded_job_ids: Mapped[list[UUID]] = mapped_column(
-        ARRAY(sa.Uuid), nullable=False, server_default="{}"
-    )
     created_at: Mapped[datetime] = created_at()
 
 

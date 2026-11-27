@@ -133,7 +133,11 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
-from ge_api.services.trial_policy import authoritative_trial, scored_attempt
+from ge_api.services.trial_policy import (
+    GRADING_REPLACEMENT_ACTIVE,
+    authoritative_trial,
+    scored_attempt,
+)
 from ge_api.services.visibility import runnable_to, trial_readable_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
@@ -2499,8 +2503,8 @@ async def retry_grading_job(
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
-    # A counted regrade grades the latest version, no matter what (principal, Oct 31);
-    # only a run group's slot, one version by its foreign key, and an added grade pin.
+    # A counted regrade grades the latest version, no matter what (principal, Oct 31),
+    # a run group's slot included; a named version or an added grade pins one.
     if task_id is None and purpose == REPLACE_GRADING:
         choice = await latest_regrade_choice(session, choices, principal)
     else:
@@ -3079,10 +3083,6 @@ async def judge_selectors_for_jobs(
         for job_id, env in by_job.items()
         if "REWARDKIT_JUDGE" in env
     }
-
-
-#: A replacement in these statuses blocks another regrade.
-GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
@@ -4114,10 +4114,6 @@ async def active_task_job(
                 JobSubmission.task_id == task_id,
                 ~sa.exists().where(
                     RunGroupAttemptExecution.job_id == JobSubmission.job_id
-                ),
-                # A regrade of a slot's agent run is that group's, off any slot.
-                ~sa.exists().where(
-                    RunGroupAttemptExecution.job_id == JobSubmission.source_agent_job_id
                 ),
                 # Another judge's grading counts for nothing, so it blocks nothing.
                 JobSubmission.replaces_grade,
