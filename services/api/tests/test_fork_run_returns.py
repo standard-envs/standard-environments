@@ -19,6 +19,7 @@ from test_dataset_reads_api import (
     CURATOR,
     READER,
     STRANGER,
+    _commit,
     _digest,
     _member,
     _publication,
@@ -31,11 +32,14 @@ from test_fork_update_catchup import _push
 from test_fork_updates_edge_cases import _image
 
 from ge_api.db.tables import (
+    CanonicalDatasetComponent,
     CanonicalDatasetTask,
+    CatalogApp,
     CustomBenchmark,
     CustomBenchmarkTask,
     Dataset,
     JobSubmission,
+    RegistryComponent,
     ScoreRefreshQueue,
     Task,
     TaskEnvironmentImage,
@@ -56,6 +60,7 @@ from ge_api.services.run_visibility import (
 from ge_api.services.task_deletion import Removed, mark_removed, remove_version
 from ge_api.services.visibility import public_task_trial_clause, runnable_to
 from ge_api.testing import as_user, drain_score_queue, seed_dev_users
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -1194,6 +1199,44 @@ async def committed(isolated_engine, api_app) -> AsyncIterator[SimpleNamespace]:
         await seed_dev_users(seed)
         dataset = await _publication(seed, name="source", seed="source", task_count=1)
         parent = await _member(seed, dataset, ordinal=0, seed="source")
+        app = CatalogApp(
+            slug="source",
+            name="Source",
+            version="1.0.0",
+            source_repo_url="https://example.invalid/source",
+            source_commit=_commit("source"),
+            license="Apache-2.0",
+            transport=McpTransport.STDIO,
+            command="source-mcp",
+            review_state=SecurityReviewState.APPROVED,
+            submitted_by=CURATOR,
+        )
+        seed.add(app)
+        await seed.flush()
+        component = RegistryComponent(
+            kind=ComponentKind.CATALOG_APP,
+            org="harbor",
+            name="source",
+            version="1.0.0",
+            digest=_digest("source-component"),
+            publisher_id=CURATOR,
+            app_id=app.app_id,
+            review_state=SecurityReviewState.APPROVED,
+        )
+        seed.add(component)
+        await seed.flush()
+        seed.add(
+            CanonicalDatasetComponent(
+                dataset_id=dataset,
+                app_identity="app-source",
+                app_slug="source",
+                app_version="1.0.0",
+                component_id=component.component_id,
+                component_digest=component.digest,
+                layer_manifest_digest=_digest("source-layers"),
+            )
+        )
+        await seed.flush()
         fork = await _fork(seed, parent)
         await seed.commit()
     yield SimpleNamespace(factory=factory, fork=fork)
