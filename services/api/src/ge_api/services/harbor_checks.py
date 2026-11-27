@@ -914,12 +914,18 @@ async def record_harbor_checks(
         nop=_score(rungs[GateRung.NOP.value]),
         oracle=_score(rungs[GateRung.ORACLE.value]),
     )
+    was_active = run.active
+    subject = None
+    if run_status is not RunStatus.CANCELLED and was_active:
+        subject = await _locked_run_subject(session, gate_run)
+        await session.refresh(run, attribute_names=["active"], with_for_update=True)
+        was_active = run.active
     run.report = report
     run.passed = all_passed(lines)
     run.recorded_at = datetime.now(UTC)
     run.active = False
-    if run_status is not RunStatus.CANCELLED:
-        subject = await _locked_run_subject(session, gate_run)
+    if run_status is not RunStatus.CANCELLED and was_active:
+        assert subject is not None
         gate = await _gate_projection(session, subject)
         if gate is not None:
             check = next(line for line in lines if line.step == "check")

@@ -256,7 +256,11 @@ async def _custom_tasks(
         .order_by(CustomBenchmarkTask.ordinal)
     )
     if selected is not None:
-        query = query.where(CustomBenchmarkTask.task_id.in_(selected))
+        # Filter subset selections by task visibility so probing a hidden member UUID
+        # yields the exact same refusal as probing a non-member UUID (CWE-200).
+        query = query.where(
+            CustomBenchmarkTask.task_id.in_(selected), visible_to(principal)
+        )
     tasks = list(await session.scalars(query))
     if selected is not None and len(tasks) != len(selected):
         raise HarborSweepRefused("the exact task selection is not runnable")
@@ -870,6 +874,9 @@ async def start_harbor_check_sweep(
     lane = checks_lane(services)
     if (refused := services.settings.runner.lane_refusal(lane)) is not None:
         raise HarborSweepRefused(refused)
+    # Under PluginLaunch.ADMINS, single-task press already charges the saved shared
+    # credential owner (`submitted_by`) with per-job `enforce_ceiling`; showing payer
+    # and task count confirmation before `mode=all` is tracked in follow-up #2284.
     sweep = HarborCheckSweep(
         source_kind=source.kind,
         source_id=source.source_id,

@@ -476,3 +476,118 @@ async def test_cancelled_sweep_notifies_when_its_inflight_check_finishes(
         await listener_conn.execute(sa.text("SELECT 1"))
 
     assert f"harbor_sweep:{sweep.source_id}" in heard
+
+
+async def test_inactive_harbor_check_never_overwrites_subject_gate_projection(
+    session, users
+) -> None:
+    """An inactive Harbor check finishing later must not clobber gate state."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import (
+        GateHistory,
+        HarborCheckRun,
+        ValidityGateResult,
+        ValidityGateRun,
+    )
+    from ge_api.services.gate import GATE_KIND, record_gate_result
+    from ge_core.models.task import GateOutcome
+
+    digest = _digest(f"superseded-{uuid4()}")
+    task = Task(
+        task_id=uuid4(),
+        org="superseded-org",
+        name=f"superseded-{uuid4().hex[:6]}",
+        version=1,
+        digest=digest,
+        archive_digest=_digest(f"superseded-b-{uuid4()}"),
+        contributor_id=users["contributor"],
+        title="Superseded gate projection",
+        domain="testing",
+        provenance=TaskProvenance.CONTRIBUTED,
+        difficulty="medium",
+        category="coding",
+    )
+    session.add(task)
+    await session.flush()
+
+    history = GateHistory(
+        history_id=uuid4(),
+        task_id=task.task_id,
+        digest=digest,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        quality_check_notes="Harbor check: pass",
+        n_rungs=2,
+    )
+    session.add(history)
+    await session.flush()
+
+    gate = ValidityGateResult(
+        task_id=task.task_id,
+        digest=digest,
+        schema_valid=True,
+        canary_present=True,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        quality_check_passed=True,
+        quality_check_notes="Harbor check: pass",
+        checked_at=datetime.now(UTC),
+        evidence_history_id=history.history_id,
+    )
+    session.add(gate)
+
+    stale_job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=stale_job_id,
+            kind=GATE_KIND,
+            submitted_by=users["contributor"],
+            status=RunStatus.RUNNING,
+            environment="gcpbatch",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    stale_gate_run = ValidityGateRun(
+        job_id=stale_job_id,
+        task_id=task.task_id,
+        digest=digest,
+        rung=None,
+        oracle_authorized=True,
+    )
+    session.add(stale_gate_run)
+    await session.flush()
+    stale_run = HarborCheckRun(
+        job_id=stale_job_id,
+        task_id=task.task_id,
+        active=False,
+        agent="claude-code",
+        model="claude-sonnet-5-5",
+        harbor_version="0.25.0",
+    )
+    session.add(stale_run)
+    await session.commit()
+
+    await record_gate_result(
+        session, stale_job_id, run_status=RunStatus.SUCCEEDED, run_error=None
+    )
+    await record_harbor_checks(
+        session, stale_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    await session.commit()
+
+    await session.refresh(gate)
+    await session.refresh(stale_run)
+    await session.refresh(stale_gate_run)
+    assert stale_run.recorded_at is not None
+    assert stale_run.active is False
+    assert stale_gate_run.result_recorded_at is not None
+    assert gate.quality_check_passed is True
+    assert gate.quality_check_notes == "Harbor check: pass"
+    assert gate.nop_reward == 0.0
+    assert gate.oracle_reward == 1.0
+    assert gate.evidence_history_id == history.history_id

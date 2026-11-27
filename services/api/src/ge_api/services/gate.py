@@ -820,6 +820,18 @@ async def record_gate_result(
     if run.result_recorded_at is not None:
         return await _gate_projection(session, subject)
 
+    # A superseded Harbor-checks run (`active = False`) may still finish or exhaust
+    # later; never let it overwrite the subject's newer gate projection.
+    harbor_run = (
+        await session.get(HarborCheckRun, job_id, with_for_update=True)
+        if run.rung is None
+        else None
+    )
+    if harbor_run is not None and not harbor_run.active:
+        run.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return await _gate_projection(session, subject)
+
     # A terminal job is at-least-once work. Once its exact rung identity is in
     # immutable history, a delayed replay must not rewrite the mutable current
     # gate projection -- especially after a newer re-gate has completed.

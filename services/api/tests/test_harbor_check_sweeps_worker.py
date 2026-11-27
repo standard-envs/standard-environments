@@ -795,59 +795,48 @@ async def test_reconcile_bounds_ready_sweeps_by_page_size(
         assert s2 is not None and s2.next_index == 1
 
 
-async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate_upload(
-    isolated_engine, api_app, tmp_path, monkeypatch
+async def _seed_local_gate_job(
+    factory, tmp_path, owner: str, run_id: str, specs
 ) -> None:
-    """Cancel and exhausted terminalization upload gate output without a DB row lock."""
-    from datetime import UTC, datetime
-
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
-    from ge_api.db.tables import JobProviderPhase, ValidityGateRun
+    """Seed local docker gate jobs with optional private secrets material."""
+    from ge_api.db.tables import ValidityGateRun
     from ge_api.services.gate import GATE_KIND
-    from ge_api.services.run_outputs import LOCAL_SHIP_PHASE, ship_run_folder
     from ge_core.models.task import TaskProvenance
     from ge_core.ports.identity import Role
     from ge_core.ports.runner import RunStatus
-    from ge_worker.service import JobService, WorkerSettings
-
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    owner = f"lockfree-ship-{uuid4().hex[:8]}"
-    cancel_job_id = uuid4()
-    exhaust_job_id = uuid4()
-    timeout_job_id = uuid4()
-    run_id = "run-lockfree-1"
 
     async with factory() as seed, seed.begin():
         seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Lockfree"))
         await seed.flush()
-        for idx, (jid, cancel_at, term_status, attempts) in enumerate(
-            (
-                (cancel_job_id, datetime.now(UTC), None, 0),
-                (exhaust_job_id, None, RunStatus.FAILED, 3),
-                (timeout_job_id, None, RunStatus.FAILED, 3),
-            )
+        for idx, (jid, cancel_at, term_status, attempts, with_secret) in enumerate(
+            specs
         ):
-            job_task = Task(
-                task_id=uuid4(),
-                org=f"lockfree-org-{idx}",
-                name=f"lockfree-{idx}-{uuid4().hex[:6]}",
-                version=1,
-                digest=_digest(f"lf-{idx}-{uuid4()}"),
-                archive_digest=_digest(f"lf-b-{idx}-{uuid4()}"),
-                contributor_id=owner,
-                title=f"Lockfree upload {idx}",
-                domain="testing",
-                provenance=TaskProvenance.CONTRIBUTED,
-                difficulty="medium",
-                category="coding",
+            tid, digest = uuid4(), _digest(f"lf-{idx}-{uuid4()}")
+            seed.add(
+                Task(
+                    task_id=tid,
+                    org=f"lf-{idx}",
+                    name=f"lf-{idx}-{uuid4().hex[:6]}",
+                    version=1,
+                    digest=digest,
+                    archive_digest=_digest(f"lf-b-{idx}-{uuid4()}"),
+                    contributor_id=owner,
+                    title=f"LF {idx}",
+                    domain="testing",
+                    provenance=TaskProvenance.CONTRIBUTED,
+                    difficulty="medium",
+                    category="coding",
+                )
             )
-            seed.add(job_task)
             await seed.flush()
-            job_dir = tmp_path / str(jid)
-            out_dir = job_dir / "jobs" / str(jid)
+            out_dir = tmp_path / str(jid) / "jobs" / str(jid)
             out_dir.mkdir(parents=True)
             (out_dir / "trace.txt").write_text("gate output")
+            if with_secret:
+                sec = tmp_path / str(jid) / "secrets"
+                sec.mkdir()
+                (sec / "api.key").write_text("secret-token")
+            err = "exhausted" if term_status else None
             seed.add(
                 JobSubmission(
                     job_id=jid,
@@ -862,15 +851,15 @@ async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate
                     terminal_status=term_status,
                     terminalization_attempts=attempts,
                     max_attempts=3,
-                    last_error="exhausted" if term_status else None,
+                    last_error=err,
                 )
             )
             await seed.flush()
             seed.add(
                 ValidityGateRun(
                     job_id=jid,
-                    task_id=job_task.task_id,
-                    digest=job_task.digest,
+                    task_id=tid,
+                    digest=digest,
                     rung=None,
                     oracle_authorized=True,
                 )
@@ -879,21 +868,25 @@ async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate
             seed.add(
                 HarborCheckRun(
                     job_id=jid,
-                    task_id=job_task.task_id,
+                    task_id=tid,
                     active=True,
                     agent="claude-code",
                     model="claude-sonnet-5-5",
                     harbor_version="0.25.0",
                 )
             )
-            await seed.flush()
 
-    worker = JobService(factory, api_app.state.services, WorkerSettings())
-    monkeypatch.setattr(worker, "_phase_report", lambda _j: _return_async(None))
+
+def _install_lock_checked_ship(
+    factory, monkeypatch, *, timeout_job_id: UUID | None = None
+) -> list[UUID]:
+    """Verify no JobSubmission row lock is held while gate output ships to CAS."""
+    from ge_api.services.run_outputs import ship_run_folder
+
     upload_calls: list[UUID] = []
 
     async def lock_checked_ship(job, storage):
-        """Assert a competing FOR UPDATE NOWAIT succeeds (no FOR KEY SHARE held)."""
+        """Assert a competing FOR UPDATE NOWAIT succeeds before archiving."""
         upload_calls.append(job.job_id)
         async with factory() as contender, contender.begin():
             row = await contender.scalar(
@@ -902,11 +895,53 @@ async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate
                 .with_for_update(nowait=True)
             )
             assert row is not None
-        if job.job_id == timeout_job_id:
+        if timeout_job_id is not None and job.job_id == timeout_job_id:
             raise TimeoutError("upload deadline")
         return await ship_run_folder(job, storage)
 
     monkeypatch.setattr("ge_worker.service.ship_run_folder", lock_checked_ship)
+    return upload_calls
+
+
+async def _make_local_worker(factory, api_app, monkeypatch, *, timeout_job_id=None):
+    """Build a stubbed JobService with lock-checked local gate archiving."""
+    from ge_worker.service import JobService, WorkerSettings
+
+    worker = JobService(factory, api_app.state.services, WorkerSettings())
+    monkeypatch.setattr(worker, "_phase_report", lambda _j: _return_async(None))
+    calls = _install_lock_checked_ship(
+        factory, monkeypatch, timeout_job_id=timeout_job_id
+    )
+    return worker, calls
+
+
+async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate_upload(
+    isolated_engine, api_app, tmp_path, monkeypatch
+) -> None:
+    """Cancel and exhausted terminalization upload gate output without a DB row lock."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_core.ports.runner import RunStatus
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    cancel_job_id, exhaust_job_id, timeout_job_id = uuid4(), uuid4(), uuid4()
+    run_id = "run-lockfree-1"
+    await _seed_local_gate_job(
+        factory,
+        tmp_path,
+        f"lockfree-ship-{uuid4().hex[:8]}",
+        run_id,
+        (
+            (cancel_job_id, datetime.now(UTC), None, 0, False),
+            (exhaust_job_id, None, RunStatus.FAILED, 3, False),
+            (timeout_job_id, None, RunStatus.FAILED, 3, False),
+        ),
+    )
+    worker, upload_calls = await _make_local_worker(
+        factory, api_app, monkeypatch, timeout_job_id=timeout_job_id
+    )
 
     await worker.cancel(cancel_job_id, run_id)
     await worker.terminalize(exhaust_job_id, run_id)
@@ -918,24 +953,64 @@ async def test_cancel_and_exhausted_terminalization_release_job_lock_before_gate
             (cancel_job_id, RunStatus.CANCELLED),
             (exhaust_job_id, RunStatus.FAILED),
         ):
-            job_row = await verify.get(JobSubmission, jid)
-            assert job_row is not None and job_row.status == expected_status
-            shipped = await verify.scalar(
-                sa.select(JobProviderPhase).where(
-                    JobProviderPhase.job_id == jid,
-                    JobProviderPhase.phase == LOCAL_SHIP_PHASE,
-                )
+            await _assert_local_ship(
+                verify, tmp_path, jid, expected_status, shipped=True
             )
-            assert shipped is not None and shipped.output_digest
-            assert not (tmp_path / str(jid)).exists()
-
-        timed_out_job = await verify.get(JobSubmission, timeout_job_id)
-        assert timed_out_job is not None and timed_out_job.status == RunStatus.FAILED
-        no_ship = await verify.scalar(
-            sa.select(JobProviderPhase).where(
-                JobProviderPhase.job_id == timeout_job_id,
-                JobProviderPhase.phase == LOCAL_SHIP_PHASE,
-            )
+        await _assert_local_ship(
+            verify, tmp_path, timeout_job_id, RunStatus.FAILED, shipped=False
         )
-        assert no_ship is None
-        assert (tmp_path / str(timeout_job_id)).is_dir()
+
+
+async def _assert_local_ship(
+    verify, tmp_path, jid: UUID, expected_status, *, shipped: bool
+) -> None:
+    """Assert job status, ship phase digest presence, and local tree cleanup."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
+
+    job_row = await verify.get(JobSubmission, jid)
+    assert job_row is not None and job_row.status == expected_status
+    phase = await verify.scalar(
+        sa.select(JobProviderPhase).where(
+            JobProviderPhase.job_id == jid,
+            JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+        )
+    )
+    assert (phase is not None and bool(phase.output_digest)) is shipped
+    assert (tmp_path / str(jid)).exists() is (not shipped)
+
+
+async def test_exhausted_terminalization_discards_secrets_before_gate_upload(
+    isolated_engine, api_app, tmp_path, monkeypatch
+) -> None:
+    """Exhausted local Harbor checks discard secrets before unlocked log archiving."""
+    import shutil
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_core.ports.runner import RunStatus
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    jid, run_id = uuid4(), "run-exhaust-sec-1"
+    await _seed_local_gate_job(
+        factory,
+        tmp_path,
+        f"exhaust-log-{uuid4().hex[:8]}",
+        run_id,
+        ((jid, None, RunStatus.FAILED, 3, True),),
+    )
+    worker, upload_calls = await _make_local_worker(factory, api_app, monkeypatch)
+    monkeypatch.setattr(
+        worker,
+        "_runner_attr",
+        lambda _j, attr: (
+            (lambda target: shutil.rmtree(tmp_path / str(target) / "secrets"))
+            if attr == "discard_secrets"
+            else None
+        ),
+    )
+    await worker.terminalize(jid, run_id)
+
+    assert upload_calls == [jid]
+    async with factory() as verify:
+        await _assert_local_ship(verify, tmp_path, jid, RunStatus.FAILED, shipped=True)

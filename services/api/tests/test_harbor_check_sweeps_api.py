@@ -1017,6 +1017,95 @@ async def test_start_refusal_redacts_hidden_unapproved_task_name(
     assert hidden_name not in response.json()["detail"]
 
 
+async def test_subset_refusal_matches_nonmember_for_unreadable_benchmark_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Subset refusals never distinguish an unreadable member from a non-member UUID."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+    from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    own_task = Task(
+        task_id=uuid4(),
+        org="probe-org",
+        name=f"own-probe-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest("own-probe"),
+        archive_digest=_digest("own-probe-b"),
+        contributor_id=users["contributor"],
+        title="Own task",
+        domain="testing",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        difficulty="medium",
+        category="coding",
+    )
+    hidden_task = Task(
+        task_id=uuid4(),
+        org="probe-org",
+        name=f"hidden-probe-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest("hidden-probe"),
+        archive_digest=_digest("hidden-probe-b"),
+        contributor_id=users["admin"],
+        title="Hidden unapproved",
+        domain="testing",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        generated_origin=GENERATED_ORIGIN_UNAPPROVED,
+        difficulty="medium",
+        category="coding",
+    )
+    bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=users["admin"],
+        name=f"subset-probe-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add_all([own_task, hidden_task, bm])
+    await session.flush()
+    for ordinal, task in enumerate((own_task, hidden_task)):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=bm.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=bm.benchmark_id,
+            user_id=users["contributor"],
+            granted_by=users["admin"],
+            can_edit=True,
+        )
+    )
+    await session.commit()
+
+    non_member_id = uuid4()
+    details = []
+    for selection_ids in (
+        [str(hidden_task.task_id)],
+        [str(non_member_id)],
+        [str(own_task.task_id), str(hidden_task.task_id)],
+        [str(own_task.task_id), str(non_member_id)],
+    ):
+        resp = await client.post(
+            f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+            headers=as_user(users["contributor"]),
+            json={"selection": {"mode": "subset", "task_ids": selection_ids}},
+        )
+        assert resp.status_code == 409, resp.text
+        details.append(resp.json()["detail"])
+
+    assert details == ["the exact task selection is not runnable"] * 4
+
+
 async def test_enqueue_harbor_checks_adopts_older_active_check_behind_newer_failed_row(
     session, users, api_app, monkeypatch
 ) -> None:

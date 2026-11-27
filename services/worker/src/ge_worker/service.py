@@ -5568,6 +5568,21 @@ class JobService:
         """
         job_id = job.job_id
         error = job.last_error or "terminal result processing failed"
+        await self._reconcile_terminal_previews(
+            session,
+            job,
+            state=LiveStreamState.FAILED,
+            scrub=_reject_untrusted_artifact,
+        )
+        # Discard private/credential directories before uploading so ship_run_folder
+        # can archive local Harbor-check logs while still holding no DB row lock.
+        cleanup = await self._discard_run_secrets(job)
+        if not cleanup.complete:
+            logger.warning(
+                "terminal cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
+                job.job_id,
+            )
         relocked, preuploaded = await self._upload_gate_unlocked(session, job)
         if relocked is None:
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
@@ -5597,19 +5612,6 @@ class JobService:
                     status=RunStatus.RUNNING,
                     error=f"gate bookkeeping failed: {type(exc).__name__}",
                 )
-        await self._reconcile_terminal_previews(
-            session,
-            relocked,
-            state=LiveStreamState.FAILED,
-            scrub=_reject_untrusted_artifact,
-        )
-        cleanup = await self._discard_run_secrets(relocked)
-        if not cleanup.complete:
-            logger.warning(
-                "terminal cleanup exhausted automatic retries for %s; "
-                "retained state requires janitor or manual remediation",
-                relocked.job_id,
-            )
         if relocked.failure_reason is None:
             # 445: never automatic (no relaunch spend); the operator may rerun it.
             relocked.failure_stage = retry_failure_stage(relocked)
