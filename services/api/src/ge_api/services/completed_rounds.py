@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
@@ -65,14 +65,8 @@ async def mark_round_registry(
     """Mark each dataset pinning a task of one of *families* (org, name), or the parent
     that a returned fork in one counts on: the datasets a change to them can alter."""
     ordered = sorted(families)
-    named = (
-        sa.func.unnest(
-            text_array(org for org, _ in ordered),
-            text_array(name for _, name in ordered),
-        )
-        .table_valued("org", "name")
-        .render_derived()
-    )
+    orgs = text_array(org for org, _ in ordered)
+    names = text_array(name for _, name in ordered)
     pinned = aliased(Task)
     parent = aliased(Task)
     fork = aliased(Task)
@@ -81,7 +75,7 @@ async def mark_round_registry(
     direct = (
         sa.select(CanonicalDatasetTask.dataset_id)
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
-        .join(named, sa.and_(named.c.org == pinned.org, named.c.name == pinned.name))
+        .where(in_arrays((pinned.org, pinned.name), orgs, names))
     )
     # Review: "the fork arm scans task_run_returns" was shown invalid: its parent family
     # has ix_task_run_returns_parent_family, fork_task_id is its key, and tasks has the
@@ -97,7 +91,7 @@ async def mark_round_registry(
             ),
         )
         .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
-        .join(named, sa.and_(named.c.org == fork.org, named.c.name == fork.name))
+        .where(in_arrays((fork.org, fork.name), orgs, names))
     )
     await session.execute(
         sa.insert(RoundRegistryMark).from_select(

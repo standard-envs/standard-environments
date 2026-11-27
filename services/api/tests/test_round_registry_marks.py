@@ -591,6 +591,44 @@ async def test_a_withdrawn_return_marks_its_round_incomplete(
     assert stored.incomplete_since is not None
 
 
+async def _two_pinned_families_queued(
+    session: AsyncSession, datasets: dict[str, UUID]
+) -> None:
+    """Settle the fixture's marks, then queue one family each dataset pins, so a single
+    skip call holds two families."""
+    await _sweep(session)
+    assert await _marked(session) == []
+    for dataset_id in datasets.values():
+        [task, *_] = await _first_alpha_tasks(session, dataset_id)
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    await session.flush()
+
+
+async def test_two_skipped_families_mark_both_their_datasets_in_the_drain(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The drain skips two unscored families together and marks the dataset of each."""
+    await _two_pinned_families_queued(session, two_publications)
+
+    await drain_score_queue(session)
+
+    assert set(await _marked(session)) == set(two_publications.values())
+
+
+async def test_two_skipped_families_mark_both_their_datasets_in_the_skip(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The start pass's skip takes the same two families and marks the same datasets."""
+    await _two_pinned_families_queued(session, two_publications)
+    queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
+
+    assert await skip_unscored(session, queued) == []
+
+    assert set(await _marked(session)) == set(two_publications.values())
+
+
 def _next_release(root: Path) -> CanonicalFixture:
     """The base dataset at version 1.0.1: the same task bytes under a new manifest."""
     write_base_fixture(root)
