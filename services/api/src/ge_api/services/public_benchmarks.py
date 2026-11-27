@@ -375,6 +375,8 @@ async def _fingerprints(
                 text_array(name for _, name in families),
             )
         )
+        # Review finding (fingerprint group key) shown invalid: each added job value
+        # belongs to the job keyed here, so it adds no groups; key width is unmeasured.
         .group_by(
             TrialOutcome.task_org,
             TrialOutcome.task_name,

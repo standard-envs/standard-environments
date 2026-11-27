@@ -8,7 +8,6 @@ import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -69,7 +68,6 @@ from ge_api.services.custom_benchmarks import repoint_members, set_member_order
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
-from ge_api.services.run_list_rows import ASK_TABLES
 from ge_api.services.score_projection import compute_family, project_family
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
@@ -839,27 +837,6 @@ async def test_a_run_start_rebuilds_only_its_chunk_before_score_projection(
     monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
     listing, _, tasks, _ = await _listed(session)
     await _refresh(session, listing)
-    timings = []
-    for _ in range(3):
-        start = perf_counter()
-        await refresh_listing(session, listing)
-        timings.append((perf_counter() - start) * 1000)
-    print(f"LISTING_WARM_MS {timings}", flush=True)
-    job_fields = next(
-        columns for table, _, columns in ASK_TABLES if table == "job_submissions"
-    )
-    job_columns = tuple(getattr(JobSubmission, name) for name in job_fields)
-    input_rows, job_bytes = (
-        await session.execute(
-            sa.select(
-                sa.func.count(),
-                sa.func.sum(sa.func.pg_column_size(sa.func.row(*job_columns))),
-            ).where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
-        )
-    ).one()
-    print(
-        f"FINGERPRINT_JOB_INPUT rows={input_rows} tuple_bytes={job_bytes}", flush=True
-    )
     before = await _parts(session, listing)
     job = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
