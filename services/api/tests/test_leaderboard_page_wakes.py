@@ -3,8 +3,10 @@ show it, once, and no other dataset's page."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,34 +18,50 @@ import sqlalchemy as sa
 from harbor_dataset_test_support import insert_reviewed_binding_for
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analysis_deletion_api import _confirm, _preview, run_files  # noqa: F401
+from test_analyze_board_public import _group
 from test_dataset_reads_api import _member, _publication, _report, _run, _score
 from test_effective_effort import _claude_result
 from test_live_changes import _heard, _sent
 from test_payload_key_writers import SUMMARY as RETAINED
 from test_plugin_results import REPORT, _file, _stored
 from test_reasoning_effort_backfill import CLAUDE_SESSION, _log, _resolver
+from test_run_ends import _slot
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
     Analysis,
+    AnalyzeDatasetStats,
     CompletedRound,
     Job,
     JobSubmission,
     RoundRegistryMark,
+    RunGroup,
+    RunGroupJob,
+    RunGroupTask,
+    ScoreRefreshQueue,
     StoredDatasetRounds,
+    Task,
     Trial,
     TrialOutcome,
     User,
 )
 from ge_api.db.tables.identity import Identity
-from ge_api.services import reasoning_effort_backfill, results
+from ge_api.services import (
+    reasoning_effort_backfill,
+    results,
+    score_drain,
+    score_projection,
+)
 from ge_api.services.analyses import place_round
+from ge_api.services.analyze_parts import SCORE, marks_of
+from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import backfill_dataset_headers
 from ge_api.services.completed_rounds import (
     register_completed_rounds,
     rekey_recent_trials,
 )
+from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     round_identity_digest,
@@ -439,3 +457,227 @@ async def test_a_backfill_that_fails_midway_has_woken_the_pages_of_its_saved_row
             await backfill_reasoning_efforts(session, _resolver(folders, tmp_path))
         await session.rollback()
         assert await _woken(session, heard) == [first]
+
+
+async def _going_run(
+    session: AsyncSession,
+    dataset_id: UUID,
+    members: list[Task],
+    *,
+    runner: str = SHOWN,
+    owner_only: bool = False,
+) -> list[JobSubmission]:
+    """A run of every member as one run group, as its launch records it, each job still
+    running; *owner_only* lets only *runner* count it."""
+    digest = "sha256:" + hashlib.sha256(uuid4().bytes).hexdigest()
+    group = RunGroup(
+        dataset_id=dataset_id,
+        dataset_manifest_digest=digest,
+        submitted_by=runner,
+        idempotency_key=uuid4().hex,
+        request_digest=digest,
+        task_set_digest=digest,
+        n_attempts=1,
+        selected_task_count=len(members),
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=Decimal(0),
+        planned_trial_count=len(members),
+        environment="docker",
+        owner_only=owner_only,
+    )
+    session.add(group)
+    await session.flush()
+    jobs = []
+    for ordinal, task in enumerate(members):
+        session.add(
+            RunGroupTask(
+                group_id=group.group_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+                archive_digest=task.archive_digest,
+            )
+        )
+        job = await _run(session, task, status=RunStatus.RUNNING, submitted_by=runner)
+        if owner_only:
+            job.harbor_job_config = {"owner_only": True}
+        session.add(
+            RunGroupJob(
+                group_id=group.group_id, task_id=task.task_id, job_id=job.job_id
+            )
+        )
+        await _slot(session, group, task, job)
+        jobs.append(job)
+    return jobs
+
+
+async def _finish(
+    session: AsyncSession, job: JobSubmission, task: Task, *, owner_only: bool = False
+) -> None:
+    """Land *job*'s scored trial and end the job, as its results and status arrive."""
+    trial = await _score(session, job, task, seed=task.name, config_version="1.0.0")
+    trial.owner_only = owner_only
+    job.status = RunStatus.SUCCEEDED
+
+
+async def _caught_up(engine) -> None:
+    """Run the rebuilds the committed changes asked for, as the analyze worker does."""
+    await rebuild_all_marked(async_sessionmaker(engine, expire_on_commit=False))
+
+
+@pytest.fixture(params=["stored rounds", "no built header"])
+async def going(request, session, users, isolated_engine) -> SimpleNamespace:
+    """A public run of a four-task dataset, scored on its first task with three jobs
+    still running, and a second dataset; both get built headers or neither does."""
+    dataset = await _publication(session, name="going", seed="going", task_count=4)
+    members = [
+        await _member(session, dataset, ordinal=i, seed="going") for i in range(4)
+    ]
+    await insert_reviewed_binding_for(session, "dev-admin", dataset, "app-going")
+    other = await _board(session, "other", OTHER, "2.0.0")
+    jobs = await _going_run(session, dataset, members)
+    await _finish(session, jobs[0], members[0])
+    await session.commit()
+    await _caught_up(isolated_engine)
+    if request.param == "stored rounds":
+        for built in (dataset, other.id):
+            await build_dataset_rounds(session, built)
+        await session.commit()
+    else:
+        await _unbuild(session, isolated_engine)
+    assert not await marks_of(session, [await _header(session, dataset)], owed=True)
+    return SimpleNamespace(
+        id=dataset, members=members, jobs=jobs, subject=f"leaderboard:{dataset}"
+    )
+
+
+async def _progress(session: AsyncSession, dataset_id: UUID) -> int:
+    """How many tasks the page's closest incomplete round covers, read as a visitor."""
+    page = await dataset_leaderboard(
+        session,
+        None,
+        dataset_id,
+        limit=20,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=20,
+        missing_offset=0,
+        section="progress",
+    )
+    assert page.nearest_incomplete_round is not None
+    return page.nearest_incomplete_round.covered_task_count
+
+
+async def _header(session: AsyncSession, dataset_id: UUID) -> UUID:
+    """The board id of the dataset's rounds header."""
+    board = await session.scalar(
+        sa.select(StoredDatasetRounds.board_id).where(
+            StoredDatasetRounds.dataset_id == dataset_id
+        )
+    )
+    assert board is not None
+    return board
+
+
+async def _held(session: AsyncSession, boards: list[UUID]) -> list[UUID]:
+    """Those of *boards* whose mark is a held score."""
+    marks = await marks_of(session, boards)
+    return [board for board in boards if marks.get(board, ("", ""))[1] == SCORE]
+
+
+async def _no_drain_start() -> None:
+    """A worker's drain starter; the test runs the drain itself."""
+
+
+@pytest.mark.parametrize("lane", ["its own commit", "the score drain"])
+async def test_a_public_score_held_mid_run_wakes_its_dataset_page(
+    session, going, isolated_engine, monkeypatch, lane
+) -> None:
+    """A public score in a run still going keeps its mark held, yet its page's closest
+    incomplete round grows, so each commit with such a score wakes that page alone."""
+    assert await _progress(session, going.id) == 1
+    scored = 1
+    if lane == "the score drain":
+        # A drain starter lets a commit spanning two families leave both for the drain.
+        monkeypatch.setattr(score_drain, "_starter", _no_drain_start)
+        scored = 2
+    async with _heard(isolated_engine) as heard:
+        for index in range(1, 1 + scored):
+            await _finish(session, going.jobs[index], going.members[index])
+        await session.commit()
+        if lane == "the score drain":
+            factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+            assert await score_projection.drain_queued(factory) == scored
+        woken = await _woken(session, heard)
+    assert await _progress(session, going.id) == 1 + scored
+    header = await _header(session, going.id)
+    assert await _held(session, [header]) == [header]
+    # The drain projects one family per commit, and each commit sends its own wake.
+    assert woken == [going.subject] * scored
+
+
+async def test_a_private_score_held_mid_run_wakes_no_page(
+    session, users, isolated_engine
+) -> None:
+    """A run only its runner counts holds a score on that runner's custom group, never
+    on the community rounds, so it wakes no page."""
+    dataset = await _publication(session, name="private", seed="private", task_count=2)
+    members = [
+        await _member(session, dataset, ordinal=i, seed="private") for i in range(2)
+    ]
+    await insert_reviewed_binding_for(session, "dev-admin", dataset, "app-private")
+    group = await _group(session, dataset, members, kind="custom", creator=OTHER)
+    first = await _run(session, members[0], status=RunStatus.SUCCEEDED)
+    await _score(session, first, members[0], seed="first", config_version="1.0.0")
+    await session.commit()
+    await _caught_up(isolated_engine)
+    custom = list(
+        await session.scalars(
+            sa.select(AnalyzeDatasetStats.board_id).where(
+                AnalyzeDatasetStats.dataset_id == dataset,
+                AnalyzeDatasetStats.group_id == group,
+            )
+        )
+    )
+    assert custom
+    assert not await marks_of(session, custom, owed=True)
+    jobs = await _going_run(session, dataset, members, runner=OTHER, owner_only=True)
+    async with _heard(isolated_engine) as heard:
+        await _finish(session, jobs[0], members[0], owner_only=True)
+        await session.commit()
+        woken = await _woken(session, heard)
+    assert await _held(session, custom) == custom
+    headers = await session.scalars(
+        sa.select(StoredDatasetRounds.board_id).where(
+            StoredDatasetRounds.dataset_id == dataset
+        )
+    )
+    assert not await _held(session, list(headers))
+    assert woken == []
+
+
+async def test_a_held_score_whose_projection_rolls_back_wakes_no_page(
+    session, going, isolated_engine, monkeypatch
+) -> None:
+    """A family's projection that fails after its mark rolls its savepoint back, so the
+    commit keeps the score but sends no wake for the mark it undid."""
+
+    async def failing(*_args: object) -> None:
+        """Fail the dequeue that ends a family's projection."""
+        raise RuntimeError("the dequeue failed")
+
+    monkeypatch.setattr(score_projection, "_dequeue", failing)
+    async with _heard(isolated_engine) as heard:
+        await _finish(session, going.jobs[1], going.members[1])
+        await session.commit()
+        woken = await _woken(session, heard)
+    stamps = list(
+        await session.scalars(
+            sa.select(ScoreRefreshQueue.failed_at).where(
+                ScoreRefreshQueue.task_name == going.members[1].name
+            )
+        )
+    )
+    assert stamps and None not in stamps
+    assert woken == []

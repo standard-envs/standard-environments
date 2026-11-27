@@ -251,6 +251,68 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     );
   });
 
+  /** Round 1 at 2/4 alone, then a re-read where round 2 at 3/4 sorts first. */
+  const reorderedRows = () => {
+    const first = row({ covered_tasks: 2 });
+    const second = row({ completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 3 });
+    return {
+      before: incompleteRowRounds([first], (_row, roundNumber) => standard(roundNumber)),
+      after: incompleteRowRounds([first, second], (_row, roundNumber) => standard(roundNumber)),
+    };
+  };
+
+  it("keeps an open confirm and its cap when a re-read puts another round first", /** A row page's re-read must not drop the picks in an open confirm. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 2, regrades: [],
+      requests: [{ idempotency_key: "complete-round:row-held", run: { max_concurrency: 2 } }],
+    });
+    const { before, after } = reorderedRows();
+    const { rerender } = mount(before);
+    await user.click(screen.getByRole("button", { name: "Complete this round (2 tasks)" }));
+    const cap = await screen.findByRole("spinbutton", { name: "Tasks at a time" });
+    await user.clear(cap);
+    await user.type(cap, "3");
+
+    rerender(after);
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(within(round).getByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
+    expect(within(round).getByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(3);
+    expect(round).toHaveTextContent("2/4 tasks complete · 2 remaining");
+    await user.click(within(round).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("3/4 tasks complete · 1 remaining");
+  });
+
+  it("keeps a launch's status and run link when a re-read puts another round first mid-launch", /** The launch request returns after the re-read, and its result still shows. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 2, regrades: [],
+      requests: [{ idempotency_key: "complete-round:row-launching", selection: { mode: "subset", task_ids: [TASK, "t2"] } }],
+    });
+    let accept!: (group: runGroupsApi.RunGroup) => void;
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockImplementation(
+      /** Hold the launch open until the test answers it. */
+      () => new Promise(/** Record the launch's resolver. */ (resolve) => { accept = resolve; }),
+    );
+    const { before, after } = reorderedRows();
+    const { rerender } = mount(before);
+    await user.click(screen.getByRole("button", { name: "Complete this round (2 tasks)" }));
+    await user.click(await screen.findByRole("button", { name: "Launch 2 tasks" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+
+    rerender(after);
+    await act(async () => accept({ groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(within(round).getByRole("status")).toHaveTextContent("Launched 2 re-runs for this round.");
+    expect(within(round).getByRole("link", { name: "Open run group" })).toHaveAttribute(
+      "href", "/benchmarks/custom/bm-1?view=runs&group=11111111-1111-4111-8111-111111111111",
+    );
+    await user.click(within(round).getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("button", { name: "Complete this round (1 task)" })).toBeInTheDocument();
+  });
+
   it("keeps an exact round's one CLI version without a choice", /** An exact setup keeps its CLI, so the confirm shows no select. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({

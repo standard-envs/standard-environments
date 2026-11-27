@@ -349,6 +349,13 @@ def test_runs_guide_names_every_get_runs_parameter():
         assert parameter in named
 
 
+def test_benchmarks_guide_says_what_releases_a_held_round():
+    """Complete this round keeps its round until Cancel or Done, as the panel does."""
+    held = _inline(_block("benchmarks", "benchmarks-open-a-benchmark-p")["content"])
+    assert "until you press Cancel, or Done beside the launch's result" in held
+    assert "move to another incomplete round, or the launch is refused or fails" in held
+
+
 def test_analyze_guide_says_where_a_finished_report_opens():
     """SE Analyze describes opening, dismissal and file selection."""
     where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])
