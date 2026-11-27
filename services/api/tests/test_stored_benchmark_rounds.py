@@ -323,16 +323,18 @@ async def _save_through_route(client, benchmark, definitions: list[dict]) -> Non
     assert response.status_code == 200, response.text
 
 
-async def _remove_member(client, benchmark, members: list[Task], removed: Task) -> None:
+async def _remove_member(
+    client, benchmark_id: UUID, member_ids: list[UUID], removed_id: UUID
+) -> None:
     """Drop one member through the owner's member-order route, as an owner does."""
     response = await client.put(
-        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        f"/custom-benchmarks/{benchmark_id}/tasks",
         headers=as_user(OWNER),
         json={
             "task_ids": [
-                str(task.task_id) for task in members if task.task_id != removed.task_id
+                str(task_id) for task_id in member_ids if task_id != removed_id
             ],
-            "expected_task_ids": [str(task.task_id) for task in members],
+            "expected_task_ids": [str(task_id) for task_id in member_ids],
         },
     )
     assert response.status_code == 200, response.text
@@ -393,6 +395,9 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     benchmark_id = benchmark.benchmark_id
     first_id, second_id = first.group_id, second.group_id
     queued_org, queued_name = tasks[0].org, tasks[0].name
+    # Plain ids, read before the expire below, so the removal never lazy-loads a task.
+    member_ids = [task.task_id for task in tasks]
+    removed_id = tasks[0].task_id
     page = SimpleNamespace(benchmark_id=benchmark_id)
     # Build the board first, so the blank below comes from the removal.
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
@@ -401,7 +406,7 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     assert [list(row.run_group_ids) for row in listed] == [[first_id]]
     # The loud group's only task leaves membership after the save, as an owner's
     # removal does. The rebuild then drops that task and blanks the group's board row.
-    await _remove_member(client, benchmark, tasks, tasks[0])
+    await _remove_member(client, benchmark_id, member_ids, removed_id)
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
     # The built row sits at the loud group's first round pool, not at "", so the
