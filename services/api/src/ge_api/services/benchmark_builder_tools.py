@@ -839,7 +839,8 @@ class BuilderTools:
             await self.db.rollback()
             return _refused("nothing_left", picks=statuses)
         details = await self._revised(lists, listing, benchmark_id)
-        # This call's forks queued scores, which project before its marks take locks.
+        # Forks queued scores, projected before the marks lock; the drain selects by
+        # xact_id, so only the forks just made, whose families no campaign tile holds.
         await project_before_locks(self.db, [benchmark_id])
         try:
             await set_member_order(

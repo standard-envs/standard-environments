@@ -1061,6 +1061,23 @@ async def project_before_locks(
     return deferred
 
 
+async def project_then_mark(
+    session: AsyncSession,
+    mark: Callable[[], Awaitable[None]],
+    owners: Collection[UUID] = (),
+) -> None:
+    """`project_before_locks` with its campaign follow held, *mark*, then that follow;
+    a queued job can be a campaign tile's run, and marks come before campaigns."""
+    from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.comparison_verdicts import follow_comparisons
+
+    projected, changed = await project_before_locks(session, owners, defer=True)
+    # The drain's timing log ends before this follow, so its campaign_ms omits it.
+    await mark()
+    await follow_queued_jobs(session, projected, families=changed)
+    await follow_comparisons(session, projected)
+
+
 async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     """Delete these queue rows, their changes projected."""
     await session.execute(

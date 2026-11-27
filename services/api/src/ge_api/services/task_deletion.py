@@ -37,7 +37,7 @@ from ge_api.services.owned_run_deletion import (
     preview_owned_deletion,
 )
 from ge_api.services.run_outputs import LiveRelayStore
-from ge_api.services.score_projection import project_before_locks
+from ge_api.services.score_projection import project_then_mark
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -514,10 +514,15 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
             held.setdefault(benchmark.benchmark_id, (benchmark, {}))[1][task_id] = (
                 family
             )
-    await project_before_locks(session, sorted(held))
-    for benchmark_id in sorted(held):
-        benchmark, changed = held[benchmark_id]
-        await mark_member_boards(session, benchmark, changed, cause="removal")
+
+    # Code rule 2 gives every function a docstring, a nested one included.
+    async def mark() -> None:
+        """Mark each benchmark that held a removed version, in id order."""
+        for benchmark_id in sorted(held):
+            benchmark, changed = held[benchmark_id]
+            await mark_member_boards(session, benchmark, changed, cause="removal")
+
+    await project_then_mark(session, mark, sorted(held))
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

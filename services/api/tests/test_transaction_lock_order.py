@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     Campaign,
     CampaignTask,
+    CanonicalDatasetPublication,
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
@@ -51,6 +52,7 @@ from ge_api.services import (
     campaign_reconcile,
     campaigns,
     comparison_verdicts,
+    harbor_dataset_publish,
     score_projection,
 )
 from ge_api.services.analyze_parts import mark_boards, marks_of
@@ -58,6 +60,7 @@ from ge_api.services.campaigns import end_campaign
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
 from ge_api.services.lock_order import _LOCKS, PLAN_OWNERS, LockOrderError, reach
+from ge_api.services.task_deletion import mark_removed
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -1232,6 +1235,106 @@ async def test_publishing_a_one_task_dataset_projects_its_family_before_the_mark
             await observer.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
             == 0
         )
+
+
+async def _succeed_j1(factory, world) -> None:
+    """Commit `j1`'s success; its grade, added later, queues its family for a drain."""
+    async with factory() as end:
+        await end.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == world.j1.job_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+        await end.commit()
+
+
+async def _tile_state(factory, world) -> str | None:
+    """The state of the campaign's tile on `t1`."""
+    async with factory() as observer:
+        return await observer.scalar(
+            sa.select(CampaignTask.state).where(
+                CampaignTask.campaign_id == world.campaign.campaign_id,
+                CampaignTask.task_id == world.t1.task_id,
+            )
+        )
+
+
+async def test_a_publish_whose_drain_follows_a_campaign_marks_its_boards_first(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """A publish drains its families' queued jobs, and one can be a campaign tile's run
+    (a RandomBench fork's); the dataset's board marks must come before that campaign."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _claimed_world(factory)
+    await _succeed_j1(factory, world)
+    async with factory() as seed:
+        seed.add(User(user_id="publisher", role=Role.ADMIN, display_name="Publisher"))
+        await seed.commit()
+    original = harbor_dataset_publish.mark_dataset_round_registry
+
+    def grading(session, dataset_id) -> None:
+        """Grade `j1` in the publish's own transaction, then mark as publish does."""
+        session.add(_grade(world, "reward", 0.5))
+        original(session, dataset_id)
+
+    monkeypatch.setattr(harbor_dataset_publish, "mark_dataset_round_registry", grading)
+    marked: list[bool] = []
+    mark_boards_of = harbor_dataset_publish.mark_dataset_boards
+
+    async def marking(session, dataset_id) -> None:
+        """Record whether the marked id is a published dataset, then mark its boards."""
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
+        marked.append(publication is not None)
+        await mark_boards_of(session, dataset_id)
+
+    monkeypatch.setattr(harbor_dataset_publish, "mark_dataset_boards", marking)
+    fixture = write_unique_fixture(tmp_path / "dataset", uuid4().hex[:12])
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal("publisher"),
+        storage=valid_storage(),
+        session_scope=committed_session_scope(isolated_engine),
+        allow_legacy_unclassified=True,
+    )
+    # The order is checked in-transaction: `lock_order.reach` raises on marks after
+    # campaigns, so the old order fails here without a competing lock holder.
+    report = await publisher.publish(await validated_import(fixture, tmp_path / "keep"))
+    assert report.status == "accepted"
+    # Claimed until the publish's deferred follow moved it, after the board marks.
+    assert await _tile_state(factory, world) == "finished"
+    # The deferred marks ran once, on the dataset this publish wrote.
+    assert marked == [True]
+
+
+async def test_a_removal_whose_drain_follows_a_campaign_marks_its_boards_first(
+    isolated_engine, monkeypatch
+):
+    """A version removal projects its queued families before it marks the benchmarks
+    that held the version; a campaign tile's run among them is followed after."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _claimed_world(factory)
+    await _succeed_j1(factory, world)
+    compared: list[set[UUID]] = []
+    original = comparison_verdicts.follow_comparisons
+
+    async def follow(session, job_ids) -> None:
+        """Record the jobs the deferred comparison step is given, then follow them."""
+        compared.append(set(job_ids))
+        await original(session, job_ids)
+
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", follow)
+    async with factory() as session:
+        benchmark = await session.get_one(CustomBenchmark, world.groupless.benchmark_id)
+        session.add(_grade(world, "reward", 0.5))
+        family = (world.t3.org, world.t3.name)
+        await mark_removed(session, [([benchmark], world.t3.task_id, family)])
+        await session.commit()
+    assert await _tile_state(factory, world) == "finished"
+    # The comparison step sees the graded job too, so a compared run's verdict follows.
+    assert any(world.j1.job_id in jobs for jobs in compared), compared
 
 
 async def _filling_community(
