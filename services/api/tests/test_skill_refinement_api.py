@@ -3626,22 +3626,15 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
         )
 
 
-@pytest.mark.parametrize(
-    ("field", "column"),
-    [
-        ("credential_id", "agent_credential_id"),
-        ("judge_credential_id", "judge_credential_id"),
-    ],
-)
-async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one(
-    client, session, bundle_storage, refinement, field, column
+async def _qa_comparison_whose_key_was_revoked(
+    client, session, bundle_storage, refinement, field: str
 ):
-    """A comparison whose arms named a since-revoked agent or judge key reruns both arms
-    on the launcher's replacement, and its first launch still replays (PR 2846)."""
+    """Launch a Task QA comparison whose arms name one key in `field`, cancel its jobs
+    and revoke the key; return the proposal, request, response and a spare key."""
     import sqlalchemy as sa
     from test_custom_benchmarks_api import _create
 
-    from ge_api.db.tables import JobSubmission, RunGroup
+    from ge_api.db.tables import JobSubmission
     from ge_core.ports.runner import RunStatus
 
     async def store_key(label: str) -> str:
@@ -3717,9 +3710,29 @@ async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revok
     )
     assert revoked.status_code == 200, revoked.text
     spare = await store_key("qa_spare")
+    return proposal, request, first.json(), spare
+
+
+@pytest.mark.parametrize(
+    ("field", "column"),
+    [
+        ("credential_id", "agent_credential_id"),
+        ("judge_credential_id", "judge_credential_id"),
+    ],
+)
+async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revoked_one(
+    client, session, bundle_storage, refinement, field, column
+):
+    """A comparison whose arms named a since-revoked agent or judge key reruns both arms
+    on the launcher's replacement, and its first launch still replays."""
+    from ge_api.db.tables import RunGroup
+
+    proposal, request, launched, spare = await _qa_comparison_whose_key_was_revoked(
+        client, session, bundle_storage, refinement, field
+    )
 
     rerun = await client.post(
-        f"/run-groups/{groups[0]['group_id']}/rerun",
+        f"/run-groups/{launched['groups'][0]['group_id']}/rerun",
         headers=as_user(ADMIN),
         json={"idempotency_key": "replaced-key-retry"},
     )
@@ -3738,9 +3751,40 @@ async def test_controlled_comparison_rerun_runs_on_the_key_that_replaced_a_revok
         "/run-groups/comparisons", headers=as_user(ADMIN), json=request
     )
     assert replayed.status_code == 202, replayed.text
-    assert replayed.json()["comparison_id"] == first.json()["comparison_id"]
+    assert replayed.json()["comparison_id"] == launched["comparison_id"]
     await session.refresh(proposal)
     assert proposal.result == effective
+
+
+async def test_controlled_comparison_rerun_on_a_replaced_key_refuses_any_other_change(
+    client, session, bundle_storage, refinement
+):
+    """The approved keys stand in only for the swapped keys, so a rerun whose agents
+    differ from the approved experiment is still refused."""
+    proposal, _, launched, _ = await _qa_comparison_whose_key_was_revoked(
+        client, session, bundle_storage, refinement, "credential_id"
+    )
+    await session.refresh(proposal)
+    approved = proposal.experiment["approved_request"]
+    proposal.experiment = {
+        **proposal.experiment,
+        "approved_request": {
+            **approved,
+            "runs": [{**arm, "agents": ["oracle"]} for arm in approved["runs"]],
+        },
+    }
+    await session.commit()
+
+    refused = await client.post(
+        f"/run-groups/{launched['groups'][0]['group_id']}/rerun",
+        headers=as_user(ADMIN),
+        json={"idempotency_key": "changed-agent-retry"},
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "This proposal already has a different approved experiment"
+    )
 
 
 @pytest.mark.parametrize("action", ["rollback-clear", "rollback-restore"])

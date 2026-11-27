@@ -2347,7 +2347,7 @@ async def test_a_rerun_keeps_its_agent_key_while_that_key_still_works(
     client, api_app, session, users, tmp_path
 ) -> None:
     """A newer default never moves a rerun off a stored agent key that still works, in
-    its launch request or its gateway route (review, PR 2846)."""
+    its launch request or its gateway route."""
     source, _, credential, _, _ = await _own_key_rerun_source(
         client, api_app, session, tmp_path
     )
@@ -2840,7 +2840,7 @@ async def test_a_spendless_rerun_whose_other_keys_tie_as_defaults_asks_for_its_o
     client, session, users
 ) -> None:
     """The judge's new key breaks no tie between defaults of other kinds, so a nop run
-    is refused until a key of its old key's kind is added (review, PR 2846)."""
+    is refused until a key of its old key's kind is added."""
     agent = await _anthropic_key(client, "agent_named")
     judge = await _anthropic_key(client, "judge_named")
     benchmark_id, _ = await _custom_benchmark(session, count=1)
