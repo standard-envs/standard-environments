@@ -1,0 +1,33 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:21.432251Z"
+  kind: reread
+  status: pass
+  method: "Reread the added passage on a dataset's rounds header as an owner source against migration 20261127_live_rounds_header_built, _replace_rows in stored_dataset_rounds.py, _rebuild_rounds_header in analyze_stats.py and the lap witness in test_live_changes.py at 949fd56b2f. A lap clears the header's mark and sends leaderboard:<dataset id> through the header lookup. _replace_rows updates the header and deletes only its round rows, so a lap sends once, and deleting the header sends through the new trigger. Not read: the rest of the note."
+  details: "Added the rounds header as an owner source."
+- note: "okf/architectures/live-events.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:22.374701Z"
+  kind: reread
+  status: pass
+  method: "Reread the added dataset leaderboard bullet, the changed leaderboard table row and the migration paragraph against useDatasetLeaderboard in web/src/data/hooks.ts, its two test files, migration 20261127_live_rounds_header_built, _replace_rows and community_scope in dataset_leaderboard.py at 949fd56b2f. They match: both sections share one subscription on the leaderboard key prefix, neither re-reads on window focus, a header update sends once, and the read ranks the community pool only (creator_scope serves saved-group boards, not this read). The three inputs that mark no header come from the change-class trace, read from code and not run. Not confirmed: the lag from a family mark to the header build, and that the score drain marks the header for every input class in production. Not read: the rest of the note."
+  details: "Added the dataset leaderboard bullet and the migration paragraph, and changed the leaderboard table row."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:23.312403Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence on the Closest incomplete round panel against useDatasetLeaderboard in web/src/data/hooks.ts at 949fd56b2f. The panel's progress section re-reads on leaderboard:<dataset id> and on scores while scores are updating, and refetchOnWindowFocus is false. Not read: the rest of the note."
+  details: "The panel's refresh sentence names the live events instead of window focus."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:24.223883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched the note for leaderboard, window focus, regains focus, stored_dataset_rounds and rounds header; it says nothing about the dataset leaderboard's rounds header or focus reads. The rest was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/leaderboard-focus-refetch"
+  at: "2026-11-27T10:31:25.132891Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Searched the note for leaderboard, window focus, regains focus, stored_dataset_rounds, rounds header and live event; it says nothing about the dataset leaderboard's subscriptions. The rest was not read."
