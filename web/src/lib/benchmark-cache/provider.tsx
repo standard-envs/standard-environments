@@ -124,8 +124,8 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
       setIdentityChanged(false);
       setBenchmarkCache(cache);
       const originalInvalidate = client.invalidateQueries;
-      /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
-      const invalidate = async (remote: boolean, filters?: InvalidationScope) => {
+      /** Refresh stored and active benchmark results, announcing a local pass unless suppressed. */
+      const invalidate = async (remote: boolean, filters?: InvalidationScope, announce = !remote) => {
         if (!alive || identityBlocked) return;
         const keyed = keyedScope(filters);
         if (invalidating) {
@@ -156,7 +156,7 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
           catch { disableCache(); }
           if (!alive || identityBlocked) return;
           // A local pass broadcasts even when this tab holds no matching read: another tab may.
-          if (!remote) channel?.postMessage({ scope, key: keyed?.queryKey, exact: keyed?.exact });
+          if (announce) channel?.postMessage({ scope, key: keyed?.queryKey, exact: keyed?.exact });
           if (keyed) {
             // Only the cacheable reads under the scope: the wrapper already routed the
             // non-cacheable ones, and a private read is not refetched by a live event.
@@ -192,13 +192,18 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         // covers would refetch that read twice.
         if (queued.whole) {
           const remote = !queued.whole.local;
-          await invalidate(remote);
-          // A remote pass broadcast nothing, so the local keys still have to reach the other tabs.
-          if (remote) {
-            const locals = queued.scopes.filter((entry) => entry.local);
-            for (const entry of locals) {
-              if (!locals.some((other) => covers(other, entry))) await invalidate(false, entry.scope);
-            }
+          const locals = remote ? queued.scopes.filter((entry) => entry.local) : [];
+          // A remote pass adopted the generation the other tab advanced before this tab's write, so
+          // with a local key queued it clears instead, and its own re-reads persist in the newer one.
+          const adopting = remote && locals.length === 0;
+          await invalidate(adopting, undefined, !remote);
+          if (!alive || identityBlocked) return;
+          // Review finding (a peer read in flight is rejected) shown invalid as a defect: a clear is
+          // required after this write, and it runs first so the pass's re-reads persist in the new one.
+          // A remote pass announced nothing, so the local keys still have to reach the other tabs.
+          for (const entry of locals) {
+            if (!locals.some((other) => covers(other, entry)))
+              channel?.postMessage({ scope, key: entry.scope.queryKey, exact: entry.scope.exact });
           }
           return;
         }

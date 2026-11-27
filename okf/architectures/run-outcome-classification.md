@@ -2660,10 +2660,13 @@ keys absent from memory. A request that names one cacheable query re-reads only 
 reads under that key, with react-query's own prefix matching and the caller's `exact`, `type`,
 `stale` and `refetchType`, so one live event no longer re-reads the page. A request queued behind a
 running pass keeps its own direction: a remote one never rebroadcasts, a local one always does, and
-a queued whole pass broadcasts when any queued scope is local. Storage stays conservative — a
-keyed pass still clears the stored generation. Dedicated workers without IndexedDB advance their local
+a queued whole pass broadcasts when any queued scope is local. A whole pass that reaches a tab which
+queued a local key clears the stored generation instead of adopting the sending tab's, so its own
+re-reads land after this tab's write and a response another tab stored before that write cannot
+outlive it. Storage stays conservative — a keyed pass still clears the stored generation. Dedicated workers without IndexedDB advance their local
 generation on remote invalidation; shared workers and persisted state adopt the
-originating invalidation without clearing another tab's fresh results. Unrelated keyed invalidations and successful mutations
+originating invalidation without clearing another tab's fresh results, except the pass that finds a
+local key queued behind it, which clears as above. Unrelated keyed invalidations and successful mutations
 without a benchmark invalidation leave the cache intact. Generation checks
 reject network responses, writes and restores from reads that started before invalidation. Identity
 changes and logout clear stored results; cached data never authorizes an API call.
