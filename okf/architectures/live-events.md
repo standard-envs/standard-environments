@@ -524,6 +524,8 @@ account's exact benchmark detail key. The stream delivers no definition or acces
 data. REST applies the current access and refuses a viewer whose access ended.
 If the same recipient moves from Edit to View, the detail closes edit forms and
 restores saved content across its tabs. A reread that keeps Edit preserves drafts.
+An archived detail can mask Edit without changing the grant, so it does not trigger
+this reset or its share warning.
 Private definition saves send no open `comparison_definition` or `leaderboard` notice.
 When a completed page changes, its Standard or Model reader lets earlier metadata requests
 settle before reading that page's summary and any open Model editor's choices again.

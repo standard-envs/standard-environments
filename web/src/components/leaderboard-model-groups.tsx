@@ -241,7 +241,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   /** Replace a draft only after reloading the current token and allowed-value choices. */
   async function reloadEditor() {
     const response = await settingsQuery.refetch();
-    if (response.data) setEditing((current) =>
+    if (response.data) setEditing(/** Apply the choices only to the draft that requested them. */ (current) =>
       current && current === editing ? { ...current, key: Date.now(), since: response.dataUpdatedAt } : current);
   }
 

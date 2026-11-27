@@ -267,7 +267,8 @@ function CustomBenchmarkDetailView({
   // Review finding shown invalid: the ready read covers changes before the stream listens.
   // A viewer may receive a grant after the detail opens, so the page follows its own subject.
   const followsGrant = !!data && !owned && !capabilities.isAdmin;
-  const canEditShare = followsGrant ? data.canEdit : undefined;
+  // Archived detail masks Edit even when the underlying share did not change.
+  const canEditShare = followsGrant && !archived ? data.canEdit : undefined;
   const [grant, setGrant] = useState<{userId: string; canEdit?: boolean; reset: number; downgraded: boolean}>({
     userId: identity.userId, reset: 0, downgraded: false,
   });
@@ -807,7 +808,8 @@ function MemberTable({
     setSaveError(undefined);
     try {
       await setCustomBenchmarkOrder(benchmark.benchmarkId, order, base);
-      setBase((current) => current === base ? order : current);
+      setBase(/** Apply this save only while it still owns the local baseline. */ (current) =>
+        current === base ? order : current);
       await onSaved();
       setSaving(false);
     } catch (error) {

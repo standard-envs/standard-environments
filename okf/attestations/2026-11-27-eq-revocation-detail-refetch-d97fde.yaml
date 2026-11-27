@@ -80,3 +80,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read the stored leaderboard and detail-reconnect passages and traced the group bar draft reset. The change clears client edit forms while keeping the stored page, query key and reconnect contract. This note was not reread in full."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:39:38.432128Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and sharing passages against benchmark_access.edit_grant_applies and CustomBenchmarkDetailView. The archived response can mask an unchanged Edit grant and is excluded from the draft reset."
+  details: "An archive no longer appears as a share downgrade or discards the local drafts through that path."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:39:38.432128Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and sharing passages against benchmark_access.edit_grant_applies and CustomBenchmarkDetailView. The archived response can mask an unchanged Edit grant and is excluded from the draft reset."
+  details: "An archive no longer appears as a share downgrade or discards the local drafts through that path."
