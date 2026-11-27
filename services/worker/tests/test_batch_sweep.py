@@ -20,7 +20,7 @@ from temporalio.exceptions import ApplicationError
 from test_look_at import _Client
 from test_run_group_concurrency import _seed_capped_group
 
-from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.db.tables import Analysis, JobSubmission, RunGroupJob
 from ge_api.services import pass_timing
 from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
@@ -490,11 +490,15 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
 
     analysis_id = uuid4()
     workflow_id = f"plugin-run/{analysis_id}"
+    group_id = await session.scalar(
+        sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id == held.first.job_id)
+    )
+    assert group_id is not None
     session.add(
         Analysis(
             analysis_id=analysis_id,
             target_kind="run_group",
-            group_id=held.first.group_id,
+            group_id=group_id,
             producer="run-analysis@0.4.0",
             agent="codex",
             status="queued",

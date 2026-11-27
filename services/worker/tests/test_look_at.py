@@ -23,7 +23,7 @@ from test_plugin_run_workflow import FakeRun
 
 from ge_api.db.background import drain_beside
 from ge_api.db.session import set_dispatcher_waker
-from ge_api.db.tables import Analysis, JobSubmission, User
+from ge_api.db.tables import Analysis, JobSubmission, RunGroupJob, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.jobs import request_job_cancellation
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -769,12 +769,25 @@ async def test_an_open_workflow_whose_row_was_deleted_is_woken(sessions) -> None
 
 async def test_deleted_row_notice_ends_exact_workflow(sessions, monkeypatch) -> None:
     """One reconcile pass finishes a deleted workflow after its direct wake fails."""
+    from test_run_group_concurrency import _seed_capped_group
+
     analysis_id = uuid4()
+    owner = "deleted-row-notice-owner"
     async with sessions() as session:
+        session.add(User(user_id=owner, role=Role.CONTRIBUTOR))
+        await session.flush()
+        _group_id, (job,) = await _seed_capped_group(
+            session, submitted_by=owner, max_concurrency=None, count=1
+        )
+        group_id = await session.scalar(
+            sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id == job.job_id)
+        )
+        assert group_id is not None
         session.add(
             Analysis(
                 analysis_id=analysis_id,
                 target_kind="run_group",
+                group_id=group_id,
                 producer="run-analysis@0.4.0",
                 agent="codex",
                 status="queued",
