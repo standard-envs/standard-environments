@@ -48,6 +48,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
+    RUN_GATEWAY_COLUMNS,
     RUN_JOB_COLUMNS,
     RunOwnerPart,
     config_agent_entries,
@@ -240,21 +241,15 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "job_gateway_routes",
         _ROW_JOB,
-        (
-            "deployment_alias",
-            "model",
-            "model_default_reasoning_effort",
-            "model_load_cache_type_kv",
-            "model_load_gpu_memory_mode",
-            "model_load_llama_extra_args",
-            "model_load_speculative_type",
-            "model_parallel_slots",
-            "model_quantization",
-            "model_sampling_reasoning",
-            "model_sampling_temperature",
-            "model_sampling_top_k",
-            "model_sampling_top_p",
-            "model_supports_reasoning",
+        tuple(
+            sorted(
+                {
+                    column.key
+                    for column in RUN_GATEWAY_COLUMNS
+                    if column.key not in {"job_id", "entry_model"}
+                }
+                | {"deployment_alias", "model"}
+            )
         ),
     ),
     ("draft_revision_runs", _ROW_JOB, ()),

@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeModelStats,
     CustomBenchmark,
+    JobGatewayRoute,
     JobSubmission,
     LeaderboardModelSettings,
     PublicBenchmark,
@@ -94,6 +95,7 @@ from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_totals import TaskRunTotals, task_run_totals
 from ge_api.services.run_visibility import counted_trials
 from ge_api.services.runs import (
+    RUN_GATEWAY_COLUMNS,
     RUN_JOB_COLUMNS,
     RunRow,
     list_graded_runs_by_tasks,
@@ -339,6 +341,7 @@ async def _fingerprints(
         for number, chunk in chunks.items()
     }
     job_columns = RUN_JOB_COLUMNS
+    route_columns = RUN_GATEWAY_COLUMNS
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_org,
@@ -350,6 +353,7 @@ async def _fingerprints(
             sa.func.sum(TrialOutcome.display_reward),
             sa.func.max(TrialOutcome.projected_at),
             *job_columns,
+            *route_columns,
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_array(
@@ -361,6 +365,7 @@ async def _fingerprints(
         )
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .outerjoin(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
         .where(
             in_arrays(
                 (TrialOutcome.task_org, TrialOutcome.task_name),
@@ -375,6 +380,7 @@ async def _fingerprints(
             JobSubmission.status,
             JobSubmission.purged_at.is_not(None),
             *job_columns,
+            *route_columns,
         )
     )
     for org, name, *facts in rows:

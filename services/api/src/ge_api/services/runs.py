@@ -1637,6 +1637,18 @@ type _FrozenModel = tuple[
     int | None,
 ]
 
+#: Route facts used by run reads and the public listing fingerprint.
+RUN_GATEWAY_COLUMNS = (
+    JobGatewayRoute.job_id,
+    JobGatewayRoute.entry_model,
+    JobGatewayRoute.model_quantization,
+    JobGatewayRoute.model_supports_reasoning,
+    JobGatewayRoute.model_default_reasoning_effort,
+    JobGatewayRoute.model_parallel_slots,
+    *load_setting_columns(JobGatewayRoute, "model_load_"),
+    *sampling_columns(JobGatewayRoute, "model_sampling_"),
+)
+
 
 async def _frozen_models_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
@@ -1646,16 +1658,7 @@ async def _frozen_models_by_job(
     if not job_ids:
         return {}
     rows = await session.execute(
-        sa.select(
-            JobGatewayRoute.job_id,
-            JobGatewayRoute.entry_model,
-            JobGatewayRoute.model_quantization,
-            JobGatewayRoute.model_supports_reasoning,
-            JobGatewayRoute.model_default_reasoning_effort,
-            JobGatewayRoute.model_parallel_slots,
-            *load_setting_columns(JobGatewayRoute, "model_load_"),
-            *sampling_columns(JobGatewayRoute, "model_sampling_"),
-        ).where(JobGatewayRoute.job_id.in_(job_ids))
+        sa.select(*RUN_GATEWAY_COLUMNS).where(JobGatewayRoute.job_id.in_(job_ids))
     )
     frozen_models: dict[UUID, _FrozenModel] = {}
     for job_id, entry, quantization, supports, default, lanes, *frozen in rows:

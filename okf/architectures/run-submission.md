@@ -3841,9 +3841,9 @@ Production's widest reach is 62 runs for one task family, 460 for one run group 
 one dataset's pinned tasks. The migration copies the registry as it stood (frozen SQL, asking
 for nothing), and `test_run_list_rows.py` fails when either copy changes alone. Its guard test
 records every column the calculator reads, `row` and parts alike, and fails on one no ask covers.
-`RUN_JOB_COLUMNS` in `runs.py` names the job columns shared by the run read, this ask
-registry and the public listing's runs fingerprint; the graded-runs read refuses an
-unlisted job-column load.
+`RUN_JOB_COLUMNS` and `RUN_GATEWAY_COLUMNS` in `runs.py` name the job and route columns
+shared by the run read, this ask registry and the public listing's runs fingerprint;
+the graded-runs read refuses an unlisted job-column load.
 
 The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
 statement, for every listed run with no row or a row of another shape (the backfill). A pass
