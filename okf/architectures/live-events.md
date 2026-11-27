@@ -273,9 +273,15 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   A public job scored while its run is still going writes a held score mark on the header
   and asks no build. Its `score_refresh_queue` row is inserted and deleted in the scoring
   transaction, so an ordinary score never shows the family as updating and the page does not
-  listen on `scores` for it. That score alone sends the page no event, so the closest
-  incomplete round can lag until the run's end builds the header or another event for the
-  dataset makes the page re-read. Each event goes through the cache wrapper, which clears
+  listen on `scores` for it. The commit that writes the mark also sends
+  `leaderboard:<dataset id>` for each rounds header it marks, whether the score projects in
+  its own commit or in the score drain. The drain projects one family per commit
+  (`_project_families` in `score_projection`), so it sends one wake for each family it
+  projects. `mark_family_boards` passes the dataset boards it
+  marked to `notify_leaderboard_pages`, which keeps the headers among them. The page then
+  re-reads its closest incomplete round, which the API computes from the projected rows. A
+  run only its runner counts marks no header and wakes no page. A projection savepoint that
+  rolls back drops the wake with its mark. Each event goes through the cache wrapper, which clears
   the persistent benchmark cache, re-reads the active reads under that dataset's
   `leaderboard` key and tells the account's other tabs to do the same; the API recomputes
   the leaderboard for each open viewer on every re-read.
@@ -491,7 +497,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
-| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted; `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, a dataset's rounds header was built or deleted, or a held score mark was written on that header (a public job scored in a run still going); `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
@@ -514,7 +520,8 @@ rows; an update of the header is not a delete, so a lap sends once). A save's
 marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it
-shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.
+shows only that some page of that owner was rebuilt or that a held score mark was written on
+its rounds header. An `open` kind admits no key at all.
 
 The Standard and Model groups writers send `comparison_definition` in the transaction
 that changes the saved definition, including the campaign writer that updates the public

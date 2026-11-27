@@ -728,6 +728,12 @@ Standard rows) lists its one source version, while a pooled model-group round li
 version the group admits for the model, newest first, and `harness_version` is the planned one.
 The panel moved to `web/src/components/round-completion.tsx` unchanged; since 2026-11-06 its
 confirm has no spend-limit field (the per-run spend limit was removed).
+Since 2026-11-27 Complete this round holds its round from opening the confirm until Cancel, or
+Done beside a launch's result. While it is held, a `leaderboard:<dataset>` re-read that puts
+another round first leaves the held round, its confirm and its launch's result on screen
+(`useHeldRound`, keyed by `progressActionKey`). The card skips its offset reconcile while the
+round is held and runs it against the last page read once the round is released.
+Paging to another incomplete round releases it; a refused or failed launch is not held.
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
 is still running is left out only of a round that completion fills (an exact row's CLI, version,

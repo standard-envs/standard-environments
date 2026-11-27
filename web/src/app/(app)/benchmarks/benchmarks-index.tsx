@@ -15,7 +15,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
-import { IncompleteRoundProgress, contributorsText } from "@/components/round-completion";
+import { IncompleteRoundProgress, contributorsText, progressActionKey, useHeldRound } from "@/components/round-completion";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -285,10 +285,16 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     missingOffset,
   }, true);
   const page = leaderboard.data;
+  const live = page?.nearestIncompleteRound
+    ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
+    : [];
+  const { held, hold } = useHeldRound(live, (entry) => progressActionKey(entry.progress, entry.offset));
+  const shownRound = held?.round ?? live[0];
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
-  if (page && !leaderboard.progressPending && !leaderboard.progressError) {
+  // Skipped while a round is held; once released it runs against the last page read.
+  if (page && !held && !leaderboard.progressPending && !leaderboard.progressError) {
     const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
     const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
     const progress = page.nearestIncompleteRound;
@@ -393,17 +399,19 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       </section>
       {leaderboard.progressPending && <p role="status">Loading round progress…</p>}
       {leaderboard.progressError && <p role="status">Could not refresh round progress. <button onClick={() => void leaderboard.refreshProgress()}>Retry progress</button></p>}
-      {page.nearestIncompleteRound ? (
+      {shownRound ? (
         <IncompleteRoundProgress
           datasetId={datasetId}
-          progress={page.nearestIncompleteRound}
-          incompleteRoundTotal={page.incompleteRoundTotal}
-          incompleteRoundOffset={page.incompleteRoundOffset}
+          progress={shownRound.progress}
+          incompleteRoundTotal={shownRound.total}
+          incompleteRoundOffset={shownRound.offset}
           onIncompleteOffsetChange={(nextOffset) => {
+            hold(null);
             setIncompleteOffset(nextOffset);
             setMissingOffset(0);
           }}
           onMissingOffsetChange={setMissingOffset}
+          onBusyChange={(busy) => hold(busy ? shownRound : null)}
         />
       ) : null}
     </>

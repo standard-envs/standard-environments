@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
@@ -244,6 +244,7 @@ function CompleteRoundAction({
   missingTasks,
   runsHref,
   convertible = false,
+  onBusyChange,
 }: {
   target: RoundTarget;
   configuration: RoundConfiguration;
@@ -254,8 +255,18 @@ function CompleteRoundAction({
   /** A Library round, or a published benchmark's Standard row or model group, which may
    *  become a campaign. */
   convertible?: boolean;
+  /** Told when the action starts or stops holding its round (`useHeldRound`). */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
+  // Held from opening the confirm until Cancel or Done; a refused or failed launch is not held.
+  const holding = state.step === "preparing" || state.step === "confirm"
+    || state.step === "launching" || state.step === "launched";
+  const reportHolding = useEffectEvent((busy: boolean) => onBusyChange?.(busy));
+  useEffect(() => {
+    reportHolding(holding);
+    return () => reportHolding(false);
+  }, [holding]);
   // Which action opened the confirm: its plan, judge and version are the same for both.
   const [mode, setMode] = useState<"complete" | "convert">("complete");
   const converting = convertible && mode === "convert" && isConvertedRound(target) ? target : null;
@@ -398,8 +409,8 @@ function CompleteRoundAction({
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
-  /** Close the confirm, dropping any re-plan still answering and the version and
-   * credential picks. */
+  /** Close the confirm or a launch's status, dropping any re-plan still answering and the
+   * version and credential picks. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
@@ -620,6 +631,9 @@ function CompleteRoundAction({
               Open run group
             </Link>
           ))}
+          <Button size="sm" onClick={cancel}>
+            Done
+          </Button>
         </div>
         {state.regradeFailures.map((failure) => (
           <p key={failure} role="alert" className="text-err">{`Regrade refused for ${failure}`}</p>
@@ -969,6 +983,23 @@ function RoundPager({
   );
 }
 
+/** The round a panel shows while its Complete-round action holds one (`onBusyChange`):
+ *  the live copy when a re-read still lists that round, else the copy held at opening. */
+export function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
+  const [held, setHeld] = useState<Round | null>(null);
+  const heldKey = held === null ? null : identity(held);
+  const index = heldKey === null ? -1 : rounds.findIndex((round) => identity(round) === heldKey);
+  return {
+    held: held === null ? null : { round: rounds[index] ?? held, index },
+    hold: setHeld,
+  };
+}
+
+/** Keys the action by a Library round's identity and position, so React remounts it for another round. */
+export function progressActionKey(progress: DatasetLeaderboardProgress, offset: number): string {
+  return JSON.stringify([progress.configuration.digest, offset, progress.roundKey]);
+}
+
 /** One public incomplete round: its setup, routes, missing tasks and the action to finish it. */
 export function IncompleteRoundProgress({
   datasetId,
@@ -977,6 +1008,7 @@ export function IncompleteRoundProgress({
   incompleteRoundOffset,
   onIncompleteOffsetChange,
   onMissingOffsetChange,
+  onBusyChange,
 }: {
   datasetId: string;
   progress: DatasetLeaderboardProgress;
@@ -984,6 +1016,8 @@ export function IncompleteRoundProgress({
   incompleteRoundOffset: number;
   onIncompleteOffsetChange: (offset: number) => void;
   onMissingOffsetChange: (offset: number) => void;
+  /** Told when the round's action starts or stops holding it (`useHeldRound`). */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const missingCount = progress.missingTaskTotal;
   const configuration = progress.configuration;
@@ -999,7 +1033,8 @@ export function IncompleteRoundProgress({
       </p>
       {progress.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {progress.scoreSoFar.toFixed(4)}</p> : null}
       <CompleteRoundAction
-        key={JSON.stringify([configuration.digest, incompleteRoundOffset, progress.roundKey])}
+        key={progressActionKey(progress, incompleteRoundOffset)}
+        onBusyChange={onBusyChange}
         target={{
           kind: "dataset",
           datasetId,
@@ -1115,9 +1150,12 @@ export function RowRoundProgress({
   convertible?: boolean;
 }) {
   const [position, setPosition] = useState({ key: "", offset: 0 });
+  const { held, hold } = useHeldRound(rounds, (round) => round.key);
   const roundsKey = rounds.map((round) => round.key).join("|");
-  const offset = position.key === roundsKey ? Math.min(position.offset, Math.max(0, rounds.length - 1)) : 0;
-  const round = rounds[offset];
+  const offset = held && held.index >= 0
+    ? held.index
+    : position.key === roundsKey ? Math.min(position.offset, Math.max(0, rounds.length - 1)) : 0;
+  const round = held?.round ?? rounds[offset];
   if (!round) return null;
   const missingCount = round.taskCount - round.coveredTaskCount;
   return (
@@ -1138,6 +1176,7 @@ export function RowRoundProgress({
           missingTaskTotal={missingCount}
           runsHref={runsHref}
           convertible={convertible}
+          onBusyChange={(busy) => hold(busy ? round : null)}
         />
       ) : null}
       <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>
@@ -1148,7 +1187,10 @@ export function RowRoundProgress({
       <RoundPager
         offset={offset}
         total={rounds.length}
-        onOffsetChange={(next) => setPosition({ key: roundsKey, offset: next })}
+        onOffsetChange={(next) => {
+          hold(null);
+          setPosition({ key: roundsKey, offset: next });
+        }}
       />
     </section>
   );

@@ -3498,6 +3498,13 @@ async def mark_family_boards(
         if marked:
             with drain_board_lap("mark_write"):
                 await mark_boards(session, marked, why, changes)
+            if why == SCORE and kind.kind == "dataset":
+                # Imported here because live_changes imports this module as it loads.
+                from ge_api.services.live_changes import notify_leaderboard_pages
+
+                # A held score builds no header, but the page's closest incomplete
+                # round already counts it.
+                await notify_leaderboard_pages(session, boards=marked)
         idle = {
             o: (held, views[o])
             for o, held in holders.items()

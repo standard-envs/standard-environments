@@ -617,7 +617,6 @@ export function useDatasetLeaderboard(
   const queryClient = useQueryClient();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
-  // A score held mid-run builds no header, so it can lag until the run's end, another dataset event or a reload.
   // Each dataset wake runs the cache wrapper's invalidation (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,

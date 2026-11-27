@@ -1782,7 +1782,10 @@ of the view it shows. Standard puts it under `In progress · unranked`, on the c
 only (a historical revision shows none), and Model groups puts it under the table, on this
 benchmark and on dataset cards (`Yours` and `Public`) alike. A row's round is offered while
 some but not all of its tasks cover it: round 1 for a row with no complete round, else the
-round after its last complete one. Rounds are ordered by coverage, most first. The panel is
+round after its last complete one. Rounds are ordered by coverage, most first. Since 2026-11-27
+a round whose confirm is open, or whose launch is running or launched, keeps its place until
+Cancel or Done when a re-read reorders the rounds (`useHeldRound` in `RowRoundProgress`, as on
+the public card). The pager releases it, and a refused or failed launch is not held. The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
 read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
 `Complete this round` calls
