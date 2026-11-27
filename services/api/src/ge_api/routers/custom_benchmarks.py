@@ -515,8 +515,12 @@ async def confirm_delete_benchmark(
         raise http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    for workflow_id in result.deleted_task_qa_workflow_ids:
-        await wake_workflow(workflow_id=workflow_id)
+    await asyncio.gather(
+        *(
+            wake_workflow(workflow_id=workflow_id)
+            for workflow_id in result.deleted_task_qa_workflow_ids
+        )
+    )
     return BenchmarkDeletionRead(
         deleted_job_ids=result.deleted_job_ids,
         failed_job_ids=result.failed_job_ids,

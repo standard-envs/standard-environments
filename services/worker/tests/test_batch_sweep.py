@@ -60,7 +60,11 @@ def _service(
         batch_events_subscription=subscription,
     )
     service._services = SimpleNamespace(
-        settings=SimpleNamespace(deployment=DEPLOYMENT),
+        settings=SimpleNamespace(
+            deployment=DEPLOYMENT,
+            runner=SimpleNamespace(environment=SimpleNamespace(value="docker")),
+        ),
+        runner=None,
         runners=runners or {},
     )
     return service
@@ -452,6 +456,7 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
     session: AsyncSession,
     held: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The five-minute deployment reconcile wakes only one held row per group."""
     service = _service(session)
@@ -471,13 +476,75 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
     client = _Client()
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
 
-    await activities.housekeeping("reconcile_remote_lanes")
+    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
     assert order == ["reconcile", "held"]
     assert client.signals == [
         job_workflow_id(held.first.job_id),
         job_workflow_id(held.alone.job_id),
     ]
+    steps = (
+        "publish",
+        "lane_rows",
+        "lane_reconcile",
+        "batch_rows",
+        "batch_list",
+        "batch_marks",
+        "cloud_run",
+        "refinements",
+        "exited",
+        "deleted",
+        "held",
+        "wake",
+    )
+    counts = "lanes=0 active=0 known=0 live=0 listed=0 due=0 deleted=0 held=2 woken=2"
+    assert re.fullmatch(_timed("reconcile_remote_lanes", "2", counts, steps), line), (
+        line
+    )
+
+
+async def test_remote_reconcile_counts_held_preparation_wakes(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Successful held-preparation wakes add to the shared pass tally."""
+    row = _ungrouped(
+        wait_reason="runner_image",
+        runner_image_workflow_id="preparation-run-1",
+        runner_image_held_at=datetime.now(UTC),
+    )
+    session.add(row)
+    await session.flush()
+    service = _service(session)
+
+    async def reconcile() -> None:
+        """Skip unrelated lane reads in this held-wake tally test."""
+
+    monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
+    monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[row.job_id]))
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+
+    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
+
+    steps = (
+        "publish",
+        "lane_rows",
+        "lane_reconcile",
+        "batch_rows",
+        "batch_list",
+        "batch_marks",
+        "cloud_run",
+        "refinements",
+        "exited",
+        "deleted",
+        "held",
+        "wake",
+    )
+    counts = "lanes=0 active=0 known=0 live=0 listed=0 due=0 deleted=0 held=1 woken=1"
+    assert re.fullmatch(_timed("reconcile_remote_lanes", "1", counts, steps), line), (
+        line
+    )
 
 
 async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure(
@@ -644,11 +711,12 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
         "batch_marks",
         "cloud_run",
         "refinements",
+        "exited",
         "deleted",
         "held",
         "wake",
     )
     counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2 deleted=0 held=0 woken=0"
-    assert re.fullmatch(
-        _timed("reconcile_remote_lanes", "None", counts, steps), line
-    ), line
+    assert re.fullmatch(_timed("reconcile_remote_lanes", "0", counts, steps), line), (
+        line
+    )

@@ -76,6 +76,7 @@ LaneStep = Literal[
     "batch_marks",
     "cloud_run",
     "refinements",
+    "exited",
     "deleted",
     "held",
     "wake",

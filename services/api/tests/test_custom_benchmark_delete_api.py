@@ -5,8 +5,10 @@ them as production writes them (services/run_groups.py)."""
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -820,43 +822,80 @@ async def test_saved_comparisons_block_benchmark_deletion_before_purge(
 async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
     client, session, users, api_app
 ) -> None:
-    """A deleted benchmark signals each cascaded active Task QA generation afterward."""
+    """Cascaded active Task QA wakes overlap after their benchmark is deleted."""
     from ge_api.db.tables.task_qa import TaskQaSession
 
     benchmark, _ = await rounds._benchmark(session, count=1)
-    chat = TaskQaSession(
-        owner_id=OWNER,
-        benchmark_id=benchmark.benchmark_id,
-        plugin_version="1",
-        model="fixture",
-        status="running",
-        generation=2,
-        execution="projects/p/locations/l/jobs/ge-task-qa/executions/e1",
-    )
-    session.add(chat)
+    chats = [
+        TaskQaSession(
+            owner_id=OWNER,
+            benchmark_id=benchmark.benchmark_id,
+            plugin_version="1",
+            model="fixture",
+            status="running",
+            generation=generation,
+            execution=f"projects/p/locations/l/jobs/ge-task-qa/executions/e{generation}",
+        )
+        for generation in range(2, 6)
+    ]
+    session.add_all(chats)
     await session.commit()
-    workflow_id = f"task-qa/{chat.session_id}/{chat.generation}"
     woken: list[str] = []
+    active = peak = 0
+    first_started: float | None = None
+    last_finished: float | None = None
+    session_lock = asyncio.Lock()
 
     async def wake(*, workflow_id: str) -> None:
-        """Check the FK cascade completed before its generation receives the wake."""
-        assert (
-            await session.scalar(
-                sa.select(TaskQaSession.session_id).where(
-                    TaskQaSession.session_id == chat.session_id
+        """Model a 50 ms workflow wake while measuring overlap."""
+        nonlocal active, peak, first_started, last_finished
+        session_id = UUID(workflow_id.split("/")[1])
+        async with session_lock:
+            assert (
+                await session.scalar(
+                    sa.select(TaskQaSession.session_id).where(
+                        TaskQaSession.session_id == session_id
+                    )
                 )
+                is None
             )
-            is None
-        )
+        active += 1
+        peak = max(peak, active)
+        first_started = first_started or time.perf_counter()
+        try:
+            await asyncio.sleep(0.05)
+        finally:
+            last_finished = time.perf_counter()
+            active -= 1
         woken.append(workflow_id)
 
     api_app.state.workflow_waker = wake
     preview = await _preview(client, benchmark)
+    started = time.perf_counter()
     confirm = await _confirm(client, benchmark, preview.json()["preview_token"])
+    request_ms = (time.perf_counter() - started) * 1000
 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["outcome"] == "deleted"
-    assert woken == [workflow_id]
+    assert first_started is not None and last_finished is not None
+    elapsed_ms = (last_finished - first_started) * 1000
+    print(
+        f"benchmark_delete_request_ms={request_ms:.1f} "
+        f"wake_window_ms={elapsed_ms:.1f} peak_inflight={peak} items=4 delay_ms=50"
+    )
+    assert set(woken) == {
+        f"task-qa/{chat.session_id}/{chat.generation}" for chat in chats
+    }
+    assert peak == len(chats)
+    assert last_finished - first_started < 0.1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).where(
+                TaskQaSession.session_id.in_([chat.session_id for chat in chats])
+            )
+        )
+        == 0
+    )
 
 
 @pytest.mark.parametrize("stage", ["preview", "confirm", "final"])

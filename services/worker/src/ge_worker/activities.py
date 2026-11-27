@@ -648,6 +648,7 @@ class JobActivities:
                         .values(**cleared)
                     )
                 await session.commit()
+        pass_count("woken", held_woken)
         return woken + held_woken
 
     async def _wake_held_preparation(
@@ -850,17 +851,23 @@ class JobActivities:
         with pass_lap("wake"):
             return woken + await self._wake(heads)
 
-    async def reconcile_remote_lanes(self) -> None:
-        """Run the deployment recovery, including deleted workflows and held heads."""
+    async def reconcile_remote_lanes(self) -> int:
+        """Run deployment recovery and return the number of workflows woken."""
         await self._service.reconcile_remote_lanes()
+        with pass_lap("exited"):
+            exited = await self._service.mark_exited_supervisors()
+        with pass_lap("wake"):
+            woken = await self._wake(exited)
         with pass_lap("deleted"):
             deleted = await self.wake_deleted_rows()
         pass_count("deleted", deleted)
+        woken += deleted
         with pass_lap("held"):
             heads = await self._service.held_heads()
         pass_count("held", len(heads))
         with pass_lap("wake"):
-            await self._wake(heads)
+            woken += await self._wake(heads)
+        return woken
 
     async def wake_deleted_rows(self) -> int:
         """Recover open plugin and Task QA workflows whose deleted row left no \

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -682,8 +683,12 @@ async def confirm_delete_analysis(
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
-    for deleted_id in deleted:
-        await wake_workflow(workflow_id=plugin_run_workflow_id(deleted_id))
+    await asyncio.gather(
+        *(
+            wake_workflow(workflow_id=plugin_run_workflow_id(deleted_id))
+            for deleted_id in deleted
+        )
+    )
     return AnalysisDeletionRead(deleted_analysis_ids=deleted)
 
 

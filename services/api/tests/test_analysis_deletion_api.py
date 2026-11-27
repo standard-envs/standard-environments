@@ -3,6 +3,8 @@ comparison built on it, follow-ups keep their report, and the files go too."""
 
 from __future__ import annotations
 
+import asyncio
+import time
 from uuid import UUID
 
 import pytest
@@ -164,6 +166,65 @@ async def test_deleted_analyses_wake_their_exact_workflows_after_commit(
         plugin_run_workflow_id(row.analysis_id),
         plugin_run_workflow_id(comparison.analysis_id),
     }
+
+
+async def test_analysis_delete_wakes_overlap_and_wait_for_one_waker_window(
+    client, session, users, api_app
+) -> None:
+    """Several committed delete wakes overlap, so their wait is one waker window."""
+    from ge_core.run_plugins import plugin_run_workflow_id
+
+    request_samples: list[float] = []
+    wake_windows: list[float] = []
+    peaks: list[int] = []
+    for _ in range(3):
+        group = await _custom_run_group(session, OWNER)
+        row = await _analysis(session, group.group_id)
+        comparisons = [await _comparison(session, row) for _ in range(3)]
+        await session.commit()
+        active = peak = 0
+        first_started: float | None = None
+        last_finished: float | None = None
+        woken: list[str] = []
+
+        async def wake(*, workflow_id: str) -> None:
+            """Model a 50 ms workflow wake while measuring overlap."""
+            nonlocal active, peak, first_started, last_finished
+            active += 1
+            peak = max(peak, active)
+            first_started = first_started or time.perf_counter()
+            try:
+                await asyncio.sleep(0.05)
+            finally:
+                last_finished = time.perf_counter()
+                active -= 1
+            woken.append(workflow_id)
+
+        api_app.state.workflow_waker = wake
+        preview = await _preview(client, row.analysis_id)
+        started = time.perf_counter()
+        confirm = await _confirm(
+            client, row.analysis_id, preview.json()["preview_token"]
+        )
+        request_samples.append((time.perf_counter() - started) * 1000)
+        peaks.append(peak)
+
+        assert confirm.status_code == 200, confirm.text
+        assert first_started is not None and last_finished is not None
+        wake_windows.append((last_finished - first_started) * 1000)
+        assert set(woken) == {
+            plugin_run_workflow_id(analysis.analysis_id)
+            for analysis in [row, *comparisons]
+        }
+        for analysis in [row, *comparisons]:
+            assert not await _exists(session, analysis.analysis_id)
+
+    print(
+        f"analysis_delete_request_ms={request_samples} "
+        f"wake_window_ms={wake_windows} peak_inflight={peaks} items=4 delay_ms=50"
+    )
+    assert peaks == [4, 4, 4]
+    assert max(wake_windows) < 100
 
 
 async def test_a_queued_analysis_is_cancelled_before_it_is_deleted(

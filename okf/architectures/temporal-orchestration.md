@@ -602,9 +602,12 @@ keeps, and every other row's line is unchanged.
   `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
   managed job), `batch_rows_ms`, `batch_list_ms` (reading the running rows' jobs by name,
   concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
-  `cloud_run_ms`, `refinements_ms`, `held` (oldest held head per run group), `woken`
-  (workflows signalled), `held_ms` and `wake_ms`. Since 2026-11-19 each lane's two reads commit before its `reconcile`
-  runs, so no database connection idles in an open transaction during its provider calls.
+  `cloud_run_ms`, `refinements_ms`, `exited_ms` (post-reap local exits when the worker
+  serves `host`), `deleted` (deleted-row workflows woken), `held` (oldest held head per run
+  group), `woken` (workflows signalled, including held-preparation wakes), `deleted_ms`,
+  `held_ms` and `wake_ms`. Since 2026-11-19 each lane's two reads commit before its
+  `reconcile` runs, so no database connection idles in an open transaction during its
+  provider calls.
 
 The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
 that raises still shows its time, and the counts show what was counted before the raise.
@@ -716,14 +719,17 @@ The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Credential rev
 identity tombstones, plugin-setting changes and role changes mark their affected live rows in
 the write transaction; their existing event witnesses cover the cases the legacy
 `mark_revoked_runs` pass rescanned. Analysis deletion and benchmark deletion signal the exact
-PluginRun or Task QA workflow after commit; the next activity read sees a missing row and ends
-that workflow. If a signal fails, the open-workflow-versus-row check in `reconcile_remote_lanes`
-signals it within five minutes. The legacy activity remains callable for an already-open
-history. Held heads are selected and woken by `reconcile_remote_lanes` every five minutes, one
-oldest row per group.
-The legacy local-exit probe remains until `zombie-fence`; production serves no local runner on
-the control plane. Batch status changes with no message are still found by the remote-lane
-reconcile (`two-vm-gcp-batch.md`, State changes arrive as events).
+PluginRun or Task QA workflows after commit, concurrently; each request waits for one wake
+window, and the benchmark-deletion service returns every cascaded Task QA workflow id to the
+custom-benchmark route. The next activity read sees a missing row and ends that workflow. If a
+signal fails, the open-workflow-versus-row check in `reconcile_remote_lanes` signals it within
+five minutes. The legacy activity remains callable for an already-open history. Held heads are
+selected and woken by `reconcile_remote_lanes` every five minutes, one oldest row per group.
+Until `zombie-fence` provides a post-reap event, that same shared reconcile's `exited` step
+marks and wakes local rows whose last runtime member was reaped; it runs only where the worker
+serves both `control` and `host`. Production serves no local runner on the control plane. Batch
+status changes with no message are still found by the remote-lane reconcile
+(`two-vm-gcp-batch.md`, State changes arrive as events).
 
 Four writes that end a person's or credential's access set `look_at` on the live rows each
 reaches that this stack owns (`deployment`), in the write's own transaction

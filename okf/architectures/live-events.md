@@ -1179,15 +1179,14 @@ authorization and durable evidence rules.
    mismatches or lost membership close without permanently consuming the bare PID, and
    `OSError` / `PermissionError` on failed arming or restricted `/proc` propagates for
    failure-retry recovery; a worker without `host` scope keeps no local runner, so the
-   `exited` step below runs only in a worker serving both `host` and `control`. Because
-   only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group `INACTIVE`
-   and the last member's exit event fires while that member is still an unreaped zombie,
-   the legacy `sweep_batch_status` activity retains its `exited` step
-   (`JobService.mark_exited_supervisors`) for an already-open history until ticket
-   `zombie-fence` provides the post-reap event. Since 2026-11-27 no registry row starts
-   that 10 s sweep; production serves no local runner on its control plane. A row whose
-   runtime is still live under an armed waiter is woken again by the legacy status pass,
-   because its status pass sets no `due_at`.
+   shared reconcile's `exited` step runs only in a worker serving both `host` and `control`.
+   Because only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group
+   `INACTIVE` and the last member's exit event fires while that member is still an unreaped
+   zombie, `reconcile_remote_lanes` retains `JobService.mark_exited_supervisors` until ticket
+   `zombie-fence` provides the post-reap event. The legacy `sweep_batch_status` history keeps
+   its old step, but no registry row starts that 10 s sweep. Production serves no local runner
+   on its control plane. A row whose runtime is still live under an armed waiter is woken again
+   by the shared five-minute reconcile, because the mark sets no `due_at`.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. Removed on 2026-11-21 with the Skill2Env conversion: its local runner and runtime
     rechecked child and runtime state every 200 ms, and its vendored generator checked a
@@ -1266,9 +1265,10 @@ authorization and durable evidence rules.
   remote-lane reconcile, secret GC and harness release sync are enabled by default, while
   usage close, WorkOS identity sync, plugin-trigger renewal and review-runner relaunch need
   their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27: access
-  revocations use their write's `look_at` event, delete routes wake exact workflows after
-  commit, and the 5 min remote-lane reconcile recovers a failed delete wake and wakes held group
-  heads. A failed wake may take up to five minutes to recover.
+  revocations use their write's `look_at` event, analysis and custom-benchmark delete routes
+  wake every exact workflow concurrently after commit, and the 5 min remote-lane reconcile
+  recovers a failed delete wake and wakes held group heads. A failed wake may take up to five
+  minutes to recover.
   `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
   stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
   (`wake_dispatcher` starts one).

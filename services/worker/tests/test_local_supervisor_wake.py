@@ -101,6 +101,37 @@ async def test_the_sweep_wakes_only_rows_whose_supervisor_exited(
     assert await _look_at(session, running.job_id) is None
 
 
+async def test_reconcile_marks_a_reaped_local_runtime_for_the_dispatcher(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shared reconcile keeps the post-reap wake until zombie-fence exists."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    row = _running()
+    session.add(row)
+    await session.flush()
+    runner.job_dir(row.job_id).mkdir(parents=True)
+    (runner.job_dir(row.job_id) / "exit_code").write_text("0\n")
+    service = _service(session, runner)
+    monkeypatch.setattr(service, "reconcile_remote_lanes", AsyncMock())
+    monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[]))
+    activities = JobActivities(
+        service, SimpleNamespace(), TemporalSettings(), host_queue=None
+    )
+    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
+    woken: list[UUID] = []
+
+    async def record_wake(ids: list[UUID]) -> int:
+        """Keep the wake out of Temporal so the committed mark remains inspectable."""
+        woken.extend(ids)
+        return len(ids)
+
+    monkeypatch.setattr(activities, "_wake", record_wake)
+    await activities.reconcile_remote_lanes()
+
+    assert await _look_at(session, row.job_id) is not None
+    assert woken == [row.job_id]
+
+
 async def test_the_sweep_wakes_a_row_whose_supervisor_died_with_no_exit_code(
     session: AsyncSession, tmp_path: Path
 ) -> None:
