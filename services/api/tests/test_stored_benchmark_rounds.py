@@ -429,7 +429,7 @@ async def test_a_task_filtered_comparison_with_no_run_list_skips_a_disjoint_run(
                 "legacy": True,
                 "task_version_from": 1,
                 "task_version_to": 1,
-                "harness_versions": {"codex": ["1.0.0"]},
+                "harness_versions": {},
                 "task_versions": "combine",
                 "harnesses": "combine",
                 "harness_version_mode": "combine",
