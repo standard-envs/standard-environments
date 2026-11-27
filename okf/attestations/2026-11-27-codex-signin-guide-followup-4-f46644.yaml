@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/codex-signin-guide-followup-4"
+  at: "2026-11-27T23:02:23.734517Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the seed-media paragraph against test_published_guides_serve_every_checked_in_media_file: it now expects mimetypes.MimeTypes().guess_type(name) for each SEED_MEDIA file, not SEED_MEDIA_TYPES, and picks the video or image route from that; checked the built-in table matches all six SEED_MEDIA_TYPES suffixes on Python 3.13.12."

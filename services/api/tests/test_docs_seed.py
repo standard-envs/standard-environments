@@ -1,6 +1,7 @@
 """Private, idempotent import of checked-in documentation guides."""
 
 import json
+import mimetypes
 from pathlib import Path
 
 import pytest
@@ -28,16 +29,18 @@ def authenticated_requests_only(api_app, monkeypatch):
 
 
 async def test_published_guides_serve_every_checked_in_media_file(client, users):
-    """Each file under docs_seed/media reaches readers once its guide publishes, a video
-    from the video route and an image from the image route."""
-    media = [p for p in sorted(SEED_MEDIA.iterdir()) if p.suffix in SEED_MEDIA_TYPES]
-    assert media
+    """Every docs_seed/media file reaches readers once its guide publishes, typed as
+    Python's own table types its suffix, so a mislabeled `SEED_MEDIA_TYPES` fails."""
+    table = mimetypes.MimeTypes()  # Python's built-in table, not the host's MIME files
+    kinds = {
+        path: str(table.guess_type(path.name)[0])
+        for path in sorted(SEED_MEDIA.iterdir())
+        if path.suffix in SEED_MEDIA_TYPES
+    }
+    assert kinds
     urls = {
-        path: f"/docs/{route}/{path.stem}"
-        for path in media
-        for route in [
-            "videos" if SEED_MEDIA_TYPES[path.suffix].startswith("video/") else "images"
-        ]
+        path: f"/docs/{'videos' if kind.startswith('video/') else 'images'}/{path.stem}"
+        for path, kind in kinds.items()
     }
     for url in urls.values():
         assert (await client.get(url, headers=READER)).status_code == 404
@@ -45,7 +48,7 @@ async def test_published_guides_serve_every_checked_in_media_file(client, users)
     for path, url in urls.items():
         served = await client.get(url, headers=READER)
         assert served.status_code == 200, path.name
-        assert served.headers["content-type"] == SEED_MEDIA_TYPES[path.suffix]
+        assert served.headers["content-type"] == kinds[path]
         assert served.content == path.read_bytes()
 
 

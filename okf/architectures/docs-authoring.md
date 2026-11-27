@@ -211,7 +211,9 @@ the guide validates on any installation; media with neither a row nor a checked-
 refused with its digest. The Benchmarks guide's Start a campaign section carries the How It Starts
 video this way, right after its first paragraph. `test_docs_seed.py` publishes the guides and
 fetches every checked-in media file, each video from the video route and each image from the
-image route, so an edit to any of them runs a test that serves it.
+image route, so an edit to any of them runs a test that serves it. It expects the content type
+Python's built-in MIME table gives the file's suffix, not the importer's `SEED_MEDIA_TYPES`, so a
+mislabeled type fails.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that
 guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is
