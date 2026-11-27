@@ -454,7 +454,7 @@ function modelRowsResponses(audience: "custom" | "public" = "custom") {
 /** Switch the real reader to the named Model surface with an open live stream. */
 async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
   installFakeEventSource();
-  onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => vi.unstubAllGlobals());
+  onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => { vi.unstubAllGlobals(); });
   remember(kind, "models");
   window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? `&leaderboard_models_audience=${subject === PUBLIC_DEFINITION ? "public" : "custom"}` : ""}`);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
