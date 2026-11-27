@@ -190,6 +190,8 @@ async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(h=h, runner=h.runner, old=old, fresh=fresh)
 
 
+# Review finding (no service-level status-only case) shown invalid: `mark_batch_looks`
+# leaves the call to `batch_look`, whose test_gcp_batch_events.py test holds that case.
 async def test_the_sweep_reads_no_batch_job(
     session: AsyncSession, batch: SimpleNamespace
 ) -> None:

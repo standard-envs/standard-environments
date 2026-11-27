@@ -1074,7 +1074,9 @@ Schedules). Until 2026-11-27 the batch status sweep also ran this look every 10 
 `GetJob` per running row, and production made 41,607 `GetJob` calls in the 24 h to 01:10Z
 that day. Batch publishes only state changes, so a status event that leaves the state
 unchanged (`QUOTA_CHECK`, or `RESOURCE_POOL_EXHAUSTED` on a lane without reserve-first) is
-now found up to 300 s after it happens instead of 10 s. In the 30 days to that date, none of
+now found up to 300 s after it happens instead of 10 s. A stack with no
+`batch_events_subscription` (a laptop; the setting is production-only) finds every Batch
+change at the reconcile, live state moves included. In the 30 days to that date, none of
 10,151 agent phases was recreated for quota, and create to running took p99 95 s. The lists
 these reads replace took seconds
 whatever they returned. On 2026-11-17, with 10 jobs live, listing the 8,451 kept jobs took up

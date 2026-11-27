@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched for sweep_batch_status, batch status sweep, mark_batch_looks, batch_look, GetJob, reconcile, poll_interval and status event; none appears, so nothing in it describes the Batch look. The note was not reread."
   details: "Named because temporal-orchestration.md's sweep counters and sweep paragraph changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T02:02:49.456244Z"
+  kind: reread
+  status: pass
+  method: "Reread the State changes arrive as events paragraph after adding the no-subscription sentence, against the batch_events_subscription row in deployment_switches.py (PROD_ONLY) and mark_batch_looks in service.py. The rest of the note was not reread."
+  details: "Says a stack with no batch_events_subscription finds every Batch change at the reconcile."
