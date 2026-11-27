@@ -17,6 +17,7 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
+from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
 from ge_core.gcp_batch.gpus import (
     DEFAULT_GPU_TYPES,
     GPU_OFFERINGS,
@@ -33,6 +34,7 @@ from ge_core.metering.payer import (
     PLATFORM_FAILURE_REASONS,
     Payer,
 )
+from ge_core.models.credential import PROVIDER_DISPLAY_NAMES
 from ge_core.ports.identity import ADMIN_ROLES, Role
 from ge_core.run_plugins import load_plugins, plugins_root
 
@@ -53,6 +55,39 @@ def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
     kept = text["settings-credentials-how-secrets-are-kept-p"]
     assert "no page shows one again" in kept
     assert "no page or API returns one" not in kept
+
+
+def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
+    """Each refreshed sign-in comes from its own login (ADR-0008), and where the guide
+    shows that login's home, the row names the auth.json written there."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
+    shown = "\n".join(
+        _inline(b["content"])
+        for b in walk_blocks(guide["blocks"])
+        if b["type"] == "codeBlock"
+    )
+    table = next(
+        b
+        for b in guide["blocks"]
+        if b["id"] == "settings-credentials-add-a-credential-table"
+    )
+    rows = [
+        ["".join(item["text"] for item in cell["content"]) for cell in row["cells"]]
+        for row in table["content"]["rows"]
+    ]
+    homes_checked = 0
+    for provider, _kind in SUBSCRIPTION_REFRESH:
+        label = PROVIDER_DISPLAY_NAMES[provider]
+        (where,) = [cells[1] for cells in rows if cells[0].startswith(f"{label} ")]
+        named = re.fullmatch(r"(\S+) from a separate (\w+) login", where)
+        assert named, (label, where)
+        path, cli = named.groups()
+        for home in set(
+            re.findall(rf'{cli.upper()}_HOME="\$HOME/([^"]+)" {cli} ', shown)
+        ):
+            homes_checked += 1
+            assert path == f"~/{home}/auth.json", (label, path, home)
+    assert homes_checked
 
 
 # Review finding shown invalid (tautological): this guards the guide text In-app

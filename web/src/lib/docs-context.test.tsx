@@ -932,9 +932,10 @@ it("opens a collapsed details disclosure when revealing harnesses-integration an
 
 /** Every checked-in guide with the passages it binds to app targets. */
 function seededGuides() {
-  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
-  const paths = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as string[];
-  return paths.map(/** Load one seeded guide. */ (entry) => JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as {
+  // Naming the folder as `docs_seed/` lets the pre-push hook select this test for a guide edit.
+  const seedDir = resolve(process.cwd(), "../services/api/src/ge_api/docs_seed/");
+  const paths = JSON.parse(readFileSync(resolve(seedDir, "../docs_seed.json"), "utf8")) as string[];
+  return paths.map(/** Load one seeded guide. */ (entry) => JSON.parse(readFileSync(resolve(seedDir, "..", entry), "utf8")) as {
     slug: string;
     blocks: Array<{ id: string; type: string }>;
     targets?: Array<{ key: string; block_id: string | null }>;

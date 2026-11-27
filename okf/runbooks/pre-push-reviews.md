@@ -302,7 +302,11 @@ names a changed file outside `web/`. A test names a file by its path (`services/
 or by the path an import uses, which leaves off a script's extension and an index file's name
 (`services/zero/src/queries` for `queries.ts`). A name that goes on as a word, a `/` or a `-`
 (`queries-extra`) is not a match, but one that goes on after a dot (`queries.tsx`, `queries.test.ts`)
-is, which only runs one more test. They run on their own, with no lint of files nobody changed, and
+is, which only runs one more test. Since 2026-11-26 a test that names a changed file's folder with a
+trailing slash (`services/api/src/ge_api/docs_seed/`, read whole by the guide checks in
+`docs-code.test.ts` and `docs-context.test.tsx`) is also selected; naming another file in that folder
+is not a match, and a comment that ends a line on a folder path selects its test too, which only runs
+one more test. They run on their own, with no lint of files nobody changed, and
 the hook prints them as `web tests naming a changed file`. Each pushed tree's web tests are read
 when that tree is scanned, and no snapshot is kept from one tree to the next. A full web run already
 includes them. A web test that reaches a changed file only through another module it imports is not

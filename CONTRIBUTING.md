@@ -272,7 +272,8 @@ in the root or web environment files.
 For Codex subscriptions, use a separate CLI home for the platform login:
 
 ```bash
-CODEX_HOME="$HOME/.codex-platform" codex login
+mkdir -p -m 700 "$HOME/.codex-platform"
+CODEX_HOME="$HOME/.codex-platform" codex -c 'cli_auth_credentials_store="file"' login
 ```
 
 Import that home's `auth.json` in Settings. Keep the laptop CLI in its usual

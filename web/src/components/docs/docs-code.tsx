@@ -37,9 +37,15 @@ export function docsTerminalLines(body: string): TerminalLine[] {
   });
 }
 
-/** The text a reader pastes: commands without prompts for a terminal, else the code. */
-function copyableText(body: string, terminal: boolean): string {
-  if (!terminal) return body;
+/** Tell whether a code window is a terminal: untitled, in a shell language. */
+function terminalWindow(title: string | undefined, language: unknown): boolean {
+  return !title && codeLanguage(language)?.chrome === "terminal";
+}
+
+/** The text Copy pastes for a stored code block: a terminal's commands without prompts, else the code. */
+export function docsCopyText(source: string, language: unknown): string {
+  const { title, body } = docsCodeParts(source);
+  if (!terminalWindow(title, language)) return body;
   return docsTerminalLines(body).filter(/** Keep non-empty commands. */ (line) => line.kind === "command" && line.text).map(/** Drop the prompt. */ (line) => line.text.replace(/^\$ /, "")).join("\n");
 }
 
@@ -68,14 +74,14 @@ function TerminalBody({ body }: { body: string }) {
 /** A dark terminal or file window around one stored code block. */
 export function DocsCode({ blockId, source, language, header }: { blockId: string; source: string; language: unknown; header?: ReactNode }) {
   const { title, titleLine, body } = docsCodeParts(source);
-  const terminal = !title && codeLanguage(language)?.chrome === "terminal";
+  const terminal = terminalWindow(title, language);
   const label = docsCodeLabel(source, language);
   const highlighted = useMemo(/** Color a file's code once per change. */ () => terminal ? null : highlightCode(body, language), [body, language, terminal]);
   return <figure aria-label={label} className={styles.window} data-chrome={terminal ? "terminal" : "file"}>
     <div className={styles.bar}>
       {terminal && <span aria-hidden="true" className={styles.lights}><i /><i /><i /></span>}
       {header ?? <span className={styles.title}>{title ?? label}</span>}
-      <CopyButton text={copyableText(body, terminal)} />
+      <CopyButton text={docsCopyText(source, language)} />
     </div>
     <pre className={styles.pre}><code data-doc-block-content={blockId} className={styles.code}><span hidden>{titleLine}</span>{terminal ? <TerminalBody body={body} /> : highlighted === null ? <span>{body}</span> : <span dangerouslySetInnerHTML={{ __html: highlighted }} />}</code></pre>
   </figure>;
