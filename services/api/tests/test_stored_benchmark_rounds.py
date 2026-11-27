@@ -49,6 +49,7 @@ from ge_api.services import analyze_parts
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.analyze_stats import (
     mark_family_boards,
+    mark_saved_groups,
     rebuild_benchmark,
 )
 from ge_api.services.custom_benchmark_run_scores import (
@@ -304,17 +305,6 @@ async def _save_comparisons(session, benchmark, definitions: list[dict]) -> None
     await session.flush()
 
 
-def _placeholder(benchmark, comparison_id: UUID) -> AnalyzeGroupStats:
-    """A held board with empty runs, the row a mark lands on before refresh."""
-    return AnalyzeGroupStats(
-        benchmark_id=benchmark.benchmark_id,
-        group_id=comparison_id,
-        partition_id="",
-        trial_ids=[],
-        run_group_ids=[],
-    )
-
-
 async def test_a_held_mark_keeps_stored_rounds_updating(client, session, users) -> None:
     """An empty queue plus a held mark keeps stored rounds updating, and the rows
     stay the stored page."""
@@ -353,9 +343,7 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
             _covers(quiet_id, "Quiet", second.group_id),
         ],
     )
-    session.add_all(
-        [_placeholder(benchmark, loud_id), _placeholder(benchmark, quiet_id)]
-    )
+    await mark_saved_groups(session, benchmark, {loud_id, quiet_id})
     await session.flush()
     benchmark_id = benchmark.benchmark_id
     first_id, second_id = first.group_id, second.group_id
@@ -363,6 +351,9 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     page = SimpleNamespace(benchmark_id=benchmark_id)
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
+    # Review finding (the blank-partition lookup fails) shown invalid: neither
+    # comparison lists a task, so the pass finds both unavailable (`group_unavailable`)
+    # and each keeps its blank partition row.
     found = (
         await session.execute(
             sa.select(
@@ -441,16 +432,14 @@ async def test_a_task_filtered_comparison_with_no_run_list_skips_a_disjoint_run(
                 "legacy": True,
                 "task_version_from": 1,
                 "task_version_to": 1,
-                "harness_versions": {"codex": ["1.0.0"]},
+                "harness_versions": {},
                 "task_versions": "combine",
                 "harnesses": "combine",
                 "harness_version_mode": "combine",
             },
         ],
     )
-    session.add_all(
-        [_placeholder(benchmark, narrow_id), _placeholder(benchmark, legacy_id)]
-    )
+    await mark_saved_groups(session, benchmark, {narrow_id, legacy_id})
     await session.flush()
     benchmark_id = benchmark.benchmark_id
     overlap_id, disjoint_id = overlap.group_id, disjoint.group_id
@@ -472,7 +461,6 @@ async def test_a_task_filtered_comparison_with_no_run_list_skips_a_disjoint_run(
                 sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.board_id).where(
                     AnalyzeGroupStats.benchmark_id == benchmark_id,
                     AnalyzeGroupStats.group_id.in_([narrow_id, legacy_id]),
-                    AnalyzeGroupStats.partition_id == "",
                 )
             )
         ).all()
