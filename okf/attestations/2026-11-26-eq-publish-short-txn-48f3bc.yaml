@@ -123,3 +123,40 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:37.923868Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 follow-up (PR 2850): re-read the legacy-label sentence (line 483) against task_taxonomy.resolve_taxonomy, now a one-request call of resolve_taxonomies, and resolve_taxonomies itself. The rest of the note was not re-read."
+  details: "Legacy labels have one writer, resolve_taxonomies; resolve_taxonomy calls it for one task."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:38.852831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through custom-benchmarks.md, whose line 483 now names resolve_taxonomies as the one legacy-label writer. Searched each for resolve_taxonom, legacy label and task_taxonomy: analyze-board and benchmark-builder have none; randombench README line 57 names task_taxonomy_assignments, the registry table, not the legacy writer. Notes not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:38.852831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through custom-benchmarks.md, whose line 483 now names resolve_taxonomies as the one legacy-label writer. Searched each for resolve_taxonom, legacy label and task_taxonomy: analyze-board and benchmark-builder have none; randombench README line 57 names task_taxonomy_assignments, the registry table, not the legacy writer. Notes not re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:38.852831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through custom-benchmarks.md, whose line 483 now names resolve_taxonomies as the one legacy-label writer. Searched each for resolve_taxonom, legacy label and task_taxonomy: analyze-board and benchmark-builder have none; randombench README line 57 names task_taxonomy_assignments, the registry table, not the legacy writer. Notes not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:39.814255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because bundles.py changed; this change adds a 2-line comment above index_prepared_bundles and no code. Searched each for index_prepared_bundle: security-threat-model cites the supersede block by name, and task-orgs line 68 already calls index_prepared_bundle the one-bundle call of index_prepared_bundles. Notes not re-read."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:39.814255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because bundles.py changed; this change adds a 2-line comment above index_prepared_bundles and no code. Searched each for index_prepared_bundle: security-threat-model cites the supersede block by name, and task-orgs line 68 already calls index_prepared_bundle the one-bundle call of index_prepared_bundles. Notes not re-read."

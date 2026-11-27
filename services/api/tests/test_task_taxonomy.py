@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from ge_api.db.tables import TaskTaxonomySuggestion, TaskTaxonomyTerm
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
+    ResolvedTaxonomy,
     TaxonomyCandidate,
+    TaxonomySuggestionDecision,
     extract_taxonomy,
     normalize_taxonomy_key,
     resolve_taxonomies,
@@ -472,9 +474,11 @@ def _requests() -> list[tuple[ExtractedTaxonomy, str | None, str | None]]:
     ]
 
 
-async def test_a_batch_resolves_as_one_call_per_request_does(session, users) -> None:
-    """`resolve_taxonomies` answers each request as `resolve_taxonomy` called on it in
-    turn does, terms it creates included."""
+async def test_a_batch_resolves_and_stores_each_request_in_order(
+    session, users
+) -> None:
+    """Exact, aliased, near-miss and new labels resolve in request order (a term made
+    for one request serves the next), and the batch stores its terms and suggestion."""
     session.add_all(
         [
             TaskTaxonomyTerm(
@@ -495,25 +499,58 @@ async def test_a_batch_resolves_as_one_call_per_request_does(session, users) -> 
         canonical_label="Investigation",
         created_by=users["admin"],
     )
-    one_by_one = await session.begin_nested()
-    expected = [
-        await resolve_taxonomy(
-            session,
-            extracted,
-            catalog_dataset_id=dataset,
-            source_task_id=source,
-            persist=True,
-        )
-        for extracted, dataset, source in _requests()
-    ]
-    await one_by_one.rollback()
 
-    assert await resolve_taxonomies(session, _requests(), persist=True) == expected
-    assert [item.domain for item in expected] == [
-        "Finance",
-        "financee",  # A new term keeps the raw spelling `_requests` feeds in.
-        "Data Ops",
-        "Data Ops",
+    resolved = await resolve_taxonomies(session, _requests(), persist=True)
+
+    near = TaxonomySuggestionDecision(
+        kind="domain",
+        raw_value="financee",
+        normalized_value="financee",
+        proposed_key="finance",
+        proposed_label="Finance",
+        reason="sequence_similarity:0.93",
+        source="task.metadata.domain",
+    )
+    assert resolved == [
+        ResolvedTaxonomy("Finance", "Investigation", ()),
+        ResolvedTaxonomy("financee", None, (near,)),  # A new term keeps its spelling.
+        ResolvedTaxonomy("Data Ops", "Investigation", ()),
+        ResolvedTaxonomy("Data Ops", None, ()),
+    ]
+    terms = await session.execute(
+        sa.select(
+            TaskTaxonomyTerm.kind,
+            TaskTaxonomyTerm.normalized_key,
+            TaskTaxonomyTerm.canonical_label,
+        ).order_by(TaskTaxonomyTerm.kind, TaskTaxonomyTerm.normalized_key)
+    )
+    assert [tuple(row) for row in terms] == [
+        ("category", "investigation", "Investigation"),
+        ("domain", "data ops", "Data Ops"),
+        ("domain", "finance", "Finance"),
+        ("domain", "financee", "financee"),
+    ]
+    suggestions = await session.execute(
+        sa.select(
+            TaskTaxonomySuggestion.kind,
+            TaskTaxonomySuggestion.catalog_dataset_id,
+            TaskTaxonomySuggestion.source_task_id,
+            TaskTaxonomySuggestion.raw_value,
+            TaskTaxonomySuggestion.normalized_value,
+            TaskTaxonomySuggestion.proposed_key,
+            TaskTaxonomySuggestion.reason,
+        )
+    )
+    assert [tuple(row) for row in suggestions] == [
+        (
+            "domain",
+            "dataset/one",
+            "task-1",
+            "financee",
+            "financee",
+            "finance",
+            "sequence_similarity:0.93",
+        )
     ]
 
 

@@ -720,6 +720,8 @@ def _named(
     )
 
 
+# The one indexer, which `index_prepared_bundle` calls with one bundle; moving it out
+# would give #2850 a second purpose, and its PR body gives the size reason (Git rule 3).
 async def index_prepared_bundles(
     session: AsyncSession,
     principal: Principal,

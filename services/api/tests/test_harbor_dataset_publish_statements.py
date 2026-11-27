@@ -17,8 +17,9 @@ from harbor_dataset_test_support import (
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import Org, TaskTaxonomyTerm
+from ge_api.db.tables import Org, Task, TaskTaxonomyTerm
 from ge_api.services import harbor_dataset_publish as publishing
 from ge_core.task_taxonomy import (
     OPENROUTER_JEV_MODEL,
@@ -113,9 +114,30 @@ async def _publish(
     assert result.status == "accepted", [item.code for item in result.diagnostics]
 
 
-async def _statements(session: AsyncSession, admin: str, root: Path, count: int) -> int:
+async def _links(session: AsyncSession) -> list[tuple[Any, ...]]:
+    """Each fixture task version as (org, name, version) beside the org, name and
+    version of the row that supersedes it, or three Nones."""
+    successor = aliased(Task)
+    rows = await session.execute(
+        sa.select(
+            Task.org,
+            Task.name,
+            Task.version,
+            successor.org,
+            successor.name,
+            successor.version,
+        )
+        .outerjoin(successor, successor.task_id == Task.superseded_by_task_id)
+        .where(Task.org.in_(ORGS))
+    )
+    return sorted(tuple(row) for row in rows)
+
+
+async def _statements(
+    session: AsyncSession, admin: str, root: Path, count: int
+) -> tuple[int, list[tuple[Any, ...]]]:
     """The statements a publish of a `count`-task dataset and then of its revision 2
-    send, rolled back afterwards so each count starts from the same rows."""
+    send, and the version links they leave, rolled back so each count starts afresh."""
     sent: list[str] = []
 
     def note(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001
@@ -132,10 +154,12 @@ async def _statements(session: AsyncSession, admin: str, root: Path, count: int)
         await _publish(session, admin, root / "1", count, 1)
         # Version 2 of the changed half reaches `_supersede`; the rest keep a digest.
         await _publish(session, admin, root / "2", count, 2)
+        statements = len(sent)
+        links = await _links(session)
     finally:
         sa.event.remove(connection, "before_cursor_execute", note)
         await savepoint.rollback()
-    return len(sent)
+    return statements, links
 
 
 async def test_six_tasks_publish_in_as_many_statements_as_two(
@@ -164,8 +188,21 @@ async def test_six_tasks_publish_in_as_many_statements_as_two(
         )
         .on_conflict_do_nothing()
     )
-    counts = [
+    runs = [
         await _statements(session, users["admin"], tmp_path / str(index), count)
         for index, count in enumerate((2, 6, 2))
     ]
-    assert counts[1] == counts[2], counts
+    assert runs[1][0] == runs[2][0], [statements for statements, _ in runs]
+    # Even members changed, so each v1 points at its own v2; odd ones kept their digest.
+    none = (None, None, None)
+    assert runs[1][1] == [
+        ("fixture", "minimal-no-app", 1, "fixture", "minimal-no-app", 2),
+        ("fixture", "minimal-no-app", 2, *none),
+        ("fixture", "minimal-no-app-4", 1, *none),
+        ("fixture-b", "minimal-no-app-2", 1, *none),
+        ("fixture-b", "minimal-no-app-5", 1, "fixture-b", "minimal-no-app-5", 2),
+        ("fixture-b", "minimal-no-app-5", 2, *none),
+        ("fixture-c", "minimal-no-app-3", 1, "fixture-c", "minimal-no-app-3", 2),
+        ("fixture-c", "minimal-no-app-3", 2, *none),
+        ("fixture-c", "minimal-no-app-6", 1, *none),
+    ]

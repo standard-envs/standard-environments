@@ -168,90 +168,12 @@ async def resolve_taxonomy(
     source_task_id: str | None,
     persist: bool,
 ) -> ResolvedTaxonomy:
-    """Resolve exact terms and aliases while keeping near matches separate."""
-    values: dict[TaxonomyKind, str | None] = {"domain": None, "category": None}
-    suggestions: list[TaxonomySuggestionDecision] = []
-
-    for kind in _KINDS:
-        candidate = cast(TaxonomyCandidate | None, getattr(extracted, kind))
-        if candidate is None:
-            continue
-        normalized = normalize_taxonomy_key(candidate.raw_value)
-        if not normalized:
-            continue
-
-        terms = list(
-            await session.scalars(
-                sa.select(TaskTaxonomyTerm)
-                .where(TaskTaxonomyTerm.kind == kind)
-                .order_by(TaskTaxonomyTerm.normalized_key)
-            )
-        )
-        by_key = {term.normalized_key: term for term in terms}
-        exact = by_key.get(normalized)
-        if exact is not None:
-            values[kind] = exact.canonical_label
-            continue
-
-        alias = await session.scalar(
-            sa.select(TaskTaxonomyAlias).where(
-                TaskTaxonomyAlias.kind == kind,
-                TaskTaxonomyAlias.normalized_alias == normalized,
-            )
-        )
-        if alias is not None:
-            target = by_key.get(alias.canonical_key)
-            if target is None:  # pragma: no cover -- protected by the composite FK
-                target = await session.get(
-                    TaskTaxonomyTerm, (kind, alias.canonical_key)
-                )
-            if target is not None:
-                values[kind] = target.canonical_label
-                continue
-
-        canonical_label = _canonical_label(candidate.raw_value)
-        values[kind] = canonical_label
-        close_terms = _close_terms(normalized, terms)
-
-        if persist:
-            session.add(
-                TaskTaxonomyTerm(
-                    kind=kind,
-                    normalized_key=normalized,
-                    canonical_label=canonical_label,
-                )
-            )
-            await session.flush()
-
-        for ratio, term in close_terms:
-            decision = _suggestion(kind, candidate, normalized, ratio, term)
-            suggestions.append(decision)
-            if (
-                persist
-                and catalog_dataset_id is not None
-                and source_task_id is not None
-            ):
-                await session.execute(
-                    pg_insert(TaskTaxonomySuggestion)
-                    .values(
-                        kind=kind,
-                        catalog_dataset_id=catalog_dataset_id,
-                        source_task_id=source_task_id,
-                        raw_value=candidate.raw_value,
-                        normalized_value=normalized,
-                        proposed_key=term.normalized_key,
-                        reason=decision.reason,
-                    )
-                    .on_conflict_do_nothing(constraint="uq_taxonomy_suggestion")
-                )
-
-    if persist:
-        await session.flush()
-    return ResolvedTaxonomy(
-        domain=values["domain"],
-        category=values["category"],
-        suggestions=tuple(suggestions),
+    """Resolve exact terms and aliases, keeping near matches separate, by calling
+    `resolve_taxonomies` with one request, so review, backfill and publish agree."""
+    [resolved] = await resolve_taxonomies(
+        session, [(extracted, catalog_dataset_id, source_task_id)], persist=persist
     )
+    return resolved
 
 
 def _close_terms(
@@ -292,8 +214,8 @@ async def resolve_taxonomies(
     *,
     persist: bool,
 ) -> list[ResolvedTaxonomy]:
-    """`resolve_taxonomy` for each `(extracted, catalog_dataset_id, source_task_id)` in
-    order, reading the terms and the asked aliases once for the list."""
+    """Resolve each `(extracted, catalog_dataset_id, source_task_id)`, in request order,
+    to terms and aliases, near matches apart, reading terms and asked aliases once."""
     asked = {
         (kind, key): None
         for extracted, _, _ in requests
@@ -360,6 +282,10 @@ async def resolve_taxonomies(
                     normalized_key=normalized,
                     canonical_label=canonical_label,
                 )
+                # The insert does not look for an alias confirmed after the read.
+                # Main's `set_taxonomy_alias` already stores an alias over a term key,
+                # lookups take terms first, and production held 0 such aliases on
+                # 2026-11-27; board row taxonomy-alias-shadow fixes the rule (PR 2850).
                 kept = await session.scalar(
                     pg_insert(TaskTaxonomyTerm)
                     .values(
@@ -372,8 +298,8 @@ async def resolve_taxonomies(
                     .returning(TaskTaxonomyTerm.canonical_label)
                 )
                 if kept is None:
-                    # Another publish committed this term after the read, so it counts
-                    # as found exact, as the per-pair read would have found it.
+                    # Another transaction committed this term after the read, so it
+                    # counts as found exact, as a fresh read would find it.
                     found = await session.get(
                         TaskTaxonomyTerm, (kind, normalized), populate_existing=True
                     )
