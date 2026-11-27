@@ -58,9 +58,9 @@ from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY, rebuild_causes
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
-from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
+from ge_api.services.run_list_rows import ASK_TABLES
 from ge_api.services.score_projection import compute_family, project_family
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
@@ -835,6 +835,21 @@ async def test_a_run_start_rebuilds_only_its_chunk_before_score_projection(
         await refresh_listing(session, listing)
         timings.append((perf_counter() - start) * 1000)
     print(f"LISTING_WARM_MS {timings}", flush=True)
+    job_fields = next(
+        columns for table, _, columns in ASK_TABLES if table == "job_submissions"
+    )
+    job_columns = tuple(getattr(JobSubmission, name) for name in job_fields)
+    input_rows, job_bytes = (
+        await session.execute(
+            sa.select(
+                sa.func.count(),
+                sa.func.sum(sa.func.pg_column_size(sa.func.row(*job_columns))),
+            ).where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
+        )
+    ).one()
+    print(
+        f"FINGERPRINT_JOB_INPUT rows={input_rows} tuple_bytes={job_bytes}", flush=True
+    )
     before = await _parts(session, listing)
     job = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
@@ -869,12 +884,10 @@ async def test_a_run_start_rebuilds_only_its_chunk_before_score_projection(
     assert built == [[tasks[0].task_id]]
 
 
-async def test_a_cost_authority_backfill_queues_and_refreshes_the_public_run(
-    session, users, tmp_path
+async def test_a_cost_authority_change_rebuilds_the_public_run_without_scoring(
+    session, users
 ):
-    """A cost backfill asks the listing when only measurement authority changed."""
-    from test_cost_metrics_backfill import _trajectory
-
+    """A measured zero is visible even when only its cost authority changed."""
     listing, _, tasks, _ = await _listed(session)
     trial = await session.scalar(
         sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
@@ -882,14 +895,10 @@ async def test_a_cost_authority_backfill_queues_and_refreshes_the_public_run(
     assert trial is not None
     trial.cost_usd = 0
     trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
-    trial_dir = tmp_path / "measured-zero"
-    _trajectory(trial_dir, {"total_cost_usd": 0.0})
-    trial.trial_uri = trial_dir.as_uri()
     await session.flush()
     await _refresh(session, listing)
     before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
-    report = await backfill_cost_metrics(session, agent_name=trial.agent_name)
-    assert report.updated == 1
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
     await session.flush()
     waiting = await session.scalar(
         sa.select(sa.func.count())
@@ -899,12 +908,11 @@ async def test_a_cost_authority_backfill_queues_and_refreshes_the_public_run(
             ScoreRefreshQueue.task_name == tasks[0].name,
         )
     )
-    await drain_score_queue(session)
+    assert waiting == 0
     await refresh_listing(session, listing)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
     assert before == "Not recorded"
     assert after == "$0.00"
-    assert waiting > 0
 
 
 async def test_a_gateway_reasoning_change_rebuilds_the_public_run(session, users):

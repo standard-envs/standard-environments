@@ -1602,8 +1602,6 @@ reward map's inputs (`canonical_dataset_tasks`, `dataset_pipeline_runs`,
 from it, so a task joining a mapped dataset after it was graded is re-projected at once
 (79 such memberships existed by then); a member nobody ran queues nothing. An UPDATE appends only
 when a column the projection reads changed, so lease and progress writes add nothing. A
-trial's `cost_measurement_source` also queues its family: changing the authority of a
-zero cost can change the public run's displayed cost without changing the number. A
 `before_commit` listener on SQLAlchemy's `Session` (`ge_api/db/session.py`, calling
 `project_on_commit` -> `project_pending`) flushes pending writes, reads the families
 queued for `txid_current_if_assigned()` in one statement (matching none when no

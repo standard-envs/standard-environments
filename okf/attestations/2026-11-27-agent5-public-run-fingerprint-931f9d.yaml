@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
   details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:49:47.691808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the whole note."
+  details: "Dependency of the changed run notes; no behavior was reverified."

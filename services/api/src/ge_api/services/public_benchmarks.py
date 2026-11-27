@@ -340,8 +340,6 @@ async def _fingerprints(
         ]
         for number, chunk in chunks.items()
     }
-    job_columns = RUN_JOB_COLUMNS
-    route_columns = RUN_GATEWAY_COLUMNS
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_org,
@@ -352,8 +350,8 @@ async def _fingerprints(
             sa.func.count(),
             sa.func.sum(TrialOutcome.display_reward),
             sa.func.max(TrialOutcome.projected_at),
-            *job_columns,
-            *route_columns,
+            *RUN_JOB_COLUMNS,
+            *RUN_GATEWAY_COLUMNS,
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_array(
@@ -379,8 +377,8 @@ async def _fingerprints(
             TrialOutcome.job_id,
             JobSubmission.status,
             JobSubmission.purged_at.is_not(None),
-            *job_columns,
-            *route_columns,
+            *RUN_JOB_COLUMNS,
+            *RUN_GATEWAY_COLUMNS,
         )
     )
     for org, name, *facts in rows:
