@@ -392,8 +392,8 @@ class DatasetIngestReport:
 
     @property
     def repaired_task_ids(self) -> list[UUID]:
-        """Tasks this run linked images to: a caller that owns the commit runs
-        `revalidate_returns` on them after it."""
+        """Already-indexed tasks whose images this run checked with images enabled,
+        even when nothing was linked; the commit's owner runs `revalidate_returns`."""
         return [o.repaired_task_id for o in self.outcomes if o.repaired_task_id]
 
     @property

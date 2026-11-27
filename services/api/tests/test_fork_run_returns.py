@@ -49,6 +49,7 @@ from ge_api.db.tables import (
 from ge_api.deps import get_session
 from ge_api.services import analyze_stats, fork_run_returns
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
+from ge_api.services.custom_benchmarks import archive_custom_benchmark
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.private_versions import save_private_version
@@ -904,27 +905,27 @@ async def test_a_private_benchmarks_dropped_fork_keeps_its_runs(
 
 @pytest.mark.parametrize("closing", ["archive", "deletion"])
 async def test_a_benchmark_closed_after_the_save_keeps_the_dropped_fork_unreturned(
-    client, session, library, monkeypatch, closing
+    client, committed, monkeypatch, closing
 ) -> None:
     """A benchmark closed after the save and before the gate reads it keeps the fork's
     runs unreturned; a save on a closed benchmark answers 409 before the gate runs."""
-    fork_id = library.fork.task_id
-    benchmark_id = await _published_with(client, library.fork)
+    factory, fork = committed.factory, committed.fork
+    benchmark_id = await _published_with(client, fork)
     real_return_removed_forks = fork_run_returns.return_removed_forks
 
     async def close_then_return(session, principal, storage, benchmark, task_ids):
-        """Close the benchmark as the archive or deletion does, then return for real."""
-        closed_at = datetime.now(UTC)
-        values = (
-            {"archived_at": closed_at}
-            if closing == "archive"
-            else {"deletion_started_at": closed_at}
-        )
-        await session.execute(
-            sa.update(CustomBenchmark)
-            .where(CustomBenchmark.benchmark_id == benchmark)
-            .values(**values)
-        )
+        """Close the benchmark on its own committed session, as production does, then
+        run the real return, whose gate read now finds it closed."""
+        async with factory() as closer:
+            if closing == "archive":
+                await archive_custom_benchmark(closer, principal, benchmark)
+            else:
+                await closer.execute(
+                    sa.update(CustomBenchmark)
+                    .where(CustomBenchmark.benchmark_id == benchmark)
+                    .values(deletion_started_at=datetime.now(UTC))
+                )
+            await closer.commit()
         await real_return_removed_forks(
             session, principal, storage, benchmark, task_ids
         )
@@ -934,13 +935,16 @@ async def test_a_benchmark_closed_after_the_save_keeps_the_dropped_fork_unreturn
     )
     saved = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
-        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        json={"task_ids": [], "expected_task_ids": [str(fork.task_id)]},
         headers=as_user(CURATOR),
     )
 
     assert saved.status_code == 200, saved.text
-    assert list(await session.scalars(sa.select(TaskRunReturn.fork_task_id))) == []
-    assert await _counted(session, library.dataset) == []
+    async with factory() as fresh:
+        returned = list(await fresh.scalars(sa.select(TaskRunReturn.fork_task_id)))
+        counted = await _counted(fresh, committed.dataset)
+    assert returned == []
+    assert counted == []
 
 
 async def test_an_edited_fork_dropped_with_an_unedited_one_keeps_its_runs(
@@ -1213,7 +1217,8 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
     ]
     assert logged == [
         f"dropped tasks of benchmark {UUID(benchmark_id)} kept their runs "
-        "(the publication check failed, so forks among them are unknown): "
+        "(the publication check or fork lookup failed, so forks among them are "
+        "unknown): "
         f"{fork_id}"
     ]
 
@@ -1282,7 +1287,7 @@ async def committed(isolated_engine, api_app) -> AsyncIterator[SimpleNamespace]:
         await seed.flush()
         fork = await _fork(seed, parent)
         await seed.commit()
-    yield SimpleNamespace(factory=factory, fork=fork)
+    yield SimpleNamespace(factory=factory, fork=fork, dataset=dataset)
 
 
 async def test_a_dropped_connection_at_the_gate_still_saves_the_admin_edit(

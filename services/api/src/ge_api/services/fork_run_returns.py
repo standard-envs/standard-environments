@@ -169,9 +169,9 @@ async def return_removed_forks(
     # an admin's save may return runs.
     if not principal.is_admin:
         return
+    removed = sorted(task_ids)
     # A return publishes the fork's runs, so an edit to an unpublished, archived or
     # deleting benchmark leaves them for POST /forks/{id}/return-runs.
-    removed = sorted(task_ids)
     try:
         published = await session.scalar(
             sa.select(CustomBenchmark.benchmark_id).where(
@@ -201,8 +201,8 @@ async def return_removed_forks(
                 benchmark_id,
             )
         logger.exception(
-            "dropped tasks of benchmark %s kept their runs (the publication check "
-            "failed, so forks among them are unknown): %s",
+            "dropped tasks of benchmark %s kept their runs (the publication check or "
+            "fork lookup failed, so forks among them are unknown): %s",
             benchmark_id,
             ", ".join(str(task_id) for task_id in removed),
         )

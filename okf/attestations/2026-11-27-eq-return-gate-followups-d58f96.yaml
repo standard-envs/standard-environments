@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-return-gate-followups"
+  at: "2026-11-27T20:02:16.729307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not re-read, and nothing searched in these notes."
+  details: "No change to these notes; this branch edits custom-benchmarks.md, its ingest.py docstring, and the fork_run_returns code and tests."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-return-gate-followups"
+  at: "2026-11-27T20:02:16.729307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not re-read, and nothing searched in these notes."
+  details: "No change to these notes; this branch edits custom-benchmarks.md, its ingest.py docstring, and the fork_run_returns code and tests."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-return-gate-followups"
+  at: "2026-11-27T20:02:16.729307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not re-read, and nothing searched in these notes."
+  details: "No change to these notes; this branch edits custom-benchmarks.md, its ingest.py docstring, and the fork_run_returns code and tests."
