@@ -410,6 +410,8 @@ async def test_a_blank_row_is_retried_each_pass_and_rebuilds_on_its_own_board(
     )
     assert granted.status_code == 204, granted.text
     await session.commit()
+    # Review finding shown invalid: score_projector disables the fixture drain.
+    # The share PUT's own commit projects its single family before it returns.
     marks = await marks_of(session, [blank.board_id])
     assert blank.board_id in marks, "the grant must mark the retained blank board"
     digest, why = marks[blank.board_id]
