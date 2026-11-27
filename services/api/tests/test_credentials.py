@@ -472,9 +472,9 @@ def test_an_unreadable_codex_file_counts_as_absent(
     from ge_api.services import credential_import
 
     files = {name: tmp_path / name / "auth.json" for name in ("platform", "laptop")}
-    # The platform file holds a sign-in and no key, so the importer takes the laptop
-    # file's key: a broken laptop file read as Latin-1 would add one.
-    sign_in = json.dumps({"tokens": {"access_token": "a"}})
+    # The platform file holds a sign-in and a null key, so the importer takes the
+    # laptop file's key: a broken laptop file read as Latin-1 would add one.
+    sign_in = FAKE_CODEX_AUTH_JSON
     good = {"platform": sign_in, "laptop": '{"OPENAI_API_KEY": "sk-proj-laptop-key"}'}
     for name, path in files.items():
         if name == broken and how == "directory":
@@ -595,7 +595,7 @@ def _stub_import_command(
         ("{", None, True),
         ('{"auth_mode": "chatgpt"}', None, True),
         ('{"OPENAI_API_KEY": "sk-proj-key"}', "api_key", True),
-        ('{"tokens": {"access_token": "a"}}', "oauth_subscription", False),
+        (FAKE_CODEX_AUTH_JSON, "oauth_subscription", False),
     ],
 )
 async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_finds(
