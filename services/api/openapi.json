@@ -52420,6 +52420,7 @@
     },
     "/run-groups/{group_id}/retry": {
       "post": {
+        "description": "Retry the group's failed slots, or with `regrade` grade their kept runs again on\nthe newest version each owner may run, as the trial page's regrade does.",
         "operationId": "retryRunGroupRoute",
         "parameters": [
           {
