@@ -45,6 +45,76 @@ def _alembic_config(database_url: str) -> Config:
     return config
 
 
+def test_preference_projection_backfills_existing_parts_in_one_rewrite(
+    migrated_database: str,
+) -> None:
+    """One rewrite preserves missing, null and valued preferences on upgrade."""
+    config = _alembic_config(migrated_database)
+    command.downgrade(config, "f6b967361a4f")
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    job_id = uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO job_submissions "
+                "(job_id, kind, status, environment, harbor_job_config) "
+                "VALUES (:id, 'harbor_run', 'pending', 'docker', '{}')"
+            ),
+            {"id": job_id},
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO run_list_rows (job_id, row, submitted_at, status, "
+                "status_rank, has_reward, grouped, graded, purged, live_check, "
+                "search_text, search_fields, digest, shape) VALUES (:id, '{}', now(), "
+                "'pending', 0, false, false, false, false, false, '', '{}', '', '')"
+            ),
+            {"id": job_id},
+        )
+        for key, body in [
+            ("missing", {"trial_rewards": {}}),
+            ("null", {"human_preference": None}),
+            ("value", {"human_preference": {"leading": True}, "trial_rewards": {}}),
+        ]:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_list_parts (job_id, part, key, body) "
+                    "VALUES (:id, 'share_part', :key, CAST(:body AS jsonb))"
+                ),
+                {"id": job_id, "key": key, "body": json.dumps(body)},
+            )
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        command.upgrade(config, "head")
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+    with engine.connect() as connection:
+        rows = connection.execute(
+            sa.text(
+                "SELECT key, has_preference, preference FROM run_list_parts "
+                "WHERE job_id = :id ORDER BY key"
+            ),
+            {"id": job_id},
+        ).all()
+    engine.dispose()
+    assert rows == [
+        ("missing", False, None),
+        ("null", True, {"human_preference": None}),
+        ("value", True, {"human_preference": {"leading": True}}),
+    ]
+    additions = [
+        statement
+        for statement in statements
+        if re.search(r"ALTER TABLE\s+run_list_parts\s+ADD", statement, re.I)
+    ]
+    assert len(additions) == 1
+
+
 def test_migration_round_trips(migrated_database: str) -> None:
     """upgrade -> downgrade -> upgrade, leaving nothing behind."""
     config = _alembic_config(migrated_database)

@@ -353,9 +353,22 @@ async def viewer_run_grants(
         )
         .correlate(JobSubmission)
     )
+    # Source keys are written from UUIDs by `_shares`. Ignore malformed old keys
+    # rather than casting them before the publisher can replace the part.
+    source_key = RunListPart.key.op("~")(
+        r"^live:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    source_id = sa.case(
+        (source_key, sa.cast(sa.func.substr(RunListPart.key, 6), sa.Uuid)),
+        else_=None,
+    )
+    candidates = sa.union(
+        stored_live_checks(),
+        sa.select(source_id).where(RunListPart.has_preference.is_(True), source_key),
+    )
     rows = await session.execute(
         sa.select(JobSubmission.job_id, listed, preference).where(
-            sa.or_(listed, preference),
+            JobSubmission.job_id.in_(candidates),
             AUDIENCES["evidence"](),
             shared_job(principal, JobSubmission.job_id),
         )
@@ -511,7 +524,10 @@ async def task_graded_counts(
 
 
 def withheld_runs(
-    principal: Principal | None, keys: Sequence[str], live: Sequence[UUID]
+    principal: Principal | None,
+    keys: Sequence[str],
+    live: Sequence[UUID],
+    preference_keys: Sequence[str] = (),
 ) -> sa.Select:
     """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
     pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
@@ -534,7 +550,11 @@ def withheld_runs(
         sa.select(
             sa.and_(
                 asked.c.job_id == RunListRow.job_id,
-                sa.or_(refused, narrowed_row(), stale_preference(principal, keys, live)),
+                sa.or_(
+                    refused,
+                    narrowed_row(),
+                    stale_preference(principal, [*keys, *preference_keys], live),
+                ),
             ).label("withheld")
         )
         .correlate(asked, RunListRow, JobSubmission)

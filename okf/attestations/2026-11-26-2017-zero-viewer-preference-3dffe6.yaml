@@ -117,3 +117,24 @@
   status: pass
   method: "Re-read the changed run-list, withholding and Zero passages against run_list_reads.py, run_visibility.py, sync_reads.py, the migration, Zero queries and the batched-query page walks; did not re-read the remaining passages."
   details: "Live source keys and listed live runs share a read; authorized preference parts are withheld on source revocation and floored until the replica catches up."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane5"
+  at: "2026-11-26T23:56:14.799599Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed preference projection, source-grant and withholding passages against the migration, run_visibility.py, run_list_reads.py, sync_reads.py and Zero queries; did not re-read the remaining passages."
+  details: "One ALTER backfills preference columns. Part-only source grants stay separate from row keys, and candidates come from live rows and preference parts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane5"
+  at: "2026-11-26T23:56:14.799599Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed preference projection, source-grant and withholding passages against the migration, run_visibility.py, run_list_reads.py, sync_reads.py and Zero queries; did not re-read the remaining passages."
+  details: "One ALTER backfills preference columns. Part-only source grants stay separate from row keys, and candidates come from live rows and preference parts."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane5"
+  at: "2026-11-27T00:06:32.679819Z"
+  kind: reread
+  status: pass
+  method: "Searched the Skill2Env note for migration, schema, and backfill, and compared its retirement and generated-origin passages with the new run-part migration test; did not re-read the remaining passages."
+  details: "The test adds run-part preference backfill coverage and does not change Skill2Env migration behavior."

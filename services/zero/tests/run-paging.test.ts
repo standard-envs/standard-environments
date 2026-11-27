@@ -60,6 +60,13 @@ test('a live source grant opens its preference and removing the grant closes it'
   assert.deepEqual(await read([]), []);
 });
 
+test('a preference-source grant opens only its part, not a run', async () => {
+  const delegate = replica();
+  const context = {userId: 'u', runKeys: ['audience:public'], runExtras: [], runPreferenceSources: [job(4)]};
+  const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1)]}, ctx: context}) as any) as any[];
+  assert.deepEqual(rows[0].preferenceParts.map((part: any) => part.preference), [{human_preference: {preferred_count: 7}}]);
+});
+
 /** The listed runs a `runs.list` query returns on the replica, as {id, cursor} pairs in order. */
 async function listed(delegate: QueryDelegate, args: unknown, context: object = ctx) {
   const rows = await delegate.run(mustGetQuery(queries, 'runs.list').fn({args: args as any, ctx: context as any}) as any) as any[];

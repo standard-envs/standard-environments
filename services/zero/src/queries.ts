@@ -127,7 +127,7 @@ function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
 function withRunPreferences(rows: RunRows, ctx: SyncContext) {
   return rows.related('preferenceParts', parts => {
     const preferences = parts.where('hasPreference', true);
-    return ctx.runKeys ? preferences.where('key', 'IN', [...ctx.runKeys, ...(ctx.runExtras ?? []).map(id => `live:${id}`)]) : preferences;
+    return ctx.runKeys ? preferences.where('key', 'IN', [...ctx.runKeys, ...[...(ctx.runExtras ?? []), ...(ctx.runPreferenceSources ?? [])].map(id => `live:${id}`)]) : preferences;
   });
 }
 /** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */

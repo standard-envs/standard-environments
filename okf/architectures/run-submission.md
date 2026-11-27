@@ -3772,7 +3772,7 @@ of `run_list_parts`, but neither the part bodies nor `run_list_asks`.
 - `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, and any
   other field replaces the row's (`assemble_run`);
 - generated columns `has_preference` and `preference` expose only the presence and value of
-  `human_preference`, preserving an explicit null; the migration fills existing rows.
+  `human_preference`, preserving an explicit null; one `ALTER TABLE` fills existing rows.
 
 Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
 from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
@@ -3888,7 +3888,8 @@ parent, not from the asked runs.
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
 (none for a visitor, two statements for a signed-in account, none for an operator). One
 `viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
-including sources without a stored run row; the page is the
+including sources without a stored run row; candidate ids come from live rows and preference
+parts. Source keys open parts only, while `keys` open run rows; the page is the
 runs that hold a key or are a live share, filtered and sorted on the stored columns and
 `run_list_keys`, and one statement lays each run's unlocked parts over its row
 (`assemble_run`). The owner part is laid over the reader's own runs and, for an operator,

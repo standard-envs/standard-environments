@@ -1,9 +1,7 @@
 """Publish only the preference from each keyed run part.
 Revision ID: e91a76c4b2d8."""
 
-import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "e91a76c4b2d8"
 down_revision = "413eb7d9c2f6"
@@ -13,27 +11,16 @@ depends_on = None
 
 def upgrade() -> None:
     """Backfill existing parts and derive the projection on every later write."""
-    op.add_column(
-        "run_list_parts",
-        sa.Column(
-            "has_preference", sa.Boolean(),
-            sa.Computed("body ? 'human_preference'", persisted=True),
-            nullable=False,
-        ),
-    )
-    op.add_column(
-        "run_list_parts",
-        sa.Column(
-            "preference",
-            JSONB,
-            sa.Computed(
-                "CASE WHEN body ? 'human_preference' THEN "
-                "jsonb_set('{}'::jsonb, '{human_preference}', "
-                "body -> 'human_preference') END",
-                persisted=True,
-            ),
-            nullable=True,
-        ),
+    # Review note: the migration runner bounds each transactional lock wait to two
+    # seconds (migration_retry.bound_lock_waits); this revision alters only this table.
+    op.execute(
+        "ALTER TABLE run_list_parts "
+        "ADD COLUMN has_preference boolean GENERATED ALWAYS AS "
+        "(body ? 'human_preference') STORED NOT NULL, "
+        "ADD COLUMN preference jsonb GENERATED ALWAYS AS "
+        "(CASE WHEN body ? 'human_preference' THEN "
+        "jsonb_set('{}'::jsonb, '{human_preference}', body -> 'human_preference') "
+        "END) STORED"
     )
 
 

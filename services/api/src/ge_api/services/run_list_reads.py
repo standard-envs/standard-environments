@@ -72,6 +72,7 @@ class Viewer(NamedTuple):
     principal: Principal | None
     keys: list[str]
     live: list[UUID]
+    preference_keys: Sequence[str] = ()
 
     @property
     def part_keys(self) -> list[str]:
@@ -81,6 +82,7 @@ class Viewer(NamedTuple):
         return [
             *(key for key in self.keys if key.startswith(prefixes)),
             *(f"live:{job_id}" for job_id in self.live),
+            *self.preference_keys,
         ]
 
 
@@ -88,7 +90,7 @@ async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
     """The keys *principal* holds and the live-checked runs it reads beyond them."""
     keys = await viewer_run_keys(session, principal)
     extras, preference_keys = await viewer_run_grants(session, principal)
-    return Viewer(principal, [*keys, *preference_keys], extras)
+    return Viewer(principal, keys, extras, preference_keys)
 
 
 def _has_key(keys: Sequence[str]) -> sa.ColumnElement[bool]:
@@ -112,7 +114,9 @@ def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bo
     """`list_runs`' visibility and filters over the stored columns and keys, less the
     asked runs no stored row serves this viewer yet (`withheld_runs`)."""
     # NOT IN over the primary key: `withheld_runs` is uncorrelated, over its own rows.
-    withheld = withheld_runs(viewer.principal, viewer.keys, viewer.live)
+    withheld = withheld_runs(
+        viewer.principal, viewer.keys, viewer.live, viewer.preference_keys
+    )
     where = [_readable(viewer), RunListRow.job_id.not_in(withheld)]
     if filters.graded_only:
         where.append(RunListRow.graded.is_(True))

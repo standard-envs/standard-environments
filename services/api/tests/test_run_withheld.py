@@ -554,8 +554,11 @@ async def test_a_preference_live_key_does_not_require_the_sources_list_row(
     )
     await session.flush()
     assert source.job_id not in await viewer_run_extras(session, GRANTEE)
-    keys, _resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
-    assert key in keys
+    keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
+    assert key not in keys
+    assert any(
+        r.kind == "run_preference_source" and r.id == source.job_id for r in resources
+    )
     viewer = await run_list_reads._viewer(session, GRANTEE)
     selected = (
         sa.select(RunListRow.job_id)
@@ -575,8 +578,11 @@ async def test_a_preference_live_key_does_not_require_the_sources_list_row(
             CustomBenchmarkShare.user_id == GRANTEE.user_id,
         )
     )
-    keys, _resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
+    keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
     assert key not in keys
+    assert not any(
+        r.kind == "run_preference_source" and r.id == source.job_id for r in resources
+    )
 
 
 async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_wait(

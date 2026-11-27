@@ -80,6 +80,7 @@ ResourceKind = Literal[
     "campaign",
     "improvement_issue",
     "run_extra",
+    "run_preference_source",
     "run_benchmark_filter",
     "run_withheld",
 ]
@@ -411,11 +412,12 @@ async def readable_run_lists(
         return [], []
     keys = await viewer_run_keys(session, principal)
     extras, preference_keys = await viewer_run_grants(session, principal)
-    keys += preference_keys
     # Review finding (CWE-200, withheld ids reach a stranger) does not hold:
     # `withheld_runs` names only a run holding one of this caller's keys or its live
     # share, one it read at the last pass; held by the `_answer_ids` tests.
-    withheld = sorted(await session.scalars(withheld_runs(principal, keys, extras)))
+    withheld = sorted(
+        await session.scalars(withheld_runs(principal, keys, extras, preference_keys))
+    )
     named = {s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None}
     filters: list[UUID] = []
     if named:
@@ -431,6 +433,10 @@ async def readable_run_lists(
         )
     return keys, [
         *(SyncResource(kind="run_extra", id=i) for i in extras),
+        *(
+            SyncResource(kind="run_preference_source", id=UUID(key[5:]))
+            for key in preference_keys
+        ),
         *(SyncResource(kind="run_benchmark_filter", id=b) for b in filters),
         *(SyncResource(kind="run_withheld", id=i) for i in withheld),
     ]
