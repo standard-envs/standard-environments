@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import insert_reviewed_binding_for
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analysis_deletion_api import _confirm, _preview, run_files  # noqa: F401
 from test_dataset_reads_api import _member, _publication, _report, _run, _score
@@ -68,6 +69,8 @@ async def _board(
     """A one-task dataset holding one complete run by *owner*."""
     dataset = await _publication(session, name=name, seed=name, task_count=1)
     task = await _member(session, dataset, ordinal=0, seed=name)
+    # A real commit refuses an app identity that no component of its dataset binds.
+    await insert_reviewed_binding_for(session, "dev-admin", dataset, f"app-{name}")
     job = await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=owner)
     trial = await _score(session, job, task, seed=name, config_version=version)
     return SimpleNamespace(id=dataset, trial=trial, subject=f"leaderboard:{dataset}")
