@@ -448,6 +448,13 @@ function modelRowsResponses(audience: "custom" | "public" = "custom") {
       summary = { ...summary, version: "v2", groups: [{ ...definitions[0]!, name: RENAMED_MODEL }, definitions[1]!] };
       readPage = nextPage;
     },
+    /** Save the remaining group and serve the rebuilt single-row page. */
+    removeLate() {
+      summary = { ...summary, version: "without-late", groups: [definitions[0]!] };
+      readPage = /** Serve the same setup after the Late group was deleted. */ () => ({
+        ...original, items: [original.items[0]!], total: 1, revision: "sha256:without-late",
+      });
+    },
   };
 }
 
@@ -469,6 +476,15 @@ async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
 function shownModelRow(name: string) {
   const table = screen.queryByRole("table", { name: "Model rows" });
   return table ? within(table).queryByText(name) : null;
+}
+
+/** Open Late window's ready report using the row's real controls. */
+async function openLateModelReport() {
+  const late = await screen.findByRole("row", { name: /Late window/ });
+  await userEvent.setup().click(await within(late).findByRole("button", { name: "View analysis" }));
+  const report = await screen.findByRole("link", { name: "Open complete SE Analyze report" });
+  expect(screen.getByRole("heading", { name: "Late window" })).toBeInTheDocument();
+  return report.getAttribute("href");
 }
 
 it("replaces a settled Analyze row on a saved definition for the same setup", /** A cross-tab rename must replace the visible row without a refresh or remount. */ async () => {
@@ -548,16 +564,30 @@ it("waits for a change after a Model rows refusal", /** An HTTP refusal stays vi
 it("keeps the viewed Model row report open when another group is renamed", /** The report belongs to the row whose analysis was opened. */ async () => {
   const { rename } = modelRowsResponses();
   await openLiveModelRows("custom", RECIPIENT_DEFINITION);
-  const late = await screen.findByRole("row", { name: /Late window/ });
-  await userEvent.setup().click(await within(late).findByRole("button", { name: "View analysis" }));
-  const report = await screen.findByRole("link", { name: "Open complete SE Analyze report" });
-  expect(screen.getByRole("heading", { name: "Late window" })).toBeInTheDocument();
+  const reportHref = await openLateModelReport();
 
   rename();
   await act(/** Another tab saves a rename to the other row in the same setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
   await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REPORT_RETAINED").not.toBeNull();
-  expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", report.getAttribute("href"));
+  expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", reportHref);
+});
+
+it("dismisses an open Model report when its group is removed from the settled page", /** Saving the group again requires opening its report again. */ async () => {
+  const { removeLate, rename } = modelRowsResponses();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await openLateModelReport();
+
+  removeLate();
+  await act(/** Another editor deletes the viewed group. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(shownModelRow("Late window")).toBeNull());
+  expect(shownModelRow("Early window")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Late window" })).not.toBeInTheDocument();
+
+  rename();
+  await act(/** A later save restores the same group id. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(shownModelRow("Late window")).not.toBeNull());
+  expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REMOVED_REPORT").toBeNull();
 });
 
 it.each([

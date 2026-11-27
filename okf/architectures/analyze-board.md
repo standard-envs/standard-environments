@@ -1057,7 +1057,9 @@ query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
-refresh it on a matching definition notice or a leaderboard rebuild. Task QA's handoff
+refresh it on a matching definition notice or a leaderboard rebuild. An open SE Analyze
+report follows its row in the viewer's setup across edits to other groups. A settled page
+that omits the viewed row dismisses the report. Task QA's handoff
 names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,

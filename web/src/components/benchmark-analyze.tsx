@@ -540,6 +540,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     enabled: modelRows, refetchOnWindowFocus: false,
   });
   // Completion can arrive before the definition read's Building response.
+  // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
+  // parts change or its built board first arrives while status still says Building.
   useLiveSubjects([
     modelRows && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
     modelRows && liveSubject.leaderboard(source.id),
@@ -567,10 +569,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
+  const viewKey = modelRows ? JSON.stringify(["models", identity.userId, ownerKind, source.id, grouping.audience, settingsId]) : comparisonKey;
   // Review finding (PR 1260, live pages keep one pagesKey) does not apply: pages accumulate only
   // past one 50-row page, and production's largest group holds 20 run groups (2026-10-26).
   const pagesKey = JSON.stringify([comparisonKey, rowsPage?.computed_at ?? null]);
-  const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
+  const viewedId = viewed?.key === viewKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
   // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
@@ -630,6 +633,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
   const chosen = analyzeRows ? flat.filter((c) => c.id === viewedId).map(withOwner)
     : available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  // A Building response can hold no rows. A settled page can confirm the viewed row was removed.
+  if (analyzeRows && modelRows && viewedId && chosen.length === 0 && modelPage.isSuccess && !modelPage.isFetching && !modelPage.data.building) {
+    setViewed(null);
+  }
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
     if (!list.data || savedSelection === null || unresolvedSelection || modelRows) return;
@@ -846,7 +853,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
-    {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
+    {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId} onView={(id) => setViewed({ id, key: viewKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: viewKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
       : null}
     {/* Review finding (PR 1175, pager left active on the board) does not apply: it shows only past one
         50-row page, and production's largest group holds 20 run groups (2026-10-26). */}
