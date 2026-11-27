@@ -732,6 +732,8 @@ class BuilderTools:
             return dict(zip(remaining, batch.forks, strict=True)), refused
         return {}, refused
 
+    # Review finding shown invalid: no file-length rule exists in CLAUDE.md, ruff or
+    # the pre-push checks.
     async def _editable(self, benchmark_id: UUID) -> CustomBenchmark | dict[str, Any]:
         """The chat's benchmark if a chat can still change it, or the refusal."""
         try:
@@ -741,7 +743,7 @@ class BuilderTools:
         if benchmark.archived_at or benchmark.deletion_started_at:
             return _refused("archived")
         # Admins included: a build writes only private benchmarks (`build_benchmark`).
-        # Review finding shown invalid (pre-push, 2026-11-27): without this check no
+        # Review finding shown invalid: without this check no
         # admin build here finished, as `validate_fields` refused the live "public".
         if is_published(benchmark):
             return _refused(
