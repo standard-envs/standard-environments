@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tomllib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -47,6 +48,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.harbor_checks import (
     NO_PICK,
     HarborChecksAlreadyPassed,
+    HarborChecksPickRefused,
     HarborChecksRefused,
     checker_of,
     checks_lane,
@@ -101,6 +103,10 @@ class HarborSweepForbidden(HarborSweepRefused):
 
 class HarborSweepNotFound(LookupError):
     """The benchmark or its sweep is not there for this caller."""
+
+
+class _HarborChecksRunningElsewhere(HarborChecksRefused):
+    """Another active Harbor check already owns this task; do not adopt it."""
 
 
 class _SweepStop(Exception):
@@ -319,15 +325,9 @@ async def _enqueue(
         job_id=job_id,
     )
     if not result.created and result.job.job_id != job_id:
-        await session.execute(
-            sa.update(HarborCheckSweep)
-            .where(
-                HarborCheckSweep.sweep_id == sweep.sweep_id,
-                HarborCheckSweep.current_job_id == job_id,
-            )
-            .values(current_job_id=result.job.job_id)
+        raise _HarborChecksRunningElsewhere(
+            "another Harbor check is already running for this task"
         )
-        job_id = result.job.job_id
     sweep.job_ids = [*(sweep.job_ids or []), job_id]
     await session.flush()
 
@@ -346,14 +346,23 @@ async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Pri
         raise _SweepStop("the payer's account is no longer active")
     if sweep.publish_images and not presser.is_admin:
         raise _SweepStop("only an admin can publish benchmark images for Harbor checks")
-    launch, _ = await checks_launch(session)
+    launch, row = await checks_launch(session)
     if launch == PluginLaunch.OFF:
         raise _SweepStop(
             launch_refusal(launch, {}, presser)
             or "an admin has switched this plugin off"
         )
-    if launch == PluginLaunch.ADMINS and not presser.is_admin:
-        raise _SweepStop("an admin has limited this plugin to admins")
+    if launch == PluginLaunch.ADMINS:
+        if not presser.is_admin:
+            raise _SweepStop("an admin has limited this plugin to admins")
+        if pick_of(row).credential_id != sweep.credential_id:
+            raise _SweepStop(
+                "an admin withdrew the credential this sweep was queued with"
+            )
+    elif sweep.submitted_by != sweep.pressed_by:
+        raise _SweepStop(
+            "this sweep was queued on someone else's credential; launch it again"
+        )
     if sweep.source_kind == "dataset" and not presser.is_admin:
         raise _SweepStop(_OSS_FORBIDDEN)
     return presser
@@ -520,6 +529,7 @@ async def advance_harbor_check_sweep(
         except (
             SpendRefused,
             _SweepStop,
+            HarborChecksPickRefused,
             CredentialUnusable,
             CredentialNotFound,
             CredentialForbidden,
@@ -540,15 +550,54 @@ async def advance_harbor_check_sweep(
         return enqueued + 1
 
 
+async def _cancel_stranded_jobs(
+    session: AsyncSession,
+    job_ids: list[UUID],
+    *,
+    session_factory: async_sessionmaker[AsyncSession] | None,
+) -> int:
+    """Finish cancelling jobs whose sweep committed `cancelled` before crashing."""
+    if not job_ids:
+        return 0
+    from ge_api.services.jobs import request_job_cancellation
+
+    cancelled = 0
+    for job_id in job_ids:
+        if session_factory is None:
+            job = await session.get(JobSubmission, job_id)
+            if job is not None and job.cancel_requested_at is None:
+                await request_job_cancellation(session, job)
+                cancelled += 1
+            continue
+        async with session_factory() as job_session:
+            try:
+                job = await job_session.get(JobSubmission, job_id)
+                if job is not None and job.cancel_requested_at is None:
+                    await request_job_cancellation(job_session, job)
+                    cancelled += 1
+            except Exception:  # noqa: BLE001 -- isolate per-job cancel recovery
+                logger.exception(
+                    "Harbor checks cancelled-sweep job recovery failed for %s", job_id
+                )
+                await job_session.rollback()
+    return cancelled
+
+
 async def reconcile_harbor_check_sweeps(
     session: AsyncSession,
     services: Services,
     *,
     runtime: SweepRuntime | None = None,
+    runtime_factory: Callable[[], Awaitable[SweepRuntime]] | None = None,
+    deployment: str | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> int:
-    """Continue a sweep whose job ended and whose next task was not queued."""
-    resolved_runtime = runtime or SweepRuntime()
+    """Continue sweeps needing advance and finish stranded cancelled-sweep jobs."""
+    deployed = (
+        deployment
+        if deployment is not None
+        else (runtime.deployment if runtime is not None else None)
+    )
     filters = [
         HarborCheckSweep.status == "running",
         sa.or_(
@@ -561,8 +610,15 @@ async def reconcile_harbor_check_sweeps(
             ),
         ),
     ]
-    if resolved_runtime.deployment is not None:
-        filters.append(JobSubmission.deployment == resolved_runtime.deployment)
+    cancel_filters = [
+        HarborCheckSweep.status == "cancelled",
+        HarborCheckSweep.current_job_id.is_not(None),
+        JobSubmission.status.not_in(_TERMINAL),
+        JobSubmission.cancel_requested_at.is_(None),
+    ]
+    if deployed is not None:
+        filters.append(JobSubmission.deployment == deployed)
+        cancel_filters.append(JobSubmission.deployment == deployed)
     rows = (
         await session.execute(
             sa.select(HarborCheckSweep.sweep_id, HarborCheckSweep.current_job_id)
@@ -573,8 +629,30 @@ async def reconcile_harbor_check_sweeps(
             .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
         )
     ).all()
+    stranded = list(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .join(
+                HarborCheckSweep,
+                HarborCheckSweep.current_job_id == JobSubmission.job_id,
+            )
+            .where(*cancel_filters)
+            .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
+        )
+    )
+    if not rows and not stranded:
+        return 0
+
+    moved = await _cancel_stranded_jobs(
+        session, stranded, session_factory=session_factory
+    )
+    if not rows:
+        return moved
+
+    resolved_runtime = runtime or (
+        await runtime_factory() if runtime_factory is not None else SweepRuntime()
+    )
     if session_factory is None:
-        moved = 0
         for sweep_id, job_id in rows:
             moved += await advance_harbor_check_sweep(
                 session,
@@ -585,7 +663,6 @@ async def reconcile_harbor_check_sweeps(
             )
         return moved
 
-    moved = 0
     for sweep_id, job_id in rows:
         async with session_factory() as sweep_session:
             try:
@@ -620,8 +697,11 @@ async def start_harbor_check_sweep(
 ) -> HarborCheckSweep:
     """Queue the first task of a new sweep, or return the one already running."""
     task_ids = [task.task_id for task in tasks]
-    if any(not may_run_task(principal, task) for task in tasks):
-        raise HarborSweepRefused(_MAY_NOT_RUN)
+    blocked = [task.name for task in tasks if not may_run_task(principal, task)]
+    if blocked:
+        preview = ", ".join(blocked[:3])
+        extra = f", +{len(blocked) - 3} more" if len(blocked) > 3 else ""
+        raise HarborSweepRefused(f"{_MAY_NOT_RUN}: {preview}{extra}")
     running = await session.scalar(
         sa.select(HarborCheckSweep).where(
             HarborCheckSweep.source_kind == source_kind,
@@ -724,6 +804,26 @@ async def sweep_tasks(
         for task_id, run, job_status in pairs:
             if task_id is not None:
                 by_task[task_id] = (run, RunStatus(job_status))
+    unmatched_reached = {
+        task_id
+        for index, task_id in enumerate(sweep.task_ids)
+        if task_id in tasks
+        and task_id not in by_task
+        and (index < sweep.next_index or sweep.status == "done")
+    }
+    elsewhere_ids: set[UUID] = set()
+    if unmatched_reached:
+        elsewhere_ids = set(
+            await session.scalars(
+                sa.select(HarborCheckRun.task_id)
+                .join(JobSubmission, JobSubmission.job_id == HarborCheckRun.job_id)
+                .where(
+                    HarborCheckRun.task_id.in_(unmatched_reached),
+                    HarborCheckRun.recorded_at.is_(None),
+                    JobSubmission.status.not_in(_TERMINAL),
+                )
+            )
+        )
     views: list[SweepTaskView] = []
     for index, task_id in enumerate(sweep.task_ids):
         if (task := tasks.get(task_id)) is None:
@@ -734,7 +834,13 @@ async def sweep_tasks(
             SweepTaskView(
                 task_id,
                 task.name,
-                _state(index, sweep, run, job_status),
+                _state(
+                    index,
+                    sweep,
+                    run,
+                    job_status,
+                    running_elsewhere=task_id in elsewhere_ids,
+                ),
                 None if run is None else run.job_id,
                 None if run is None else run.passed,
             )
@@ -747,6 +853,8 @@ def _state(
     sweep: HarborCheckSweep,
     run: HarborCheckRun | None,
     job_status: RunStatus | None,
+    *,
+    running_elsewhere: bool = False,
 ) -> str:
     """The word the page shows for the task at *index*."""
     if run is None and index >= sweep.next_index and sweep.status == "stopped":
@@ -754,14 +862,16 @@ def _state(
     if run is None and index >= sweep.next_index and sweep.status == "cancelled":
         return "cancelled"
     if run is None:
+        if running_elsewhere:
+            return "running elsewhere"
         return (
             "skipped"
             if index < sweep.next_index or sweep.status == "done"
             else "waiting"
         )
+    if job_status == RunStatus.CANCELLED:
+        return "cancelled"
     if run.recorded_at is None:
-        if job_status == RunStatus.CANCELLED:
-            return "cancelled"
         if job_status in (RunStatus.FAILED, RunStatus.SUCCEEDED):
             return "failed"
         return "running"
@@ -783,7 +893,7 @@ async def cancel_harbor_check_sweep(
     principal: Principal,
     sweep: HarborCheckSweep,
 ) -> HarborCheckSweep:
-    """Stop enqueueing and cancel the in-flight job when owned by the caller."""
+    """Stop enqueueing and cancel the in-flight job without holding both row locks."""
     from ge_api.services.jobs import request_job_cancellation
 
     if sweep.pressed_by != principal.user_id and not principal.is_admin:
@@ -797,8 +907,13 @@ async def cancel_harbor_check_sweep(
         .values(status="cancelled")
         .returning(HarborCheckSweep.current_job_id)
     )
-    if job_id is not None:
-        job = await session.get(JobSubmission, job_id)
+    # Release the sweep row lock before taking JobSubmission's lock so cancel
+    # never deadlocks with worker completion (job -> sweep). Reconcile finishes
+    # cancelling `current_job_id` if a crash lands between these two commits.
+    await session.commit()
+    target_job_id = job_id if job_id is not None else sweep.current_job_id
+    if target_job_id is not None:
+        job = await session.get(JobSubmission, target_job_id)
         if job is not None and _can_cancel_job(job, principal):
             await request_job_cancellation(session, job)
     await session.refresh(sweep)

@@ -56,6 +56,9 @@ LIVE_KINDS: dict[
     "run_group_retry": "sync",
     "analysis": "rest",
     "harbor_checks": "rest",
+    # Review (R2-6): keep `"rest"` alongside `harbor_checks` rather than
+    # `privileged_subjects` (`live-events.md` public-stream invariant,
+    # `test_public_only_stream_does_not_reauthenticate`); REST enforces `launch_access`.
     "harbor_sweep": "rest",
     "user": "self",
     "user_runs": "self",

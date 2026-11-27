@@ -4285,11 +4285,24 @@ class JobService:
             await record_harbor_checks(
                 session, job.job_id, run_status=status, output_dir=None
             )
-            await self._advance_harbor_check_sweep(session, job.job_id)
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
         await self._end_judge_route(session, job.job_id)
         await self._discard_grading_retry_wrapper(job)
+        if job.kind == GATE_KIND:
+            # Record and ack the terminal gate job in its own transaction before
+            # advancing a benchmark sweep; failed advances stay for reconcile.
+            await session.commit()
+            try:
+                async with self._sessionmaker() as sweep_session:
+                    await self._advance_harbor_check_sweep(sweep_session, job.job_id)
+                    await sweep_session.commit()
+            except Exception:  # noqa: BLE001 -- reconcile retries failed sweep advances
+                logger.exception(
+                    "Harbor checks sweep advance failed for terminal job %s",
+                    job.job_id,
+                )
+            await session.refresh(job)
 
     async def _require_launch_owner(
         self,
@@ -4894,7 +4907,6 @@ class JobService:
                     output_dir=output_dir,
                     scrub=scrub,
                 )
-                await self._advance_harbor_check_sweep(session, job.job_id)
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):
                     logger.exception(
@@ -5476,7 +5488,6 @@ class JobService:
                 await record_harbor_checks(
                     session, job.job_id, run_status=RunStatus.FAILED, output_dir=None
                 )
-                await self._advance_harbor_check_sweep(session, job.job_id)
             except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
                 logger.exception("gate failure bookkeeping failed for %s", job.job_id)
                 await session.flush()
@@ -8262,12 +8273,13 @@ class JobService:
         """Continue sweeps whose job ended without the next task being queued."""
         from ge_api.services.harbor_check_sweeps import reconcile_harbor_check_sweeps
 
-        runtime = await self._harbor_sweep_runtime()
+        deployment = self.deployment if hasattr(self, "_settings") else None
         async with self._sessionmaker() as session:
             moved = await reconcile_harbor_check_sweeps(
                 session,
                 self._services,
-                runtime=runtime,
+                runtime_factory=self._harbor_sweep_runtime,
+                deployment=deployment,
                 session_factory=self._sessionmaker,
             )
             await session.commit()

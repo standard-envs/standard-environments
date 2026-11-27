@@ -881,7 +881,9 @@ async def test_worker_continuations_pass_image_liveness(monkeypatch) -> None:
 
     async def reconcile(*_args, **kwargs):
         """Capture the liveness the reconcile path forwards."""
-        seen.append(kwargs["runtime"].image_liveness)
+        factory = kwargs.get("runtime_factory")
+        runtime = await factory() if factory is not None else kwargs["runtime"]
+        seen.append(runtime.image_liveness)
         return 0
 
     @asynccontextmanager
@@ -923,3 +925,56 @@ async def test_worker_continuations_pass_image_liveness(monkeypatch) -> None:
     await worker.continue_harbor_check_sweeps()
 
     assert seen == [probe, probe]
+
+
+async def test_idle_continue_harbor_check_sweeps_does_not_read_registry(
+    monkeypatch,
+) -> None:
+    """Idle sweep reconciliation passes do not read or rebuild the harness registry."""
+    from contextlib import asynccontextmanager
+
+    from ge_worker.service import JobService
+
+    registry_calls = 0
+
+    class _EmptyResult:
+        """Minimal empty SQLAlchemy execute() result for idle reconcile."""
+
+        def all(self) -> list[object]:
+            """Return zero ready sweep rows."""
+            return []
+
+    class _IdleSession:
+        """Session returning zero ready sweeps on reconcile query."""
+
+        async def execute(self, *_args, **_kwargs) -> _EmptyResult:
+            """Return empty ready-sweep rows."""
+            return _EmptyResult()
+
+        async def scalars(self, *_args, **_kwargs) -> list[object]:
+            """Return empty stranded cancelled-job ids."""
+            return []
+
+        async def commit(self) -> None:
+            """Commit the idle read."""
+            return None
+
+    @asynccontextmanager
+    async def open_session():
+        """Yield an idle session."""
+        yield _IdleSession()
+
+    async def fail_registry():
+        """Record any unwanted registry read on an idle pass."""
+        nonlocal registry_calls
+        registry_calls += 1
+        return None
+
+    worker = object.__new__(JobService)
+    worker._services = type("Services", (), {"settings": object()})()
+    worker._model_catalogs = object()
+    worker._sessionmaker = open_session
+    monkeypatch.setattr(worker, "_harness_registry", fail_registry)
+
+    assert await worker.continue_harbor_check_sweeps() == 0
+    assert registry_calls == 0

@@ -96,7 +96,11 @@ from ge_core.harbor_checks import (
     checks_config,
     line_items,
 )
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialRole,
+    provider_display_name,
+)
 from ge_core.models.job_env import with_default_judge_effort
 from ge_core.models.model_providers import own_key_judge_row, provider_for_harness
 from ge_core.models.task import GateRung
@@ -126,6 +130,10 @@ class HarborChecksRefused(GateRunRefused):
 
 class HarborChecksAlreadyPassed(HarborChecksRefused):
     """Every Harbor checks line already passed for this task or draft revision."""
+
+
+class HarborChecksPickRefused(HarborChecksRefused):
+    """A sweep-wide pick, gateway, or route refusal stops remaining tasks."""
 
 
 def checks_lane(services: Services) -> str:
@@ -557,10 +565,18 @@ async def enqueue_harbor_checks(
         if judge_env is not None:
             env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
     task_default_judge = names_no_judge_selector(env)
+    if through_gateway:
+        checked = await assert_usable_for_run(
+            session, credential_id=credential.credential_id, user_id=submitted_by
+        )
+        if checked.kind is not CredentialKind.API_KEY:
+            raise CredentialUnusable(
+                f"{provider_display_name(checked.provider)} credential is not runnable"
+            )
     try:
         if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
-                raise HarborChecksRefused("the model gateway is unavailable")
+                raise HarborChecksPickRefused("the model gateway is unavailable")
             intent = await _litellm_byok_intent(
                 session,
                 gateway_lifecycle,
@@ -577,7 +593,9 @@ async def enqueue_harbor_checks(
                 judge_credential_id=None,
             )
             if intent is None:
-                raise HarborChecksRefused("the gateway cannot call this key's provider")
+                raise HarborChecksPickRefused(
+                    "the gateway cannot call this key's provider"
+                )
             route, channel = intent.route_row(job_id=job_id), intent.plan.channel
             model, gateway_model = intent.plan.harbor_model, intent.plan.gateway_model
         else:
@@ -595,7 +613,7 @@ async def enqueue_harbor_checks(
             bindings[CredentialRole.AGENT] = checker.credential_id
         kwargs = await _checker_kwargs(session, catalogs, agent, pick, gateway_model)
     except JobSubmissionRefused as exc:
-        raise HarborChecksRefused(str(exc)) from exc
+        raise HarborChecksPickRefused(str(exc)) from exc
     # An own-key judge's route is frozen by the worker at launch from this binding.
     if judge_credential_id is not None:
         judge = await assert_usable_for_run(

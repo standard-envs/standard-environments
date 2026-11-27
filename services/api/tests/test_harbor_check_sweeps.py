@@ -905,7 +905,7 @@ async def test_concurrent_sweeps_over_shared_task_enqueue_one_active_check(
     )
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
 
-    async def press(source_id: UUID) -> UUID:
+    async def press(source_id: UUID) -> UUID | None:
         """Start one sweep on its own independent session."""
         async with factory() as s:
             sweep = await start_harbor_check_sweep(
@@ -918,13 +918,13 @@ async def test_concurrent_sweeps_over_shared_task_enqueue_one_active_check(
                 estimated_usd=0.10,
             )
             await s.commit()
-            assert sweep.current_job_id is not None
             return sweep.current_job_id
 
     first_job, second_job = await asyncio.gather(
         press(bm1.benchmark_id), press(bm2.benchmark_id)
     )
-    assert first_job == second_job
+    assert first_job != second_job
+    assert sum(1 for j in (first_job, second_job) if j is not None) == 1
     async with factory() as verify:
         jobs = list(
             await verify.scalars(
@@ -937,13 +937,32 @@ async def test_concurrent_sweeps_over_shared_task_enqueue_one_active_check(
 async def test_cancelling_sweep_does_not_cancel_another_users_adopted_job(
     client, session, users, api_app, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """Adopting another account's active check does not let sweep cancel kill it."""
+    """Foreign active checks show 'running elsewhere', aren't adopted, stay active."""
     from test_harbor_checks_api import _admit_on, _task
+
+    from ge_api.services.harbor_check_sweeps import _can_cancel_job
+    from ge_core.ports.identity import Principal
 
     allow_only_lanes(api_app, "gcpbatch")
     _patch_lane(monkeypatch)
     _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
-    task = await _task(session, bundle_storage, tmp_path, users)
+    first = await _task(session, bundle_storage, tmp_path, users)
+    second = Task(
+        task_id=uuid4(),
+        org="adopt-org",
+        name=f"second-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest(f"adopt-second-{uuid4()}"),
+        archive_digest=_digest(f"adopt-second-bundle-{uuid4()}"),
+        contributor_id=users["contributor"],
+        title="Second adopt task",
+        domain="testing",
+        visibility="private",
+        provenance=TaskProvenance.CONTRIBUTED,
+        difficulty="medium",
+        category="coding",
+    )
+    session.add(second)
     benchmark = CustomBenchmark(
         benchmark_id=uuid4(),
         owner_id=users["contributor"],
@@ -954,20 +973,21 @@ async def test_cancelling_sweep_does_not_cancel_another_users_adopted_job(
     )
     session.add(benchmark)
     await session.flush()
-    session.add(
-        CustomBenchmarkTask(
-            benchmark_id=benchmark.benchmark_id,
-            ordinal=0,
-            task_id=task.task_id,
-            task_digest=task.digest,
+    for ordinal, task in enumerate((first, second)):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
         )
-    )
     bm_id = benchmark.benchmark_id
     await _claude(session, users["admin"])
     await _claude(session, users["contributor"])
 
     direct = await client.post(
-        f"/tasks/{task.task_id}/harbor-checks",
+        f"/tasks/{first.task_id}/harbor-checks",
         headers=as_user(users["admin"]),
     )
     assert direct.status_code == 202, direct.text
@@ -979,7 +999,21 @@ async def test_cancelling_sweep_does_not_cancel_another_users_adopted_job(
         json={"selection": {"mode": "all"}},
     )
     assert started.status_code == 202, started.text
-    assert started.json()["tasks"][0]["job_id"] == str(admin_job_id)
+    assert started.json()["status"] == "running"
+    assert started.json()["tasks"][0]["state"] == "running elsewhere"
+    assert started.json()["tasks"][0]["job_id"] is None
+    assert started.json()["tasks"][1]["state"] == "running"
+    own_job_id = started.json()["tasks"][1]["job_id"]
+    assert own_job_id is not None and own_job_id != str(admin_job_id)
+
+    admin_job = await session.get(JobSubmission, admin_job_id)
+    assert admin_job is not None
+    assert not _can_cancel_job(
+        admin_job, Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    )
+    assert _can_cancel_job(
+        admin_job, Principal(user_id=users["admin"], role=Role.ADMIN)
+    )
 
     cancelled = await client.post(
         f"/custom-benchmarks/{bm_id}/harbor-checks/cancel",
@@ -1266,3 +1300,824 @@ async def test_sweep_live_subject_follows_benchmark_read_access(
             await readable_subjects(session, viewer, [ds_subject, bm_subject])
             == expected
         )
+
+
+async def test_presser_who_lost_custom_share_can_cancel_sweep_without_task_leak(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Revoking benchmark share still lets the original presser cancel cleanly."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    owner = users["admin"]
+    presser = users["contributor"]
+    outsider = users["reviewer"]
+    await _claude(session, presser)
+
+    tasks = []
+    for suffix in ("share-one", "share-two"):
+        task = Task(
+            task_id=uuid4(),
+            org="share-org",
+            name=f"{suffix}-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(suffix),
+            archive_digest=_digest(f"bundle-{suffix}"),
+            contributor_id=presser,
+            title=suffix,
+            domain="testing",
+            visibility="private",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        session.add(task)
+        tasks.append(task)
+    bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=owner,
+        name="Private Shared Cancel",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(bm)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=bm.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=bm.benchmark_id,
+            user_id=presser,
+            can_edit=True,
+            granted_by=owner,
+        )
+    )
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+        headers=as_user(presser),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = started.json()["tasks"][0]["job_id"]
+    assert first_job_id is not None
+
+    await session.execute(
+        sa.delete(CustomBenchmarkShare).where(
+            CustomBenchmarkShare.benchmark_id == bm.benchmark_id,
+            CustomBenchmarkShare.user_id == presser,
+        )
+    )
+    await session.commit()
+
+    assert (
+        await client.get(
+            f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+            headers=as_user(presser),
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks/cancel",
+            headers=as_user(outsider),
+        )
+    ).status_code == 404
+
+    cancelled = await client.post(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks/cancel",
+        headers=as_user(presser),
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    body = cancelled.json()
+    assert body["status"] == "cancelled"
+    assert body["tasks"] == []
+    job = await session.get(JobSubmission, first_job_id)
+    assert job is not None and job.cancel_requested_at is not None
+
+
+async def test_revoked_gateway_key_stops_sweep_with_credential_reason(
+    client, session, users, api_app, tmp_path, monkeypatch
+) -> None:
+    """Revoking a gateway key mid-sweep stops the sweep rather than skipping."""
+    assert users["contributor"] == "dev-contributor"
+    from test_harbor_checks_api import _save_pick
+    from test_jobs_api import _with_deepseek_byok
+
+    from ge_api.deps import get_harness_registry
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+    from ge_worker.service import JobService
+
+    allow_only_lanes(api_app, "docker")
+    _patch_lane(monkeypatch)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+    )
+    tasks = []
+    for index, name in enumerate(("gw-rev-one", "gw-rev-two")):
+        task = Task(
+            task_id=uuid4(),
+            org="gw-rev",
+            name=name,
+            version=1,
+            digest=_digest(f"gw-rev-task-{index}"),
+            archive_digest=_digest(f"gw-rev-bundle-{index}"),
+            contributor_id=key.user_id,
+            title=f"Gateway Rev {name}",
+            domain="testing",
+            visibility="private",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        session.add(task)
+        tasks.append(task)
+    bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=key.user_id,
+        name="Gateway Rev Sweep",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(bm)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=bm.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+        headers=as_user(key.user_id),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = started.json()["tasks"][0]["job_id"]
+    assert first_job_id is not None
+
+    registry = await api_app.dependency_overrides[get_harness_registry]()
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == key.credential_id)
+        .values(revoked_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    worker = object.__new__(JobService)
+    worker._services = api_app.state.services
+    worker._model_catalogs = api_app.state.model_catalogs
+    worker._sessionmaker = api_app.state.sessionmaker
+    monkeypatch.setattr(
+        worker, "_harness_registry", lambda: _return_async(registry), raising=False
+    )
+    await worker._advance_harbor_check_sweep(session, first_job_id)
+    await session.commit()
+
+    after = await client.get(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+        headers=as_user(key.user_id),
+    )
+    assert after.status_code == 200, after.text
+    body = after.json()
+    assert body["status"] == "stopped"
+    assert "revok" in (body["stop_reason"] or "").lower()
+    assert [task["state"] for task in body["tasks"]] == ["failed", "stopped"]
+
+
+async def test_cancel_sweep_does_not_deadlock_with_concurrent_job_completion(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Interleaving sweep cancel and completion advance never deadlocks."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.services.harbor_check_sweeps import (
+        advance_harbor_check_sweep,
+        cancel_harbor_check_sweep,
+        start_harbor_check_sweep,
+    )
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox",
+        lambda selection, **_k: _return_async(
+            (selection.provider, {"project_id": "p", "region": "r"})
+        ),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"dl-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Deadlock"))
+        await seed.flush()
+        await _claude(seed, owner)
+        tasks = [
+            Task(
+                task_id=uuid4(),
+                org="dl-org",
+                name=f"dl-{i}-{uuid4().hex[:6]}",
+                version=1,
+                digest=_digest(f"dl-{i}-{uuid4()}"),
+                archive_digest=_digest(f"dl-b-{i}-{uuid4()}"),
+                contributor_id=owner,
+                title=f"DL {i}",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+            for i in range(2)
+        ]
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Deadlock BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([*tasks, bm])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as start_session:
+        sweep = await start_harbor_check_sweep(
+            start_session,
+            api_app.state.services,
+            principal,
+            source_kind="custom",
+            source_id=bm.benchmark_id,
+            tasks=tasks,
+            estimated_usd=0.10,
+        )
+        await start_session.commit()
+        sweep_id = sweep.sweep_id
+        job_id = sweep.current_job_id
+        assert job_id is not None
+
+    cancel_started = asyncio.Event()
+    real_request_cancel = __import__(
+        "ge_api.services.jobs", fromlist=["request_job_cancellation"]
+    ).request_job_cancellation
+
+    async def worker_path() -> int:
+        """Lock job row first, wait for cancel to start, then advance."""
+        async with factory() as ws:
+            locked = await ws.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .with_for_update()
+            )
+            assert locked is not None
+            await cancel_started.wait()
+            await asyncio.sleep(0.15)
+            moved = await advance_harbor_check_sweep(
+                ws, api_app.state.services, job_id, sweep_id=sweep_id
+            )
+            await ws.commit()
+            return moved
+
+    async def instrumented_request_cancel(s, job):
+        """Signal worker that cancel reached job cancellation before locking job row."""
+        cancel_started.set()
+        return await real_request_cancel(s, job)
+
+    monkeypatch.setattr(
+        "ge_api.services.jobs.request_job_cancellation",
+        instrumented_request_cancel,
+    )
+
+    async def cancel_path() -> str:
+        """Cancel the sweep while worker holds the job row lock."""
+        async with factory() as cs:
+            target = await cs.get(HarborCheckSweep, sweep_id)
+            assert target is not None
+            updated = await cancel_harbor_check_sweep(cs, principal, target)
+            return updated.status
+
+    worker_res, cancel_status = await asyncio.wait_for(
+        asyncio.gather(worker_path(), cancel_path()), timeout=10.0
+    )
+    assert worker_res == 0
+    assert cancel_status == "cancelled"
+
+
+async def test_recorded_cancelled_check_shows_cancelled_not_failed_in_sweep(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A recorded cancelled check stays 'cancelled' rather than flipping to 'failed'."""
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(
+        session, users["contributor"], "rec-cancel", count=2
+    )
+    await _claude(session, users["contributor"])
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks/cancel",
+        headers=as_user(users["contributor"]),
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == first_job_id)
+        .values(status=RunStatus.CANCELLED.value)
+    )
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.CANCELLED, output_dir=None
+    )
+    await session.commit()
+
+    view = await client.get(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+    )
+    assert view.status_code == 200, view.text
+    assert [task["state"] for task in view.json()["tasks"]] == [
+        "cancelled",
+        "cancelled",
+    ]
+
+
+async def test_replacing_shared_pick_stops_admins_only_library_sweep(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Replacing PluginSettings shared pick under ADMINS stops later tasks."""
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings
+    from ge_api.services.harbor_check_sweeps import advance_harbor_check_sweep
+    from ge_api.services.harbor_checks import PICK_PLUGIN, record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    owner_cred = await _claude(session, users["contributor"], pick=False)
+    replacement_cred = await _claude(session, users["admin"], pick=False)
+    assert owner_cred.credential_id is not None
+    assert replacement_cred.credential_id is not None
+
+    session.add(
+        PluginSettings(
+            plugin=PICK_PLUGIN,
+            launch=PluginLaunch.ADMINS.value,
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5-5",
+            picked_model="claude-sonnet-5-5",
+            credential_id=owner_cred.credential_id,
+            agent_options={},
+        )
+    )
+    dataset_id, _ = await _benchmark(session, count=2)
+    await session.commit()
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    await session.execute(
+        sa.update(PluginSettings)
+        .where(PluginSettings.plugin == PICK_PLUGIN)
+        .values(credential_id=replacement_cred.credential_id)
+    )
+    await session.commit()
+
+    await advance_harbor_check_sweep(session, api_app.state.services, first_job_id)
+    await session.commit()
+
+    view = await client.get(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+    )
+    assert view.status_code == 200, view.text
+    body = view.json()
+    assert body["status"] == "stopped"
+    assert "withdrew" in (body["stop_reason"] or "").lower()
+    assert [task["state"] for task in body["tasks"]] == ["failed", "stopped"]
+
+
+async def test_reconcile_finishes_job_cancel_after_partial_cancel_failure(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Reconcile finishes cancelling a job if cancel crashed right after commit."""
+    from ge_api.services.harbor_check_sweeps import (
+        cancel_harbor_check_sweep,
+        reconcile_harbor_check_sweeps,
+    )
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(
+        session, users["contributor"], "part-cancel", count=1
+    )
+    await _claude(session, users["contributor"])
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    sweep_id = UUID(started.json()["sweep_id"])
+    job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    async def crash_job_cancel(_session, _job):
+        """Simulate process failure after committing sweep cancel."""
+        raise RuntimeError("simulated cancel crash")
+
+    monkeypatch.setattr(
+        "ge_api.services.jobs.request_job_cancellation", crash_job_cancel
+    )
+    sweep = await session.get(HarborCheckSweep, sweep_id)
+    assert sweep is not None
+    with pytest.raises(RuntimeError, match="simulated cancel crash"):
+        await cancel_harbor_check_sweep(
+            session,
+            Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+            sweep,
+        )
+
+    reloaded_sweep = await session.scalar(
+        sa.select(HarborCheckSweep)
+        .where(HarborCheckSweep.sweep_id == sweep_id)
+        .execution_options(populate_existing=True)
+    )
+    assert reloaded_sweep is not None and reloaded_sweep.status == "cancelled"
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None and job.cancel_requested_at is None
+
+    monkeypatch.undo()
+    await reconcile_harbor_check_sweeps(session, api_app.state.services)
+    await session.flush()
+    await session.refresh(job)
+    assert job.cancel_requested_at is not None
+
+
+async def test_dataset_sweep_read_returns_404_when_dataset_is_unpublished(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Unpublishing a dataset hides its sweep over REST just like its live subject."""
+    from ge_api.db.tables import CanonicalDatasetPublication
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["admin"])
+    dataset_id, _ = await _benchmark(session, count=1)
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+
+    await session.execute(
+        sa.delete(CanonicalDatasetPublication).where(
+            CanonicalDatasetPublication.dataset_id == dataset_id
+        )
+    )
+    await session.commit()
+
+    read = await client.get(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+    )
+    assert read.status_code == 404
+
+
+async def test_sweep_live_notify_emits_channel_and_source_payload_on_commit(
+    api_app, isolated_engine, monkeypatch
+) -> None:
+    """Inserting and cancelling a sweep commits `harbor_sweep:<source_id>` on LISTEN."""
+    import asyncpg
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.services.harbor_check_sweeps import (
+        cancel_harbor_check_sweep,
+        start_harbor_check_sweep,
+    )
+    from ge_api.services.live_changes import LIVE_CHANNEL
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox",
+        lambda selection, **_k: _return_async(
+            (selection.provider, {"project_id": "p", "region": "r"})
+        ),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"live-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Live"))
+        await seed.flush()
+        await _claude(seed, owner)
+        task = Task(
+            task_id=uuid4(),
+            org="live-org",
+            name=f"live-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"live-{uuid4()}"),
+            archive_digest=_digest(f"live-b-{uuid4()}"),
+            contributor_id=owner,
+            title="Live notify task",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Live Listen BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([task, bm])
+        await seed.flush()
+        bm_id = bm.benchmark_id
+
+    raw_url = isolated_engine.url.render_as_string(hide_password=False).replace(
+        "+asyncpg", ""
+    )
+    conn = await asyncpg.connect(raw_url)
+    notices: list[tuple[str, str]] = []
+    ready = asyncio.Event()
+
+    def on_notice(_conn, _pid, channel, payload) -> None:
+        """Capture every pg_notify payload emitted on ge_live_changes."""
+        notices.append((channel, payload))
+        if payload == f"harbor_sweep:{bm_id}":
+            ready.set()
+
+    await conn.add_listener(LIVE_CHANNEL, on_notice)
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    try:
+        async with factory() as start_session:
+            sweep = await start_harbor_check_sweep(
+                start_session,
+                api_app.state.services,
+                principal,
+                source_kind="custom",
+                source_id=bm_id,
+                tasks=[task],
+                estimated_usd=0.10,
+            )
+            await start_session.commit()
+        await asyncio.wait_for(ready.wait(), timeout=5.0)
+        assert (LIVE_CHANNEL, f"harbor_sweep:{bm_id}") in notices
+
+        ready.clear()
+        notices.clear()
+        async with factory() as cancel_session:
+            loaded = await cancel_session.get(HarborCheckSweep, sweep.sweep_id)
+            assert loaded is not None
+            await cancel_harbor_check_sweep(cancel_session, principal, loaded)
+            await cancel_session.commit()
+        await asyncio.wait_for(ready.wait(), timeout=5.0)
+        assert (LIVE_CHANNEL, f"harbor_sweep:{bm_id}") in notices
+    finally:
+        await conn.remove_listener(LIVE_CHANNEL, on_notice)
+        await conn.close()
+
+
+async def test_worker_sweep_continuation_starts_image_publish_and_holds_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Worker continuation supplies image_publisher and holds tasks awaiting publish."""
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_api.services.sandbox import ImagePublishPending
+    from ge_core.ports.runner import RunStatus
+    from ge_worker.service import JobService
+
+    allow_only_lanes(api_app, "gcpbatch")
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.checks_lane",
+        lambda *_a, **_k: "gcpbatch",
+    )
+    published_datasets: list[str] = []
+    calls = 0
+
+    async def fake_resolve_sandbox(selection, *, task, image_publisher=None, **_kwargs):
+        """Raise ImagePublishPending once the second task triggers image publishing."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return selection.provider, {"project_id": "p", "region": "r"}
+        assert image_publisher is not None
+        started = await image_publisher(f"{task.org}/{task.name}")
+        assert started is not None
+        wf_id, run_id = started
+        raise ImagePublishPending(
+            dataset=f"{task.org}/{task.name}",
+            workflow_id=wf_id,
+            run_id=run_id,
+            environment_kwargs={"project_id": "p", "region": "r"},
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox",
+        fake_resolve_sandbox,
+    )
+
+    await _claude(session, users["admin"])
+    dataset_id, _ = await _benchmark(session, count=2)
+    await session.commit()
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    await session.commit()
+
+    class _FakeImagesClient:
+        """Minimal Temporal images client capturing start_images requests."""
+
+        async def start_images(self, dataset: str):
+            """Record the dataset publish request and return workflow identifiers."""
+            published_datasets.append(dataset)
+            return type("Started", (), {"workflow_id": "wf-pub-1", "run_id": "run-1"})()
+
+    worker = object.__new__(JobService)
+    worker._services = api_app.state.services
+    worker._model_catalogs = api_app.state.model_catalogs
+    worker._sessionmaker = api_app.state.sessionmaker
+    monkeypatch.setattr(
+        worker, "_harness_registry", lambda: _return_async(None), raising=False
+    )
+    monkeypatch.setattr(worker, "_images_client", lambda: _FakeImagesClient())
+
+    await worker._advance_harbor_check_sweep(session, first_job_id)
+    await session.commit()
+
+    assert len(published_datasets) == 1
+    view = await client.get(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+    )
+    assert view.status_code == 200, view.text
+    second_job_id = UUID(view.json()["tasks"][1]["job_id"])
+    second_job = await session.get(JobSubmission, second_job_id)
+    assert second_job is not None
+    assert second_job.wait_reason == "image_publish"
+    assert second_job.last_error == "waiting for image publish wf-pub-1"
+
+
+async def test_ack_terminal_persists_record_and_ack_when_sweep_advance_raises(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """R2-17: a raising sweep advance never rolls back record_harbor_checks or ack."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
+    from ge_core.ports.identity import Principal
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox",
+        lambda selection, **_k: _return_async(
+            (selection.provider, {"project_id": "p", "region": "r"})
+        ),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"ack-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Ack"))
+        await seed.flush()
+        await _claude(seed, owner)
+        tasks = [
+            Task(
+                task_id=uuid4(),
+                org="ack-org",
+                name=f"ack-{i}-{uuid4().hex[:6]}",
+                version=1,
+                digest=_digest(f"ack-{i}-{uuid4()}"),
+                archive_digest=_digest(f"ack-b-{i}-{uuid4()}"),
+                contributor_id=owner,
+                title=f"Ack {i}",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+            for i in range(2)
+        ]
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Ack BM",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([*tasks, bm])
+        await seed.flush()
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as start_session:
+        sweep = await start_harbor_check_sweep(
+            start_session,
+            api_app.state.services,
+            principal,
+            source_kind="custom",
+            source_id=bm.benchmark_id,
+            tasks=tasks,
+            estimated_usd=0.10,
+        )
+        await start_session.commit()
+        sweep_id = sweep.sweep_id
+        first_job_id = sweep.current_job_id
+        assert first_job_id is not None
+
+    worker = JobService(factory, api_app.state.services, WorkerSettings())
+    monkeypatch.setattr(worker, "_phase_report", lambda _j: _return_async(None))
+
+    async def boom_advance(*_args, **_kwargs) -> None:
+        """Simulate sweep advance failure after terminal job bookkeeping."""
+        raise RuntimeError("boom advance")
+
+    monkeypatch.setattr(worker, "_advance_harbor_check_sweep", boom_advance)
+
+    async with factory() as ack_session:
+        job = await ack_session.get(JobSubmission, first_job_id)
+        assert job is not None
+        try:
+            await worker._ack_terminal(ack_session, job, status=RunStatus.CANCELLED)
+        except RuntimeError:
+            await ack_session.rollback()
+
+    async with factory() as verify:
+        saved_job = await verify.get(JobSubmission, first_job_id)
+        saved_run = await verify.get(HarborCheckRun, first_job_id)
+        assert saved_job is not None
+        assert saved_run is not None
+        assert saved_job.status == RunStatus.CANCELLED
+        assert saved_run.recorded_at is not None
+
+        assert (
+            await reconcile_harbor_check_sweeps(
+                verify, api_app.state.services, runtime=SweepRuntime()
+            )
+            == 1
+        )
+        await verify.commit()
+        refreshed_sweep = await verify.get(HarborCheckSweep, sweep_id)
+        assert refreshed_sweep is not None
+        assert refreshed_sweep.current_job_id not in (None, first_job_id)

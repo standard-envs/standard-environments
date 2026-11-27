@@ -9,11 +9,17 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 
 from ge_api.analysis_targets import PluginLaunch
-from ge_api.db.tables import DraftRevision, HarborCheckSweep, Task, UserCredential
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    DraftRevision,
+    HarborCheckSweep,
+    Task,
+    UserCredential,
+)
 from ge_api.deps import (
     Admin,
     ApiConfig,
@@ -617,14 +623,29 @@ async def _sweep_body(
     )
 
 
-async def _start_sweep(
-    session: DbSession,
-    services: CoreServices,
-    settings: ApiConfig,
+def _sweep_runtime(
     registry: HarnessRegistry,
     catalogs: ModelCatalogs,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+) -> SweepRuntime:
+    """Bundle the launch collaborators shared across benchmark sweep routes."""
+    return SweepRuntime(
+        catalogs=catalogs,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
+        registry=registry,
+    )
+
+
+SweepRuntimeDep = Annotated[SweepRuntime, Depends(_sweep_runtime)]
+
+
+async def _start_sweep(
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    runtime: SweepRuntime,
     principal: CurrentUser,
     *,
     source_kind: str,
@@ -641,12 +662,7 @@ async def _start_sweep(
             source_id=source_id,
             tasks=tasks,
             estimated_usd=_estimate(settings),
-            runtime=SweepRuntime(
-                catalogs=catalogs,
-                image_publisher=image_publisher,
-                image_liveness=image_liveness,
-                registry=registry,
-            ),
+            runtime=runtime,
         )
     except HarborSweepNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -666,10 +682,7 @@ async def run_dataset_harbor_checks(
     session: DbSession,
     services: CoreServices,
     settings: ApiConfig,
-    registry: HarnessRegistry,
-    catalogs: ModelCatalogs,
-    image_publisher: ImagePublisher,
-    image_liveness: ImageLivenessDep,
+    runtime: SweepRuntimeDep,
     dataset_id: UUID,
     body: HarborCheckSweepRequest,
 ) -> HarborCheckSweepRead:
@@ -689,10 +702,7 @@ async def run_dataset_harbor_checks(
         session,
         services,
         settings,
-        registry,
-        catalogs,
-        image_publisher,
-        image_liveness,
+        runtime,
         principal,
         source_kind="dataset",
         source_id=dataset_id,
@@ -708,7 +718,11 @@ async def run_dataset_harbor_checks(
 async def get_dataset_harbor_checks(
     principal: CurrentUser, session: DbSession, dataset_id: UUID
 ) -> HarborCheckSweepRead:
-    """Anyone signed in can read the sweep; the cards stay on the tasks."""
+    """Anyone signed in can read a published dataset sweep; unpublished yields 404."""
+    if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+        )
     sweep = await latest_sweep(session, "dataset", dataset_id)
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
@@ -725,13 +739,29 @@ async def cancel_dataset_harbor_checks(
     principal: CurrentUser, session: DbSession, dataset_id: UUID
 ) -> HarborCheckSweepRead:
     """Stop enqueueing and cancel the in-flight job; finished cards stay."""
+    published = await session.get(CanonicalDatasetPublication, dataset_id) is not None
     sweep = await latest_sweep(session, "dataset", dataset_id)
+    if not published and not (
+        sweep is not None
+        and sweep.pressed_by == principal.user_id
+        and principal.is_admin
+    ):
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+        )
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
     try:
         sweep = await cancel_harbor_check_sweep(session, principal, sweep)
     except HarborSweepRefused as exc:
         raise HTTPException(exc.status, detail=str(exc)) from exc
+    if not published:
+        return HarborCheckSweepRead(
+            sweep_id=sweep.sweep_id,
+            status=sweep.status,
+            stop_reason=visible_stop_reason(sweep, principal),
+            tasks=[],
+        )
     return await _sweep_body(session, sweep, principal)
 
 
@@ -746,10 +776,7 @@ async def run_custom_harbor_checks(
     session: DbSession,
     services: CoreServices,
     settings: ApiConfig,
-    registry: HarnessRegistry,
-    catalogs: ModelCatalogs,
-    image_publisher: ImagePublisher,
-    image_liveness: ImageLivenessDep,
+    runtime: SweepRuntimeDep,
     benchmark_id: UUID,
     body: HarborCheckSweepRequest,
 ) -> HarborCheckSweepRead:
@@ -764,10 +791,7 @@ async def run_custom_harbor_checks(
         session,
         services,
         settings,
-        registry,
-        catalogs,
-        image_publisher,
-        image_liveness,
+        runtime,
         principal,
         source_kind="custom",
         source_id=benchmark_id,
@@ -810,13 +834,30 @@ async def get_custom_harbor_checks(
 async def cancel_custom_harbor_checks(
     principal: CurrentUser, session: DbSession, benchmark_id: UUID
 ) -> HarborCheckSweepRead:
-    """Stop enqueueing and cancel the in-flight job; finished cards stay."""
-    await _require_custom_sweep_access(session, principal, benchmark_id)
-    sweep = await latest_sweep(session, "custom", benchmark_id)
-    if sweep is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
+    """Stop enqueueing and cancel the active job; revoked pressers can cancel."""
+    has_access = True
+    try:
+        await _require_custom_sweep_access(session, principal, benchmark_id)
+    except HTTPException as access_exc:
+        sweep = await latest_sweep(session, "custom", benchmark_id)
+        if sweep is None or sweep.pressed_by != principal.user_id:
+            raise access_exc
+        has_access = False
+    else:
+        sweep = await latest_sweep(session, "custom", benchmark_id)
+        if sweep is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep"
+            )
     try:
         sweep = await cancel_harbor_check_sweep(session, principal, sweep)
     except HarborSweepRefused as exc:
         raise HTTPException(exc.status, detail=str(exc)) from exc
+    if not has_access:
+        return HarborCheckSweepRead(
+            sweep_id=sweep.sweep_id,
+            status=sweep.status,
+            stop_reason=visible_stop_reason(sweep, principal),
+            tasks=[],
+        )
     return await _sweep_body(session, sweep, principal)
