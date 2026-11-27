@@ -5,3 +5,27 @@
   status: pass
   method: "read the comparison_definition paragraph at 478-500 against _rewrite_members, set_member_order, replace_owned_tasks and the model-groups settings read, then replaced the 'reordering alone sends none' sentence; no other row of the note was re-read"
   details: "a member reorder that moves a place now sends the same recipient-scoped wake; an unchanged order sends none"
+- note: "okf/architectures/in-app-docs.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"

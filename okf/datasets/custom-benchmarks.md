@@ -778,7 +778,7 @@ which `fork_for_user` also applies under the benchmark lock when a builder chat 
 left out is removed, an id that is not a member is refused, so reordering never
 adds, and a member set that changed since the read is refused with 409 so a stale
 tab cannot drop a fork added elsewhere. Each list holds at most 100,000 ids. The
-reorder deletes dropped members and renumbers the rest with one `UPDATE` over
+reorder deletes dropped members and renumbers the ones whose place moved with one `UPDATE` over
 `unnest(ids) WITH ORDINALITY`, the ids bound as one array (one bind each would
 pass Postgres's 32,767 limit), never re-inserting a row, so it takes no lock on a member task; the `(benchmark_id,
 ordinal)` key is `DEFERRABLE INITIALLY IMMEDIATE` so one statement can permute
@@ -1587,7 +1587,8 @@ A saved comparison wakes the owner and current explicit recipients. Removing a s
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing
 controls, and Model reloads its editable settings. A View grant keeps the reads.
-Adding or dropping members or updating their pinned versions wakes the same audience.
+Adding or dropping members or updating their pinned versions wakes the same audience, and so
+does a reorder that writes any member's ordinal, including closing a gap a task deletion left.
 An empty Model setup can then refresh its task count and enable Create model group.
 The public and operator views whose explicit grant the detail cannot identify retain
 their focus refresh.

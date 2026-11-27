@@ -615,9 +615,8 @@ async def _rewrite_members(
             ).bindparams(ids, benchmark_id=benchmark_id)
         )
     )
-    # One UPDATE: a second would re-check (and lock) every task key it touched,
-    # and the deferrable key lets one statement permute the ordinals. It writes only the
-    # members whose place moved, so its row count is whether the order changed at all.
+    # One UPDATE: a second would re-check (and lock) every task key it touched, and the
+    # deferrable key lets it permute the ordinals; it writes only places that moved.
     updated = await session.execute(
         sa.text(
             "UPDATE custom_benchmark_tasks AS member SET ordinal = wanted.place - 1"
@@ -636,8 +635,7 @@ async def _rewrite_members(
         session.expunge(stale)
     if dropped or updated.rowcount:  # type: ignore[attr-defined]
         # Review finding (6875fU) shown invalid: this import runs after module
-        # initialization, as the notice in analyses.py does. A reorder the editor must
-        # see sends the same wake as a drop; an order already in place writes no row.
+        # initialization, as the notice in analyses.py does.
         from ge_api.services.live_changes import notify_comparison_definition
 
         benchmark = await session.get_one(CustomBenchmark, benchmark_id)

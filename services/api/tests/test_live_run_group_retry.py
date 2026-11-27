@@ -479,8 +479,8 @@ async def test_every_retry_function_body_runs_on_a_statement_of_each_kind(
 async def test_a_member_reorder_wakes_each_group_on_its_benchmark_once(
     isolated_engine,
 ) -> None:
-    """`_rewrite_members` renumbers every member in one UPDATE, which delivers one
-    notification per group on the benchmark: none missed and none twice."""
+    """`_rewrite_members` renumbers the members whose place moved in one UPDATE, which
+    delivers one notification per group on the benchmark: none missed and none twice."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))

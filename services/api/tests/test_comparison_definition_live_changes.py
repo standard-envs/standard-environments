@@ -662,8 +662,7 @@ async def test_member_order_wakes_on_a_drop_or_a_reorder(
                 item["task"]["task_id"] for item in members.json()["items"]
             ] == asked
             # The choices read an open Model editor re-reads on that subject: its tasks
-            # are the members ordered by ordinal (leaderboard_settings.py:69), so it
-            # answers the new order. The summary has no choices for an unsaved setup.
+            # come from visible_benchmark_group_tasks, ordered by the members' ordinal.
             choices = await client.get(
                 f"/custom-benchmarks/{benchmark_id}/leaderboard/model-groups/settings",
                 headers=headers,
