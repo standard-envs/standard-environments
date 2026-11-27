@@ -30,6 +30,7 @@ from test_fork_update_catchup import _push
 from test_fork_updates_edge_cases import _image
 
 from ge_api.db.tables import (
+    CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
@@ -459,6 +460,32 @@ async def _library_origin(session, storage, root, files=None) -> Task:
     """A version of the Library task `acme/widget` with *files* over the corpus."""
     task = await _origin(session, storage, root, files)
     task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    return task
+
+
+async def _ingested_member(session, dataset: UUID, storage, root, ordinal: int) -> Task:
+    """A Library task ingested from a real bundle and pinned to *dataset* at *ordinal*,
+    so POST /forks can open its stored bundle."""
+    task = await _library_origin(session, storage, root)
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset,
+            ordinal=ordinal,
+            source_task_id=f"upstream-ingested-{ordinal}",
+            harbor_name=f"harbor/ingested-{ordinal}",
+            bundle_path=f"tasks/ingested/{ordinal}",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=_digest(f"ingested-{ordinal}"),
+            step_count=3,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=2,
+            dimensions=["correctness"],
+            app_identities=["app-ingested"],
+        )
+    )
     await session.flush()
     return task
 
@@ -1013,7 +1040,7 @@ async def test_a_state_read_that_fails_in_the_database_does_not_skip_the_next_fo
 
 
 async def test_a_contributors_removal_keeps_its_runs_when_an_admin_publishes_first(
-    client, session, library, users, monkeypatch
+    client, session, library, users, monkeypatch, bundle_storage, tmp_path
 ) -> None:
     """A contributor's removal from a private benchmark keeps its runs, even when an
     admin publishes the benchmark after the member save and before the gate reads it."""
@@ -1038,7 +1065,10 @@ async def test_a_contributors_removal_keeps_its_runs_when_an_admin_publishes_fir
         "ge_api.routers.custom_benchmarks.return_removed_forks", publish_then_return
     )
 
-    parent_id = library.parent.task_id
+    parent = await _ingested_member(
+        session, library.dataset, bundle_storage, tmp_path / "library", ordinal=1
+    )
+    parent_id = parent.task_id
     created = await client.post(
         "/forks", json={"task_ids": [str(parent_id)]}, headers=as_user(READER)
     )
