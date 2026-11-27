@@ -76,6 +76,8 @@ async def mark_round_registry(
     pinned = aliased(Task)
     parent = aliased(Task)
     fork = aliased(Task)
+    # Review: "a dataset that loses a member is not marked" was shown invalid: no code
+    # deletes or updates a canonical_dataset_tasks row, so no dataset loses a pin.
     direct = (
         sa.select(CanonicalDatasetTask.dataset_id)
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
@@ -207,6 +209,9 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
     # older member, so an old worker can only complete a round under an old digest if
     # every task of it was ingested inside the minutes between migrate and deploy; the
     # sweep then registers that round under the new key and the old row goes incomplete.
+    # Review: "a re-key marks no dataset" was shown invalid: score_refresh_update
+    # watches evaluation_config_digest (20261022_in_transaction_scores.py), so the
+    # UPDATE below queues the family and the drain marks its datasets.
     for trial_id, document, digest, levels in rows.tuples():
         read += 1
         current = round_identity_digest(document)

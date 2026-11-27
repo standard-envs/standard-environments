@@ -18,6 +18,8 @@ from test_custom_benchmark_delete_api import (
 
 # 2026-11-26: +1 still-queued read under the lock (its own statement).
 # 2026-11-27: +1 per family for the round-registry mark insert (mark_round_registry).
+# Review finding shown invalid (2026-11-27): the mark is an INSERT of its own, so the
+# bound moves by one per family by construction; slot runs v6 and v7 measured 93.
 _TARGET = 93
 # Review finding shown invalid (2026-11-26): the read cannot fold into the lock
 # statement, since READ COMMITTED takes a statement's snapshot before it waits, and a
