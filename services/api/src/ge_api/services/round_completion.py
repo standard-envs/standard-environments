@@ -895,9 +895,10 @@ async def _gap_page(
         offset=0,
         limit=ALL_ROWS,
     )
-    # Review finding (a reader who may read more than the owner can be offered a covered
-    # task) shown invalid: the board is built once, as its owner, and completion follows
-    # the board shown, so reading more than the owner sends no reader to the live build.
+    # Review finding (a reader who may read more task versions than the owner can be
+    # offered a covered task) shown invalid: the board is built once, as its owner, and
+    # completion follows the board shown, so that alone sends no reader to the live
+    # build. A reader who sees a run the owner cannot is refused it and reads live.
     if (
         stored is not None
         and not (stored.building or stored.scores_updating or stored.scores_stale)
