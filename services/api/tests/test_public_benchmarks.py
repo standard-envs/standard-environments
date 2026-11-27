@@ -895,11 +895,13 @@ async def test_a_cost_authority_change_rebuilds_the_public_run_through_score_dra
             ScoreRefreshQueue.task_name == tasks[0].name,
         )
     )
-    await _dispatch_listing_after_drain(session, listing, monkeypatch)
+    benchmark_asked, listing_asked = await _dispatch_listing_after_drain(
+        session, listing, monkeypatch, require=False
+    )
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
     assert before == "Not recorded"
     assert after == "$0.00"
-    assert waiting > 0
+    assert waiting > 0 and benchmark_asked and listing_asked
 
 
 async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
