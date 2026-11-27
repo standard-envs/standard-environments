@@ -136,6 +136,9 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
             return;
           }
           // Omitted `exact` and `exact: false` are the same prefix match, so they coalesce.
+          // Review finding (exact and prefix scopes both replay) shown invalid: the one cacheable
+          // exact caller's key is never invalidated as a prefix, and a shorter custom-benchmarks
+          // prefix queues a whole pass, which replays no scope.
           const same = (other: InvalidationScope) => JSON.stringify({ ...other, exact: other.exact === true }) ===
             JSON.stringify({ ...keyed, exact: keyed.exact === true });
           const at = held.scopes.findIndex((entry) => same(entry.scope));
