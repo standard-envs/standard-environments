@@ -142,7 +142,10 @@ from ge_api.services.gateway_cleanup import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
 from ge_api.services.platform_catalogs import stored_platform_catalogs
-from ge_api.services.round_registry_ask import set_round_registry_starter
+from ge_api.services.round_registry_ask import (
+    ask_marked_beside,
+    set_round_registry_starter,
+)
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
@@ -381,6 +384,8 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         ask_waiting_beside(app.state.sessionmaker)
         # Clean up if a dead process lost its ask after a revoke or a key release.
         ask_cleanup_beside()
+        # Register rounds if a dead process lost its ask and a mark still waits.
+        ask_marked_beside(app.state.sessionmaker)
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,

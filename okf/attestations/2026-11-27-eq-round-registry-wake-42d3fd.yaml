@@ -109,3 +109,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because the API main.py changed (its lifespan sets the round registry starter beside the gateway cleanup one and clears it at shutdown). Searched the body (frontmatter stamps excluded) for round registry, round-registry, register_completed_rounds, completed round, workflow_id, starter and five minute; none names the round registry, and the starter and five minute hits are a Task QA session's starter, a helper process starter, usage-stamp windows, JWKS caching and an ask backoff, none about this change. The rest of each note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:32:43.396848Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review: re-read the Round registry section's outbox sentence against round_registry_ask.ask_marked_beside, ask_when_marked and marks_wait (one EXISTS read of round_registry_marks, retried on a doubling wait under the START_PASS key when the read fails) and their calls in the API lifespan, worker serve and the orchestrator; the rest of the section was read with the first stamp."
+  details: "The section now says the API, every job worker and the dataset worker ask once at start when a mark waits, so an ask lost with its process is recovered at the next process start as well as by the next mark."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-wake"
+  at: "2026-11-27T07:32:44.357365Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review: re-read the Since 2026-11-27 sentences against RoundRegistryWorkflow (REGISTRY_GAP sleeps before every pass, so the first mark of a run waits the full 5 minutes) and ask_marked_beside's start pass."
+  details: "The latency sentence now says the first mark after a quiet spell waits the full 5 minutes, the old row's worst case, and a mark during that wait waits less; a lost ask's marks wait for the next mark's pass or the next process start, which asks when a mark waits."

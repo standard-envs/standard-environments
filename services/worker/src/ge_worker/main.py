@@ -46,7 +46,10 @@ from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.review_runners import runner_settings
-from ge_api.services.round_registry_ask import set_round_registry_starter
+from ge_api.services.round_registry_ask import (
+    ask_marked_beside,
+    set_round_registry_starter,
+)
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
@@ -730,6 +733,8 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # Clean up if a dead process lost its ask after a revoke or a key release.
             ask_cleanup_beside()
+            # Register rounds if a dead process lost its ask and a mark still waits.
+            ask_marked_beside(sessionmaker)
             if "control" in queues:
                 wake_expiring_sessions_beside(service, activities.wake_task_qa)
             start_local_supervisors(service, queues, activities.wake)

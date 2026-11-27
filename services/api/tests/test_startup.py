@@ -19,6 +19,7 @@ from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_
 import ge_api.db.background as background
 import ge_api.main as main_module
 import ge_api.services.analyze_rebuild as analyze_rebuild
+import ge_api.services.round_registry_ask as round_registry_ask
 import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
@@ -180,8 +181,8 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
 async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     monkeypatch,
 ) -> None:
-    """The API's start runs the start pass and the drain's ask on its own sessions; a
-    pass still reading at shutdown ends before the engine is disposed."""
+    """The API's start runs the start pass, the drain's ask and the registry's ask on
+    its own sessions; a pass still reading at shutdown ends before engine disposal."""
     loop = asyncio.get_running_loop()
     running_at_dispose: list[list[asyncio.Task[object]]] = []
 
@@ -201,7 +202,9 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
 
     asked: list[object] = []
     drain_asked: list[object] = []
+    registry_asked: list[object] = []
     started, drain_started = asyncio.Event(), asyncio.Event()
+    registry_started = asyncio.Event()
 
     async def owed_forever(sessions) -> int:
         """A start pass whose read never returns; records the sessions it was given."""
@@ -217,6 +220,13 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
         await asyncio.Event().wait()
         return False
 
+    async def marks_forever(sessions) -> bool:
+        """A registry ask whose read never returns; records the sessions it got."""
+        registry_asked.append(sessions)
+        registry_started.set()
+        await asyncio.Event().wait()
+        return False
+
     async def dispose_engine() -> None:
         """Record this loop's background starts still running."""
         running_at_dispose.append(
@@ -227,13 +237,16 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
     monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", owed_forever)
     monkeypatch.setattr(score_drain, "ask_waiting_drain", waiting_forever)
+    monkeypatch.setattr(round_registry_ask, "marks_wait", marks_forever)
     app = create_app(ApiSettings())
 
     async with lifespan(app):
         await asyncio.wait_for(started.wait(), timeout=5)
         await asyncio.wait_for(drain_started.wait(), timeout=5)
+        await asyncio.wait_for(registry_started.wait(), timeout=5)
 
-    assert (asked, drain_asked, running_at_dispose) == (
+    assert (asked, drain_asked, registry_asked, running_at_dispose) == (
+        [app.state.sessionmaker],
         [app.state.sessionmaker],
         [app.state.sessionmaker],
         [[]],

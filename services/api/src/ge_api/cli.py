@@ -5645,7 +5645,7 @@ async def _ask_registry_after_command() -> None:
 
 async def _run_asked_registry() -> None:
     """Register every marked dataset once, as the workflow's pass does; a failure keeps
-    the marks for the next marking commit's pass."""
+    the marks for the next mark's pass or a process's start pass."""
     global _registry_asked
     if not _registry_asked:
         return
@@ -5656,8 +5656,13 @@ async def _run_asked_registry() -> None:
         async with get_sessionmaker()() as session:
             await register_completed_rounds(session)
     except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
+        # Review (pre-push, a failed CLI pass is only logged) does not hold: the rebuild
+        # passes below fail the same way, and the kept marks reach the next mark's pass
+        # or a process's start pass (`ask_marked_beside`); the warning says how.
         logging.getLogger(__name__).warning(
-            "round registry pass failed (kept marks wait for the next mark): %s", exc
+            "round registry pass failed (kept marks wait for the next mark or process"
+            " start): %s",
+            exc,
         )
 
 

@@ -4,8 +4,11 @@ its outermost transaction commits, and the pass registers the round with no row.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
+from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_dataset_reads_api import (
     _complete_round,
     two_publications,  # noqa: F401  (fixture)
@@ -14,6 +17,7 @@ from test_round_registry_marks import FINISHED
 
 from ge_api.db import background
 from ge_api.db.tables import CompletedRound, RoundRegistryMark
+from ge_api.services import round_registry_ask
 from ge_api.services.completed_rounds import (
     mark_every_round_registry,
     mark_round_registry,
@@ -185,3 +189,60 @@ async def test_a_failed_ask_is_retried_until_it_succeeds(
     finally:
         set_round_registry_starter(None)
     assert asks == [1, 2]
+
+
+async def test_a_process_starting_asks_once_while_a_mark_waits(isolated_engine) -> None:
+    """A process died after its marking commit and before its ask went out; the next
+    process to start finds the mark and asks for the pass that registers it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as writer:
+        writer.add(RoundRegistryMark(dataset_id=uuid4()))
+        await writer.commit()
+    asks: list[int] = []
+    set_round_registry_starter(_counting(asks))
+    try:
+        round_registry_ask.ask_marked_beside(factory)
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    assert asks == [1]
+
+
+async def test_a_process_starting_with_no_mark_asks_for_nothing(
+    isolated_engine,
+) -> None:
+    """With no mark waiting, the start pass reads the marks and starts no workflow."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    asks: list[int] = []
+    set_round_registry_starter(_counting(asks))
+    try:
+        round_registry_ask.ask_marked_beside(factory)
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    assert asks == []
+
+
+async def test_a_failed_read_of_the_start_pass_is_retried(monkeypatch) -> None:
+    """The database is down as the process starts, so its start pass cannot read the
+    marks; the pass runs again after its wait and asks."""
+    reads: list[int] = []
+
+    async def marks_wait(_sessions) -> bool:
+        """Count the read; fail while the database is still down."""
+        reads.append(len(reads) + 1)
+        if len(reads) == 1:
+            raise ConnectionError("database restarting")
+        return True
+
+    asks: list[int] = []
+    set_round_registry_starter(_counting(asks))
+    monkeypatch.setattr(round_registry_ask, "marks_wait", marks_wait)
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    try:
+        round_registry_ask.ask_marked_beside(nullcontext)
+        await background.drain_beside()
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    assert (reads, asks) == ([1, 2], [1])

@@ -1963,10 +1963,12 @@ starting together coalesce, so a restart costs one pass), and the migration seed
 mark per dataset with tasks. Since 2026-11-27 no timer runs the sweep: a commit that wrote
 a mark asks the deployment's one `RoundRegistryWorkflow`, which runs it 5 minutes later
 and once more when a mark arrived during that pass (temporal-orchestration.md, Round
-registry), so a round's stored id lands within 5 minutes of the mark, as it did under the
-five-minute row, and an idle deployment runs no pass. A failed ask is retried, and an ask
-lost with its process leaves its marks for the next mark's pass or the score worker's
-start pass. The sweep deletes exactly the mark ids it read in each dataset's
+registry). The first mark after a quiet spell waits the full 5 minutes, the old row's
+worst case, and a mark committed during that wait waits less; an idle deployment runs no
+pass. A failed ask is retried, and an ask lost with its process leaves its marks for the
+next mark's pass or the next process start: the API, each job worker and the dataset
+worker ask once at start when a mark waits, and the score worker's start pass marks every
+dataset and asks. The sweep deletes exactly the mark ids it read in each dataset's
 own transaction, committed with that dataset's rounds (one array bind, since asyncpg
 binds at most 32,767 parameters), so a mark written meanwhile waits for the next
 sweep, a dataset that fails keeps its marks, and marks of a dataset with no tasks are

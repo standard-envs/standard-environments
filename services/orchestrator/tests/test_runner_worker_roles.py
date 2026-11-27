@@ -38,6 +38,8 @@ def install_worker(monkeypatch, module, settings):
         monkeypatch.setattr(module, "ask_owed_beside", MagicMock())
     if hasattr(module, "ask_waiting_beside"):
         monkeypatch.setattr(module, "ask_waiting_beside", MagicMock())
+    if hasattr(module, "ask_marked_beside"):
+        monkeypatch.setattr(module, "ask_marked_beside", MagicMock())
     if hasattr(module, "build_events"):
         consumer = MagicMock()
 
@@ -97,9 +99,10 @@ async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
     monkeypatch.setattr(
         dataset_main, "ImageActivities", lambda: SimpleNamespace(all=list)
     )
-    owed, waiting = MagicMock(), MagicMock()
+    owed, waiting, marked = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(dataset_main, "ask_owed_beside", owed)
     monkeypatch.setattr(dataset_main, "ask_waiting_beside", waiting, raising=False)
+    monkeypatch.setattr(dataset_main, "ask_marked_beside", marked, raising=False)
     serving: list[bool] = []
     stop = dataset_main.asyncio.Event()
     stop.wait.side_effect = lambda: serving.append(score_drain.can_drain())
@@ -112,6 +115,8 @@ async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
     owed.assert_called_once_with("sessions")
     # And its one drain ask, for a change whose drain start a dead process lost.
     waiting.assert_called_once_with("sessions")
+    # And its one registry ask, for a mark whose ask a dead process lost.
+    marked.assert_called_once_with("sessions")
 
 
 async def test_catalog_worker_ends_its_start_pass_before_disposing_the_engine(

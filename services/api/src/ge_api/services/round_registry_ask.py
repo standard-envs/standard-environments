@@ -7,9 +7,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from sqlalchemy.ext.asyncio import AsyncSession
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.background import retry_beside, run_beside
+from ge_api.db.tables import RoundRegistryMark
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,8 @@ logger = logging.getLogger(__name__)
 REGISTRY_KEY = "ge_round_registry"
 #: Names a failed ask's retry in logs and keys it, so a process runs one retry at once.
 RETRY = "round registry ask retry"
+#: Names the start pass in logs and keys its retry after a failed read.
+START_PASS = "round registry start pass"
 _starter: Callable[[], Awaitable[None]] | None = None
 
 
@@ -56,8 +60,37 @@ async def _ask_once() -> None:
         raise RuntimeError("round registry ask failed")
 
 
+async def marks_wait(sessions: async_sessionmaker[AsyncSession]) -> bool:
+    """Whether any dataset waits for a registry pass; a failed read raises."""
+    async with sessions() as session:
+        marked = sa.select(RoundRegistryMark.mark_id).exists()
+        return bool(await session.scalar(sa.select(marked)))
+
+
+async def ask_when_marked(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Ask for a pass when a mark waits; a failed read arms this pass's retry and
+    raises, and a failed ask arms its own."""
+    try:
+        waits = await marks_wait(sessions)
+    except Exception:
+        retry_beside(partial(ask_when_marked, sessions), START_PASS, START_PASS)
+        raise
+    if waits:
+        await _ask_once()
+
+
+def ask_marked_beside(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Ask once in the background as this process starts, for marks whose commit's
+    process died before its ask went out."""
+    run_beside(partial(ask_when_marked, sessions), START_PASS)
+
+
 __all__ = [
     "REGISTRY_KEY",
+    "START_PASS",
+    "ask_marked_beside",
+    "ask_when_marked",
+    "marks_wait",
     "request_round_registry",
     "set_round_registry_starter",
     "start_round_registry",
