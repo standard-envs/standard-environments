@@ -1,21 +1,21 @@
 - note: "okf/architectures/analyze-board.md"
   by: "claude/eq-return-gate-followups"
-  at: "2026-11-27T20:02:16.729307Z"
+  at: "2026-11-27T20:09:38.146016Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not re-read, and nothing searched in these notes."
-  details: "No change to these notes; this branch edits custom-benchmarks.md, its ingest.py docstring, and the fork_run_returns code and tests."
+  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not read in full. Searched each note for custom-benchmarks, repaired_task, return_removed_forks, fork_run_returns, return-runs, task_run_returns and return. benchmark-builder.md:115 says a chat build's member save has no return step; that still holds, since return_removed_forks has one caller (routers/custom_benchmarks.py:712) and benchmark_builder_tools.py calls no return function. No other claim was checked against code."
+  details: "No change to these notes. This branch edits okf/datasets/custom-benchmarks.md (the returned-runs section's citations and repaired_task_ids sentence), the ingest.py docstring, and the fork_run_returns code and tests."
 - note: "okf/architectures/benchmark-builder.md"
   by: "claude/eq-return-gate-followups"
-  at: "2026-11-27T20:02:16.729307Z"
+  at: "2026-11-27T20:09:38.146016Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not re-read, and nothing searched in these notes."
-  details: "No change to these notes; this branch edits custom-benchmarks.md, its ingest.py docstring, and the fork_run_returns code and tests."
+  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not read in full. Searched each note for custom-benchmarks, repaired_task, return_removed_forks, fork_run_returns, return-runs, task_run_returns and return. benchmark-builder.md:115 says a chat build's member save has no return step; that still holds, since return_removed_forks has one caller (routers/custom_benchmarks.py:712) and benchmark_builder_tools.py calls no return function. No other claim was checked against code."
+  details: "No change to these notes. This branch edits okf/datasets/custom-benchmarks.md (the returned-runs section's citations and repaired_task_ids sentence), the ingest.py docstring, and the fork_run_returns code and tests."
 - note: "okf/research/randombench-hardening-2026-11/README.md"
   by: "claude/eq-return-gate-followups"
-  at: "2026-11-27T20:02:16.729307Z"
+  at: "2026-11-27T20:09:38.146016Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not re-read, and nothing searched in these notes."
-  details: "No change to these notes; this branch edits custom-benchmarks.md, its ingest.py docstring, and the fork_run_returns code and tests."
+  method: "Dependency-only: Named by the impact check as requirements of okf/datasets/custom-benchmarks.md, which this branch edits. Not read in full. Searched each note for custom-benchmarks, repaired_task, return_removed_forks, fork_run_returns, return-runs, task_run_returns and return. benchmark-builder.md:115 says a chat build's member save has no return step; that still holds, since return_removed_forks has one caller (routers/custom_benchmarks.py:712) and benchmark_builder_tools.py calls no return function. No other claim was checked against code."
+  details: "No change to these notes. This branch edits okf/datasets/custom-benchmarks.md (the returned-runs section's citations and repaired_task_ids sentence), the ingest.py docstring, and the fork_run_returns code and tests."
