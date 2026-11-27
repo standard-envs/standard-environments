@@ -175,10 +175,13 @@ async def test_shared_viewer_reads_the_stored_page_only_when_nothing_is_hidden(
         .values(email="stored-page-viewer@example.com")
     )
     await _share_with_stranger(client, benchmark)
+    await drain_score_queue(session)
+    monkeypatch.setitem(session.info, "score_projector", False)
     params = {"group_id": group_id}
     with statement_log(session) as statements:
         full = await _read(client, benchmark, user=STRANGER, **params)
     assert not [s for s in statements if EVIDENCE in s]
+    assert full.json()["computed_at"] is not None
     live = await _live(client, monkeypatch, benchmark, user=STRANGER, **params)
     assert _body(full) == _body(live)
     runs[0].owner_only = True
@@ -390,8 +393,7 @@ async def test_a_marked_blank_row_reads_building_and_settles_back_to_blank(
 async def test_a_blank_row_is_retried_each_pass_and_rebuilds_on_its_own_board(
     client, session, users
 ):
-    """A benchmark share marks no board, so a blank unmarked group is retried by the
-    next pass and builds on the board id its blank row kept."""
+    """A blank unmarked group rebuilds on the same board once access returns."""
     benchmark, group_id, board_ids, named = await _shared_away(client, session)
     [blank] = await _blank_rows(session, benchmark, group_id)
     assert (blank.partition_id, blank.page_id) == ("", None)
@@ -408,7 +410,21 @@ async def test_a_blank_row_is_retried_each_pass_and_rebuilds_on_its_own_board(
     )
     assert granted.status_code == 204, granted.text
     await session.commit()
-    assert not await marks_of(session, board_ids), "setup: the share marked the board"
+    marks = await marks_of(session, [blank.board_id])
+    assert blank.board_id in marks, "the grant must mark the retained blank board"
+    digest, why = marks[blank.board_id]
+    assert why == analyze_parts.DATA
+    # The grant's owner pass would build this blank row. Settle its observed
+    # mark with the same helper the pass uses after storing.
+    assert await analyze_parts.clear_mark(session, blank.board_id, digest)
+    await session.commit()
+    [unmarked] = await _blank_rows(session, benchmark, group_id)
+    assert (unmarked.board_id, unmarked.partition_id, unmarked.page_id) == (
+        blank.board_id,
+        "",
+        None,
+    )
+    assert not await marks_of(session, board_ids)
     rebuilt = await rebuild_owner(
         worker_sessions(session), "benchmark", benchmark.benchmark_id
     )
@@ -1282,7 +1298,7 @@ async def test_stored_groups_summary_equals_live_read_groups(
     client, session, users, monkeypatch
 ):
     """The owner and a full-access viewer read the stored summary, equal to the live
-    one; a viewer who cannot read a group's task gets the live (unavailable) form."""
+    one. A viewer who loses a covered task reads live."""
     benchmark, group_id, _runs = await _saved(client, session)
     await session.execute(
         sa.update(User)
@@ -1290,22 +1306,34 @@ async def test_stored_groups_summary_equals_live_read_groups(
         .values(email="stored-page-viewer@example.com")
     )
     await _share_with_stranger(client, benchmark)
+    await drain_score_queue(session)
+    monkeypatch.setitem(session.info, "score_projector", False)
+    # A live summary reads pinned slots without scoring their trial evidence.
+    live_slots = "SELECT run_group_tasks.group_id, tasks.task_id"
     url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/summary"
     for user in (OWNER, STRANGER):
         with statement_log(session) as statements:
             stored = await client.get(url, headers=as_user(user))
-        assert not [s for s in statements if EVIDENCE in s]
+        assert not [s for s in statements if EVIDENCE in s or live_slots in s]
         live = Principal(user_id=user, role=Role.CONTRIBUTOR)
         expected = await read_groups(session, benchmark, live, summary_only=True)
         assert stored.json() == expected.model_dump(mode="json")
-    task = await session.scalar(
-        sa.select(Task).where(Task.contributor_id == OWNER).limit(1)
+    [group] = await _blank_rows(session, benchmark, group_id)
+    members = sa.select(CustomBenchmarkTask.task_id).where(
+        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
     )
+    task = await session.scalar(
+        sa.select(Task)
+        .where(Task.task_id.in_(group.task_ids), Task.task_id.not_in(members))
+        .order_by(Task.version, Task.task_id)
+        .limit(1)
+    )
+    assert task is not None, "a covered task outside the benchmark's own members"
     task.visibility = TaskVisibility.PRIVATE
     await session.flush()
     with statement_log(session) as statements:
         hidden = await client.get(url, headers=as_user(STRANGER))
-    assert [s for s in statements if EVIDENCE in s]
+    assert [s for s in statements if live_slots in s]
     expected = await read_groups(
         session,
         benchmark,
