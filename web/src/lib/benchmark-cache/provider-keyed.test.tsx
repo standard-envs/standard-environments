@@ -324,3 +324,26 @@ it("one key named twice during a pass refetches once", async () => {
 
   expect(ran("leaderboard"), "RED-WITNESS same key twice: the read refetched once").toBe(1);
 });
+
+it("a local key covered by a remote prefix still broadcasts", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+  // Tab A holds a pass and queues its own local LEADERBOARD behind it; tab B's remote prefix then
+  // arrives and covers that key, so the replay must still broadcast it.
+  const held = tabA.client.invalidateQueries({ queryKey: DATASET, exact: true });
+  const localChild = tabA.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
+  const remotePrefix = act(async () => { await tabB.client.invalidateQueries({ queryKey: DETAIL }); });
+  await remotePrefix;
+  await act(async () => { release(); await Promise.allSettled([held, localChild]); });
+  await waitFor(() => expect(ranIn(tabB.tab, "leaderboard")).toBeGreaterThanOrEqual(1));
+
+  // Tab B read LEADERBOARD once for its own prefix pass; the queued local key must broadcast, so
+  // it reads it again.
+  expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS covered local key: the other tab refetched it again").toBe(2);
+});

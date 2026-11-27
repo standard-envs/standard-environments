@@ -183,16 +183,20 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
           await invalidate(!local);
           return;
         }
+        /** True when a narrower entry's reads are already inside a broader queued scope. */
+        const covers = (broad: typeof queued.scopes[number], narrow: typeof queued.scopes[number]) =>
+          broad !== narrow && broad.scope.exact !== true && narrow.scope.queryKey !== undefined &&
+          broad.scope.queryKey !== undefined &&
+          broad.scope.queryKey.length < narrow.scope.queryKey.length &&
+          broad.scope.queryKey.every((part, index) => narrow.scope.queryKey![index] === part);
         for (const entry of queued.scopes) {
           // A broader queued scope already refetches this one's reads, so replaying both
           // would refetch an overlapping read twice.
-          const covered = queued.scopes.some((other) =>
-            other !== entry && other.scope.exact !== true && entry.scope.queryKey !== undefined &&
-            other.scope.queryKey !== undefined &&
-            other.scope.queryKey.length < entry.scope.queryKey.length &&
-            other.scope.queryKey.every((part, index) => entry.scope.queryKey![index] === part));
-          // Each entry keeps the direction it arrived with: a remote one never rebroadcasts.
-          if (!covered) await invalidate(!entry.local, entry.scope);
+          if (queued.scopes.some((other) => covers(other, entry))) continue;
+          // The replay carries the direction of everything it covers: a local request must reach
+          // the other tabs even when a remote scope refetches its reads.
+          const local = entry.local || queued.scopes.some((other) => covers(entry, other) && other.local);
+          await invalidate(!local, entry.scope);
         }
       };
       /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
