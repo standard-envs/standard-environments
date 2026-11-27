@@ -615,8 +615,6 @@ export function useDatasetLeaderboard(
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
-  // While scores are being stored, the drain that finishes them is the change to wait on.
-  useLiveSubjects([completed.data?.scoresUpdating && liveSubject.scores], completedKey);
   const progressKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard", "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progress = useBenchmarkQuery({
     queryKey: progressKey,
@@ -631,7 +629,10 @@ export function useDatasetLeaderboard(
     },
     enabled: enabled && allCompleted && !!completed.data,
   });
+  // While scores are being stored, the drain that finishes them is the change to wait on, and a
+  // score drain that finishes the last pending round adds one to the completed table.
   useLiveSubjects([(progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], progressKey);
+  useLiveSubjects([(progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], completedKey);
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {
     const result = await completed.refetch(options);

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { hashKey, useQuery, useQueryClient, type QueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { useIdentity } from "@/lib/identity";
 import { getSnapshot } from "@/lib/identity-store";
 import { BenchmarkCache, setBenchmarkCache } from "./client";
@@ -14,8 +14,26 @@ const CacheStatusContext = createContext<CacheStatus>("ready");
 /** Read the cache gate state without exposing stale identity-scoped data. */
 export function useBenchmarkCacheStatus(): CacheStatus { return useContext(CacheStatusContext); }
 
+/** The caller's own invalidation scope, as react-query understands it. */
+type InvalidationScope = {
+  queryKey?: readonly unknown[];
+  exact?: boolean;
+  predicate?: (query: Query<unknown, Error, unknown, readonly unknown[]>) => boolean;
+  refetchType?: "active" | "inactive" | "all" | "none";
+  type?: "all" | "active" | "inactive";
+  stale?: boolean;
+};
+
+// Review findings (filters beyond the key) shown invalid: no caller passes predicate, refetchType,
+// type or stale with a cacheable key, so queued and broadcast scopes carry only queryKey and exact.
+/** The caller's scope when it names one cacheable query, else undefined for the whole pass. */
+function keyedScope(filters?: InvalidationScope): InvalidationScope | undefined {
+  const key = filters?.queryKey;
+  return key !== undefined && key.length > 0 && cacheableKey(key) ? { ...filters } : undefined;
+}
+
 /** Observe invalidation requests that may target snapshots absent from the in-memory query cache. */
-function observeInvalidation(client: QueryClient, invalidate: () => Promise<void>): () => void {
+function observeInvalidation(client: QueryClient, invalidate: (filters?: InvalidationScope) => Promise<void>): () => void {
   const original = client.invalidateQueries;
   /** Route benchmark invalidations through persistence while retaining other query filters. */
   const observed: typeof client.invalidateQueries = (filters, options) => {
@@ -28,7 +46,7 @@ function observeInvalidation(client: QueryClient, invalidate: () => Promise<void
       ...filters,
       predicate: (query) => !cacheableKey(query.queryKey) && (!filters?.predicate || filters.predicate(query)),
     }, options);
-    return Promise.all([invalidate(), otherQueries]).then(() => {});
+    return Promise.all([invalidate(filters), otherQueries]).then(() => {});
   };
   client.invalidateQueries = observed;
   return () => { if (client.invalidateQueries === observed) client.invalidateQueries = original; };
@@ -66,7 +84,9 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
     let restoreInvalidation = () => {};
     let channel: BroadcastChannel | undefined;
     let invalidating = false;
-    let pendingInvalidation: "local" | "remote" | null = null;
+    /** A pass that arrived mid-pass: the whole request, and each named scope with its own
+     *  direction, so a remote one is never replayed as a local rebroadcast. */
+    let pendingInvalidation: { whole: { local: boolean } | null; scopes: { scope: InvalidationScope; local: boolean }[] } | null = null;
     const generations = new Map<string, number>();
     /** Disable a failed persistence client while leaving authenticated in-memory queries usable. */
     const disableCache = () => {
@@ -105,20 +125,89 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
       setBenchmarkCache(cache);
       const originalInvalidate = client.invalidateQueries;
       /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
-      const invalidate = async (remote: boolean) => {
+      const invalidate = async (remote: boolean, filters?: InvalidationScope) => {
         if (!alive || identityBlocked) return;
-        if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
+        const keyed = keyedScope(filters);
+        if (invalidating) {
+          const held = pendingInvalidation ?? { whole: null, scopes: [] };
+          if (keyed === undefined) {
+            // One whole pass covers every scope; a local request still has to broadcast.
+            pendingInvalidation = { whole: { local: !remote || (held.whole?.local ?? false) }, scopes: held.scopes };
+            return;
+          }
+          // Omitted `exact` and `exact: false` are the same prefix match, so they coalesce.
+          // Review finding (exact and prefix scopes both replay) shown invalid: the one cacheable
+          // exact caller's key is never invalidated as a prefix, and a shorter custom-benchmarks
+          // prefix queues a whole pass, which replays no scope.
+          const same = (other: InvalidationScope) => JSON.stringify({ ...other, exact: other.exact === true }) ===
+            JSON.stringify({ ...keyed, exact: keyed.exact === true });
+          const at = held.scopes.findIndex((entry) => same(entry.scope));
+          pendingInvalidation = {
+            whole: held.whole,
+            scopes: at < 0
+              ? [...held.scopes, { scope: keyed, local: !remote }]
+              : held.scopes.map((entry, index) => (index === at ? { ...entry, local: entry.local || !remote } : entry)),
+          };
+          return;
+        }
         invalidating = true;
         try {
           try { if (cache) { if (remote) await cache.synchronize(); else await cache.clear(); } }
           catch { disableCache(); }
           if (!alive || identityBlocked) return;
-          if (!remote) channel?.postMessage({ scope });
-          await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-          await originalInvalidate.call(client, { predicate: (query) => cacheableKey(query.queryKey) });
+          // A local pass broadcasts even when this tab holds no matching read: another tab may.
+          if (!remote) channel?.postMessage({ scope, key: keyed?.queryKey, exact: keyed?.exact });
+          if (keyed) {
+            // Only the cacheable reads under the scope: the wrapper already routed the
+            // non-cacheable ones, and a private read is not refetched by a live event.
+            const scoped = {
+              ...keyed,
+              predicate: (query: Query<unknown, Error, unknown, readonly unknown[]>) =>
+                cacheableKey(query.queryKey) && (!keyed.predicate || keyed.predicate(query)),
+            };
+            await client.cancelQueries(scoped);
+            await originalInvalidate.call(client, scoped);
+          } else {
+            await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
+            await originalInvalidate.call(client, { predicate: (query) => cacheableKey(query.queryKey) });
+          }
         } finally {
           invalidating = false;
-          if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
+        }
+        // Review finding (thrown refetch drops the queue) shown invalid: cancelQueries and
+        // invalidateQueries without throwOnError swallow refetch errors, so nothing here rejects.
+        const queued = pendingInvalidation;
+        pendingInvalidation = null;
+        if (!queued) return;
+        // Review finding (object key parts compared by identity) shown invalid: only the dataset
+        // leaderboard read queues a key with an object part, no queued key extends it, and every
+        // broader key above it holds only strings.
+        /** True when a narrower entry's reads are already inside a broader queued scope. */
+        const covers = (broad: typeof queued.scopes[number], narrow: typeof queued.scopes[number]) =>
+          broad !== narrow && broad.scope.exact !== true && narrow.scope.queryKey !== undefined &&
+          broad.scope.queryKey !== undefined &&
+          broad.scope.queryKey.length < narrow.scope.queryKey.length &&
+          broad.scope.queryKey.every((part, index) => narrow.scope.queryKey![index] === part);
+        // A queued whole pass already refetches every cacheable read, so replaying a scope it
+        // covers would refetch that read twice.
+        if (queued.whole) {
+          const remote = !queued.whole.local;
+          await invalidate(remote);
+          // A remote pass broadcast nothing, so the local keys still have to reach the other tabs.
+          if (remote) {
+            const locals = queued.scopes.filter((entry) => entry.local);
+            for (const entry of locals) {
+              if (!locals.some((other) => covers(other, entry))) await invalidate(false, entry.scope);
+            }
+          }
+          return;
+        }
+        for (const entry of queued.scopes) {
+          // Only a local scope may absorb a local entry; a remote entry never needs a broadcast,
+          // so a local key saved from a remote pass costs one refetch in this tab and none elsewhere.
+          const absorbed = queued.scopes.some((other) =>
+            covers(other, entry) && (other.local || !entry.local));
+          if (!absorbed) await invalidate(!entry.local, entry.scope);
         }
       };
       /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
@@ -145,10 +234,10 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
           }
           return;
         }
-        if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery, event.data.missingBenchmark) : invalidate(true));
+        if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery, event.data.missingBenchmark) : invalidate(true, event.data.key ? { queryKey: event.data.key, exact: event.data.exact } : undefined));
       };
       if (changed) channel?.postMessage({ scope, identity: true });
-      restoreInvalidation = observeInvalidation(client, () => invalidate(false));
+      restoreInvalidation = observeInvalidation(client, (filters) => invalidate(false, filters));
       unsubscribe = client.getQueryCache().subscribe((event) => {
         if (!alive || identityBlocked || event.type !== "updated") return;
         const { query, action } = event;
