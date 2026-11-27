@@ -876,12 +876,12 @@ async def test_worker_continuations_pass_image_liveness(monkeypatch) -> None:
 
     async def advance(*_args, **kwargs):
         """Capture the liveness the job-ended path forwards."""
-        seen.append(kwargs.get("image_liveness"))
+        seen.append(kwargs["runtime"].image_liveness)
         return 0
 
     async def reconcile(*_args, **kwargs):
         """Capture the liveness the reconcile path forwards."""
-        seen.append(kwargs.get("image_liveness"))
+        seen.append(kwargs["runtime"].image_liveness)
         return 0
 
     @asynccontextmanager

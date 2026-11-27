@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 
 from ge_api.analysis_targets import PluginLaunch
-from ge_api.db.tables import DraftRevision, Task, UserCredential
+from ge_api.db.tables import DraftRevision, HarborCheckSweep, Task, UserCredential
 from ge_api.deps import (
     Admin,
     ApiConfig,
@@ -59,6 +59,7 @@ from ge_api.services.gate import GateRunRefused, _GateSubject
 from ge_api.services.harbor_check_sweeps import (
     HarborSweepNotFound,
     HarborSweepRefused,
+    SweepRuntime,
     _custom_tasks,
     _dataset_tasks,
     cancel_harbor_check_sweep,
@@ -70,6 +71,7 @@ from ge_api.services.harbor_checks import (
     HarborChecksCard,
     HarborChecksRefused,
     checker_clis,
+    checks_lane,
     checks_launch,
     enqueue_harbor_checks,
     harbor_checks_card,
@@ -94,7 +96,6 @@ from ge_api.services.sandbox import (
 from ge_api.services.task_access import may_run_task, visible_to
 from ge_api.services.task_display import stored_task_display
 from ge_api.settings import ApiSettings
-from ge_core.adapters.factory import Services
 from ge_core.harbor_checks import line_item_dicts
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
@@ -106,15 +107,6 @@ router = APIRouter(tags=["harbor-checks"])
 def _estimate(settings: ApiSettings) -> float:
     """nop and oracle, plus the two Claude steps (analyze and check)."""
     return settings.gate_estimated_usd + 2 * settings.gate_quality_estimated_usd
-
-
-def _lane(services: Services) -> str:
-    """The default lane, or the first allowed one when this deployment refuses it."""
-    runner = services.settings.runner
-    lane = str(runner.environment)
-    if runner.lane_refusal(lane) is None or not runner.allowed_lanes:
-        return lane
-    return str(sorted(runner.allowed_lanes)[0])
 
 
 async def _read(
@@ -231,7 +223,7 @@ async def _enqueue(
 ) -> None:
     """Queue a run on the pick the switch names (the presser's own on Everyone),
     turning each refusal into the status a client can act on."""
-    lane = _lane(services)
+    lane = checks_lane(services)
     if refusal := services.settings.runner.lane_refusal(lane):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=refusal)
     press = await press_pick(session, principal)
@@ -602,7 +594,9 @@ def _selected(body: HarborCheckSweepRequest) -> set[UUID] | None:
     return None
 
 
-async def _sweep_body(session: DbSession, sweep: Any) -> HarborCheckSweepRead:
+async def _sweep_body(
+    session: DbSession, sweep: HarborCheckSweep
+) -> HarborCheckSweepRead:
     """The sweep and each task's card state."""
     return HarborCheckSweepRead(
         sweep_id=sweep.sweep_id,
@@ -632,7 +626,7 @@ async def _start_sweep(
     *,
     source_kind: str,
     source_id: UUID,
-    tasks: list[Any],
+    tasks: list[Task],
 ) -> HarborCheckSweepRead:
     """Queue the sweep, mapping a refusal to the status the client can act on."""
     try:
@@ -644,9 +638,11 @@ async def _start_sweep(
             source_id=source_id,
             tasks=tasks,
             estimated_usd=_estimate(settings),
-            catalogs=catalogs,
-            image_publisher=image_publisher,
-            image_liveness=image_liveness,
+            runtime=SweepRuntime(
+                catalogs=catalogs,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+            ),
         )
     except HarborSweepNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

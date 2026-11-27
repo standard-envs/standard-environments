@@ -8201,7 +8201,10 @@ class JobService:
         self, session: AsyncSession, job_id: UUID
     ) -> None:
         """Enqueue the benchmark sweep's next task now that *job_id* has ended."""
-        from ge_api.services.harbor_check_sweeps import advance_harbor_check_sweep
+        from ge_api.services.harbor_check_sweeps import (
+            SweepRuntime,
+            advance_harbor_check_sweep,
+        )
 
         async def publish(dataset: str) -> tuple[str, str | None] | None:
             """Start the image publish an admin's later task may wait on."""
@@ -8212,16 +8215,21 @@ class JobService:
             session,
             self._services,
             job_id,
-            catalogs=self._model_catalogs,
-            image_publisher=publish,
-            image_liveness=image_liveness_from_settings(
-                get_api_settings(), self._services.settings
+            runtime=SweepRuntime(
+                catalogs=self._model_catalogs,
+                image_publisher=publish,
+                image_liveness=image_liveness_from_settings(
+                    get_api_settings(), self._services.settings
+                ),
             ),
         )
 
     async def continue_harbor_check_sweeps(self) -> int:
         """Continue sweeps whose job ended without the next task being queued."""
-        from ge_api.services.harbor_check_sweeps import reconcile_harbor_check_sweeps
+        from ge_api.services.harbor_check_sweeps import (
+            SweepRuntime,
+            reconcile_harbor_check_sweeps,
+        )
 
         async def publish(dataset: str) -> tuple[str, str | None] | None:
             """Start the image publish an admin's later task may wait on."""
@@ -8232,10 +8240,12 @@ class JobService:
             moved = await reconcile_harbor_check_sweeps(
                 session,
                 self._services,
-                catalogs=self._model_catalogs,
-                image_publisher=publish,
-                image_liveness=image_liveness_from_settings(
-                    get_api_settings(), self._services.settings
+                runtime=SweepRuntime(
+                    catalogs=self._model_catalogs,
+                    image_publisher=publish,
+                    image_liveness=image_liveness_from_settings(
+                        get_api_settings(), self._services.settings
+                    ),
                 ),
             )
             await session.commit()

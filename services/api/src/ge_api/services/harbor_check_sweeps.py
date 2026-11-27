@@ -38,8 +38,10 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.harbor_checks import (
     NO_PICK,
+    HarborChecksAlreadyPassed,
     HarborChecksRefused,
     checker_of,
+    checks_lane,
     checks_launch,
     enqueue_harbor_checks,
     own_checker_pick,
@@ -51,10 +53,17 @@ from ge_api.services.plugin_runs import (
     pick_credential_refusal,
     pick_of,
 )
-from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+from ge_api.services.sandbox import (
+    ImageLiveness,
+    ImagePublishPending,
+    ImagePublishStarter,
+    resolve_sandbox,
+)
 from ge_api.services.task_access import may_run_task, runnable_to
 from ge_api.services.task_display import stored_task_display
 from ge_core.adapters.factory import Services
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -62,7 +71,6 @@ from ge_core.task_judge import task_forwards_judge
 
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _OSS_FORBIDDEN = "only an admin can run Harbor checks on a library benchmark"
-_ALREADY_PASSED = "every line already passed for this version"
 _MAY_NOT_RUN = "only the task's author or an admin may run Harbor checks"
 _ALREADY_RUNNING = "a Harbor checks sweep is already running for this benchmark"
 
@@ -94,13 +102,15 @@ class SweepTaskView:
     passed: bool | None
 
 
-def checks_lane(services: Services) -> str:
-    """The lane a single Harbor checks press uses: the default, or the first allowed."""
-    runner = services.settings.runner
-    lane = str(runner.environment)
-    if runner.lane_refusal(lane) is None or not runner.allowed_lanes:
-        return lane
-    return str(sorted(runner.allowed_lanes)[0])
+@dataclass(frozen=True, slots=True)
+class SweepRuntime:
+    """Typed collaborators and deployment scope used to queue sweep tasks."""
+
+    catalogs: ModelCatalogService | None = None
+    image_publisher: ImagePublishStarter | None = None
+    image_liveness: ImageLiveness | None = None
+    registry: HarnessRegistryView | None = None
+    deployment: str | None = None
 
 
 async def _pick(
@@ -173,10 +183,8 @@ async def _custom_tasks(
     selected: set[UUID] | None,
 ) -> list[Task]:
     """The custom benchmark's member tasks in saved order."""
-    # Review finding shown invalid: this read takes no share lock. The sweep
-    # checks tasks the presser may run, and the advance is one conditional
-    # update, so an unpublish after this read cannot grant a task they cannot
-    # run (the plan's for_share=False).
+    # Reads without FOR SHARE (`for_share=False`): each task's press permission is
+    # rechecked per advance and claimed conditionally, so unsharing cannot grant runs.
     try:
         await load_launchable(
             session, principal, benchmark_id, campaign=False, for_share=False
@@ -237,9 +245,7 @@ async def _enqueue(
     task: Task,
     job_id: UUID,
     *,
-    catalogs: Any,
-    image_publisher: Any,
-    image_liveness: Any,
+    runtime: SweepRuntime,
 ) -> None:
     """Queue *task* as *job_id* on the pick the sweep stored."""
 
@@ -252,8 +258,10 @@ async def _enqueue(
                 storage=services.storage,
                 task=task,
                 session=session,
-                image_publisher=image_publisher if sweep.publish_images else None,
-                image_liveness=image_liveness,
+                image_publisher=(
+                    runtime.image_publisher if sweep.publish_images else None
+                ),
+                image_liveness=runtime.image_liveness,
                 gateway=gateway,
             )
         except ImagePublishPending as exc:
@@ -279,7 +287,8 @@ async def _enqueue(
         ),
         estimated_usd=sweep.estimated_usd,
         gateway_lifecycle=services.gateway_route_lifecycle,
-        catalogs=catalogs,
+        registry=runtime.registry,
+        catalogs=runtime.catalogs,
         judged=await _judged(session, services, task),
         job_id=job_id,
     )
@@ -412,11 +421,10 @@ async def advance_harbor_check_sweep(
     ended_job_id: UUID | None,
     *,
     sweep_id: UUID | None = None,
-    catalogs: Any = None,
-    image_publisher: Any = None,
-    image_liveness: Any = None,
+    runtime: SweepRuntime | None = None,
 ) -> int:
     """Enqueue the next task after *ended_job_id*, once."""
+    resolved_runtime = runtime or SweepRuntime()
     if sweep_id is None:
         sweep_id = await session.scalar(
             sa.select(HarborCheckSweep.sweep_id).where(
@@ -445,19 +453,18 @@ async def advance_harbor_check_sweep(
                 sweep,
                 task,
                 job_id,
-                catalogs=catalogs,
-                image_publisher=image_publisher,
-                image_liveness=image_liveness,
+                runtime=resolved_runtime,
             )
         except SpendRefused as exc:
             await _stop(session, sweep_id, job_id, str(exc))
             return enqueued
-        except HarborChecksRefused as exc:
-            # Review: stopping a task refusal, or storing its text, was shown
-            # invalid. The 21:48Z ruling continues other refusals, and the card
-            # is skipped once the claim moves past that task.
-            if task is not None and str(exc) == _ALREADY_PASSED:
+        except HarborChecksAlreadyPassed:
+            if task is not None:
                 await _keep_passed(session, sweep, task.task_id)
+            ended = job_id
+            continue
+        except HarborChecksRefused:
+            # A per-task refusal skips only that task and keeps advancing the sweep.
             ended = job_id
             continue
         return enqueued + 1
@@ -467,11 +474,10 @@ async def reconcile_harbor_check_sweeps(
     session: AsyncSession,
     services: Services,
     *,
-    catalogs: Any = None,
-    image_publisher: Any = None,
-    image_liveness: Any = None,
+    runtime: SweepRuntime | None = None,
 ) -> int:
     """Continue a sweep whose job ended and whose next task was not queued."""
+    resolved_runtime = runtime or SweepRuntime()
     rows = (
         await session.execute(
             sa.select(HarborCheckSweep.sweep_id, HarborCheckSweep.current_job_id)
@@ -499,9 +505,7 @@ async def reconcile_harbor_check_sweeps(
             services,
             job_id,
             sweep_id=sweep_id,
-            catalogs=catalogs,
-            image_publisher=image_publisher,
-            image_liveness=image_liveness,
+            runtime=resolved_runtime,
         )
     return moved
 
@@ -515,9 +519,7 @@ async def start_harbor_check_sweep(
     source_id: UUID,
     tasks: list[Task],
     estimated_usd: float,
-    catalogs: Any = None,
-    image_publisher: Any = None,
-    image_liveness: Any = None,
+    runtime: SweepRuntime | None = None,
 ) -> HarborCheckSweep:
     """Queue the first task of a new sweep, or return the one already running."""
     task_ids = [task.task_id for task in tasks]
@@ -581,9 +583,7 @@ async def start_harbor_check_sweep(
         services,
         None,
         sweep_id=sweep.sweep_id,
-        catalogs=catalogs,
-        image_publisher=image_publisher,
-        image_liveness=image_liveness,
+        runtime=runtime,
     )
     await session.refresh(sweep)
     return sweep

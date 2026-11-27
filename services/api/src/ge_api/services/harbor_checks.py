@@ -75,6 +75,7 @@ from ge_api.services.plugin_runs import (
     picks_through_gateway,
     refuse_keyless_own_picks,
 )
+from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -120,6 +121,19 @@ _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 class HarborChecksRefused(GateRunRefused):
     """The press cannot queue a run; the message says why."""
+
+
+class HarborChecksAlreadyPassed(HarborChecksRefused):
+    """Every Harbor checks line already passed for this task or draft revision."""
+
+
+def checks_lane(services: Services) -> str:
+    """The lane Harbor checks use: the default, or the first allowed when refused."""
+    runner = services.settings.runner
+    lane = str(runner.environment)
+    if runner.lane_refusal(lane) is None or not runner.allowed_lanes:
+        return lane
+    return str(sorted(runner.allowed_lanes)[0])
 
 
 #: The lane's admission, as a fresh run's: given the pick's gateway, it returns the
@@ -502,7 +516,9 @@ async def enqueue_harbor_checks(
         if job.status in _ACTIVE:
             return GateEnqueueResult(job=job, created=False)
         if run.passed:
-            raise HarborChecksRefused("every line already passed for this version")
+            raise HarborChecksAlreadyPassed(
+                "every line already passed for this version"
+            )
     # Review finding shown invalid: `_latest` sees only Harbor checks runs, but this
     # refuses beside a live ladder rung or check job, a draft revision's included, so
     # `_active_draft_gate_job` never finds two jobs (PR 1779 probe, draft subject).
