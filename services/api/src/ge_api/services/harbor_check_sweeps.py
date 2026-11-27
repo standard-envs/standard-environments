@@ -772,8 +772,8 @@ def _can_cancel_job(job: JobSubmission, principal: Principal) -> bool:
     """True when *principal* is allowed to cancel an active job a sweep holds."""
     if principal.is_admin or job.submitted_by == principal.user_id:
         return True
-    pressed_by = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY, {}).get(
-        "pressed_by"
+    pressed_by = (
+        (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY, {}).get("pressed_by")
     )
     return pressed_by == principal.user_id
 

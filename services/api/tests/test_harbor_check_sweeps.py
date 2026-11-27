@@ -1224,9 +1224,7 @@ async def test_cancelled_sweep_ignores_terminal_advance_and_reconcile(
         session, first_job_id, run_status=RunStatus.CANCELLED, output_dir=None
     )
     assert (
-        await advance_harbor_check_sweep(
-            session, api_app.state.services, first_job_id
-        )
+        await advance_harbor_check_sweep(session, api_app.state.services, first_job_id)
         == 0
     )
     assert await reconcile_harbor_check_sweeps(session, api_app.state.services) == 0
