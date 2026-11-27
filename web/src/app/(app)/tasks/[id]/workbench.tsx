@@ -777,7 +777,7 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
     observer?.observe(anchor);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
-    return () => {
+    return /** Release the placement listeners when the picker closes. */ () => {
       observer?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
