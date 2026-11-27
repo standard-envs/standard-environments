@@ -47,10 +47,9 @@ def _accepted_report(validated: Any) -> dict[str, object]:
                 "provider": OPENROUTER_TAXONOMY_PROVIDER,
                 "requested_model": OPENROUTER_JEV_MODEL,
                 "resolved_model": OPENROUTER_JEV_MODEL,
-                # Review finding shown invalid (2026-11-27): alternating NULLs split the
-                # insert at every switch between NULL and a value, so without
-                # `render_nulls` six tasks sent 177 statements where two sent 169, and
-                # this test failed.
+                # Review finding shown invalid: alternating NULLs split the insert at
+                # every switch between NULL and a value, so without `render_nulls` six
+                # tasks sent more statements than two and this test failed.
                 "fallback_reason": (
                     FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
                     if index % 2

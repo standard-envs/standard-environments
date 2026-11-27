@@ -232,7 +232,7 @@ async def persist_controlled_taxonomy(
             isinstance(value, str) and value for value in strings.values()
         ):
             raise ControlledTaxonomyReportInvalid
-        # Review finding shown invalid (2026-11-27): no caller passes a task twice.
+        # Review finding shown invalid: no caller passes a task twice.
         # Manifest validation refuses a repeated `harbor_name`, and the taxonomy
         # backfill sends each repeat in its own call, so `new_runs` needs no dedupe.
         if task.task_id not in classifications:

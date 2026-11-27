@@ -611,7 +611,7 @@ async def ingest_dataset(
     # name only takes its own lock out of order, and no data is corrupted.
     batch = commit_every or len(selected)
 
-    # Review finding shown invalid (2026-11-27): a batch holds its org locks through
+    # Review finding shown invalid: a batch holds its org locks through
     # image repairs too, for at most one batch of row writes. Locking orgs only before a
     # batch's first new task would put its image-row inserts ahead of the org lock, so
     # two imports of one org could deadlock on one image row.

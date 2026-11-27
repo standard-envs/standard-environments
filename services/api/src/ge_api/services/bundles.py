@@ -856,7 +856,7 @@ async def index_prepared_bundles(
     }
 
     # Only a canonical dataset publication persists terms into the shared vocabulary.
-    # Review finding shown invalid (2026-11-27): later tasks of a raw pair get no
+    # Review finding shown invalid: later tasks of a raw pair get no
     # suggestion row, as on main, where the first task's new term made each later task
     # an exact match (`resolve_taxonomy`). One resolution per pair writes the same rows.
     def labels_of(item: PreparedBundle) -> tuple[str | None, ...]:
@@ -1051,7 +1051,7 @@ async def ingest_bundle(
     )
 
 
-# Review finding shown invalid (2026-11-27): `_write_gate` is not dead code, since
+# Review finding shown invalid: `_write_gate` is not dead code, since
 # `private_versions.py` and `test_gate.py` call it and `gate.py` reads the gate row.
 async def _write_gate(
     session: AsyncSession, task: Task, metadata: BundleMetadata

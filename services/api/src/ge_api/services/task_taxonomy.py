@@ -282,8 +282,8 @@ async def resolve_taxonomies(
                     normalized_key=normalized,
                     canonical_label=canonical_label,
                 )
-                # Like main, the insert misses aliases confirmed after the read. Lookups
-                # take terms first, and board row taxonomy-alias-shadow fixes the rule.
+                # The insert misses an alias confirmed after the read, and this
+                # term then shadows it, since lookups check terms before aliases.
                 kept = await session.scalar(
                     pg_insert(TaskTaxonomyTerm)
                     .values(
