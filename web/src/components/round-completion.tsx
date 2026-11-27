@@ -999,12 +999,13 @@ export function IncompleteRoundProgress({
       </p>
       {progress.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {progress.scoreSoFar.toFixed(4)}</p> : null}
       <CompleteRoundAction
-        key={`${configuration.digest}:${incompleteRoundOffset}`}
+        key={JSON.stringify([configuration.digest, incompleteRoundOffset, progress.roundKey])}
         target={{
           kind: "dataset",
           datasetId,
           configDigest: configuration.digest,
           incompleteOffset: incompleteRoundOffset,
+          ...(progress.roundKey ? { roundKey: progress.roundKey } : {}),
         }}
         configuration={configuration}
         missingTaskTotal={progress.missingTaskTotal}

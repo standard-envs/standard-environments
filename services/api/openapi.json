@@ -4394,6 +4394,16 @@
             "const": "dataset",
             "title": "Kind",
             "type": "string"
+          },
+          "round_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetRoundKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9470,6 +9480,16 @@
             "title": "Older Version Task Count",
             "type": "integer"
           },
+          "round_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetRoundKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "round_number": {
             "minimum": 1.0,
             "title": "Round Number",
@@ -10277,6 +10297,34 @@
           "created_at"
         ],
         "title": "DatasetRead",
+        "type": "object"
+      },
+      "DatasetRoundKey": {
+        "additionalProperties": false,
+        "description": "A Library round's published configuration digest, pool and round number.",
+        "properties": {
+          "config_digest": {
+            "minLength": 1,
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "round_pool": {
+            "minLength": 1,
+            "title": "Round Pool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "config_digest",
+          "round_pool",
+          "round_number"
+        ],
+        "title": "DatasetRoundKey",
         "type": "object"
       },
       "DatasetTaskRead": {
@@ -42870,6 +42918,40 @@
               "minimum": 0,
               "title": "Incomplete Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_pool",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round Pool"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round Number"
             }
           },
           {

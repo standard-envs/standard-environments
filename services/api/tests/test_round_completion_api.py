@@ -110,6 +110,7 @@ async def _score(
     credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
     digest: str = ROUND_DIGEST,
     effort: str | None = "high",
+    finished: datetime = datetime(2026, 9, 30, tzinfo=UTC),
 ) -> None:
     """Score `job` as the production ingest does, under `digest`."""
     job.status = RunStatus.SUCCEEDED
@@ -119,7 +120,6 @@ async def _score(
         )
     )
     await session.flush()
-    finished = datetime(2026, 9, 30, tzinfo=UTC)
     trial = Trial(
         trial_id=uuid4(),
         job_id=job.job_id,
@@ -648,6 +648,27 @@ async def test_completion_finds_a_round_with_arguments_by_its_published_digest(
     # The stored digest names no round any more.
     refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
     assert refused.status_code == 409
+
+
+@pytest.mark.parametrize("field", [{"round_pool": "community"}, {"round_number": 1}])
+async def test_completion_refuses_a_partial_round_key(
+    client, session, users, fake_catalogs, field: dict
+) -> None:
+    """Either key field by itself must not fall back to selecting by digest."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+
+    refused = await client.get(
+        f"/datasets/{dataset_id}/leaderboard/completion",
+        params={"config_digest": ROUND_DIGEST, **field},
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert (
+        refused.json()["detail"]
+        == "round_pool and round_number must be supplied together"
+    )
 
 
 async def test_completion_refuses_when_the_round_moved(

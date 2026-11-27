@@ -16,7 +16,7 @@ import type { AgentRosterEntry } from "@/contracts";
 
 import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
 
-import { RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
+import { IncompleteRoundProgress, RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
 
 const { push } = vi.hoisted(/** The router push a started campaign navigates with. */ () => ({ push: vi.fn() }));
 vi.mock("next/navigation", /** Record where a started campaign navigates. */ () => ({ useRouter: () => ({ push }) }));
@@ -121,6 +121,94 @@ describe("incompleteRowRounds", /** Which rounds a page's rows offer. */ () => {
     // A later round means only its own grades, never the complete rounds' mean.
     expect(rounds[0]?.scoreSoFar).toBeCloseTo(0.3);
     expect(rounds[1]?.scoreSoFar).toBe(0.5);
+  });
+});
+
+it("reopens Library completion with the displayed key after the round changes", /** Switch rounds without changing the digest or panel position. */ async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const datasetId = "22222222-2222-4222-8222-222222222222";
+  const launch = {
+    dataset_id: datasetId,
+    selection: { mode: "subset", task_ids: [TASK] },
+    run: {
+      agents: ["codex"],
+      models: ["openai/gpt-test"],
+      agent_options: { reasoning_effort: "high" },
+      sandbox: { provider: "docker" },
+      harness_versions: { codex: "0.155.0" },
+    },
+  };
+  const ready = {
+    kind: "ready", missingTaskCount: 1, regrades: [],
+    harnessVersions: ["0.155.0"], harnessVersion: "0.155.0",
+  } as const;
+  const plan = vi.spyOn(datasetApi, "fetchRoundCompletion")
+    .mockResolvedValueOnce({ ...ready, requests: [{ ...launch, idempotency_key: "complete-round:one" }] })
+    .mockResolvedValue({ ...ready, requests: [{ ...launch, idempotency_key: "complete-round:two" }] });
+  const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+    { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+  );
+  const baseKey = { config_digest: CONFIGURATION.digest, round_pool: "community" };
+  /** Render a new offer at the same position in the same query client. */
+  const panel = (roundNumber: number) => (
+    <QueryClientProvider client={client}>
+      <IncompleteRoundProgress
+        datasetId={datasetId}
+        progress={{
+          configuration: { ...CONFIGURATION, harnessVersion: "0.155.0", credentialSource: null, judges: [] },
+          contributors: [],
+          roundNumber,
+          roundKey: { ...baseKey, round_number: roundNumber },
+          coveredTaskCount: 3,
+          olderVersionTaskCount: 0,
+          taskCount: 4,
+          latestCompletedAt: "2026-11-27T00:00:00Z",
+          missingTaskTotal: 1,
+          missingTaskLimit: 20,
+          missingTaskOffset: 0,
+          missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+        }}
+        incompleteRoundTotal={2}
+        incompleteRoundOffset={0}
+        onIncompleteOffsetChange={vi.fn()}
+        onMissingOffsetChange={vi.fn()}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(panel(1));
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await screen.findByRole("group", { name: "Confirm round completion" });
+  expect(plan, "The Library action did not pass the first panel key").toHaveBeenLastCalledWith(expect.objectContaining({
+    roundKey: { ...baseKey, round_number: 1 },
+  }), null, null, null);
+
+  rerender(panel(2));
+  expect(screen.queryByRole("group", { name: "Confirm round completion" }), "The replacement round kept the old confirmation").not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+  await screen.findByRole("group", { name: "Confirm round completion" });
+  expect(plan).toHaveBeenLastCalledWith(expect.objectContaining({
+    roundKey: { ...baseKey, round_number: 2 },
+  }), null, null, null);
+
+  await user.click(screen.getByRole("button", { name: "Launch 1 task" }));
+  expect(plan).toHaveBeenCalledTimes(3);
+  expect(plan, "Launch did not re-read round two's full key").toHaveBeenLastCalledWith(expect.objectContaining({
+    roundKey: { ...baseKey, round_number: 2 },
+  }), null, null, null);
+  await screen.findByRole("link", { name: "Open run group" });
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit, "The reopened Library round did not submit its planned task and setup").toHaveBeenCalledWith({
+    dataset_id: datasetId,
+    selection: { mode: "subset", task_ids: [TASK] },
+    idempotency_key: "complete-round:two",
+    run: {
+      agents: ["codex"],
+      models: ["openai/gpt-test"],
+      agent_options: { reasoning_effort: "high" },
+      sandbox: { provider: "docker" },
+      harness_versions: { codex: "0.155.0" },
+    },
   });
 });
 

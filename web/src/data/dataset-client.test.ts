@@ -523,7 +523,7 @@ describe("fetchDataset", () => {
 });
 
 /** The public panel's round at `offset`, as the page names it. */
-const DATASET_ROUND = (offset: number): RoundTarget => ({
+const DATASET_ROUND = (offset: number): Extract<RoundTarget, { kind: "dataset" }> => ({
   kind: "dataset", datasetId: "ds-1", configDigest: "sha256:abc", incompleteOffset: offset,
 });
 
@@ -536,7 +536,8 @@ describe("fetchRoundCompletion", () => {
     }));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchRoundCompletion(DATASET_ROUND(2))).resolves.toEqual({
+    const roundKey = { config_digest: "sha256:abc", round_pool: "community", round_number: 3 };
+    await expect(fetchRoundCompletion({ ...DATASET_ROUND(2), roundKey })).resolves.toEqual({
       kind: "ready",
       missingTaskCount: 4,
       requests: [request],
@@ -545,7 +546,7 @@ describe("fetchRoundCompletion", () => {
       harnessVersion: null,
     });
     expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining("/datasets/ds-1/leaderboard/completion?config_digest=sha256%3Aabc&incomplete_offset=2"),
+      expect.stringContaining("/datasets/ds-1/leaderboard/completion?config_digest=sha256%3Aabc&incomplete_offset=2&round_pool=community&round_number=3"),
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -762,6 +763,7 @@ describe("fetchDatasetLeaderboard", () => {
           { name: "Contributor", task_count: 39 },
         ],
         round_number: 1,
+        round_key: { config_digest: DIGEST, round_pool: "community", round_number: 1 },
         covered_task_count: 239,
         task_count: 240,
         latest_completed_at: "2026-09-22T10:00:00Z",
@@ -793,6 +795,7 @@ describe("fetchDatasetLeaderboard", () => {
           { name: "Contributor", taskCount: 39 },
         ],
         roundNumber: 1,
+        roundKey: { config_digest: DIGEST, round_pool: "community", round_number: 1 },
         coveredTaskCount: 239,
         taskCount: 240,
         scoreSoFar: 0.684,

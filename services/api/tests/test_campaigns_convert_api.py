@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from httpx import Response
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER, _children
 from test_campaign_cells import _grading, _land, _plain_job
@@ -55,6 +56,7 @@ from ge_api.services.campaign_reconcile import (
 )
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
@@ -207,6 +209,164 @@ async def test_a_conversion_cannot_switch_library_rounds_during_pricing(
     assert refused.status_code == 409, refused.text
     assert "refresh" in refused.json()["detail"]
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
+@pytest.mark.parametrize("action", ["completion", "conversion"])
+async def test_a_library_action_refuses_a_same_config_round_that_replaced_its_panel(
+    client, session, users, fake_catalogs, action: str
+) -> None:
+    """Completing round one moves round two to the same offset and digest; a panel
+    still naming round one must refuse it."""
+    dataset_id, children, request = await _round_source(client, session, fake_catalogs)
+    next_round = await client.post(
+        "/run-groups",
+        json=request(
+            "next-library-round",
+            selection={"mode": "subset", "task_ids": [str(children[0].task_id)]},
+            run={"harness_versions": {"codex": "0.155.0"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert next_round.status_code == 202, next_round.text
+    [next_job] = await _children(session, next_round)
+    next_job_id = next_job.job_id
+    await _score(
+        session,
+        next_job,
+        harness_version="0.155.0",
+        finished=datetime(2026, 10, 1, tzinfo=UTC),
+    )
+    await _own_api_key(client, session, OTHER)
+    leaderboard = f"/datasets/{dataset_id}/leaderboard"
+    completion = f"{leaderboard}/completion"
+    headers = as_user(OTHER)
+    before = await client.get(
+        leaderboard, params={"section": "progress"}, headers=headers
+    )
+    assert before.status_code == 200, before.text
+    shown = before.json()["nearest_incomplete_round"]
+    assert shown["round_number"] == 1
+    assert shown["configuration"]["digest"] == ROUND_DIGEST
+    key = {
+        "config_digest": ROUND_DIGEST,
+        "round_pool": "community",
+        "round_number": shown["round_number"],
+    }
+    run = await _plan_run(client, _completion_url(dataset_id))
+
+    await _score(session, children[1], harness_version="0.155.0")
+    after = await client.get(
+        leaderboard, params={"section": "progress"}, headers=headers
+    )
+    assert after.status_code == 200, after.text
+    moved = after.json()["nearest_incomplete_round"]
+    assert moved["round_number"] == 2
+    assert moved["configuration"]["digest"] == shown["configuration"]["digest"]
+
+    async def act(round_key: dict) -> Response:
+        """Ask the selected route to use the round key seen on its panel."""
+        if action == "completion":
+            return await client.get(
+                completion,
+                params=round_key,
+                headers=headers,
+            )
+        return await client.post(
+            "/campaigns",
+            json=_range(
+                run,
+                0,
+                1,
+                "convert",
+                dataset_id=str(dataset_id),
+                round={**LIBRARY_ROUND, "round_key": round_key},
+            ),
+            headers=headers,
+        )
+
+    refused = await act(key)
+    assert refused.status_code == 409, refused.text
+    assert "refresh" in refused.json()["detail"]
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+    current_key = {**key, "round_number": 2}
+    assert shown["round_key"] == key
+    assert moved["round_key"] == current_key
+    accepted = await act(current_key)
+    if action == "completion":
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["progress"]["round_key"] == current_key
+    else:
+        assert accepted.status_code == 202, accepted.text
+        tiles = await _cells(session, accepted.json()["campaign_id"])
+        assert {tile.job_id for tile in tiles if tile.state == "finished"} == {
+            next_job_id
+        }
+
+
+async def test_library_round_actions_keep_the_stored_digest_private(
+    client, session, users, fake_catalogs
+) -> None:
+    """A public Library key names the round while Studio arguments stay masked."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    scored_job_id = children[0].job_id
+    missing_task_id = children[1].task_id
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == scored_job_id))
+    assert trial is not None
+    trial_id = trial.trial_id
+    configuration = {
+        **trial.evaluation_config,
+        "model_load_settings": {"llama_extra_args": ["--model-alias", "studio-local"]},
+    }
+    stored_digest = round_identity_digest(configuration)
+    assert stored_digest is not None
+    trial.evaluation_config = configuration
+    trial.evaluation_config_digest = stored_digest
+    await session.commit()
+
+    path = f"/datasets/{dataset_id}/leaderboard"
+    board = await client.get(path, params={"section": "progress"})
+    assert board.status_code == 200, board.text
+    assert stored_digest not in board.text, (
+        "Public Library progress exposed its stored digest"
+    )
+    progress = board.json()["nearest_incomplete_round"]
+    key = progress["round_key"]
+    assert key == {
+        "config_digest": progress["configuration"]["digest"],
+        "round_pool": "community",
+        "round_number": 1,
+    }
+
+    await _own_api_key(client, session, OTHER)
+    headers = as_user(OTHER)
+    preview = await client.get(f"{path}/completion", params=key, headers=headers)
+    assert preview.status_code == 200, preview.text
+    assert stored_digest not in preview.text
+    assert preview.json()["progress"]["round_key"] == key
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(missing_task_id)]
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            request["run"],
+            0,
+            1,
+            "convert",
+            dataset_id=str(dataset_id),
+            round={
+                "kind": "dataset",
+                "config_digest": key["config_digest"],
+                "round_key": key,
+            },
+        ),
+        headers=headers,
+    )
+    assert converted.status_code == 202, converted.text
+    assert converted.json()["claimed"] == 1
+    tiles = await _cells(session, converted.json()["campaign_id"])
+    assert {tile.trial_id for tile in tiles if tile.state == "finished"} == {trial_id}
 
 
 async def test_a_convert_on_another_setup_is_refused(

@@ -20,7 +20,12 @@ export function isConvertedRound(target: RoundTarget): target is ConvertedRound 
 /** The start request's `round`: the identity the round's panel names it by. */
 function roundField(round: ConvertedRound): Record<string, unknown> {
   if (round.kind === "dataset") {
-    return { kind: "dataset", config_digest: round.configDigest, incomplete_offset: round.incompleteOffset };
+    return {
+      kind: "dataset",
+      config_digest: round.configDigest,
+      incomplete_offset: round.incompleteOffset,
+      ...(round.roundKey ? { round_key: round.roundKey } : {}),
+    };
   }
   if (round.kind === "modelGroup") {
     return { kind: "model_group", model_group_id: round.modelGroupId, round_number: round.roundNumber };

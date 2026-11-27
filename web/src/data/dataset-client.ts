@@ -216,10 +216,14 @@ export interface DatasetLeaderboardMissingTask {
   readonly taskVersion: number;
 }
 
+/** The public key a Library panel passes back when planning or converting its round. */
+type DatasetRoundKey = z.infer<typeof datasetRoundKeyWireSchema>;
+
 export interface DatasetLeaderboardProgress {
   readonly configuration: DatasetLeaderboardProgressConfiguration;
   readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
+  readonly roundKey?: DatasetRoundKey;
   readonly coveredTaskCount: number;
   /** Covered tasks counted from a version older than the dataset's. */
   readonly olderVersionTaskCount: number;
@@ -344,11 +348,18 @@ const datasetLeaderboardContributorsWireSchema = z.array(z.object({
   task_count: z.number().int().positive(),
 })).default([]);
 
+const datasetRoundKeyWireSchema = z.object({
+  config_digest: z.string().min(1),
+  round_pool: z.string().min(1),
+  round_number: z.number().int().positive(),
+});
+
 /** One incomplete round as every leaderboard view's progress answers it. */
 const datasetLeaderboardProgressWireSchema = z.object({
   configuration: datasetLeaderboardProgressConfigurationWireSchema,
   contributors: datasetLeaderboardContributorsWireSchema,
   round_number: z.number().int().positive(),
+  round_key: datasetRoundKeyWireSchema.nullish(),
   covered_task_count: z.number().int().positive(),
   older_version_task_count: z.number().int().nonnegative().default(0),
   task_count: z.number().int().positive(),
@@ -427,6 +438,7 @@ function progressFromWire(
     configuration: leaderboardProgressConfigurationFromWire(wire.configuration),
     contributors: contributorsFromWire(wire.contributors),
     roundNumber: wire.round_number,
+    ...(wire.round_key ? { roundKey: wire.round_key } : {}),
     coveredTaskCount: wire.covered_task_count,
     olderVersionTaskCount: wire.older_version_task_count,
     taskCount: wire.task_count,
@@ -826,7 +838,13 @@ export interface CompletionJudge {
 /** Which incomplete round a completion fills: the public panel's position, a private
  *  Standard row's next round, or a model group's next round. */
 export type RoundTarget =
-  | { readonly kind: "dataset"; readonly datasetId: string; readonly configDigest: string; readonly incompleteOffset: number }
+  | {
+      readonly kind: "dataset";
+      readonly datasetId: string;
+      readonly configDigest: string;
+      readonly incompleteOffset: number;
+      readonly roundKey?: DatasetRoundKey;
+    }
   | {
       readonly kind: "standard";
       readonly benchmarkId: string;
@@ -847,10 +865,12 @@ export type RoundTarget =
 /** The target's route under `leaf` (`completion` or `round-gap`) and its round identity. */
 function roundRoute(target: RoundTarget, leaf: "completion" | "round-gap"): { path: string; params: URLSearchParams } {
   if (target.kind === "dataset") {
-    return {
-      path: `/datasets/${encodeURIComponent(target.datasetId)}/leaderboard/${leaf}`,
-      params: new URLSearchParams({ config_digest: target.configDigest, incomplete_offset: String(target.incompleteOffset) }),
-    };
+    const params = new URLSearchParams({ config_digest: target.configDigest, incomplete_offset: String(target.incompleteOffset) });
+    if (target.roundKey) {
+      params.set("round_pool", target.roundKey.round_pool);
+      params.set("round_number", String(target.roundKey.round_number));
+    }
+    return { path: `/datasets/${encodeURIComponent(target.datasetId)}/leaderboard/${leaf}`, params };
   }
   if (target.kind === "standard") {
     const params = new URLSearchParams({ configuration_id: target.configurationId, round_number: String(target.roundNumber) });

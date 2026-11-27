@@ -178,6 +178,7 @@ describe("launchCampaignRange", () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
     const wire = { agents: ["codex"], gateway: "litellm", credential_id: "cred-1", max_concurrency: 4 };
+    const roundKey = { config_digest: "sha256:abc", round_pool: "community", round_number: 2 };
 
     await launchCampaignRange({
       target: { source: { kind: "dataset", id: DATASET } },
@@ -186,7 +187,7 @@ describe("launchCampaignRange", () => {
       maxTasks: 600,
       idempotencyKey: "key",
       run: { wire },
-      round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 1 },
+      round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 1, roundKey },
     });
 
     const sent = bodies(fetcher);
@@ -195,7 +196,7 @@ describe("launchCampaignRange", () => {
       dataset_id: DATASET,
       max_tasks: 600,
       run: wire,
-      round: { kind: "dataset", config_digest: "sha256:abc", incomplete_offset: 1 },
+      round: { kind: "dataset", config_digest: "sha256:abc", incomplete_offset: 1, round_key: roundKey },
     });
   });
 
