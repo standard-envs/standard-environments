@@ -51,3 +51,24 @@
   status: pass
   method: "After the rebase onto main (740142e1c9) I read the 'Completed rounds have stored ids' paragraph as merged against completed_rounds.mark_every_round_registry (selects distinct dataset ids from canonical_dataset_tasks), the migration's SELECT DISTINCT seed, and register_completed_rounds (marks grouped per dataset, deleted by one array bind in that dataset's transaction). The skipped-family and publish sentences were attested before the rebase and not re-read; the rest of the note was not re-read."
   details: "Hand merge of #2856's 'with tasks' wording into #2859's added sentences; no behavior described changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T07:12:37.251167Z"
+  kind: reread
+  status: pass
+  method: "After the second rebase, onto b5eb37e774 (#2866, which moved the one-day re-key from the sweep to job-worker start), I read the merged 'Completed rounds have stored ids' paragraph, the worker-loop sentence naming the drain's marks, and the analyze-board skip, publish and rekey_recent_trials sentences against completed_rounds.register_completed_rounds (no re-key; marks read, one array-bind delete and the commit per dataset), mark_every_round_registry, rekey_recent_trials, score_projection.skip_unscored, _mark_skipped and _project_and_mark, and harbor_dataset_publish._publish_locked (the direct RoundRegistryMark add). Not read: the rest of each note."
+  details: "Both PRs' sentences sit on different lines and agree: the sweep no longer re-keys, and the marks text is unchanged by the rebase."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T07:12:37.251167Z"
+  kind: reread
+  status: pass
+  method: "After the second rebase, onto b5eb37e774 (#2866, which moved the one-day re-key from the sweep to job-worker start), I read the merged 'Completed rounds have stored ids' paragraph, the worker-loop sentence naming the drain's marks, and the analyze-board skip, publish and rekey_recent_trials sentences against completed_rounds.register_completed_rounds (no re-key; marks read, one array-bind delete and the commit per dataset), mark_every_round_registry, rekey_recent_trials, score_projection.skip_unscored, _mark_skipped and _project_and_mark, and harbor_dataset_publish._publish_locked (the direct RoundRegistryMark add). Not read: the rest of each note."
+  details: "Both PRs' sentences sit on different lines and agree: the sweep no longer re-keys, and the marks text is unchanged by the rebase."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T07:12:37.251167Z"
+  kind: reread
+  status: pass
+  method: "After the second rebase, onto b5eb37e774 (#2866, which moved the one-day re-key from the sweep to job-worker start), I read the merged 'Completed rounds have stored ids' paragraph, the worker-loop sentence naming the drain's marks, and the analyze-board skip, publish and rekey_recent_trials sentences against completed_rounds.register_completed_rounds (no re-key; marks read, one array-bind delete and the commit per dataset), mark_every_round_registry, rekey_recent_trials, score_projection.skip_unscored, _mark_skipped and _project_and_mark, and harbor_dataset_publish._publish_locked (the direct RoundRegistryMark add). Not read: the rest of each note."
+  details: "Both PRs' sentences sit on different lines and agree: the sweep no longer re-keys, and the marks text is unchanged by the rebase."
