@@ -754,6 +754,10 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
+            # mark before this pass commits leaves nothing stale. Each moved trial's
+            # family projection marks its datasets again in the commit that projects it.
+
             # One pass per start in every job worker, since only job workers key trials.
             # The last one a release starts runs it after every older one stopped.
             rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
