@@ -17,7 +17,8 @@ export async function afterCurrentQueryReads(client: QueryClient, filters: Query
   await read();
 }
 
-/** What one re-read invalidates: a key's queries, or with `exact` one query alone. */
+/** What one re-read covers: a changed key's queries, invalidated, or with `exact` one failed
+ *  query alone, refetched so the benchmark cache keeps its saved results. */
 type Reread = { readonly queryKey: QueryKey; readonly exact?: boolean };
 
 /** Whether a read's error, from any API client, is a refusal that asking again cannot change.
@@ -280,6 +281,7 @@ export class LiveEvents {
   private reread(filters: Reread, covered: () => void): Promise<void> {
     return afterCurrentQueryReads(this.client, filters, /** Cover only changes waiting when the new read starts. */ () => {
       covered();
+      if (filters.exact) return this.client.refetchQueries({ ...filters, type: "active" }, { cancelRefetch: false });
       return this.client.invalidateQueries(filters, { cancelRefetch: false });
     });
   }
