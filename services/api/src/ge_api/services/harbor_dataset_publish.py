@@ -80,6 +80,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Literal
 from uuid import UUID
 
@@ -127,7 +128,7 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedObjectSnapshot,
 )
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
-from ge_api.services.score_projection import project_before_locks
+from ge_api.services.score_projection import project_then_mark
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
@@ -916,21 +917,6 @@ def _first_publication_error(
     return flattened[0] if flattened else group
 
 
-async def settle_publication(session: AsyncSession, dataset_id: UUID) -> None:
-    """Project the families this publish queued, mark the dataset's boards, then follow
-    the projected jobs onto their campaigns, as `lock_order` takes marks first."""
-    # Imported here: both modules reach this one through the boards and the scores.
-    from ge_api.services.campaign_cells import follow_queued_jobs
-    from ge_api.services.comparison_verdicts import follow_comparisons
-
-    # The task inserts queued their family; it is projected before any mark, and the
-    # drain leaves its campaign follow (a queued job can be a campaign tile's run) here.
-    projected, changed = await project_before_locks(session, defer=True)
-    await mark_dataset_boards(session, dataset_id)
-    await follow_queued_jobs(session, projected, families=changed)
-    await follow_comparisons(session, projected)
-
-
 class PostgresDatasetPublisher:
     """Publishes a validated canonical dataset into Postgres and CAS.
 
@@ -1321,7 +1307,10 @@ class PostgresDatasetPublisher:
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         # Reused task rows with no trial queue nothing, so the dataset marks itself.
         mark_dataset_round_registry(session, dataset.dataset_id)
-        await settle_publication(session, dataset.dataset_id)
+        # The task inserts queued their family; it is projected before any mark.
+        await project_then_mark(
+            session, partial(mark_dataset_boards, session, dataset.dataset_id)
+        )
         # A publication can become any listed fork's nearest source, which pages name.
         await refresh_listings(session, sa.true())
         return dataset.dataset_id

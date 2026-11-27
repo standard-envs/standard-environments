@@ -5,3 +5,16 @@
   status: pass
   method: "Read the publish bullet of the board-mark sources against settle_publication, project_before_locks(defer=True), the drain's deferred campaign step and lock_order's stage list, and the new lock-order publish test. The scope of this reread is that bullet."
   details: "A publish marks the dataset's boards before it follows projected jobs onto campaigns."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/publish-lock-order"
+  at: "2026-11-27T17:46:51.347151Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-28 row against PostgresDatasetPublisher._publish_locked: its admin-only construction and the indexing and supersede it describes. This diff changes only the order of the score projection, board marks and campaign follow at the end of _publish_locked. The rest of the note was not read."
+  details: "No change: the publish's callers, admin checks and indexing are as TM-28 states."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/publish-lock-order"
+  at: "2026-11-27T17:46:52.576494Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by its dependency on analyze-board.md, whose publish bullet now states the board marks come before the campaign follow. Searched campaigns.md for project_before_locks, mark_dataset_boards and follow_queued_jobs; none describes the publish order. The rest of the note was not read."
