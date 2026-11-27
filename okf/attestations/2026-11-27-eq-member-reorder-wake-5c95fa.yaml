@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T22:49:19.995849Z"
+  kind: reread
+  status: pass
+  method: "read the comparison_definition paragraph at 478-500 against _rewrite_members, set_member_order, replace_owned_tasks and the model-groups settings read, then replaced the 'reordering alone sends none' sentence; no other row of the note was re-read"
+  details: "a member reorder that moves a place now sends the same recipient-scoped wake; an unchanged order sends none"

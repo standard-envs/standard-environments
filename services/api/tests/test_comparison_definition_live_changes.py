@@ -621,10 +621,10 @@ async def test_first_fork_member_wakes_empty_model_setup(
 
 
 @pytest.mark.parametrize("drop", [True, False], ids=["drop", "reorder"])
-async def test_member_order_wakes_only_when_a_member_is_dropped(
+async def test_member_order_wakes_on_a_drop_or_a_reorder(
     isolated_engine, bundle_storage: ObjectStorage, tmp_path: Path, drop: bool
 ):
-    """A real PUT removes or reorders members, waking only on the removal."""
+    """A real PUT removes or reorders members, and either one wakes the editor."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -661,9 +661,32 @@ async def test_member_order_wakes_only_when_a_member_is_dropped(
             assert [
                 item["task"]["task_id"] for item in members.json()["items"]
             ] == asked
-            expected = [_private_subject(benchmark_id, OWNER)] if drop else []
-            assert await _membership_wakes(factory, heard) == expected, (
-                "DROP_MEMBERSHIP_WAKE" if drop else "REORDER_STAYS_QUIET"
+            # The choices read an open Model editor re-reads on that subject: its tasks
+            # are the members ordered by ordinal (leaderboard_settings.py:69), so it
+            # answers the new order. The summary has no choices for an unsaved setup.
+            choices = await client.get(
+                f"/custom-benchmarks/{benchmark_id}/leaderboard/model-groups/settings",
+                headers=headers,
+            )
+            assert choices.status_code == 200, choices.text
+            assert [item["task_id"] for item in choices.json()["tasks"]] == asked, (
+                "EDITOR_SHOWS_THE_NEW_ORDER"
+            )
+            # Either change reaches the subject the model-groups editor subscribes on.
+            assert await _membership_wakes(factory, heard) == [
+                _private_subject(benchmark_id, OWNER)
+            ], "DROP_MEMBERSHIP_WAKE" if drop else "REORDER_MEMBERSHIP_WAKE"
+
+        # An order that is already saved changes nothing, so the subject stays quiet.
+        async with _heard(isolated_engine) as quiet:
+            again = await client.put(
+                path,
+                headers=headers,
+                json={"task_ids": asked, "expected_task_ids": asked},
+            )
+            assert again.status_code == 200, again.text
+            assert await _membership_wakes(factory, quiet) == [], (
+                "UNCHANGED_ORDER_STAYS_QUIET"
             )
 
 
