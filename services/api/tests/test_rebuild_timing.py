@@ -519,6 +519,15 @@ async def test_the_seeding_helper_analyses_the_tables_the_projection_reads(
     ), rows
 
 
+async def _time_one_benchmark_pass(session, benchmark_id: UUID) -> None:
+    """Time the owner activity once for assertions on an individual pass."""
+    with pass_timing.timed_pass("benchmark", benchmark_id) as tally:
+        result = await analyze_rebuild.rebuild_owner(
+            worker_sessions(session), "benchmark", benchmark_id
+        )
+        tally.counts["again"] = int(result.again)
+
+
 async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
     session, users, caplog, monkeypatch
 ) -> None:
@@ -531,7 +540,7 @@ async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
     reads = _slow(monkeypatch, leaderboard_model_groups, "model_group_page", now, 2)
     caplog.clear()
 
-    await rebuild_all_marked(worker_sessions(session))
+    await _time_one_benchmark_pass(session, benchmark.benchmark_id)
 
     fields = _the_pass(caplog)
     assert (len(waits), len(reads)) == (1, 1)
@@ -578,7 +587,7 @@ async def test_the_rounds_store_counts_its_own_time(
     now = _fake_clock(monkeypatch)
     stores = _slow(monkeypatch, analyze_stats, "_store_benchmark_rounds", now, 5)
     caplog.clear()
-    await rebuild_all_marked(worker_sessions(session))
+    await _time_one_benchmark_pass(session, benchmark.benchmark_id)
     fields = _the_pass(caplog)
     assert len(stores) == 1
     assert fields["rounds_ms"] == 5000
