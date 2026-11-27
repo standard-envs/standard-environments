@@ -1924,3 +1924,73 @@ async def test_unchanged_projection_writes_nothing(client, session, users):
     assert all(not counts and not asked for counts, asked in measured.values()), (
         measured
     )
+
+
+async def test_source_evidence_advance_only_the_affected_jobs_fingerprint(
+    session, users
+):
+    """A source-only score drain moves one job timestamp without rewriting its rows."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.5)
+    other_job, _other = await _trial(session, group, task, reward=0.75)
+    await drain_score_queue(session, rebuild=False)
+    await project_family(session, task.org, task.name)
+    before = await compute_family(session, task.org, task.name)
+    timestamps = dict(
+        (
+            await session.execute(
+                sa.select(TrialOutcome.job_id, TrialOutcome.projected_at).where(
+                    TrialOutcome.job_id.in_([job.job_id, other_job.job_id])
+                )
+            )
+        ).all()
+    )
+    await _audit_projection_writes(session)
+    trial.harbor_payload = {**trial.harbor_payload, "_ge_reasoning_efforts": ["high"]}
+    await session.flush()
+    after = await compute_family(session, task.org, task.name)
+    assert after.outcomes == before.outcomes
+    await session.execute(sa.text("TRUNCATE witness_writes"))
+    await drain_score_queue(session, rebuild=False)
+    assert await _projection_write_counts(session) == {("trial_outcomes", "UPDATE"): 1}
+    current = dict(
+        (
+            await session.execute(
+                sa.select(TrialOutcome.job_id, TrialOutcome.projected_at).where(
+                    TrialOutcome.job_id.in_([job.job_id, other_job.job_id])
+                )
+            )
+        ).all()
+    )
+    assert current[job.job_id] > timestamps[job.job_id]
+    assert current[other_job.job_id] == timestamps[other_job.job_id]
+
+
+async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
+    session, users
+):
+    """Reprojection updates and removes changed rows while keeping sibling rows."""
+    _benchmark_row, task, group = await _family(session)
+    _first_job, first = await _trial(session, group, task, reward=0.5)
+    _second_job, second = await _trial(session, group, task, reward=0.75)
+    await project_family(session, task.org, task.name)
+    sibling_at = await session.scalar(
+        sa.select(TrialOutcome.projected_at).where(
+            TrialOutcome.trial_id == second.trial_id
+        )
+    )
+    reward = await session.get(TrialReward, (first.trial_id, "reward"))
+    assert reward is not None
+    reward.value = 0.25
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    assert (await _outcome(session, first)).score_reward == 0.25
+    assert (await _outcome(session, second)).score_reward == 0.75
+    await session.delete(reward)
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await projection_differences(session, [(task.org, task.name)]) == ([], 0)
+    assert await session.get(TrialGrade, first.trial_id) is None
+    assert (await _outcome(session, first)).score_reward is None
+    assert (await _outcome(session, second)).projected_at == sibling_at

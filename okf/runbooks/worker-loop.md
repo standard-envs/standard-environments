@@ -1612,8 +1612,11 @@ the same family and job, while an unchanged source queues nothing. A
 queued for `txid_current_if_assigned()` in one statement (matching none when no
 transaction id is assigned), then projects those rows before the commit. Per family, in key order,
 `lineage_jobs` walks the changed jobs' regrade, agent-retry and stored lineage, and
-`project_family` replaces only those jobs' `trial_outcomes`, `trial_grades`,
-`job_outcomes` and `trial_metric_values` under a per-family advisory lock, then deletes
+`project_family` inserts, updates or deletes only changed rows in those jobs'
+`trial_outcomes`, `trial_grades`, `job_outcomes` and `trial_metric_values` under a
+per-family advisory lock. A score-queue drain also advances one outcome timestamp per
+affected job if its maximum did not already move, so public run evidence refreshes even
+when its score is unchanged. The drain then deletes
 the queue rows, along with any earlier rows left for the same family. A lock timeout,
 deadlock or serialization failure is retried at once, up to three tries. Any other error
 rolls back only the projection's savepoint, is logged with the family, and marks its rows

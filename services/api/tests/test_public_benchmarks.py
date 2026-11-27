@@ -35,6 +35,7 @@ from test_custom_benchmark_rounds_api import (
 from test_harbor_pricing_backfill import _ingested_summary
 from test_leaderboard_model_refresh import _settings
 
+from ge_api.db.background import drain_beside
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -53,7 +54,7 @@ from ge_api.db.tables import (
 )
 from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
-from ge_api.services import public_benchmarks
+from ge_api.services import analyze_rebuild, public_benchmarks
 from ge_api.services.analyze_rebuild import (
     LISTING,
     REBUILD_KEY,
@@ -65,8 +66,12 @@ from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
-from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    round_identity_digest,
+)
 from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
 from ge_api.services.score_projection import compute_family, project_family
 from ge_api.testing import drain_score_queue, worker_sessions
@@ -1154,6 +1159,58 @@ async def test_a_public_run_moves_when_its_projection_is_unchanged(session, user
         row["ran_at"] and row["ran_at"].startswith("2026-09-30")
         for row in after_part["runs"]
     )
+
+
+async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
+    session, users, monkeypatch
+):
+    """A committed retained-effort change dispatches only its affected run chunk."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, _, tasks, _ = await _listed(session)
+    await _age_public_projection(session, listing, tasks[0])
+    await drain_beside()
+    before = await _parts(session, listing)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    trial_id = trial.trial_id
+    expected = await compute_family(session, tasks[0].org, tasks[0].name)
+    sessions = worker_sessions(session)
+    built = []
+    started = []
+    build = public_benchmarks._run_chunk
+
+    async def record_chunk(current, members):
+        """Record the chunks the actual listing pass builds."""
+        built.append([member.task.task_id for member in members])
+        return await build(current, members)
+
+    async def start(kind, owner, run_finished):
+        """Execute the listing pass the commit dispatches."""
+        started.append((kind, owner))
+        if kind == LISTING:
+            await refresh_listed(sessions, owner)
+
+    monkeypatch.setattr(public_benchmarks, "_run_chunk", record_chunk)
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    async with sessions() as writer, writer.begin():
+        changed = await writer.get(Trial, trial_id)
+        assert changed is not None
+        await patch_payload(
+            writer, changed, {RETAINED_REASONING_EFFORTS_KEY: ["medium"]}
+        )
+        await writer.flush()
+        assert (
+            await compute_family(writer, tasks[0].org, tasks[0].name)
+        ).outcomes == expected.outcomes
+    await drain_beside()
+    after = await _parts(session, listing)
+    assert (LISTING, listing.benchmark_id) in started
+    assert before["runs:0"]["runs"][0]["reasoning"] == "high"
+    assert after["runs:0"]["runs"][0]["reasoning"] == "medium"
+    assert after["runs:1"] == before["runs:1"]
+    assert built == [[tasks[0].task_id]]
 
 
 async def test_a_purged_run_leaves_its_chunk(session, users):

@@ -774,9 +774,10 @@ Rules that keep it honest:
   (`run_group_retries._trial_regrade_job`) read `replace` regrades only, and
   `active_task_job` ignores an active additional grading, so one never blocks a regrade,
   a retry or a launch. An additional grading writes only its own new job and trial
-  (Harbor names each trial with a fresh uuid4); the projector still rewrites the
-  family's derived rows (`trial_outcomes`, `trial_grades`, `job_outcomes`,
-  `trial_metric_values`) with the same values and a new `projected_at`, and its own
+  (Harbor names each trial with a fresh uuid4); the projector changes only differing
+  derived rows (`trial_outcomes`, `trial_grades`, `job_outcomes`,
+  `trial_metric_values`), and a score drain advances an affected job's outcome
+  timestamp if its maximum did not otherwise move. Its own
   `trial_grades` row has `counted` false. `GET /trials/{id}/gradings` lists every grading
   of the run a trial stands for, the counted one first, then the original, then regrades
   oldest first, each with its judge, reward and criteria (a grading with no trial yet,

@@ -13,14 +13,14 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
 from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
 from ge_api.db.background import retry_beside
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
@@ -703,10 +703,40 @@ def _job_best(
     )
 
 
+async def _write_projection(
+    session: AsyncSession, model: Any, rows: dict[Any, Any]
+) -> None:
+    """Insert new rows and update only rows whose stored business fields changed."""
+    if not rows:
+        return
+    table = model.__table__
+    keys = {column.name for column in table.primary_key}
+    fields = [
+        column for column in table.columns if column.name not in keys | {"projected_at"}
+    ]
+    statement = insert(model)
+    values = {column.name: statement.excluded[column.name] for column in fields}
+    if "projected_at" in table.c:
+        values["projected_at"] = sa.func.clock_timestamp()
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=list(table.primary_key),
+            set_=values,
+            where=sa.or_(
+                *(
+                    column.is_distinct_from(statement.excluded[column.name])
+                    for column in fields
+                )
+            ),
+        ),
+        list(rows.values()),
+    )
+
+
 async def project_family(
     session: AsyncSession, org: str, name: str, jobs: Sequence[UUID] | None = None
 ) -> FamilyProjection:
-    """Replace one family's stored rows, or only *jobs*' rows, with a fresh projection
+    """Update one family's stored rows, or only *jobs*' rows, with a fresh projection
     inside the caller's transaction, serialized per family by an advisory lock."""
     await lock_families(session, [(org, name)])
     projection = await compute_family(session, org, name, jobs)
@@ -714,12 +744,27 @@ async def project_family(
     if jobs is not None:
         family = sa.and_(family, TrialOutcome.job_id == sa.any_(uuid_array(jobs)))
     stored = sa.select(TrialOutcome.trial_id).where(family)
+    replaced = await session.scalars(
+        sa.select(TrialOutcome.evaluation_config_digest).where(
+            sa.or_(
+                family,
+                TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
+            )
+        )
+    )
+    projection = replace(projection, replaced=frozenset(d for d in replaced if d))
+    values_kept = in_arrays(
+        (TrialMetricValue.trial_id, TrialMetricValue.metric_key),
+        uuid_array(trial_id for trial_id, _ in projection.metric_values),
+        text_array(key for _, key in projection.metric_values),
+    )
     await session.execute(
         sa.delete(TrialMetricValue).where(
             sa.or_(
                 TrialMetricValue.trial_id.in_(stored),
                 TrialMetricValue.trial_id == sa.any_(uuid_array(projection.outcomes)),
-            )
+            ),
+            ~values_kept,
         )
     )
     await session.execute(
@@ -727,33 +772,35 @@ async def project_family(
             sa.or_(
                 TrialGrade.grade_trial_id.in_(stored),
                 TrialGrade.grade_trial_id == sa.any_(uuid_array(projection.grades)),
-            )
+            ),
+            TrialGrade.grade_trial_id != sa.all_(uuid_array(projection.grades)),
         )
     )
     # By key too: a task renamed into this family may still hold rows under its old one.
-    replaced = await session.scalars(
-        sa.delete(TrialOutcome)
-        .where(
+    await session.execute(
+        sa.delete(TrialOutcome).where(
             sa.or_(
                 family,
                 TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
-            )
+            ),
+            TrialOutcome.trial_id != sa.all_(uuid_array(projection.outcomes)),
         )
-        .returning(TrialOutcome.evaluation_config_digest)
     )
-    projection = replace(projection, replaced=frozenset(d for d in replaced if d))
     job_rows = sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name)
     if jobs is not None:
         job_rows = sa.and_(job_rows, JobOutcome.job_id == sa.any_(uuid_array(jobs)))
-    await session.execute(sa.delete(JobOutcome).where(job_rows))
+    await session.execute(
+        sa.delete(JobOutcome).where(
+            job_rows, JobOutcome.job_id != sa.all_(uuid_array(projection.jobs))
+        )
+    )
     for table, rows in (
         (TrialOutcome, projection.outcomes),
         (TrialGrade, projection.grades),
         (JobOutcome, projection.jobs),
         (TrialMetricValue, projection.metric_values),
     ):
-        if rows:
-            await session.execute(sa.insert(table), list(rows.values()))
+        await _write_projection(session, table, rows)
     return projection
 
 
@@ -797,6 +844,55 @@ async def lineage_jobs(session: AsyncSession, jobs: Sequence[UUID]) -> list[UUID
     return sorted(seen)
 
 
+async def _projection_maxima(
+    session: AsyncSession, org: str, name: str, scope: Sequence[UUID] | None
+) -> dict[UUID, Any]:
+    """Read the outcome timestamp fingerprint for each job before projecting."""
+    query = sa.select(
+        TrialOutcome.job_id, sa.func.max(TrialOutcome.projected_at)
+    ).where(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
+    if scope is not None:
+        query = query.where(TrialOutcome.job_id == sa.any_(uuid_array(scope)))
+    return dict((await session.execute(query.group_by(TrialOutcome.job_id))).all())
+
+
+async def _advance_projection_maxima(
+    session: AsyncSession, org: str, name: str, previous: dict[UUID, Any]
+) -> None:
+    """Move unchanged job fingerprints after source queue work under the family lock."""
+    if not previous:
+        return
+    statement = sa.text("""
+        WITH previous AS (
+            SELECT unnest(CAST(:jobs AS uuid[])) AS job_id,
+                   unnest(CAST(:maxima AS timestamptz[])) AS maximum
+        ), chosen AS (
+            SELECT DISTINCT ON (o.job_id) o.trial_id, o.projected_at, p.maximum
+            FROM trial_outcomes o JOIN previous p ON p.job_id = o.job_id
+            WHERE o.task_org = :org AND o.task_name = :name
+            ORDER BY o.job_id, o.projected_at DESC, o.trial_id
+        )
+        UPDATE trial_outcomes o
+        SET projected_at = greatest(
+            clock_timestamp(), c.maximum + interval '1 microsecond'
+        )
+        FROM chosen c
+        WHERE o.trial_id = c.trial_id AND c.projected_at <= c.maximum
+    """).bindparams(
+        sa.bindparam("jobs", type_=sa.ARRAY(sa.Uuid)),
+        sa.bindparam("maxima", type_=sa.ARRAY(sa.DateTime(timezone=True))),
+    )
+    await session.execute(
+        statement,
+        {
+            "jobs": list(previous),
+            "maxima": list(previous.values()),
+            "org": org,
+            "name": name,
+        },
+    )
+
+
 async def project_changes(
     session: AsyncSession, changes: Sequence[tuple[str, str, UUID | None]]
 ) -> dict[tuple[str, str], set[str]]:
@@ -813,7 +909,10 @@ async def project_changes(
             families[(org, name)] = jobs | {job}
     for (org, name), jobs in sorted(families.items()):
         scope = None if jobs is None else await lineage_jobs(session, sorted(jobs))
+        await lock_families(session, [(org, name)])
+        previous = await _projection_maxima(session, org, name, scope)
         projection = await project_family(session, org, name, scope)
+        await _advance_projection_maxima(session, org, name, previous)
         # A trial re-keyed to another digest leaves its old configuration: both follow.
         digests[(org, name)] = set(projection.replaced) | {
             d
