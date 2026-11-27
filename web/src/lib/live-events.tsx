@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { hashKey, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useQueryClient, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 
 import { ApiRequestError } from "@/data/client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -10,6 +10,13 @@ import { refusalDelay } from "@/lib/stream-backoff";
 /** A query to invalidate, or a read to run again, when one of its subjects changes;
  *  `since` is when a read-callback's own last read began. */
 type Subscription = { readonly subjects: ReadonlySet<string>; readonly key: QueryKey | (() => void); readonly since?: number };
+
+/** Let reads begun before a change settle before requesting its fresh result. */
+export async function afterCurrentQueryReads(client: QueryClient, filters: QueryFilters, read: () => Promise<void>): Promise<void> {
+  const running = client.getQueryCache().findAll({ ...filters, fetchStatus: "fetching" });
+  if (running.length > 0) await Promise.allSettled(running.map(/** Wait for each in-flight query. */ (query) => query.promise));
+  await read();
+}
 
 /** One tab's live stream: queries register the subjects they wait on, and a changed
  *  subject invalidates exactly those queries. No timer re-reads anything. */
@@ -250,11 +257,11 @@ export class LiveEvents {
 
   /** Read the key's queries after any read already running, which began before this change:
    *  restarting it abandons work the server keeps doing, and joining it would lose the change. */
-  private async reread(key: QueryKey, covered: () => void): Promise<void> {
-    const running = this.client.getQueryCache().findAll({ queryKey: key, fetchStatus: "fetching" });
-    if (running.length > 0) await Promise.allSettled(running.map((query) => query.promise));
-    covered();
-    await this.client.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
+  private reread(key: QueryKey, covered: () => void): Promise<void> {
+    return afterCurrentQueryReads(this.client, { queryKey: key }, /** Cover only changes waiting when the new read starts. */ () => {
+      covered();
+      return this.client.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
+    });
   }
 }
 
@@ -407,6 +414,9 @@ export const liveSubject = {
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
+  /** A saved comparison changed. Recipient-scoped notices reach only that account. */
+  comparisonDefinition: (id: string, recipient?: string) =>
+    id ? (recipient === undefined ? `comparison_definition:${id}` : recipient ? `comparison_definition:${id}:${recipient}` : null) : null,
   scores: "scores",
   /** A platform gateway listing a background refresh replaced after the roster or judge read answered. */
   platformModels: "platform_models",

@@ -505,6 +505,9 @@ async def write_model_settings(
         )
     definition = validate_model_settings(context, body)
     row = context.row
+    definition_changed = (
+        row is None or row.definition != definition or context.groups != body.groups
+    )
     if row is None:
         assert context.owner.principal is not None
         row = LeaderboardModelSettings(
@@ -547,7 +550,20 @@ async def write_model_settings(
     from ge_api.services.analyze_parts import DEFINITION
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.leaderboard_model_refresh import mark_setups
+    from ge_api.services.live_changes import notify_comparison_definition
 
+    if definition_changed:
+        # Review finding (public Model viewers need a broadcast) shown invalid:
+        # custom recipe writes name recipients; the other public readers retain focus.
+        await notify_comparison_definition(
+            session,
+            context.owner.owner_id,
+            public=context.owner.benchmark is None and context.owner.kind == "public",
+            recipients=(row.created_by,)
+            if context.owner.benchmark is None and row.created_by is not None
+            else (),
+            benchmark=context.owner.benchmark,
+        )
     # A changed definition: the stored page is the old setup's until the rebuild.
     await mark_setups(session, setup_kind(row), [row.id], DEFINITION)
     request_rebuilds(

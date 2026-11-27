@@ -5,11 +5,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
-import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
-import { useBuildingWake } from "@/lib/live-events";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent } from "@/lib/page-reads";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, fetchModelGroupSummary, modelGroupAudienceSchema, modelGroupKey, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
@@ -46,7 +46,26 @@ function modelGroupAccessFailure(error: unknown): boolean {
 const SEGMENT = "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-semibold text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-accent aria-pressed:text-accent-fg";
 
 /** `canConvert` is true on a published benchmark, whose model-group rounds may become campaigns. */
-type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean; isAdmin?: boolean };
+type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean; isAdmin?: boolean; keepComparisonFocus?: boolean };
+
+/** Read a setup even before its first saved group has a page for Zero to deliver. */
+export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience, enabled: boolean, keepComparisonFocus: boolean) {
+  const queryKey = [...modelGroupKey(ownerKind, devUserId, benchmarkId, audience), "summary"];
+  const subject = modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience);
+  useLiveSubjects([enabled && subject], queryKey);
+  return useBenchmarkQuery({
+    queryKey, enabled,
+    queryFn: /** Read the saved groups and their current optimistic token. */ ({ signal }) => fetchModelGroupSummary(ownerKind, benchmarkId, audience, signal),
+    // Review finding (public Model readers lost refresh) shown invalid: the public and
+    // operator fallback preserves their focus read without broadening the private audience.
+    ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
+  });
+}
+
+/** Public dataset definitions use the owner alone; other scopes name this viewer. */
+function modelDefinitionSubject(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience) {
+  return liveSubject.comparisonDefinition(benchmarkId, ownerKind === "dataset" && audience === "public" ? undefined : devUserId);
+}
 
 /** The read naming a leaderboard's opening audience and each audience's saved setup. */
 function openingQuery(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string) {
@@ -101,7 +120,7 @@ export function LeaderboardGrouping({ standard, ...props }: Props & { standard: 
 }
 
 /** Read and edit all dedicated model groups against one shared task selection. */
-export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, canConvert = false, isAdmin = false, openingAudience = "custom" }: Props & { openingAudience?: ModelGroupAudience }) {
+export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, canConvert = false, isAdmin = false, openingAudience = "custom", keepComparisonFocus = false }: Props & { openingAudience?: ModelGroupAudience }) {
   const queryClient = useQueryClient();
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
@@ -114,17 +133,19 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   // Memoized, so the React compiler can keep the snapshot callback below memoized.
   const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
   const openingSetups = useQuery({ ...openingQuery(ownerKind, benchmarkId, devUserId), refetchOnMount: false, refetchOnWindowFocus: false });
-  const summaryQuery = useBenchmarkQuery({
-    queryKey: [...ownerKey, "summary"],
-    queryFn: /** Read the saved groups and the current optimistic token. */ ({ signal }) => fetchModelGroupSummary(ownerKind, benchmarkId, audience, signal),
-  });
+  const summaryQuery = useModelGroupSummary(ownerKind, benchmarkId, devUserId, audience, true, keepComparisonFocus);
+  const settingsKey = useMemo(/** Keep the editor choices keyed to the current owner. */ () => [...ownerKey, "settings"], [ownerKey]);
   // Only the editor pays for its choices, and it opens on an answer newer than the click;
   // swapping one open draft for another keeps `since`, as no new read follows that click.
   const settingsQuery = useBenchmarkQuery({
-    queryKey: [...ownerKey, "settings"],
+    queryKey: settingsKey,
     queryFn: /** Read saved exact choices and the current optimistic token. */ ({ signal }) => fetchModelGroupSettings(ownerKind, benchmarkId, audience, signal),
     enabled: !!editing, staleTime: 0,
+    ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
   });
+  // Review finding (editor should adopt the latest save token) shown invalid: this
+  // refreshes choices; advancing the draft's token would let it overwrite newer work.
+  useLiveSubjects([!!editing && modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience)], settingsKey);
   const choices = editing && settingsQuery.dataUpdatedAt >= editing.since ? settingsQuery.data : undefined;
   // As Standard's editor does, a draft takes a saved group from the read carrying the save token, so saving cannot undo a newer save.
   const savedGroup = editing?.groupId ? choices?.groups.find(/** Resolve the selected group in the fresh read. */ (group) => group.group_id === editing.groupId) : undefined;
@@ -139,13 +160,15 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
   const restKey = [...ownerKey, "page", { offset, sort: sortKey, freshAfter }];
+  const restEnabled = !!settingsId && !noPage && !live.page && live.fallbackReady;
   const restQuery = useBenchmarkQuery({
     queryKey: restKey,
     // Review (#1382, a pre-save Zero row kept after a save): a definition mark empties
     // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
     // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
     // A disabled Zero read reports `fallbackReady`, so the setup is checked first: with none there is no page to read.
-    enabled: !!settingsId && !noPage && !live.page && live.fallbackReady,
+    enabled: restEnabled,
+    ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
@@ -156,7 +179,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     evidenceSnapshot, evidenceSnapshot,
   );
   useRestFollowsStoredRow(restKey, live);
-  useBuildingWake(restQuery.data, benchmarkId, restKey);
+  useLiveSubjects([restEnabled && !live.row && liveSubject.leaderboard(benchmarkId)], restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
@@ -170,16 +193,12 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0, stored: false });
   if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) {
     const sameOwner = shown.owner === shownOwner, takenOver = stored && !shown.stored && live.updatedAt! <= (summaryQuery.dataUpdatedAt || Infinity);
-    setShown({ owner: shownOwner, seen: shownAt, stored, changedAt: !sameOwner ? 0 : shown.seen && !takenOver ? shownAt : shown.changedAt });
+    const firstRow = (!sameOwner || !shown.seen) && noPage && stored;
+    const changed = firstRow || !!(sameOwner && shown.seen && !takenOver);
+    setShown({ owner: shownOwner, seen: shownAt, stored, changedAt: changed ? shownAt : 0 });
   }
   const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSummary = summaryQuery.refetch;
-  // That setup's first row is a change to it, not a page arriving, so it counts here though nothing was shown before.
-  const firstRow = noPage ? live.updatedAt ?? 0 : 0;
-  useEffect(/** Read the saved setup again when the shown page changes; an open editor re-reads its choices, a closed one on opening. */ () => {
-    if (!changedAt && !firstRow) return;
-    void refetchSummary();
-    void queryClient.invalidateQueries({ queryKey: [...ownerKey, "settings"], exact: true });
-  }, [changedAt, firstRow, refetchSummary, queryClient, ownerKey]);
+  useRefreshComparisonMetadata(changedAt, [...ownerKey, "summary"], settingsKey);
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
   const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
@@ -244,7 +263,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         onDuplicate={/** Copy the exact saved rules with a new independent identity. */ (group) => openDraft({ groupId: group.group_id, copyId: crypto.randomUUID() })}>
         {editing && settingsQuery.isError && <p role="alert">Could not load model group choices: {settingsQuery.error.message} <button type="button" onClick={/** Retry the editor's choices. */ () => void settingsQuery.refetch()}>Retry model group choices</button> {!choices && <button type="button" onClick={closeEditor}>Close editor</button>}</p>}
         {editing && !choices && !settingsQuery.isError && <p role="status" className="text-sm text-muted">Loading model group choices… <button type="button" onClick={closeEditor}>Close editor</button></p>}
-        {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={draftGroup ?? (editing.create ? newModelGroup(choices) : undefined)} missingGroup={missingGroup} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={closeEditor} onReload={reloadEditor} />}
+        {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit && choices.editable} initialGroup={draftGroup ?? (editing.create ? newModelGroup(choices) : undefined)} missingGroup={missingGroup} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={closeEditor} onReload={reloadEditor} />}
       </ModelGroupManager>
     </>}
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>

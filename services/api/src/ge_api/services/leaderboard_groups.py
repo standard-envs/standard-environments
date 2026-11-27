@@ -662,20 +662,34 @@ async def write_groups(
             sa.select(LeaderboardGroup).where(owner.holds())
         )
     }
+    changed = False
     for position, g in enumerate(body.groups):
         definition = stored_definition(g, current.tasks)
         row = rows.pop(g.group_id, None)
         if row is None:
             session.add(owner.row(g.group_id, position, definition))
+            changed = True
             continue
+        changed |= row.position != position or (
+            not g.unavailable and row.definition != definition
+        )
         row.position = position
         # An unavailable group keeps its stored definition, which the viewer cannot see.
         if not g.unavailable:
             row.definition = definition
     for row in rows.values():
         await session.delete(row)
+        changed = True
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    if changed:
+        from ge_api.services.live_changes import notify_comparison_definition
+
+        # Review finding (published benchmarks need a public notice) shown invalid:
+        # the custom audience is owner and grantees; other readers follow page refresh.
+        await notify_comparison_definition(
+            session, benchmark.benchmark_id, benchmark=benchmark
+        )
     return await read_groups(session, benchmark, principal)
 
 

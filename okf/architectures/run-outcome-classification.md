@@ -2637,6 +2637,14 @@ IndexedDB. A save invalidates the owner's model-group queries without clearing S
 persisted browsing results, and the stored page arrives through Zero; both modes retain
 authorization-failure purges.
 
+Comparison pages with an event source for the viewer skip window-focus reads. Model
+groups metadata follows definition saves and currently open settings follow the same
+wake. A comparison page answered over REST follows the stored-page wake when Zero
+has no usable row. Named historical Standard pages keep their previous focus behavior.
+Custom-benchmark viewers whose explicit grant the detail response cannot identify retain
+the focus read. These settings apply to individual readers and leave the cache default
+in place for the remaining benchmark readers.
+
 A shared worker owns storage and request scheduling. The dedicated-worker fallback
 uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
 one leaderboard read. Concurrent identical reads share a response; a later manual

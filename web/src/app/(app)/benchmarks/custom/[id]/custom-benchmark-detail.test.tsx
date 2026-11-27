@@ -3,7 +3,7 @@ import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
-import { QueryClient } from "@tanstack/react-query";
+import { focusManager, QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -98,7 +98,7 @@ import {
   runGroupWith,
   serve,
 } from "./custom-benchmark-detail.test-support";
-import { emitChange } from "@/lib/live-events.test-support";
+import { emitChange, streamSubjects } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
@@ -2172,6 +2172,63 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
   renderDetail("leaderboard");
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("keeps Standard readable and disables editing after a live share downgrade", /** The recipient wake refreshes the detail permission without a focus event. */ async () => {
+  serve([member(1)]);
+  const editable = customBenchmark({ ownerId: "another-account", canEdit: true, canShare: false });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  const summary = vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [] });
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+  });
+  const { client } = renderDetail("leaderboard");
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create group" });
+  expect(create).toBeEnabled();
+  const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
+  await waitFor(() => {
+    expect(client.isFetching()).toBe(0);
+    expect(streamSubjects()).toContain(subject);
+  });
+  const detailReads = detail.mock.calls.length;
+  const summaryReads = summary.mock.calls.length;
+  detail.mockResolvedValue({ ...editable, canEdit: false });
+
+  await act(async () => { emitChange([subject]); });
+
+  await waitFor(() => expect(create.disabled, "STANDARD_DOWNGRADE_CONTROLS").toBe(true));
+  expect(detail).toHaveBeenCalledTimes(detailReads + 1);
+  expect(summary).toHaveBeenCalledTimes(summaryReads + 1);
+  expect(screen.getByRole("button", { name: "Leaderboard settings" })).toBeDisabled();
+  expect(screen.getByText(/No configuration has completed/)).toBeVisible();
+});
+
+it("refreshes the Standard page on focus for a published non-owner", /** Public viewers outside the explicit grant audience keep a focus read. */ async () => {
+  serve([member(1)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
+    customBenchmark({ ownerId: "another-account", visibility: "public", canEdit: false, canShare: false }),
+  );
+  const answer = {
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+  };
+  const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue(answer);
+  onTestFinished(/** Reset the focus state shared by the file's query clients. */ () => { focusManager.setFocused(undefined); });
+  const { client } = renderDetail("leaderboard");
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = leaderboard.mock.calls.length;
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + 60_000);
+  leaderboard.mockResolvedValue({ ...answer, building: true });
+
+  await act(async () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+
+  await waitFor(() => expect(leaderboard.mock.calls.length, "PUBLIC_FOCUS_PAGE_WAKE").toBe(before + 1));
+  expect(await screen.findByText(leaderboardApi.BUILDING_PAGE)).toBeVisible();
 });
 
 it("refreshes an open leaderboard when its watched run settles", async () => {

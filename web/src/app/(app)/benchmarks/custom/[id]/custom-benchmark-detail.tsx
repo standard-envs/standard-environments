@@ -57,6 +57,7 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { useIdentity } from "@/lib/identity";
+import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents } from "@/lib/live-events";
 import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
@@ -262,6 +263,20 @@ function CustomBenchmarkDetailView({
   const archived = data?.archivedAt != null;
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
+  const liveEvents = useLiveEvents();
+  const followsGrant = comparisonEnabled && !owned && !capabilities.isAdmin && data?.canEdit === true;
+  useEffect(/** Refresh the permission-bearing detail after a recipient-specific comparison change. */ () => {
+    const subject = liveSubject.comparisonDefinition(benchmarkId, identity.userId);
+    if (!liveEvents || !subject || !followsGrant) return;
+    const detail = { queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId), exact: true, type: "active" } as const;
+    return liveEvents.add([subject], oneAtATime(/** Keep an earlier detail response from masking the grant change. */ (covered) =>
+      afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by the active comparison controls. */ async () => {
+        covered();
+        await queryClient.refetchQueries(detail, { cancelRefetch: false });
+      })));
+  }, [benchmarkId, followsGrant, identity.userId, liveEvents, queryClient]);
+  // The detail cannot distinguish an explicit View grant from public or operator access.
+  const keepComparisonFocus = !owned && (capabilities.isAdmin || (published && !data?.canEdit));
   const mayManage = !!data && (data.canShare ?? (capabilities.isAdmin || data.ownerId === identity.userId));
   // A chat reads a benchmark as its owner does, so a person it is only shared with gets no tab.
   // Review note: Refine reads `qaMine`, which already requires `qaAccess.shown`, so it is
@@ -559,11 +574,11 @@ function CustomBenchmarkDetailView({
               </ViewShown.Provider>
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} keepComparisonFocus={keepComparisonFocus} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} /> : null}
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} keepComparisonFocus={keepComparisonFocus} /> : null}
       {view === "runs" ? (
             <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
           ) : null}

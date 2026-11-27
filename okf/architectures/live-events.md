@@ -50,6 +50,10 @@ covers:
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/migrations/versions/20261107_drop_studio_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
+  - "services/api/src/ge_api/services/benchmark_sharing.py"
+  - "services/api/src/ge_api/services/dataset_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
   - "services/api/tests/test_live_operator_recheck_race.py"
@@ -451,6 +455,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted; `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
+| `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
@@ -467,6 +472,24 @@ marked placeholder sends nothing. A leaderboard answered Building waits on it an
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it
 shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.
+
+The Standard and Model groups writers send `comparison_definition` in the transaction
+that changes the saved definition, including the campaign writer that updates the public
+Community group. Saving the same definition sends no definition wake. A first save can
+send a wake before any page is built. A public dataset setup names the dataset. Personal
+dataset setups name their creator, and custom benchmarks name the owner and current
+explicit grantees. Repeating the same owner and recipient in one transaction sends one
+notice. A custom benchmark member add, drop or version repoint sends the same
+recipient-scoped wake even before the first Model group exists. Reordering alone sends
+none. Share deletion and Edit-to-View downgrade name the old recipient in the transaction
+that changes the grant. An open custom comparison for a shared editor also rereads its
+exact benchmark detail key. The stream delivers no definition or access data. The REST
+reads apply the current grant and refuse a removed reader. Private definition saves send
+no open `comparison_definition` or `leaderboard` notice from the save itself.
+When a completed page changes, its Standard or Model reader lets earlier metadata requests
+settle before reading that page's summary and any open Model editor's choices again.
+A stored page that arrives during cache restore marks just its pending summary stale,
+so enabling that read fetches once instead of restoring an older group list.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
@@ -622,6 +645,11 @@ one notice. `activity` names no row, so the owner check its REST read makes
 (`/admin/activity`) is also made at subscribe and revalidated on changed batches or resync.
 
 ## API: one stream per tab
+
+A recipient-scoped comparison definition subscription admits only its authenticated
+account. The save chooses recipients from the current owner and grants. The stream
+does not recheck a grant to deliver the revocation hint. Its REST reread checks access
+again, and a refusal clears retained comparison data.
 
 A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
 subscribes before its first read to two kinds of notice. Data notices arrive on

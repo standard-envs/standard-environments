@@ -9,10 +9,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
-import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
+import { GroupingControl, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
-import { fetchModelGroupPage, fetchModelGroupSummary, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
-import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
@@ -468,7 +467,7 @@ function rememberSelection(key: string, params: URLSearchParams) {
 }
 
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
-export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, canRefine = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean; canRefine?: boolean }) {
+export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, canRefine = false, keepComparisonFocus = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean; canRefine?: boolean; keepComparisonFocus?: boolean }) {
   const { identity, capabilities } = useIdentity();
   const urlParams = useSearchParams();
   const storageKey = `ge.analyze-selection:${identity.userId}:${source.kind}:${source.id}`;
@@ -516,7 +515,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const custom = source.kind === "custom";
   // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
   // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", completeEvidence: custom });
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", completeEvidence: custom, keepComparisonFocus });
   // Metrics follows the Leaderboard's grouping: the URL's choice, else the saved setup's opening view.
   const ownerKind = custom ? "custom" : "dataset";
   const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
@@ -524,14 +523,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const followsGrouping = custom || workspace === "metrics";
   const modelView = followsGrouping && grouping.models === true;
   const modelMetrics = workspace === "metrics" && modelView;
-  // The Leaderboard's own summary read, under its key, so both views share one answer.
-  const modelSummaryKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "summary"];
-  const modelSummary = useBenchmarkQuery({
-    queryKey: modelSummaryKey,
-    queryFn: ({ signal }) => fetchModelGroupSummary(ownerKind, source.id, grouping.audience, signal),
-    // A dataset's audience comes from its saved opening view, so the setup is not read until that answers.
-    enabled: modelView && !grouping.waiting,
-  });
+  const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelView && !grouping.waiting, keepComparisonFocus);
   const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
@@ -591,6 +583,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const analyzeRows = custom && workspace === "analysis";
   // Metrics is the stored board on both kinds; a custom board's lineup is its group's rows.
   const boardWorkspace = workspace === "metrics";
+  const showsStandardComparison = (custom || boardWorkspace) && !modelRows && !modelDeciding;
   const customBoard = custom && boardWorkspace;
   // The candidate list shows on custom (its group's rows) and on public GE Analyze (its runs).
   const showsList = custom || !boardWorkspace;
@@ -819,7 +812,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run ${ANALYZE_NAME} (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare {ANALYZE_NAME} reports</Button></> : null}
 
-      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics; without a stored row the refetched page moves the board's revision. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); else if (modelMetrics) void client.invalidateQueries({ queryKey: [...analyzeBoardKey(identity.userId ?? "", source.id), ...boardSourceKey(modelSource)] }); if (modelView) void client.invalidateQueries({ queryKey: modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      <Button variant="ghost" onClick={/** Refresh histories and retry the read that owns a visible Standard refusal. */ async () => {
+        setRefreshes((n) => n + 1);
+        void (showsStandardComparison && group.summaryRefusal ? group.retry : list.refetch)();
+        void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });
+        if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) });
+        else if (modelMetrics) void client.invalidateQueries({ queryKey: [...analyzeBoardKey(identity.userId ?? "", source.id), ...boardSourceKey(modelSource)] });
+        if (modelView) void client.invalidateQueries({ queryKey: modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience) });
+        await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
+        void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
+      }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>
@@ -832,8 +834,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
-    {(custom || boardWorkspace) && !modelRows && !modelDeciding ? group.settings : null}
-    {(custom || boardWorkspace) && !modelRows && !modelDeciding && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
+    {showsStandardComparison ? group.settings : null}
+    {showsStandardComparison && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
     {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
