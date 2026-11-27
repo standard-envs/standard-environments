@@ -233,6 +233,9 @@ async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
         await _ask(env.client)
         await _finished(registrar)
         steps = await _timeline(registrar)
+    # Review finding (Devin) shown invalid: the workflow task that takes the ask
+    # cancels the failure wait's timer as its timeout exits, then starts the next gap,
+    # and history records one task's commands in the order they were issued.
     assert steps == [
         *["300", "fired", "pass", "30", "cancelled"],
         *["300", "fired", "pass"],
