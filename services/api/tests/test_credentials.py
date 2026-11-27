@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import subprocess
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -641,12 +642,19 @@ NO_KEYCHAIN_ENTRY = (
 @pytest.mark.parametrize(
     ("printed", "error", "status", "saved", "expected"),
     [
-        (b'{"claudeAiOauth": {"accessToken": "\xff"}}', "", 0, False, "not UTF-8"),
-        (b"", LOCKED_KEYCHAIN, 36, False, LOCKED_KEYCHAIN),
-        (b"", LOCKED_KEYCHAIN, 36, True, FAKE_ANTHROPIC_OAUTH),
-        (b"", NO_KEYCHAIN_ENTRY, 44, False, None),
+        (b'{"claudeAiOauth": {"accessToken": "\xff"}}', "", 0, "", "not UTF-8"),
+        (b"", LOCKED_KEYCHAIN, 36, "", LOCKED_KEYCHAIN),
+        (b"", LOCKED_KEYCHAIN, 36, FAKE_CLAUDE_CODE_CREDENTIALS, FAKE_ANTHROPIC_OAUTH),
+        (b"", LOCKED_KEYCHAIN, 36, "{}", LOCKED_KEYCHAIN),
+        (b"", NO_KEYCHAIN_ENTRY, 44, "", None),
     ],
-    ids=["not utf-8", "locked", "locked with file", "no entry"],
+    ids=[
+        "not utf-8",
+        "locked",
+        "locked with file",
+        "locked with empty file",
+        "no entry",
+    ],
 )
 def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
     tmp_path: Path,
@@ -654,11 +662,11 @@ def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
     printed: bytes,
     error: str,
     status: int,
-    saved: bool,
+    saved: str,
     expected: str | None,
 ) -> None:
-    """A keychain entry that is not UTF-8, or a failed lookup with no credentials file
-    to read instead, is reported with why on any locale; a missing entry is absent."""
+    """A keychain entry that is not UTF-8, or a failed lookup whose credentials file is
+    missing or has no sign-in, is reported on any locale; a missing entry is absent."""
     from ge_api.services import credential_import
 
     bin_dir = tmp_path / "bin"
@@ -672,7 +680,7 @@ def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     claude = tmp_path / ".credentials.json"
     if saved:
-        claude.write_text(FAKE_CLAUDE_CODE_CREDENTIALS)
+        claude.write_text(saved)
     monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude)
     _default_to_latin_1(monkeypatch)
 
@@ -681,10 +689,56 @@ def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
     keychain = f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}"
     if expected is None:
         assert found == []
-    elif saved:
+    elif expected == FAKE_ANTHROPIC_OAUTH:
         assert found == [("oauth_subscription", expected, str(claude))]
     else:
         assert found == [("unreadable", expected, keychain)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.TimeoutExpired(["security"], 15),
+        PermissionError(13, "Permission denied"),
+    ],
+    ids=["timeout", "launch"],
+)
+@pytest.mark.parametrize(
+    "saved",
+    ["", FAKE_CLAUDE_CODE_CREDENTIALS, "{"],
+    ids=["no file", "file", "bad file"],
+)
+def test_a_keychain_lookup_that_raises_is_reported_unless_the_file_stands_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    saved: str,
+) -> None:
+    """A `security` run that times out or cannot start is reported with why, beside an
+    unreadable credentials file, unless that file yields the sign-in."""
+    from ge_api.services import credential_import
+
+    def fail(*args: object, **kwargs: object) -> None:
+        """Raise what `subprocess.run` raised for this case."""
+        raise error
+
+    monkeypatch.setattr(credential_import.shutil, "which", lambda name: "/bin/x")
+    monkeypatch.setattr(credential_import.subprocess, "run", fail)
+    claude = tmp_path / ".credentials.json"
+    if saved:
+        claude.write_text(saved)
+    monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude)
+
+    found = _shown(credential_import._discover_claude())
+
+    keychain = f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}"
+    lookup = ("unreadable", str(error), keychain)
+    if saved == FAKE_CLAUDE_CODE_CREDENTIALS:
+        assert found == [("oauth_subscription", FAKE_ANTHROPIC_OAUTH, str(claude))]
+    elif saved:
+        assert found == [lookup, ("unreadable", "not valid JSON", str(claude))]
+    else:
+        assert found == [lookup]
 
 
 def test_credentials_import_help_names_the_codex_files_it_reads(

@@ -115,8 +115,8 @@ SHARED_GUARD_INPUTS = {
     # a pin move changes it and no Harbor test names it.
     **dict.fromkeys(HARBOR_READERS, ("uv.lock",)),
     **dict.fromkeys(GUIDE_READERS, GUIDE_FILES),
-    # Replaces its row above: it also plays each guide video from `docs_seed/media`,
-    # through `SEED_MEDIA`, so no test names a video file.
+    # Replaces its row above: it also serves every file in `docs_seed/media` through
+    # `SEED_MEDIA`, so no test names a media file.
     "services/api/tests/test_docs_seed.py": (
         *GUIDE_FILES,
         "services/api/src/ge_api/docs_seed/media/*",

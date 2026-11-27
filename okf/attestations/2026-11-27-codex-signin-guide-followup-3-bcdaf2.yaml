@@ -53,3 +53,24 @@
   status: pass
   method: "reread against code"
   details: "Reread the credential-import paragraph against _run_credentials_import and import_credentials: an Unreadable candidate is reported before the dry-run skip, so --dry-run also exits 2; before this branch a run with only unreadable files had no outcomes and returned 1 after printing no importable credentials found, else 0."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:34:46.895029Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the guide-guard paragraph against SHARED_GUARD_INPUTS and test_published_guides_serve_every_checked_in_media_file: the row matches docs_seed/media/*, and the test now fetches every SEED_MEDIA file whose suffix is in SEED_MEDIA_TYPES, videos from /docs/videos and images from /docs/images; before, it fetched only next(glob('*.mp4'))."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:37:19.067682Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the seed-media paragraph against docs_seed.py (SEED_MEDIA, SEED_MEDIA_TYPES, the import's CAS put and DocImage row) and test_published_guides_serve_every_checked_in_media_file, which publishes via /docs/seed/update and fetches each SEED_MEDIA file from /docs/videos or /docs/images by its type."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:40:55.972868Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the keychain paragraph against _discover_claude: a failed lookup (ValueError from _keychain_blob) now stays in the result unless the credentials file yields a claudeAiOauth accessToken, and sits beside the file's own unreadable row when _load raises; before, a file that parsed with no token returned []."

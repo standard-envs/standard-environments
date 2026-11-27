@@ -350,8 +350,10 @@ counted as absent, a keychain entry that was not UTF-8 could abort the import, a
 command exited 0, or 1 with "no importable credentials found" when it found nothing else. A
 host without `security`, or a keychain with no Claude entry (`security` exit 44), counts as
 absent. Any other failed keychain lookup, such as a locked keychain, a refused prompt or a
-timeout, falls back to Claude's credentials file too, and when that file is missing the
-failed lookup is reported `unreadable` with `security`'s error. When no Codex sign-in comes
+timeout, falls back to Claude's credentials file too. Unless that file yields a Claude
+sign-in, the failed lookup is reported `unreadable` with `security`'s error, beside the file's
+own `unreadable` row when the file cannot be read. Before, a file that parsed but held no
+sign-in hid the failed lookup and the command exited 0. When no Codex sign-in comes
 back, because the platform file is missing, unreadable or holds none, the import prints a
 line naming that file and, unless a sign-in is already saved, pointing to the platform login
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read. An expired access token on a refreshable sign-in reports

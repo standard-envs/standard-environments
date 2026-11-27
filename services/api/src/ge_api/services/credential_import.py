@@ -226,28 +226,26 @@ def _claude_unreadable(source: str, reason: str) -> Unreadable:
 
 def _discover_claude() -> list[Discovered | Unreadable]:
     """Claude Code's sign-in, keychain first, else its credentials file; an unreadable
-    one, or a failed keychain lookup when that file is missing, is reported with why."""
+    one, or a failed keychain lookup the file yields no sign-in for, is reported."""
     keychain_source = f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
-    failed_lookup: str | None = None
+    failed: list[Discovered | Unreadable] = []
     try:
         keychain = _keychain_blob()
     except ValueError as exc:
-        keychain, failed_lookup = None, str(exc)
+        keychain, failed = None, [_claude_unreadable(keychain_source, str(exc))]
     source = keychain_source if keychain else str(CLAUDE_CREDENTIALS_FILE)
     try:
         loaded = _decode(keychain) if keychain else _load(CLAUDE_CREDENTIALS_FILE)
     except ValueError as exc:
-        return [_claude_unreadable(source, str(exc))]
+        return [*failed, _claude_unreadable(source, str(exc))]
     if loaded is None:
-        if failed_lookup is None:
-            return []
-        return [_claude_unreadable(keychain_source, failed_lookup)]
+        return failed
     oauth = loaded[1].get("claudeAiOauth")
     if not isinstance(oauth, dict):
-        return []
+        return failed
     token = oauth.get("accessToken")
     if not isinstance(token, str) or not token:
-        return []
+        return failed
 
     expires_at = None
     raw_expiry = oauth.get("expiresAt")

@@ -323,8 +323,9 @@ edit to a guide alone ran none of its Python checks. The four tests that load ev
 (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
 `docs_seed/*.json` (`GUIDE_FILES`), and `test_credentials.py` and `test_custom_benchmark_rounds_api.py`
 spell their guide's path whole. `test_docs_seed.py`'s row also matches `docs_seed/media/*`, since it
-plays each guide video through `SEED_MEDIA` without naming the file; before, a video edit ran none
-of the tests that play it. A guard row selects its test but, as for source files, does not take
+serves every file there through `SEED_MEDIA` without naming it, each video from the video route and
+each image from the image route; before, a video edit ran none of the tests that play it, and the
+test played only the first `.mp4`. A guard row selects its test but, as for source files, does not take
 the path off the hook's `no test surface` line. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not
 one naming `docs_seed/`. Naming another file in that folder is not a match, and a comment that ends a line on a folder path selects its test too, which only runs

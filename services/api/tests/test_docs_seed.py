@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
-from ge_api.services.docs_seed import SEED_MEDIA, load_seed_guides
+from ge_api.services.docs_seed import SEED_MEDIA, SEED_MEDIA_TYPES, load_seed_guides
 from ge_core.ports.identity import Role
 
 GUIDES = len(load_seed_guides())
@@ -27,16 +27,26 @@ def authenticated_requests_only(api_app, monkeypatch):
     monkeypatch.setattr(identity, "authenticate", explicit)
 
 
-async def test_published_guides_play_their_checked_in_video(client, users):
-    """A guide's video block plays for readers from the file under docs_seed/media."""
-    media = next((SEED_MEDIA).glob("*.mp4"))
-    url = f"/docs/videos/{media.stem}"
-    assert (await client.get(url, headers=READER)).status_code == 404
+async def test_published_guides_serve_every_checked_in_media_file(client, users):
+    """Each file under docs_seed/media reaches readers once its guide publishes, a video
+    from the video route and an image from the image route."""
+    media = [p for p in sorted(SEED_MEDIA.iterdir()) if p.suffix in SEED_MEDIA_TYPES]
+    assert media
+    urls = {
+        path: f"/docs/{route}/{path.stem}"
+        for path in media
+        for route in [
+            "videos" if SEED_MEDIA_TYPES[path.suffix].startswith("video/") else "images"
+        ]
+    }
+    for url in urls.values():
+        assert (await client.get(url, headers=READER)).status_code == 404
     assert (await _update(client, publish=True)).status_code == 200
-    played = await client.get(url, headers=READER)
-    assert played.status_code == 200
-    assert played.headers["content-type"] == "video/mp4"
-    assert played.content == media.read_bytes()
+    for path, url in urls.items():
+        served = await client.get(url, headers=READER)
+        assert served.status_code == 200, path.name
+        assert served.headers["content-type"] == SEED_MEDIA_TYPES[path.suffix]
+        assert served.content == path.read_bytes()
 
 
 async def test_import_is_idempotent_and_private(client, users):
