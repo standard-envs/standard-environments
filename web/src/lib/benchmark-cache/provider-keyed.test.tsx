@@ -522,5 +522,6 @@ it("a remote whole pass with no local key queued keeps stored reads", async () =
     get(key: string): Promise<CacheEntry | undefined>;
   })(JSON.stringify(["owner", "contributor", false]));
   await fresh.open();
+  expect(ranIn(tabA.tab, "dataset"), "RED-WITNESS adopt path: the queued whole pass re-read this tab").toBe(1);
   expect((await fresh.get(key))?.value, "RED-WITNESS adopt path: a stored read the drain did not name survived it").toBe("kept");
 });
