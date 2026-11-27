@@ -299,6 +299,35 @@ it("refreshes the Standard selector when a stored page arrives before cache rest
   expect(summary).toHaveBeenCalledTimes(1);
 });
 
+it("hides a retained Standard page after the recipient's summary is refused", /** A denied summary hides the page before Zero removes its row. */ async () => {
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
+  let denied = false;
+  ports.replica = pageReplica(/** Keep the stored row present throughout share revocation. */ (args) => pageRow(args, {
+    items: standardPage.items.map(/** Distinguish the stored scores from the REST answer. */ (item) => ({ ...item, mean_score: 0.73 })),
+  }));
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  vi.stubGlobal("fetch", /** Refuse the next summary GET while leaving the stored page alone. */ async (input: RequestInfo | URL) =>
+    new URL(String(input), "http://localhost").pathname === path
+      ? denied ? jsonResponse({ detail: "Access revoked" }, 404) : jsonResponse(standardGroups)
+      : jsonResponse(standardPage));
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  window.history.replaceState(null, "", `/?leaderboard_group=${standardGroups.groups[0].group_id}`);
+  const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
+  await waitFor(() => {
+    expect(client.getQueryState(summaryKey)?.status).toBe("success");
+    expect(client.isFetching()).toBe(0);
+    expect(streamSubjects()).toContain(PRIVATE_SUBJECT);
+  });
+
+  denied = true;
+  await settleChange([PRIVATE_SUBJECT]);
+
+  await waitFor(() => expect(client.getQueryState(summaryKey)?.error).toMatchObject({ status: 404 }));
+  expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").not.toBeInTheDocument();
+});
+
 it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {
   const harness = mountReaders();
   await screen.findByRole("table", { name: "Ranked configurations" });

@@ -378,6 +378,30 @@ async def _seed_dataset_pool(
         return dataset_id, members
 
 
+async def test_public_dataset_model_save_wakes_dataset_readers(isolated_engine):
+    """The first committed public Model setup wakes the dataset's readers."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    dataset_id, _ = await _seed_dataset_pool(factory)
+    path = f"/datasets/{dataset_id}/leaderboard/model-groups/settings"
+    headers = as_user(CURATOR)
+    params = {"kind": "public"}
+
+    async with _client(_app(factory)) as client, _heard(isolated_engine) as heard:
+        before = await client.get(path, headers=headers, params=params)
+        assert before.status_code == 200, before.text
+        assert before.json()["settings_id"] is None
+        saved = await client.put(
+            path, headers=headers, params=params, json=_model_write(before.json())
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["settings_id"] is not None
+        assert await _definitions_sent(factory, heard) == [
+            f"comparison_definition:{dataset_id}"
+        ], "PUBLIC_DATASET_MODEL_SAVE_SUBJECT"
+
+
 @pytest.mark.parametrize("kind,writer", [("public", CURATOR), ("custom", READER)])
 async def test_dataset_group_definition_crud_wakes_its_audience(
     isolated_engine, kind, writer
