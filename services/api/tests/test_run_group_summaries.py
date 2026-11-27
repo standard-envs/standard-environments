@@ -491,6 +491,40 @@ async def test_group_list_visibility_uses_one_query_regardless_of_share_count(
     assert await _asked(session, group.group_id) == 0
 
 
+async def test_group_page_batches_trial_visibility_queries(session, users) -> None:
+    """A multi-group page checks one reader's trial access in one SQL query."""
+    benchmark, tasks = await _custom_benchmark(session, count=2)
+    groups = [
+        await _custom_group(session, benchmark, [task], submitted_by=USER)
+        for task in tasks
+    ]
+    for group, task in zip(groups, tasks, strict=True):
+        await _shared_job(session, group, task, rewards=(0.5,), voids=0)
+    await drain_group_asks(session)
+
+    visibility_statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Count the SQL predicates that inspect trial privacy for the page."""
+        if "trials.owner_only" in statement.lower():
+            visibility_statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        reads = await _run_group_reads(
+            session,
+            tuple(groups),
+            principal=Principal(user_id=ADMIN, role=Role.ADMIN),
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+    assert len(reads) == 2
+    assert all(read.trial_data_visible for read in reads)
+    assert len(visibility_statements) == 1
+
+
 async def test_a_hidden_regrade_replacement_withholds_the_shared_group_row(
     session, users
 ) -> None:

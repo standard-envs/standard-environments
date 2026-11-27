@@ -2117,6 +2117,23 @@ async def _has_hidden_trial(
     )
 
 
+async def _hidden_trial_ids(
+    session: AsyncSession,
+    trial_ids: set[UUID],
+    principal: Principal | None,
+) -> set[UUID]:
+    """Return contributing trials unreadable to *principal* in one query."""
+    if not trial_ids:
+        return set()
+    rows = await session.scalars(
+        sa.select(Trial.trial_id).where(
+            Trial.trial_id.in_(trial_ids),
+            ~trial_visible_to(principal),
+        )
+    )
+    return set(rows)
+
+
 async def trial_data_visible_to_group_list(
     session: AsyncSession,
     group: RunGroup,
@@ -2938,15 +2955,21 @@ async def _run_group_reads(
         return reads
 
     trial_ids_by_group = await _contributing_trial_ids(session, group_ids)
+    checked_group_ids = {
+        group.group_id for group in groups if principal.user_id != group.submitted_by
+    }
+    checked_trial_ids = set().union(
+        *(trial_ids_by_group.get(group_id, set()) for group_id in checked_group_ids)
+    )
+    hidden_trial_ids = await _hidden_trial_ids(session, checked_trial_ids, principal)
     for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
         if principal.user_id == group.submitted_by:
             visible = True
         else:
-            visible = await trial_data_visible_to_group_list(
-                session,
-                group,
-                principal=principal,
-                trial_ids=trial_ids_by_group.get(group.group_id, set()),
+            visible = not bool(
+                hidden_trial_ids.intersection(
+                    trial_ids_by_group.get(group.group_id, set())
+                )
             )
         reads[index] = read.model_copy(update={"trial_data_visible": visible})
         if not visible:
