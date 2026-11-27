@@ -58,7 +58,7 @@ from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY, rebuild_causes
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT, round_identity_digest
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
 from ge_api.services.run_list_rows import ASK_TABLES
 from ge_api.services.score_projection import compute_family, project_family
@@ -926,6 +926,8 @@ async def test_a_gateway_reasoning_change_rebuilds_the_public_run(session, users
         **trial.evaluation_config,
         "reasoning_effort": PROVIDER_DEFAULT,
     }
+    trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest is not None
     route = JobGatewayRoute(
         job_id=trial.job_id,
         gateway_id="https://gateway.example",
