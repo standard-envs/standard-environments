@@ -1019,21 +1019,8 @@ async def _ingest_build_context(
     part: StoredPart | None,
     report: DatasetIngestReport,
 ) -> RegistryComponent | None:
-    """Record the stored `environment/`, the source that builds the images (SPEC 5.3e).
-
-    40 MB against a 20.6 GB image, so the *source* is stored and the output is
-    not: an image can then be rebuilt from what we hold rather than only pulled
-    from a registry that, for this corpus, was never pushed to at all. Archived
-    rather than layered, because a docker build context *is* a tarball.
-
-    Runs **before** the task loop, unlike the rest of the package, because every
-    `EnvironmentImage` row points at the component it returns -- an image is
-    built from the context, and backfilling that link afterwards would leave a
-    window where a row says an image came from nowhere.
-
-    Returns None when the dataset has no package, the ordinary case for a
-    directory containing only `tasks/`.
-    """
+    """Record the uploaded `environment/` archive as a component, or return None if
+    nothing was uploaded; every image row links to that component (SPEC 5.3e)."""
     if part is None:
         return None
 
