@@ -515,6 +515,7 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
                 family
             )
 
+    # Code rule 2 gives every function a docstring, a nested one included.
     async def mark() -> None:
         """Mark each benchmark that held a removed version, in id order."""
         for benchmark_id in sorted(held):

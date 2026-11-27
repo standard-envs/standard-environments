@@ -1295,7 +1295,7 @@ async def test_a_publish_whose_drain_follows_a_campaign_marks_its_boards_first(
 
 
 async def test_a_removal_whose_drain_follows_a_campaign_marks_its_boards_first(
-    isolated_engine,
+    isolated_engine, monkeypatch
 ):
     """A version removal projects its queued families before it marks the benchmarks
     that held the version; a campaign tile's run among them is followed after."""
@@ -1304,6 +1304,15 @@ async def test_a_removal_whose_drain_follows_a_campaign_marks_its_boards_first(
     )
     world = await _claimed_world(factory)
     await _succeed_j1(factory, world)
+    compared: list[set[UUID]] = []
+    original = comparison_verdicts.follow_comparisons
+
+    async def follow(session, job_ids) -> None:
+        """Record the jobs the deferred comparison step is given, then follow them."""
+        compared.append(set(job_ids))
+        await original(session, job_ids)
+
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", follow)
     async with factory() as session:
         benchmark = await session.get_one(CustomBenchmark, world.groupless.benchmark_id)
         session.add(_grade(world, "reward", 0.5))
@@ -1311,6 +1320,8 @@ async def test_a_removal_whose_drain_follows_a_campaign_marks_its_boards_first(
         await mark_removed(session, [([benchmark], world.t3.task_id, family)])
         await session.commit()
     assert await _tile_state(factory, world) == "finished"
+    # The comparison step sees the graded job too, so a compared run's verdict follows.
+    assert any(world.j1.job_id in jobs for jobs in compared), compared
 
 
 async def _filling_community(
