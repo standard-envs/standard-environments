@@ -2201,6 +2201,48 @@ async def trial_data_visible_to_group_list(
     return True
 
 
+def group_trial_data_readable_to(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Whether *principal* can open each trial behind this group's stored values."""
+    sources = sa.select(Trial.trial_id).join(
+        RunGroupAttemptExecution,
+        RunGroupAttemptExecution.job_id == Trial.job_id,
+    ).where(RunGroupAttemptExecution.group_id == group.group_id)
+    source_trial = sa.orm.aliased(Trial)
+    replacement = sa.orm.aliased(JobSubmission)
+    replacement_trial = sa.orm.aliased(Trial)
+    regrades = (
+        sa.select(replacement_trial.trial_id)
+        .select_from(RunGroupAttemptExecution)
+        .join(source_trial, source_trial.job_id == RunGroupAttemptExecution.job_id)
+        .join(
+            replacement,
+            sa.and_(
+                replacement.retry_of_trial_id == source_trial.trial_id,
+                replacement.replaces_grade,
+            ),
+        )
+        .join(replacement_trial, replacement_trial.job_id == replacement.job_id)
+        .where(
+            RunGroupAttemptExecution.group_id == group.group_id,
+            replacement.status == RunStatus.SUCCEEDED,
+            replacement.purged_at.is_(None),
+            complete_grade(replacement_trial),
+        )
+    )
+    contributing = sa.union(sources, regrades).subquery()
+    hidden = (
+        sa.select(1)
+        .select_from(Trial)
+        .join(contributing, contributing.c.trial_id == Trial.trial_id)
+        .where(~trial_visible_to(principal))
+        .correlate(group)
+        .exists()
+    )
+    return sa.or_(group.submitted_by == principal.user_id, ~hidden)
+
+
 def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
     """Remove every outcome, error, usage and aggregate value derived from trials."""
     counts = {
@@ -2240,7 +2282,6 @@ async def _run_group_reads(
     groups: tuple[RunGroup, ...],
     *,
     principal: Principal | None = None,
-    shared_row: bool = False,
 ) -> list[RunGroupRead]:
     """Batch the requested groups' current state and retained metrics."""
     if not groups:
@@ -2947,22 +2988,18 @@ async def _run_group_reads(
         )
         for group in groups
     ]
-    if principal is None and not shared_row:
+    if principal is None:
         return reads
 
     trial_ids_by_group = await _contributing_trial_ids(session, group_ids)
     for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
-        if (
-            principal is not None
-            and not shared_row
-            and principal.user_id == group.submitted_by
-        ):
+        if principal.user_id == group.submitted_by:
             visible = True
         else:
             visible = await trial_data_visible_to_group_list(
                 session,
                 group,
-                principal=principal if not shared_row else None,
+                principal=principal,
                 trial_ids=trial_ids_by_group.get(group.group_id, set()),
             )
         reads[index] = read.model_copy(update={"trial_data_visible": visible})

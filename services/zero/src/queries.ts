@@ -55,10 +55,13 @@ export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), 
 export const groupListSelection = z.union([z.object({datasetId: z.uuid(), own: z.literal(true).optional()}).strict(),
   z.object({customBenchmarkId: z.uuid(), own: z.literal(true).optional()}).strict()]);
 /** A source's stored group rows filtered to *listed*, in the REST list's order; a client evaluates without the server's list. */
-const sourceRows = (args: z.output<typeof groupListArgs>, listed: string[] | undefined) => {
+const sourceRows = (args: z.output<typeof groupListArgs>, listed: string[] | undefined,
+  withheld: string[] | undefined) => {
   const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
     : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
-  return listed ? rows.where('groupId', 'IN', listed) : rows;
+  const allowed = listed ? rows.where('groupId', 'IN', listed) : rows;
+  return withheld?.length ? allowed.where(({or, cmp}) => or(
+    cmp('groupId', 'NOT IN', withheld), cmp('trialDataVisible', false))) : allowed;
 };
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
@@ -238,13 +241,13 @@ export const queries = defineQueries({
     // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
     // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.
     // The server always passes the list, empty when nothing is listed.
-    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups)),
+    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups, ctx.withheldGroupLists)),
     // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
     // Review finding shown invalid (client result wider than the grant): a client has no `ctx.ownGroups`,
     // so rows `forSource` synced for another page can appear here, but nothing more syncs. The one reader,
     // `useStoredNewerVersions`, keeps only the campaign's `viewerGroupIds`; the campaign board test that
     // syncs another person's row of the benchmark holds it.
-    ownForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.ownGroups)),
+    ownForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.ownGroups, ctx.withheldGroupLists)),
   },
   runs: {
     // A window of the runs list in REST's order; a client with no keys keeps what the server synced.

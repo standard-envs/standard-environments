@@ -45,6 +45,7 @@ from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
 from ge_api.services.run_groups import (
     evidence_readable_group_ids,
+    group_trial_data_readable_to,
     group_list_visibility,
 )
 from ge_api.services.run_visibility import (
@@ -74,6 +75,7 @@ ResourceKind = Literal[
     "run_group",
     "run_group_list",
     "own_run_group_list",
+    "run_group_withheld",
     "analysis",
     "analysis_evidence",
     "analyze_board",
@@ -384,6 +386,7 @@ async def readable_group_lists(
             RunGroup.group_id,
             sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id),
             RunGroup.submitted_by == principal.user_id,
+            group_trial_data_readable_to(principal),
         ).where(
             sa.or_(
                 RunGroup.dataset_id.in_(sources),
@@ -393,7 +396,9 @@ async def readable_group_lists(
         )
     )
     allowed: list[SyncResource] = []
-    for group_id, source, mine in rows:
+    for group_id, source, mine, trial_data_readable in rows:
+        if not trial_data_readable:
+            allowed.append(SyncResource(kind="run_group_withheld", id=group_id))
         if (source, False) in asked:
             allowed.append(SyncResource(kind="run_group_list", id=group_id))
         if mine and (source, True) in asked:

@@ -33,6 +33,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     evidence_readable_group_ids,
     group_list_filters,
+    group_trial_data_readable_to,
     stockout_read,
     trial_data_visible_to_group_list,
     withhold_trial_derived_data,
@@ -183,6 +184,7 @@ async def store_run_group(
     row.created_at = group.created_at
     row.summary = summary
     row.detail = detail
+    row.trial_data_visible = read.trial_data_visible
     row.digest = digest
     row.shape = SHAPE
     row.computed_at = sa.func.now()
@@ -335,20 +337,25 @@ async def _reads(
     rows: Sequence[sa.Row[Any]],
     *,
     principal: Principal | None = None,
-    shared_row: bool = False,
 ) -> list[RunGroupRead]:
     """Each row's stored read, in order; a group with no usable row is calculated."""
     reads: dict[UUID, RunGroupRead] = {}
     missing: list[RunGroup] = []
+    owner_missing: list[RunGroup] = []
     for row in rows:
         group, stored, now = row[0], row[1], row[2]
         read = _stored_read(group.group_id, stored, now)
-        if read is None:
-            missing.append(group)
+        owner = principal is not None and group.submitted_by == principal.user_id
+        if read is None or (owner and not read.trial_data_visible):
+            (owner_missing if owner else missing).append(group)
         else:
+            if principal is not None and read.trial_data_visible and not row[3]:
+                read = withhold_trial_derived_data(read)
             reads[group.group_id] = read
+    for read in await _run_group_reads(session, tuple(owner_missing)):
+        reads[read.group_id] = read
     for read in await _run_group_reads(
-        session, tuple(missing), principal=principal, shared_row=shared_row
+        session, tuple(missing), principal=principal
     ):
         reads[read.group_id] = read
     return [reads[row[0].group_id] for row in rows]
@@ -360,7 +367,7 @@ async def read_stored_run_group(
     """Read a group's stored row for anyone who may read the group."""
     rows = (
         await session.execute(
-            _joined()
+            _joined(group_trial_data_readable_to(principal))
             .where(RunGroup.group_id == group_id)
             .execution_options(populate_existing=True)
         )
@@ -369,9 +376,6 @@ async def read_stored_run_group(
         session, (rows[0][0],), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    group = rows[0][0]
-    if principal.user_id == group.submitted_by:
-        return (await _run_group_reads(session, (group,)))[0]
     return (await _reads(session, rows, principal=principal))[0]
 
 
@@ -389,7 +393,9 @@ async def list_run_groups(
     filters = group_list_filters(principal, dataset_id, custom_benchmark_id)
     rows = (
         await session.execute(
-            _joined(sa.func.count().over())
+            _joined(
+                group_trial_data_readable_to(principal), sa.func.count().over()
+            )
             .where(*filters)
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
             .limit(limit)
@@ -398,7 +404,7 @@ async def list_run_groups(
         )
     ).all()
     if rows:
-        return await _reads(session, rows, shared_row=True), rows[0][3]
+        return await _reads(session, rows, principal=principal), rows[0][4]
     # A page past the end returns no row to carry the total.
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(RunGroup).where(*filters)

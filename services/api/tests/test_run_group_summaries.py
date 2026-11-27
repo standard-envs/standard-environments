@@ -51,8 +51,14 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.identity import User
 from ge_api.services import draft_deletion
 from ge_api.services import run_group_summaries as summaries
+from ge_api.services.sync_reads import (
+    GroupListSelection,
+    SyncResource,
+    readable_group_lists,
+)
 from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import (
     _run_group_reads,
@@ -80,11 +86,15 @@ ASK_COLUMN_CHANGES = (
     ),
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261114_summary_ask_provider_phases.py",
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261127_run_group_trial_visibility.py",
 )
 #: Later revisions that add tables to the ask registry (`ASK_TABLES`), in order.
 ASK_TABLE_ADDITIONS = (
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261114_summary_ask_provider_phases.py",
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261127_run_group_trial_visibility.py",
 )
 
 #: Tables whose rows the launch or submit transaction writes once with the group or job
@@ -205,6 +215,70 @@ async def test_a_stored_row_reads_exactly_what_the_calculator_gives(
 
     assert stored.model_dump(mode="json") == calculated.model_dump(mode="json")
     assert "children" not in (await _row(session, group_id)).summary
+
+
+async def test_a_new_benchmark_reader_cannot_read_stale_trial_data(
+    session, users
+) -> None:
+    """A new sharee waits for a safe summary while the owner keeps the full read."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    benchmark.owner_id = ADMIN
+    (await session.get(User, "dev-dev")).role = Role.CONTRIBUTOR
+    group = await _custom_group(session, benchmark, tasks, submitted_by=ADMIN)
+    _job, trials, _voids, _slots = await _shared_job(
+        session, group, tasks[0], rewards=(0.99,), voids=0
+    )
+    trials[0].submitted_by = ADMIN
+    trials[0].owner_only = True
+    await session.flush()
+    [full] = await _run_group_reads(session, (group,))
+    await summaries.store_run_group(session, group, full)
+    await drain_group_asks(session)
+    assert (await _row(session, group.group_id)).summary["attempts"][
+        "scored_count"
+    ] == 1
+
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            can_edit=False,
+            granted_by=ADMIN,
+        )
+    )
+    await session.flush()
+    reader = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    stored = await summaries.read_stored_run_group(session, group.group_id, reader)
+    listed, total = await summaries.list_run_groups(
+        session,
+        reader,
+        dataset_id=None,
+        custom_benchmark_id=benchmark.benchmark_id,
+        limit=10,
+        offset=0,
+    )
+    owner = await summaries.read_stored_run_group(
+        session, group.group_id, Principal(user_id=ADMIN, role=Role.ADMIN)
+    )
+    allowed = await readable_group_lists(
+        session,
+        reader,
+        [GroupListSelection(custom_benchmark_id=benchmark.benchmark_id)],
+    )
+
+    assert stored.attempts.scored_count is None
+    assert total == 1
+    assert listed[0].attempts.scored_count is None
+    assert owner.attempts.scored_count == 1
+    assert SyncResource(kind="run_group_withheld", id=group.group_id) in allowed
+    assert await _asked(session, group.group_id) == 1
+
+    await drain_group_asks(session)
+
+    row = await _row(session, group.group_id)
+    assert row.summary["attempts"]["scored_count"] is None
+    assert row.detail["children"][0]["outcomes"] is None
 
 
 async def test_a_shared_reader_gets_no_values_derived_from_an_owner_only_trial(
