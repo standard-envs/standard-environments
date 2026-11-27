@@ -608,7 +608,7 @@ async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
 
 async def test_a_rounds_lap_wakes_a_dataset_no_group_compares(isolated_engine):
     """A dataset with no saved group holds only its rounds header: its lap sends
-    `leaderboard:<dataset>` as a page build does, and so does deleting the header."""
+    `leaderboard:<dataset>`, and so does a delete no code path makes, here by SQL."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         await seed_dev_users(seed)
