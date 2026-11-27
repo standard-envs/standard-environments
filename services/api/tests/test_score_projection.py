@@ -3,15 +3,19 @@ writing transaction, and never cost a write when the projection fails."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from time import perf_counter
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from asyncpg.exceptions import DeadlockDetectedError
+from run_groups_api_support import USER, _request
+from run_groups_api_support import _benchmark as _route_benchmark
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_attempt_outcome_ingest import _trial_result
 from test_custom_benchmark_rounds_api import (
     OWNER,
     _benchmark,
@@ -35,6 +39,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import analyze_stats, score_projection
 from ge_api.services.lock_order import LockOrderError, reach
+from ge_api.services.results import ingest_job_result
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -46,7 +51,7 @@ from ge_api.services.score_projection import (
     project_family,
     projection_differences,
 )
-from ge_api.testing import plan_modes_seen
+from ge_api.testing import as_user, drain_score_queue, plan_modes_seen
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
@@ -1815,3 +1820,107 @@ async def test_a_bulk_publish_of_families_without_trials_projects_nothing(
         .where(ScoreRefreshQueue.task_name.in_([task.name for task in tasks]))
     )
     assert left == 0
+
+
+_WITNESS_TABLES = (
+    "trial_metric_values",
+    "trial_grades",
+    "trial_outcomes",
+    "job_outcomes",
+)
+
+
+async def _audit_projection_writes(session):
+    """Count actual projection writes and attempted run-list asks."""
+    await session.execute(
+        sa.text("CREATE TEMP TABLE witness_writes (name text, op text) ON COMMIT DROP")
+    )
+    await session.execute(
+        sa.text("""
+        CREATE FUNCTION agent5_witness_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO witness_writes VALUES (TG_TABLE_NAME, TG_OP);
+            RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+        END $$
+    """)
+    )
+    for table in (*_WITNESS_TABLES, "run_list_asks"):
+        await session.execute(
+            sa.text(
+                f"CREATE TRIGGER agent5_witness BEFORE INSERT OR UPDATE OR DELETE "
+                f"ON {table} "
+                "FOR EACH ROW EXECUTE FUNCTION agent5_witness_write()"
+            )
+        )
+
+
+async def _projection_write_counts(session):
+    """Return row-trigger counts, including conflict-suppressed ask attempts."""
+    rows = await session.execute(
+        sa.text(
+            "SELECT name, op, count(*) FROM witness_writes "
+            "GROUP BY name, op ORDER BY name, op"
+        )
+    )
+    return {(name, op): count for name, op, count in rows}
+
+
+async def test_unchanged_projection_writes_nothing(client, session, users):
+    """Both family and lineage reprojections must write no rows or run-list asks."""
+    dataset_id, tasks = await _route_benchmark(session, count=1)
+    job_ids = []
+    for index in range(20):
+        request = _request(dataset_id, tasks, key=f"agent5-projection-witness-{index}")
+        request["run"]["n_attempts"] = 1
+        response = await client.post("/run-groups", json=request, headers=as_user(USER))
+        assert response.status_code == 202, response.text
+        job_id = UUID(response.json()["children"][0]["job_id"])
+        job_ids.append(job_id)
+        trial_id = uuid4()
+        rewards = {"reward": 1.0, **{f"quality_{n}": 0.5 for n in range(21)}}
+        result = _trial_result(trial_id, usage=412, rewards=rewards)
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "n_total_trials": 1, "trial_results": [result]},
+            submitted_by=USER,
+            _task_id_overrides={trial_id: tasks[0].task_id},
+        )
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    task = tasks[0]
+    initial = await project_family(session, task.org, task.name)
+    assert all((initial.outcomes, initial.grades, initial.jobs, initial.metric_values))
+    print(
+        f"TIMED_ROWS outcomes={len(initial.outcomes)} grades={len(initial.grades)} "
+        f"jobs={len(initial.jobs)} metric_values={len(initial.metric_values)}",
+        flush=True,
+    )
+    assert len(initial.outcomes) == 20
+    scope = await lineage_jobs(session, [job_ids[0]])
+    assert job_ids[0] in scope
+    for label, jobs in (("family", None), ("lineage", scope)):
+        timings = []
+        for _ in range(3):
+            started = perf_counter()
+            await project_family(session, task.org, task.name, jobs)
+            timings.append((perf_counter() - started) * 1000)
+        print(f"WARM scope={label} elapsed_ms={timings}", flush=True)
+    await _audit_projection_writes(session)
+    measured = {}
+    for label, jobs in (("family", None), ("lineage", scope)):
+        await session.execute(sa.text("DELETE FROM run_list_asks"))
+        await session.execute(sa.text("TRUNCATE witness_writes"))
+        await project_family(session, task.org, task.name, jobs)
+        counts = await _projection_write_counts(session)
+        asked = list(await session.scalars(sa.text("SELECT job_id FROM run_list_asks")))
+        print(
+            f"WITNESS scope={label} writes={counts} asked_job_ids={asked}", flush=True
+        )
+        measured[label] = (counts, asked)
+    assert all(not counts and not asked for counts, asked in measured.values()), (
+        measured
+    )
