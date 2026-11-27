@@ -14,7 +14,7 @@ import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-suppor
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialApi from "@/data/trial-stream";
-import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
 
 import { RunDataPending, Workbench } from "./workbench";
 
@@ -160,6 +160,7 @@ describe("workbench run actions", () => {
     expect(screen.getByText("GCP Batch")).toBeInTheDocument();
     expect(screen.getByText("pending")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
+    await act(async () => { markReady(); });
     const readiness = vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness);
     const reads = readiness.mock.calls.length;
     await act(async () => { emitChange(["lane_readiness"]); });
@@ -174,8 +175,18 @@ describe("workbench run actions", () => {
     if (fromUrl) expect(active).not.toHaveBeenCalled();
     else expect(active).toHaveBeenCalled();
     await userEvent.click(await screen.findByRole("button", { name: "New run" }));
-    if (fromUrl) expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${taskId}`);
-    else expect(await screen.findByText("Set up a run")).toBeInTheDocument();
+    if (fromUrl) {
+      expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${taskId}`);
+    } else {
+      const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+      expect(lanes.getByRole("option", { name: LANES[0].description })).toBeEnabled();
+      readiness.mockResolvedValue({
+        lanes: [{ ...LANES[0], label: "Local Docker", acceptsDrafts: true, ready: false, reason: "daemon stopped" }],
+      });
+      await act(async () => { markReady(); });
+      expect(await lanes.findByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
+      expect(readiness).toHaveBeenCalledTimes(reads + 1);
+    }
   });
 
   it("disables both run actions until the judge catalog loads", async () => {

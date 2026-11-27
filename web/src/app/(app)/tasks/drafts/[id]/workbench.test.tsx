@@ -12,7 +12,7 @@ import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl, forkedCopy } from "@/data/test-support";
 
-import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { DraftWorkbench } from "./workbench";
 
@@ -574,7 +574,7 @@ describe("DraftWorkbench", () => {
   });
 
   it.each(["pending", "running"] as const)(
-    "does not read readiness on a notice while a draft run is %s",
+    "pauses readiness while a draft run is %s and refreshes the reopened picker",
     async (status) => {
       const job: api.PlatformJob = {
         id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
@@ -583,19 +583,37 @@ describe("DraftWorkbench", () => {
         cancelRequestedAt: null, estimatedUsd: 1, trialIds: [], liveTrialIds: [],
       };
       vi.spyOn(api, "fetchActiveJob").mockResolvedValue(job);
-      vi.spyOn(api, "fetchJob").mockResolvedValue(job);
+      const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue(job);
       vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
       vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+      const docker = {
+        provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+        acceptsDrafts: true, ready: true, reason: null,
+      };
       const readiness = vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness")
-        .mockResolvedValue({ lanes: [] });
+        .mockResolvedValue({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] });
       render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
       expect(await screen.findByRole("heading", { name: "Run in progress" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Recheck readiness" })).not.toBeInTheDocument();
+      await act(async () => { markReady(); });
       expect(readiness).toHaveBeenCalled();
       const reads = readiness.mock.calls.length;
-      await act(async () => { emitChange(["lane_readiness"]); });
+      await act(async () => {
+        // A confirmed stream only receives notices for the subjects it asked for.
+        if (streamSubjects().includes("lane_readiness")) emitChange(["lane_readiness"]);
+      });
       expect(readiness).toHaveBeenCalledTimes(reads);
+
+      readiness.mockResolvedValue({ lanes: [docker] });
+      fetchJob.mockResolvedValue({ ...job, status: "succeeded" });
+      await act(async () => { emitChange([`job:${job.id}`]); });
+
+      const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+      expect(lanes.getByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
+      await act(async () => { markReady(); });
+      expect(await lanes.findByRole("option", { name: docker.description })).toBeEnabled();
+      expect(readiness).toHaveBeenCalledTimes(reads + 1);
     },
   );
 
