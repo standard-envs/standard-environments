@@ -911,14 +911,14 @@ async def test_a_fork_batch_takes_identity_locks_in_name_order(
         await seed.commit()
 
     taken: list[str] = []
-    real = bundles_module.lock_task_identity
+    real = bundles_module.lock_keys
 
-    async def recording(session, org: str, name: str) -> None:
-        """Note which identity is locked, then lock it."""
-        taken.append(name)
-        await real(session, org, name)
+    async def recording(session, keys, **named) -> None:
+        """Note which identities are locked, in order, then lock them."""
+        taken.extend(key.rpartition("/")[2] for key in keys)
+        await real(session, keys, **named)
 
-    monkeypatch.setattr(bundles_module, "lock_task_identity", recording)
+    monkeypatch.setattr(bundles_module, "lock_keys", recording)
     async with factory() as session:
         await fork_for_user(
             session, bundle_storage, OWNER, [first.task_id, second.task_id]

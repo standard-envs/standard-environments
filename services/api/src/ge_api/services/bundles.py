@@ -55,17 +55,21 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pathspec
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import instance_state, set_committed_value
 
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import Task, TaskDraft, ValidityGateResult
 from ge_api.gate_diagnostics import (
     INVALID_TASK_NAME_MESSAGE,
     MISSING_REQUIRED_FILE_MESSAGES,
 )
-from ge_api.services.orgs import org_refusal
+from ge_api.services.lock_order import lock_keys
+from ge_api.services.orgs import org_refusals
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     DeclaredLimits,
@@ -75,7 +79,7 @@ from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
     TaxonomyCandidate,
     extract_taxonomy,
-    resolve_taxonomy,
+    resolve_taxonomies,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES
@@ -284,10 +288,7 @@ async def lock_task_identity(session: AsyncSession, org: str, name: str) -> None
     the same maximum version) and only discover the race as a late unique-key
     failure after writing content to CAS.
     """
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:task_identity, 0))"),
-        {"task_identity": f"ge:task:{org}/{name}"},
-    )
+    await lock_task_identities(session, [(org, name)])
 
 
 async def lock_task_identities(
@@ -295,8 +296,12 @@ async def lock_task_identities(
 ) -> None:
     """Lock several Harbor identities in (org, name) order, the order shared by every
     caller that collects its identities first, so no two such callers deadlock."""
-    for org, name in sorted(set(identities)):
-        await lock_task_identity(session, org, name)
+    await lock_keys(
+        session,
+        [f"ge:task:{org}/{name}" for org, name in sorted(set(identities))],
+        extended=True,
+        given_order=True,
+    )
 
 
 @dataclass(slots=True)
@@ -692,62 +697,80 @@ async def index_prepared_bundle(
 ) -> IngestResult:
     """Index a stored bundle as a version keyed by Harbor's digest. Fork fields go in
     the insert, which the visibility trigger reads; `extend_line` grows a fork line."""
-    metadata = prepared.metadata
-    digest = prepared.digest
-    stored = prepared.stored
-
-    await lock_task_identity(session, metadata.org, metadata.name)
-
-    if forked_from_digest is not None and not extend_line:
-        occupied = await session.scalar(
-            sa.select(Task.task_id)
-            .where(Task.org == metadata.org, Task.name == metadata.name)
-            .limit(1)
-        )
-        if occupied is not None:
-            raise TaskIdentityInAuthoring(
-                f"task identity {metadata.qualified_name!r} is unavailable"
-            )
-
-    open_new_draft = await session.scalar(
-        sa.select(sa.literal(True)).where(
-            sa.exists().where(
-                TaskDraft.org == metadata.org,
-                TaskDraft.name == metadata.name,
-                TaskDraft.base_task_id.is_(None),
-                ~sa.exists().where(
-                    Task.source_draft_revision_id == TaskDraft.current_revision_id,
-                ),
-            )
-        )
+    (result,) = await index_prepared_bundles(
+        session,
+        principal,
+        [prepared],
+        forked_from_digest=forked_from_digest,
+        provenance=provenance,
+        persist_taxonomy=persist_taxonomy,
+        extend_line=extend_line,
     )
-    if open_new_draft:
-        raise TaskIdentityInAuthoring(
-            f"task identity {metadata.qualified_name!r} has an open new-task draft"
-        )
+    return result
 
-    existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
-    if existing is not None:
-        existing.review_metadata = metadata.review_metadata
-        existing.runtime_verifier_environment_mode = (
-            metadata.runtime_verifier_environment_mode
+
+def _named(
+    org: Any, name: Any, pairs: Sequence[tuple[str, str]]
+) -> sa.ColumnElement[bool]:
+    """Whether `(org, name)` is one of *pairs*, in one bind per column."""
+    return in_arrays(
+        (org, name),
+        text_array(pair[0] for pair in pairs),
+        text_array(pair[1] for pair in pairs),
+    )
+
+
+# The one indexer, which `index_prepared_bundle` calls with one bundle; moving it out
+# would give #2850 a second purpose, and its PR body gives the size reason (Git rule 3).
+async def index_prepared_bundles(
+    session: AsyncSession,
+    principal: Principal,
+    prepared: Sequence[PreparedBundle],
+    *,
+    forked_from_digest: str | None = None,
+    provenance: TaskProvenance | None = None,
+    persist_taxonomy: bool = False,
+    extend_line: bool = False,
+) -> list[IngestResult]:
+    """`index_prepared_bundle` for bundles of distinct identities, one statement a step
+    for the list; the first refused bundle raises what indexing it alone would."""
+    # Identities and digests arrive distinct: `_validate_manifest` refuses a repeated
+    # harbor_name, and `_validate_task_snapshot` binds it to task.toml, which is hashed.
+    pairs = [(item.metadata.org, item.metadata.name) for item in prepared]
+    await lock_task_identities(session, pairs)
+
+    occupied: set[tuple[str, str]] = set()
+    if forked_from_digest is not None and not extend_line:
+        occupied = set(
+            (
+                await session.execute(
+                    sa.select(Task.org, Task.name).where(
+                        _named(Task.org, Task.name, pairs)
+                    )
+                )
+            ).tuples()
         )
-        existing.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps
-        existing.runtime_image_references = metadata.runtime_image_references
-        existing.runtime_image_policy = metadata.runtime_image_policy
-        existing.runtime_index_revision = metadata.runtime_index_revision
-        metadata.declared_limits.retain(existing)
-        gate = await session.get(ValidityGateResult, existing.task_id)
-        if gate is None:  # pragma: no cover -- ingest always writes one
-            gate = await _write_gate(session, existing, metadata)
-        return IngestResult(
-            task=existing,
-            digest=digest,
-            archive_digest=stored.digest,
-            size_bytes=stored.size_bytes,
-            created=False,
-            gate=gate,
+    drafted = set(
+        (
+            await session.execute(
+                sa.select(TaskDraft.org, TaskDraft.name).where(
+                    _named(TaskDraft.org, TaskDraft.name, pairs),
+                    TaskDraft.base_task_id.is_(None),
+                    ~sa.exists().where(
+                        Task.source_draft_revision_id == TaskDraft.current_revision_id,
+                    ),
+                )
+            )
+        ).tuples()
+    )
+    existing = {
+        task.digest: task
+        for task in await session.scalars(
+            sa.select(Task).where(
+                Task.digest == sa.any_(text_array(item.digest for item in prepared))
+            )
         )
+    }
 
     # Only a fork kept in its parent's org skips membership; a chosen org does not.
     parent_org = (
@@ -757,109 +780,242 @@ async def index_prepared_bundle(
         if forked_from_digest is not None
         else None
     )
-    refusal = await org_refusal(
-        session,
-        principal.user_id,
-        metadata.org,
-        metadata.name,
-        fork=parent_org == metadata.org,
+    # Org decisions stop at the first bundle refused before them, as one call each did.
+    blocked = next(
+        (i for i, pair in enumerate(pairs) if pair in occupied or pair in drafted),
+        len(pairs),
     )
-    if refusal is not None:
-        raise TaskOrgRefused(refusal)
-
-    # Version is a label, not the identity. Derived at insert time from what is
-    # already indexed under this (org, name), so it stays a dense 1..N sequence
-    # a human can talk about.
-    next_version = (
-        await session.scalar(
-            sa.select(sa.func.coalesce(sa.func.max(Task.version), 0) + 1).where(
-                Task.org == metadata.org, Task.name == metadata.name
+    asked = [item for item in prepared[:blocked] if item.digest not in existing]
+    refusals = dict(
+        zip(
+            (item.digest for item in asked),
+            await org_refusals(
+                session,
+                principal.user_id,
+                [
+                    (
+                        item.metadata.org,
+                        item.metadata.name,
+                        parent_org == item.metadata.org,
+                    )
+                    for item in asked
+                ],
+            ),
+            strict=True,
+        )
+    )
+    for item, pair in zip(prepared, pairs, strict=True):
+        if pair in occupied:
+            raise TaskIdentityInAuthoring(
+                f"task identity {item.metadata.qualified_name!r} is unavailable"
             )
-        )
-    ) or 1
-    # A new version stays on its fork's line, as a saved draft's does (`review.py`).
-    # Review (#1338): a dataset publish onto a fork's name would land private here, but
-    # no fork line holds a dataset member or a canonical row (269 lines, 2026-10-31).
-    lineage = forked_from_digest or await session.scalar(
-        sa.select(Task.forked_from_digest).where(
-            Task.org == metadata.org,
-            Task.name == metadata.name,
-            Task.version == next_version - 1,
-        )
-    )
+        if pair in drafted:
+            raise TaskIdentityInAuthoring(
+                f"task identity {item.metadata.qualified_name!r} "
+                "has an open new-task draft"
+            )
+        if (refusal := refusals.get(item.digest)) is not None:
+            raise TaskOrgRefused(refusal)
 
-    # Only a canonical dataset publication persists terms into the shared vocabulary.
-    taxonomy = await resolve_taxonomy(
+    gates = {
+        gate.task_id: gate
+        for gate in (
+            await session.scalars(
+                sa.select(ValidityGateResult).where(
+                    ValidityGateResult.task_id
+                    == sa.any_(uuid_array(task.task_id for task in existing.values()))
+                )
+            )
+            if existing
+            else ()
+        )
+    }
+    fresh = [item for item in prepared if item.digest not in existing]
+    # Version is a label, not the identity: one past the newest indexed under this
+    # (org, name), so it stays a dense 1..N sequence a human can talk about.
+    newest = {
+        (row.org, row.name): row
+        for row in (
+            await session.execute(
+                sa.select(Task.org, Task.name, Task.version, Task.forked_from_digest)
+                .where(
+                    _named(
+                        Task.org,
+                        Task.name,
+                        [(item.metadata.org, item.metadata.name) for item in fresh],
+                    )
+                )
+                .distinct(Task.org, Task.name)
+                .order_by(Task.org, Task.name, Task.version.desc())
+            )
+            if fresh
+            else ()
+        )
+    }
+
+    # Only a canonical dataset publication persists terms into the shared vocabulary;
+    # one resolution per raw pair, in first-seen order, writes what one per task did.
+    def labels_of(item: PreparedBundle) -> tuple[str | None, ...]:
+        """The raw pair, with its dataset, that one taxonomy resolution answers."""
+        domain, category = item.metadata.domain, item.metadata.category
+        return (
+            item.catalog_dataset_id,
+            domain.raw_value if domain else None,
+            category.raw_value if category else None,
+        )
+
+    firsts: dict[tuple[str | None, ...], PreparedBundle] = {}
+    for item in fresh:
+        firsts.setdefault(labels_of(item), item)
+    answers = await resolve_taxonomies(
         session,
-        ExtractedTaxonomy(domain=metadata.domain, category=metadata.category),
-        catalog_dataset_id=prepared.catalog_dataset_id,
-        source_task_id=metadata.qualified_name,
+        [
+            (
+                ExtractedTaxonomy(
+                    domain=item.metadata.domain, category=item.metadata.category
+                ),
+                item.catalog_dataset_id,
+                item.metadata.qualified_name,
+            )
+            for item in firsts.values()
+        ],
         persist=persist_taxonomy,
     )
-    task = Task(
-        org=metadata.org,
-        name=metadata.name,
-        version=next_version,
-        digest=digest,
-        archive_digest=stored.digest,
-        contributor_id=principal.user_id,
-        title=metadata.title,
-        summary=metadata.summary,
-        domain=taxonomy.domain,
-        category=taxonomy.category,
-        difficulty=metadata.difficulty,
-        case_key=metadata.case_key,
-        review_metadata=metadata.review_metadata,
-        tags=metadata.tags,
-        profile_version=metadata.profile_version,
-        task_format_version=metadata.task_format_version,
-        has_structured_prompt=metadata.has_structured_prompt,
-        has_golden_trajectory=metadata.has_golden_trajectory,
-        app_slugs=metadata.app_slugs,
-        runtime_verifier_environment_mode=(metadata.runtime_verifier_environment_mode),
-        runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
-        runtime_image_references=metadata.runtime_image_references,
-        runtime_image_policy=metadata.runtime_image_policy,
-        runtime_index_revision=metadata.runtime_index_revision,
-        **asdict(metadata.declared_limits),
-        forked_from_digest=lineage,
-        **({} if provenance is None else {"provenance": provenance}),
-        # An import writes its provenance's state; a fork is a copy, not an import.
-        **(
-            {"state": provenance.imported_state}
-            if provenance is not None and forked_from_digest is None
-            else {}
-        ),
-    )
-    session.add(task)
-    await session.flush()
-
-    # Supersede the previous version so the catalog can show one current row
-    # per task without a window function on every query.
-    if next_version > 1:
-        prior_follow_origin = await session.scalar(
-            sa.update(Task)
-            .where(
-                Task.org == metadata.org,
-                Task.name == metadata.name,
-                Task.version == next_version - 1,
-            )
-            .values(superseded_by_task_id=task.task_id)
-            .returning(Task.follow_origin)
+    resolved = dict(zip(firsts, answers, strict=True))
+    created: dict[str, Task] = {}
+    for item in fresh:
+        metadata = item.metadata
+        taxonomy = resolved[labels_of(item)]
+        prior = newest.get((metadata.org, metadata.name))
+        # A new version stays on its fork's line, as a saved draft's does (`review.py`).
+        # Review (#1338): a dataset publish onto a fork's name would land private here,
+        # but no fork line holds a dataset member or a canonical row (269 lines,
+        # 2026-10-31).
+        lineage = forked_from_digest or (prior.forked_from_digest if prior else None)
+        created[item.digest] = Task(
+            org=metadata.org,
+            name=metadata.name,
+            version=prior.version + 1 if prior else 1,
+            digest=item.digest,
+            archive_digest=item.stored.digest,
+            contributor_id=principal.user_id,
+            title=metadata.title,
+            summary=metadata.summary,
+            domain=taxonomy.domain,
+            category=taxonomy.category,
+            difficulty=metadata.difficulty,
+            case_key=metadata.case_key,
+            review_metadata=metadata.review_metadata,
+            tags=metadata.tags,
+            profile_version=metadata.profile_version,
+            task_format_version=metadata.task_format_version,
+            has_structured_prompt=metadata.has_structured_prompt,
+            has_golden_trajectory=metadata.has_golden_trajectory,
+            app_slugs=metadata.app_slugs,
+            runtime_verifier_environment_mode=(
+                metadata.runtime_verifier_environment_mode
+            ),
+            runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
+            runtime_image_references=metadata.runtime_image_references,
+            runtime_image_policy=metadata.runtime_image_policy,
+            runtime_index_revision=metadata.runtime_index_revision,
+            **asdict(metadata.declared_limits),
+            forked_from_digest=lineage,
+            **({} if provenance is None else {"provenance": provenance}),
+            # An import writes its provenance's state; a fork is a copy, not an import.
+            **(
+                {"state": provenance.imported_state}
+                if provenance is not None and forked_from_digest is None
+                else {}
+            ),
         )
-        if lineage is not None and prior_follow_origin is not None:
-            task.follow_origin = prior_follow_origin
-            await session.flush()
+    session.add_all(created.values())
+    await session.flush()
+    await _supersede(session, [task for task in created.values() if task.version > 1])
 
-    gate = await _write_gate(session, task, metadata)
-    return IngestResult(
-        task=task,
-        digest=digest,
-        archive_digest=stored.digest,
-        size_bytes=stored.size_bytes,
-        created=True,
-        gate=gate,
-    )
+    results: list[IngestResult] = []
+    for item in prepared:
+        if (task := existing.get(item.digest)) is not None:
+            _refresh_indexed(task, item.metadata)
+            gate = gates.get(task.task_id)
+            if gate is None:  # pragma: no cover -- ingest always writes one
+                gate = _gate_row(session, task, item.metadata)
+        else:
+            task = created[item.digest]
+            gate = _gate_row(session, task, item.metadata)
+        results.append(
+            IngestResult(
+                task=task,
+                digest=item.digest,
+                archive_digest=item.stored.digest,
+                size_bytes=item.stored.size_bytes,
+                created=item.digest in created,
+                gate=gate,
+            )
+        )
+    await session.flush()
+    return results
+
+
+def _refresh_indexed(task: Task, metadata: BundleMetadata) -> None:
+    """Rewrite what an already indexed digest derives from its bundle's metadata."""
+    task.review_metadata = metadata.review_metadata
+    task.runtime_verifier_environment_mode = metadata.runtime_verifier_environment_mode
+    task.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps
+    task.runtime_image_references = metadata.runtime_image_references
+    task.runtime_image_policy = metadata.runtime_image_policy
+    task.runtime_index_revision = metadata.runtime_index_revision
+    metadata.declared_limits.retain(task)
+
+
+async def _supersede(session: AsyncSession, tasks: Sequence[Task]) -> None:
+    """Point each task's previous version at it, so the catalog shows one current row
+    per task without a window function, and carry a fork's `follow_origin` forward."""
+    if not tasks:
+        return
+    plan = sa.select(
+        sa.func.unnest(text_array(task.org for task in tasks)).label("org"),
+        sa.func.unnest(text_array(task.name for task in tasks)).label("name"),
+        sa.func.unnest(
+            sa.literal([task.version - 1 for task in tasks], sa.ARRAY(sa.Integer))
+        ).label("version"),
+        sa.func.unnest(uuid_array(task.task_id for task in tasks)).label("task_id"),
+    ).subquery()
+    # A comprehension, since `dict(result)` takes a Result's `keys()` for a mapping's.
+    carried = {
+        task_id: follow_origin
+        for task_id, follow_origin in (
+            await session.execute(
+                sa.update(Task)
+                .where(
+                    Task.org == plan.c.org,
+                    Task.name == plan.c.name,
+                    Task.version == plan.c.version,
+                )
+                .values(superseded_by_task_id=plan.c.task_id)
+                .returning(plan.c.task_id, Task.follow_origin)
+                .execution_options(synchronize_session=False)
+            )
+        ).tuples()
+    }
+    # The UPDATE refreshed no loaded object, so `set_committed_value` updates the ones
+    # the session holds; one not loaded, or expired, reads the column on next access.
+    successor: dict[tuple[object, ...], UUID] = {
+        (task.org, task.name, task.version - 1): task.task_id for task in tasks
+    }
+    for loaded in list(session.identity_map.values()):
+        if not isinstance(loaded, Task):
+            continue
+        held = instance_state(loaded).dict
+        key = (held.get("org"), held.get("name"), held.get("version"))
+        if key in successor:
+            set_committed_value(loaded, "superseded_by_task_id", successor[key])
+    for task in tasks:
+        if (
+            task.forked_from_digest is not None
+            and carried.get(task.task_id) is not None
+        ):
+            task.follow_origin = carried[task.task_id]
 
 
 async def ingest_bundle(
@@ -894,19 +1050,17 @@ async def ingest_bundle(
 async def _write_gate(
     session: AsyncSession, task: Task, metadata: BundleMetadata
 ) -> ValidityGateResult:
-    """Record the two checks answerable without running anything.
+    """Record a task's gate row (`_gate_row`) and flush it."""
+    gate = _gate_row(session, task, metadata)
+    await session.flush()
+    return gate
 
-    `nop_reward` and `oracle_reward` stay NULL: they cost a metered trial each
-    and are the worker's to fill in. Writing 0.0 here would be a lie the
-    database's generated `passed` column would then happily act on.
 
-    `nop_exceptions`, `oracle_exceptions`, and `gate_error` stay NULL for
-    exactly the same reason. Writing `0` here would have this row claim two
-    trials ran and threw nothing, when no trial ran at all -- the same class of
-    lie, one column over. The generated column's `COALESCE(..., 0) = 0` reads
-    NULL as clean on purpose; the row already fails on `nop_reward`, and the
-    runner writes the real counts when it has them.
-    """
+def _gate_row(
+    session: AsyncSession, task: Task, metadata: BundleMetadata
+) -> ValidityGateResult:
+    """Add the two checks answerable without running anything; the caller flushes.
+    The trial columns stay NULL until a trial runs, as `ValidityGateResult` says."""
     gate = ValidityGateResult(
         task_id=task.task_id,
         digest=task.digest,
@@ -919,7 +1073,6 @@ async def _write_gate(
         checked_at=None,
     )
     session.add(gate)
-    await session.flush()
     return gate
 
 

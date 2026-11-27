@@ -20,6 +20,7 @@ import asyncio
 import json
 import shutil
 import tempfile
+import tomllib
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
@@ -329,46 +330,70 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
     blob -- differ too, so ordinal 1 is a real member rather than the same
     bytes counted twice.
     """
+    return write_n_task_fixture(root, 2)
+
+
+def write_n_task_fixture(
+    root: Path,
+    count: int,
+    edit: Callable[[int, bytes], bytes] | None = None,
+    source_revision: str | None = None,
+) -> CanonicalFixture:
+    """The M1 fixture with `count` members, copies named `minimal-no-app-2` onward,
+    at *source_revision*; *edit* rewrites each `task.toml` by ordinal."""
     write_base_fixture(root)
     document = _read_manifest(root)
+    if source_revision is not None:
+        document["dataset"]["source_revision"]["value"] = source_revision
     original = document["tasks"][0]
     source_dir = root / original["bundle_path"]
-    target_dir = root / "tasks/minimal-no-app-2"
-    shutil.copytree(source_dir, target_dir)
-    task_toml = target_dir / "task.toml"
-    renamed = task_toml.read_bytes().replace(
-        b'name = "fixture/minimal-no-app"', b'name = "fixture/minimal-no-app-2"'
-    )
-    task_toml.write_bytes(renamed)
-    renamed_digest = write_object(root, renamed)
-    entries = tree_entries(target_dir)
-    layer_bytes = encode_layer_manifest(entries)
-    layer_digest = write_object(root, layer_bytes)
-    second = dict(original)
-    second["ordinal"] = 1
-    second["source_task_id"] = "minimal-no-app-2"
-    second["harbor_name"] = "fixture/minimal-no-app-2"
-    second["bundle_path"] = "tasks/minimal-no-app-2"
-    second["bundle_digest"] = harbor_content_digest(target_dir)
-    second["bundle_manifest_digest"] = layer_digest
-    second["resources"] = tree_resources(entries)
-    document["tasks"] = [original, second]
-    document["objects"].append(
-        {
-            "content_type": "application/vnd.ge.layer-manifest+json",
-            "digest": layer_digest,
-            "kind": "layered_manifest",
-            "size_bytes": len(layer_bytes),
-        }
-    )
-    document["objects"].append(
-        {
-            "content_type": None,
-            "digest": renamed_digest,
-            "kind": "blob",
-            "size_bytes": len(renamed),
-        }
-    )
+    members = [original]
+    pristine = (source_dir / "task.toml").read_bytes()
+    first = 1 if edit is not None else 2
+    for number in range(first, count + 1):
+        name = "minimal-no-app" if number == 1 else f"minimal-no-app-{number}"
+        target_dir = root / f"tasks/{name}"
+        if number > 1:
+            shutil.copytree(source_dir, target_dir)
+        task_toml = target_dir / "task.toml"
+        renamed = pristine.replace(
+            b'name = "fixture/minimal-no-app"', f'name = "fixture/{name}"'.encode()
+        )
+        if edit is not None:
+            renamed = edit(number - 1, renamed)
+        task_toml.write_bytes(renamed)
+        renamed_digest = write_object(root, renamed)
+        entries = tree_entries(target_dir)
+        layer_bytes = encode_layer_manifest(entries)
+        layer_digest = write_object(root, layer_bytes)
+        member = dict(original)
+        if number == 1:
+            members.remove(original)
+        member["ordinal"] = number - 1
+        member["source_task_id"] = name
+        member["harbor_name"] = tomllib.loads(renamed.decode())["task"]["name"]
+        member["bundle_path"] = f"tasks/{name}"
+        member["bundle_digest"] = harbor_content_digest(target_dir)
+        member["bundle_manifest_digest"] = layer_digest
+        member["resources"] = tree_resources(entries)
+        members.append(member)
+        document["objects"].append(
+            {
+                "content_type": "application/vnd.ge.layer-manifest+json",
+                "digest": layer_digest,
+                "kind": "layered_manifest",
+                "size_bytes": len(layer_bytes),
+            }
+        )
+        document["objects"].append(
+            {
+                "content_type": None,
+                "digest": renamed_digest,
+                "kind": "blob",
+                "size_bytes": len(renamed),
+            }
+        )
+    document["tasks"] = members
     document["objects"].sort(key=lambda item: item["digest"])
     return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
@@ -1935,24 +1960,8 @@ class LockRecorder:
 
 @pytest.fixture
 def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
-    """Record the advisory locks the publisher takes on the suite's session.
-
-    Wraps the session rather than reading `pg_locks`, because the claim is
-    about *order* and the catalog view only ever shows the set a transaction
-    currently holds. Both lock helpers -- this module's `_advisory_lock` and
-    `bundles.lock_task_identity` -- issue one `pg_advisory_xact_lock` with
-    exactly one bind parameter, so the parameter value is the key, whichever
-    of the two spellings the statement came from.
-
-    **Both `execute` and `scalar` are wrapped, and that is not belt-and-
-    braces.** `AsyncSession.scalars` routes through `AsyncSession.execute`,
-    so wrapping `execute` covers it; `AsyncSession.scalar` does not -- it
-    greenlet-spawns `sync_session.scalar` directly. A lock taken through
-    `session.scalar(...)` would therefore be *missing* from `keys`, and the
-    order assertion would pass while silently proving less than it claims.
-    Wrapping both closes that, and nothing is double-counted because the two
-    entry points do not call each other.
-    """
+    """Record in order the advisory locks the suite's session takes (`pg_locks` shows
+    only a set); `scalar` is wrapped too, as `AsyncSession.scalar` skips `execute`."""
     recorder = LockRecorder(keys=[])
     execute = session.execute
     scalar = session.scalar
@@ -1980,6 +1989,11 @@ def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
         bound = args[0] if args else kwargs.get("params")
         if isinstance(bound, dict):
             recorder.keys.extend(str(value) for value in bound.values())
+            return
+        # `lock_keys` binds its keys as one array in the statement, in lock order.
+        for value in statement.compile().params.values():
+            if isinstance(value, list):
+                recorder.keys.extend(str(key) for key in value)
 
     async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
         note(statement, args, kwargs)

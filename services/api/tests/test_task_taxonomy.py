@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import TaskTaxonomySuggestion, TaskTaxonomyTerm
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
+    ResolvedTaxonomy,
     TaxonomyCandidate,
+    TaxonomySuggestionDecision,
     extract_taxonomy,
     normalize_taxonomy_key,
+    resolve_taxonomies,
     resolve_taxonomy,
     set_taxonomy_alias,
 )
@@ -440,3 +446,181 @@ async def test_re_resolving_an_existing_near_match_suggestion_is_idempotent(
         )
         == 1
     )
+
+
+def _requests() -> list[tuple[ExtractedTaxonomy, str | None, str | None]]:
+    """Exact, aliased, near-miss and new labels; one new label is asked twice, spelled
+    two ways."""
+    pairs = [
+        ("finance", "research"),
+        ("financee", None),
+        ("Data Ops", "Investigation"),
+        ("data-ops", None),
+    ]
+    return [
+        (
+            ExtractedTaxonomy(
+                domain=TaxonomyCandidate(domain, "task.metadata.domain"),
+                category=(
+                    TaxonomyCandidate(category, "task.metadata.category")
+                    if category
+                    else None
+                ),
+            ),
+            "dataset/one",
+            f"task-{index}",
+        )
+        for index, (domain, category) in enumerate(pairs)
+    ]
+
+
+async def test_a_batch_resolves_and_stores_each_request_in_order(
+    session, users
+) -> None:
+    """Exact, aliased, near-miss and new labels resolve in request order (a term made
+    for one request serves the next), and the batch stores its terms and suggestion."""
+    session.add_all(
+        [
+            TaskTaxonomyTerm(
+                kind="domain", normalized_key="finance", canonical_label="Finance"
+            ),
+            TaskTaxonomyTerm(
+                kind="category",
+                normalized_key="investigation",
+                canonical_label="Investigation",
+            ),
+        ]
+    )
+    await session.flush()
+    await set_taxonomy_alias(
+        session,
+        kind="category",
+        alias="Research",
+        canonical_label="Investigation",
+        created_by=users["admin"],
+    )
+
+    resolved = await resolve_taxonomies(session, _requests(), persist=True)
+
+    near = TaxonomySuggestionDecision(
+        kind="domain",
+        raw_value="financee",
+        normalized_value="financee",
+        proposed_key="finance",
+        proposed_label="Finance",
+        reason="sequence_similarity:0.93",
+        source="task.metadata.domain",
+    )
+    assert resolved == [
+        ResolvedTaxonomy("Finance", "Investigation", ()),
+        ResolvedTaxonomy("financee", None, (near,)),  # A new term keeps its spelling.
+        ResolvedTaxonomy("Data Ops", "Investigation", ()),
+        ResolvedTaxonomy("Data Ops", None, ()),
+    ]
+    terms = await session.execute(
+        sa.select(
+            TaskTaxonomyTerm.kind,
+            TaskTaxonomyTerm.normalized_key,
+            TaskTaxonomyTerm.canonical_label,
+        ).order_by(TaskTaxonomyTerm.kind, TaskTaxonomyTerm.normalized_key)
+    )
+    assert [tuple(row) for row in terms] == [
+        ("category", "investigation", "Investigation"),
+        ("domain", "data ops", "Data Ops"),
+        ("domain", "finance", "Finance"),
+        ("domain", "financee", "financee"),
+    ]
+    suggestions = await session.execute(
+        sa.select(
+            TaskTaxonomySuggestion.kind,
+            TaskTaxonomySuggestion.catalog_dataset_id,
+            TaskTaxonomySuggestion.source_task_id,
+            TaskTaxonomySuggestion.raw_value,
+            TaskTaxonomySuggestion.normalized_value,
+            TaskTaxonomySuggestion.proposed_key,
+            TaskTaxonomySuggestion.reason,
+        )
+    )
+    assert [tuple(row) for row in suggestions] == [
+        (
+            "domain",
+            "dataset/one",
+            "task-1",
+            "financee",
+            "financee",
+            "finance",
+            "sequence_similarity:0.93",
+        )
+    ]
+
+
+async def test_a_batch_writes_more_suggestions_than_one_statement_can_bind(
+    session,
+) -> None:
+    """100 new labels, each near every earlier one, make 4,950 suggestions: 34,650
+    values, past the 32,767 binds asyncpg allows one statement."""
+    requests = [
+        (
+            ExtractedTaxonomy(
+                domain=TaxonomyCandidate(
+                    f"customer-support-specialist-{index:03d}", "task.metadata.domain"
+                ),
+                category=None,
+            ),
+            "dataset/one",
+            f"task-{index}",
+        )
+        for index in range(100)
+    ]
+
+    await resolve_taxonomies(session, requests, persist=True)
+
+    # Any two of these labels are at least 0.93 similar, so every pair counts: 4,950.
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskTaxonomySuggestion)
+        )
+        == 4950
+    )
+
+
+async def test_a_batch_takes_a_term_committed_after_its_read_as_found(
+    isolated_engine,
+) -> None:
+    """When another publish commits a term after the batch reads the terms, the batch
+    takes it as found with that publish's label, as a fresh read would have."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as other, factory() as batch:
+        other.add(
+            TaskTaxonomyTerm(
+                kind="domain", normalized_key="data ops", canonical_label="DATA OPS"
+            )
+        )
+        await other.flush()
+        inserting = asyncio.Event()
+
+        def note(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001
+            """Mark the batch's term insert, sent after its read."""
+            if statement.startswith("INSERT INTO task_taxonomy_terms"):
+                inserting.set()
+
+        connection = (await batch.connection()).sync_connection
+        assert connection is not None
+        sa.event.listen(connection, "before_cursor_execute", note)
+        request = ExtractedTaxonomy(
+            domain=TaxonomyCandidate("Data Ops", "task.metadata.domain"), category=None
+        )
+        pending = asyncio.create_task(
+            resolve_taxonomies(batch, [(request, None, None)], persist=True)
+        )
+        inserted = asyncio.create_task(inserting.wait())
+        await asyncio.wait({pending, inserted}, return_when=asyncio.FIRST_COMPLETED)
+        if not inserted.done():
+            inserted.cancel()
+            raise AssertionError(f"no term insert was sent: {pending.result()!r}")
+        await other.commit()
+        [resolved] = await pending
+        await batch.rollback()
+
+    assert resolved.domain == "DATA OPS"
+    assert resolved.suggestions == ()

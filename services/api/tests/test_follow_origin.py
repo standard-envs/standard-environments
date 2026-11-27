@@ -1017,7 +1017,7 @@ async def test_concurrent_fork_put_during_bundle_push_preserves_or_refuses(
     v2_id: UUID | None = None
 
     if put_before_supersede:
-        real_resolve = bundles_mod.resolve_taxonomy
+        real_resolve = bundles_mod.resolve_taxonomies
 
         async def _paused_resolve(*args, **kwargs):
             """Pause index_prepared_bundle after SELECT and before supersede."""
@@ -1025,7 +1025,7 @@ async def test_concurrent_fork_put_during_bundle_push_preserves_or_refuses(
             await resume_push.wait()
             return await real_resolve(*args, **kwargs)
 
-        monkeypatch.setattr(bundles_mod, "resolve_taxonomy", _paused_resolve)
+        monkeypatch.setattr(bundles_mod, "resolve_taxonomies", _paused_resolve)
 
     try:
         transport = httpx.ASGITransport(app=api_app)

@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import LockRecorder
+from harbor_dataset_test_support import lock_recorder as lock_recorder
 from test_benchmark_delete_push_lock_order import (
     SetupStop,
     _backend,
@@ -34,7 +36,7 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
 )
 from ge_api.services import bundles
-from ge_api.services.bundles import archive_dir, ingest_bundle
+from ge_api.services.bundles import archive_dir, harbor_content_digest, ingest_bundle
 from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
 from ge_api.testing import as_user, write_bundle
@@ -164,22 +166,58 @@ async def _confirm(http, scene: Scene) -> httpx.Response:
 
 
 def _pause(monkeypatch, actor: str) -> tuple[asyncio.Event, asyncio.Event, list[int]]:
-    """Hold `actor` once it has its first task identity and not yet its second;
-    the list gets the held session's backend pid."""
+    """Hold `actor`, which locks one task identity, once it holds it and before its
+    next lock; the list gets the held session's backend pid."""
     reached, release = asyncio.Event(), asyncio.Event()
     holder: list[int] = []
-    lock_identity = bundles.lock_task_identity
+    lock_keys = bundles.lock_keys
 
-    async def after_first(session, org, name):
+    async def after_first(session, keys, **named):
         """Take the identity, then wait for the other session to queue behind it."""
-        await lock_identity(session, org, name)
+        await lock_keys(session, keys, **named)
         if _ACTOR.get() == actor and not reached.is_set():
             holder.append(await _backend(session))
             reached.set()
             await release.wait()
 
-    monkeypatch.setattr(bundles, "lock_task_identity", after_first)
+    monkeypatch.setattr(bundles, "lock_keys", after_first)
     return reached, release, holder
+
+
+async def _hold_identity(session, name: str) -> int:
+    """Take `ORG/name`'s identity lock in `session`'s open transaction; its backend
+    pid, whose rollback releases it."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"ge:task:{ORG}/{name}"},
+    )
+    return await _backend(session)
+
+
+# Review (headless Sonnet, this PR) invalid: no PostgreSQL event marks a held lock
+# another session waits on; this is `_some_lock_waits`' bounded check (its note in
+# test_benchmark_delete_push_lock_order.py), and `runtime_source` in
+# `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
+async def _holds_first(observer, blocker: int, name: str, pending) -> int:
+    """The backend holding `ORG/name`'s identity lock while it waits on `blocker`: a
+    side inside its one identity statement, between its first lock and its second."""
+    for _ in range(200):
+        pid = await observer.scalar(
+            sa.text(
+                "SELECT l.pid FROM pg_locks l WHERE l.locktype = 'advisory'"
+                " AND l.granted AND l.objsubid = 1"
+                " AND ((l.classid::bigint << 32) | l.objid::bigint)"
+                " = hashtextextended(:key, 0)"
+                " AND :blocker = ANY(pg_blocking_pids(l.pid))"
+            ).bindparams(key=f"ge:task:{ORG}/{name}", blocker=blocker)
+        )
+        await observer.rollback()
+        if pid is not None:
+            return pid
+        if pending.done():
+            break
+        await asyncio.sleep(0.01)
+    raise SetupStop("the first side never held its first identity behind the second")
 
 
 async def _consequence(factory, scene: Scene, ingested, deleted) -> dict[str, object]:
@@ -250,33 +288,33 @@ async def test_a_dataset_ingest_and_a_run_delete_both_commit(
         first, second = (
             (ingest, delete) if order == "ingest_first" else (delete, ingest)
         )
-        reached, release, holder = _pause(
-            monkeypatch, "ingest" if order == "ingest_first" else "delete"
-        )
         tasks: list[asyncio.Task] = []
+        # Both sides lock A then B in one statement; a third session holding B stops
+        # the first side between the two locks, where no Python hook can run.
         with _deadlocks(isolated_engine) as deadlocks:
-            try:
-                tasks.append(asyncio.create_task(first))
+            async with factory() as third:
                 try:
-                    await asyncio.wait_for(reached.wait(), 20)
-                except TimeoutError as exc:
-                    raise SetupStop("the first side never reached its pause") from exc
-                tasks.append(asyncio.create_task(second))
-                async with factory() as observer:
-                    # Review finding (Codex P1) invalid: no PostgreSQL event marks a
-                    # lock wait; see the note on `_some_lock_waits` in
-                    # test_benchmark_delete_push_lock_order.py.
-                    await _some_lock_waits(observer, tasks[1], holder[0])
-                release.set()
-                done = await asyncio.wait_for(
-                    asyncio.gather(*tasks, return_exceptions=True), 60
-                )
-            finally:
-                release.set()
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+                    blocker = await _hold_identity(third, scene.names[1])
+                    tasks.append(asyncio.create_task(first))
+                    async with factory() as observer:
+                        holder = await _holds_first(
+                            observer, blocker, scene.names[0], tasks[0]
+                        )
+                        tasks.append(asyncio.create_task(second))
+                        # Review finding (Codex P1) invalid: no PostgreSQL event marks
+                        # a lock wait; see the note on `_some_lock_waits` in
+                        # test_benchmark_delete_push_lock_order.py.
+                        await _some_lock_waits(observer, tasks[1], holder)
+                    await third.rollback()
+                    done = await asyncio.wait_for(
+                        asyncio.gather(*tasks, return_exceptions=True), 60
+                    )
+                finally:
+                    await third.rollback()
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
     ingested, deleted = done if order == "ingest_first" else done[::-1]
     found = await _consequence(factory, scene, ingested, deleted)
     assert {**found, "40P01": len(deadlocks)} == {**EXPECTED, "40P01": 0}, order
@@ -603,6 +641,28 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
                 await session.invalidate()
         await holder.rollback()
     assert verified == 2
+
+
+async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
+    session, users, bundle_storage, tmp_path, lock_recorder: LockRecorder
+):
+    """A batch listing org-b's task before org-a's locks org-a first, as a canonical
+    publish does, so neither holds one org while it waits on the other."""
+    root = tmp_path / "ds"
+    lines = ["[dataset]", 'name = "org-a/mixed"', 'version = "1.0.0"', ""]
+    for org, name in (("org-b", "first"), ("org-a", "second")):
+        digest = harbor_content_digest(write_bundle(root / name, name=f"{org}/{name}"))
+        lines += ["[[tasks]]", f'name = "{org}/{name}"', f'digest = "{digest}"', ""]
+    (root / "dataset.toml").write_text("\n".join(lines))
+    principal = Principal(user_id=users["admin"], role=Role.ADMIN)
+
+    report = await ingest_dataset(
+        session, bundle_storage, principal, root, record_images=False
+    )
+
+    orgs = [key for key in lock_recorder.keys if key.startswith("ge:org:")]
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"] * 2
+    assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], lock_recorder.keys
 
 
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):

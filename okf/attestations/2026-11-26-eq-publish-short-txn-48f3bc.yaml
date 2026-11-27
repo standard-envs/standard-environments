@@ -1,0 +1,162 @@
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:30.633769Z"
+  kind: reread
+  status: pass
+  method: "Read the Idempotent Atomic Commits bullet against harbor_dataset_publish._publish_locked (one index_prepared_bundles call), _classify_locked (one in_arrays read), bundles.lock_task_identities/lock_order.lock_keys, controlled_taxonomy.persist_controlled_taxonomy (one bulk insert) and test_harbor_dataset_publish_statements.py."
+  details: "Each per-task publication step is one statement for the task list; only batched inserts page at 1,000 rows; refusals name the same first task."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:31.600599Z"
+  kind: reread
+  status: pass
+  method: "Read the Who may add a version guard sentence and caller row against orgs.org_refusals (one admin read, one sorted org lock, one newest and one first-version read, member/claim cached per org, stops at the first refusal), org_refusal as its one-name call, and bundles.index_prepared_bundle calling index_prepared_bundles."
+  details: "org_refusals answers a list in order and decides nothing after the first refusal; index_prepared_bundle is the one-bundle call of index_prepared_bundles."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:32.577984Z"
+  kind: reread
+  status: pass
+  method: "Read the run-delete Locks bullet (line 974) against bundles.lock_task_identities, which now calls lock_order.lock_keys once with given_order, and lock_keys' ORDER BY ordinality OFFSET 0 subquery; test_ingest_lock_order's database-held scene shows the first side holding A while it waits on B."
+  details: "lock_task_identities takes its identities in one statement, granted one at a time in (org, name) order."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:33.551216Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-28 row against this head: PostgresDatasetPublisher._publish_locked indexes through index_prepared_bundles, whose one-bundle call is index_prepared_bundle, and orgs.org_refusals (org_refusal's list form) still runs before a version is minted; the rest of the note was not re-read."
+  details: "No change needed: TM-28's claims hold with the batched indexer."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:34.525035Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/zero/README.md changed (one paragraph: a long open write transaction holds the slot; check vacuum/oldest_transaction_age first). Searched the note for slot, oldest_transaction and transaction: no claim about slot retention by open transactions; not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:35.484733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:35.484733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T21:54:35.484733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed (the Locks bullet now says lock_task_identities takes identities in one statement via lock_keys). Searched each for lock_task_identit, identity lock and lock_keys: benchmark-builder:141 names lock_task_identities' (org, name) order, still true; the others name neither; not re-read otherwise."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:01:11.885363Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for task_id, the tasks table, gen_random_uuid, sentinels and per-row inserts; read lines 415-430 (the current-task index revision) against tasks.py. The rest of the 544 lines was not read."
+  details: "tasks.task_id gains a client uuid4 default and insert_sentinel; its server default and DDL are unchanged, so the note's index claims stand."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:01:14.174786Z"
+  kind: reread
+  status: pass
+  method: "Read 'Test polling families' (lines 1218-1232), which names test_harbor_dataset_import.py, against the PR's diff of that file; searched the diff for while, sleep, wait and is_set. The rest of the 1,246 lines was not read."
+  details: "The changed late-index-failure test wraps index_prepared_bundles and adds no loop, so the polling-family entry is unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:54:45.733057Z"
+  kind: reread
+  status: pass
+  method: "Searched for org_refusal, is_member, membership and taxonomy; read the TM-28 row against orgs.org_refusals and member_orgs. The rest of the note was not re-read."
+  details: "org_refusals reads org existence and membership once per list (member_orgs, which is_member now asks); it refuses and exempts the same names, so TM-28's guard text stands."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-26T23:54:47.696191Z"
+  kind: reread
+  status: pass
+  method: "Read the org_refusal/org_refusals paragraph (line 64) and the membership list under it against orgs.py. The rest of the note was not re-read."
+  details: "The org_refusals paragraph now says existence and membership are one statement each however many orgs a list spans, via member_orgs."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:16.854678Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 2850): read the Idempotent Atomic Commits bullet's new sentences against controlled_taxonomy.persist_controlled_taxonomy (render_nulls=True on the bulk run insert), task_taxonomy.resolve_taxonomies (one INSERT ... SELECT unnest for suggestions) and test_harbor_dataset_publish_statements.py (every other member a low_confidence_best_guess). The rest of the note was not re-read."
+  details: "Runs with and without a fallback_reason share one INSERT; suggestions go in as one unnest INSERT of any size."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:25.997555Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 2850): read the advisory-lock sentence (line 87) against orgs.lock_orgs (sorted, one lock_keys statement), orgs.org_refusals and ingest.ingest_dataset's lock_batch. The rest of the note was not re-read."
+  details: "Writers deciding for several orgs, org_refusals and each legacy import batch, take the org locks by name through orgs.lock_orgs."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:26.961725Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 2850): read the legacy-import sentence of the Locks bullet against ingest.ingest_dataset's lock_batch (lock_task_identities, then orgs.lock_orgs) and test_a_batch_takes_its_org_locks_in_name_order_before_any_task. The rest of the note was not re-read."
+  details: "Each legacy import batch locks its orgs by name after its identities, as a canonical publish does."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:27.919682Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because infra/zero/README.md changed again (the open-transaction paragraph now separates restart_lsn from confirmed_flush_lsn). Searched the note for restart_lsn, confirmed_flush, retained and oldest_transaction: no hit describes slot retention; not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:28.846841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:28.846841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:28.846841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:37.923868Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 follow-up (PR 2850): re-read the legacy-label sentence (line 483) against task_taxonomy.resolve_taxonomy, now a one-request call of resolve_taxonomies, and resolve_taxonomies itself. The rest of the note was not re-read."
+  details: "Legacy labels have one writer, resolve_taxonomies; resolve_taxonomy calls it for one task."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:38.852831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through custom-benchmarks.md, whose line 483 now names resolve_taxonomies as the one legacy-label writer. Searched each for resolve_taxonom, legacy label and task_taxonomy: analyze-board and benchmark-builder have none; randombench README line 57 names task_taxonomy_assignments, the registry table, not the legacy writer. Notes not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:38.852831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through custom-benchmarks.md, whose line 483 now names resolve_taxonomies as the one legacy-label writer. Searched each for resolve_taxonom, legacy label and task_taxonomy: analyze-board and benchmark-builder have none; randombench README line 57 names task_taxonomy_assignments, the registry table, not the legacy writer. Notes not re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:38.852831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through custom-benchmarks.md, whose line 483 now names resolve_taxonomies as the one legacy-label writer. Searched each for resolve_taxonom, legacy label and task_taxonomy: analyze-board and benchmark-builder have none; randombench README line 57 names task_taxonomy_assignments, the registry table, not the legacy writer. Notes not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:39.814255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because bundles.py changed; this change adds a 2-line comment above index_prepared_bundles and no code. Searched each for index_prepared_bundle: security-threat-model cites the supersede block by name, and task-orgs line 68 already calls index_prepared_bundle the one-bundle call of index_prepared_bundles. Notes not re-read."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T01:39:39.814255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because bundles.py changed; this change adds a 2-line comment above index_prepared_bundles and no code. Searched each for index_prepared_bundle: security-threat-model cites the supersede block by name, and task-orgs line 68 already calls index_prepared_bundle the one-bundle call of index_prepared_bundles. Notes not re-read."

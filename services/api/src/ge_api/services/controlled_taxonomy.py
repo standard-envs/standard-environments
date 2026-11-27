@@ -215,6 +215,7 @@ async def persist_controlled_taxonomy(
         if reuse_existing_runs or rollout_operation_id is not None
         else {}
     )
+    new_runs: list[dict[str, object]] = []
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document.get("assignments")
@@ -231,31 +232,44 @@ async def persist_controlled_taxonomy(
             isinstance(value, str) and value for value in strings.values()
         ):
             raise ControlledTaxonomyReportInvalid
-        classification = classifications.get(task.task_id)
-        if classification is None:
-            classification = TaskTaxonomyClassificationRun(
-                task_id=task.task_id,
-                evidence_digest=strings["evidence_digest"],
-                taxonomy_version=taxonomy_version,
-                classifier_version=classifier_version,
-                provider=strings["provider"],
-                requested_model=strings["requested_model"],
-                resolved_model=strings["resolved_model"],
-                status="accepted",
-                fallback_reason=document.get("fallback_reason"),
-                decision=json.dumps(document, separators=(",", ":"), sort_keys=True),
-                cost_usd=(
-                    None
-                    if cost_usd_by_task is None
-                    else cost_usd_by_task.get(task.task_id)
-                ),
-                report_digest=report_digest,
-                rollout_operation_id=rollout_operation_id,
-                created_at=sa.func.clock_timestamp(),
+        if task.task_id not in classifications:
+            new_runs.append(
+                {
+                    "task_id": task.task_id,
+                    "evidence_digest": strings["evidence_digest"],
+                    "taxonomy_version": taxonomy_version,
+                    "classifier_version": classifier_version,
+                    "provider": strings["provider"],
+                    "requested_model": strings["requested_model"],
+                    "resolved_model": strings["resolved_model"],
+                    "status": "accepted",
+                    "fallback_reason": document.get("fallback_reason"),
+                    "decision": json.dumps(
+                        document, separators=(",", ":"), sort_keys=True
+                    ),
+                    "cost_usd": (
+                        None
+                        if cost_usd_by_task is None
+                        else cost_usd_by_task.get(task.task_id)
+                    ),
+                    "report_digest": report_digest,
+                    "rollout_operation_id": rollout_operation_id,
+                }
             )
-            session.add(classification)
-            classifications[task.task_id] = classification
     await session.flush()
+    if new_runs:
+        # A `clock_timestamp()` in each row's values makes SQLAlchemy send one INSERT a
+        # row; set once on the statement, it renders into every row of one INSERT.
+        inserted = await session.scalars(
+            sa.insert(TaskTaxonomyClassificationRun)
+            .values(created_at=sa.func.clock_timestamp())
+            .returning(TaskTaxonomyClassificationRun, sort_by_parameter_order=True)
+            # A bulk insert drops None keys, so each change in which columns are NULL
+            # would start a new INSERT; sent as NULL, every row has the same columns.
+            .execution_options(render_nulls=True),
+            new_runs,
+        )
+        classifications.update((run.task_id, run) for run in inserted)
     await session.execute(
         sa.delete(TaskTaxonomyAssignment).where(
             TaskTaxonomyAssignment.task_id == any_task_id,

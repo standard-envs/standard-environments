@@ -86,6 +86,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
     CanonicalDatasetPrivateComponent,
@@ -105,7 +106,7 @@ from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
     TaskIdentityInAuthoring,
-    index_prepared_bundle,
+    index_prepared_bundles,
     lock_task_identities,
     prepare_bundle,
 )
@@ -555,17 +556,25 @@ async def _classify_locked(
     if legacy is not None:
         raise PublicationRefused("identity_conflict")
 
-    for task in validated.tasks:
-        org, _, name = task.record.harbor_name.partition("/")
-        task_rows = list(
-            await session.scalars(
-                sa.select(TaskRow).where(TaskRow.org == org, TaskRow.name == name)
+    names = [task.record.harbor_name.partition("/")[::2] for task in validated.tasks]
+    archives = {
+        (row.org, row.name, row.digest): row.archive_digest
+        for row in await session.execute(
+            sa.select(
+                TaskRow.org, TaskRow.name, TaskRow.digest, TaskRow.archive_digest
+            ).where(
+                in_arrays(
+                    (TaskRow.org, TaskRow.name),
+                    text_array(org for org, _ in names),
+                    text_array(name for _, name in names),
+                )
             )
         )
-        if any(
-            row.digest == task.record.bundle_digest
-            and row.archive_digest != task.record.bundle_manifest_digest
-            for row in task_rows
+    }
+    for task, (org, name) in zip(validated.tasks, names, strict=True):
+        indexed = (org, name, task.record.bundle_digest)
+        if archives.get(indexed, task.record.bundle_manifest_digest) != (
+            task.record.bundle_manifest_digest
         ):
             raise PublicationRefused("task_identity_conflict", kind="task")
 
@@ -1163,28 +1172,24 @@ class PostgresDatasetPublisher:
         to this publication and the value an attempt row records against it.
         """
         manifest = validated.manifest
-        results: list[IngestResult] = []
-        for prepared in uploaded.tasks:
-            try:
-                results.append(
-                    await index_prepared_bundle(
-                        session,
-                        self._principal,
-                        prepared,
-                        provenance=TaskProvenance.BENCHMARK_REFERENCE,
-                        persist_taxonomy=True,
-                    )
-                )
-            except TaskIdentityInAuthoring as exc:
-                # Review note (task orgs): `TaskOrgRefused` never lands here. Only an
-                # admin publishes (the CLI and the dataset worker check first), and
-                # `org_refusal` refuses no admin, so this stays the open-draft case.
-                # Another writer holds an open new-task draft on this Harbor
-                # identity. Only reachable here -- the preflight cannot see a
-                # reservation the ingest path owns -- so it is a terminal
-                # state discovered late, not a crash. The scope rolls the
-                # transaction back on the way out.
-                raise PublicationRefused("task_identity_conflict", kind="task") from exc
+        try:
+            results: list[IngestResult] = await index_prepared_bundles(
+                session,
+                self._principal,
+                uploaded.tasks,
+                provenance=TaskProvenance.BENCHMARK_REFERENCE,
+                persist_taxonomy=True,
+            )
+        except TaskIdentityInAuthoring as exc:
+            # Review note (task orgs): `TaskOrgRefused` never lands here. Only an
+            # admin publishes (the CLI and the dataset worker check first), and
+            # `org_refusal` refuses no admin, so this stays the open-draft case.
+            # Another writer holds an open new-task draft on this Harbor
+            # identity. Only reachable here -- the preflight cannot see a
+            # reservation the ingest path owns -- so it is a terminal
+            # state discovered late, not a crash. The scope rolls the
+            # transaction back on the way out.
+            raise PublicationRefused("task_identity_conflict", kind="task") from exc
         if self._taxonomy_report is not None:
             assert self._taxonomy_report_digest is not None
             try:

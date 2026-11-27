@@ -61,11 +61,11 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 
 ## Who may add a version
 
-`org_refusal` in `services/orgs.py` is the one guard. It returns why a write is refused, or nothing, and each caller raises its own existing error:
+`org_refusal` in `services/orgs.py` is the one guard. It returns why a write is refused, or nothing, and each caller raises its own existing error. `org_refusals` gives the same answers for a list of names, in list order. It reads each fact once for the whole list, in one statement for which unversioned names' orgs exist and one for which orgs hold the user (`member_orgs`, which `is_member` also asks) however many orgs the list spans, and it decides nothing after the first refusal, so a name later in the list never claims an org:
 
 | Caller | When it asks | Refusal |
 | --- | --- | --- |
-| `index_prepared_bundle` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, fork updates, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
+| `index_prepared_bundle`, the one-bundle call of `index_prepared_bundles` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, fork updates, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
 | `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 
@@ -84,7 +84,7 @@ For a new name:
 - In an org with no `orgs` row, the writer claims it and becomes its owner. Every claim path, `POST /orgs` and an automatic claim alike, applies one name rule (`org_name_problem`): a task identifier without `..`, so every claimed org can hold new-task and fork drafts. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. A name is a fork when any of its versions carries `forked_from_digest`. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
 - In a claimed org, an admin or a member may publish.
 
-Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Every file an edit writes goes through the upload credential check, with no `allow` globs, so a finding refuses the write. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
+Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Every file an edit writes goes through the upload credential check, with no `allow` globs, so a finding refuses the write. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error. A writer deciding for several orgs takes their locks by name in one statement (`orgs.lock_orgs`): `org_refusals` does, and so does each batch of the legacy dataset import (`ingest.ingest_dataset`) before it indexes a task, so two such writers never hold one org each while waiting on the other.
 
 ## Members
 

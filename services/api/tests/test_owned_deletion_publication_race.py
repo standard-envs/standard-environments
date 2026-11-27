@@ -149,19 +149,19 @@ async def test_publication_wins_preserves_reused_digest_grade(
     run = publication_run
     entered, release = asyncio.Event(), asyncio.Event()
     holder = None
-    original = publishing.index_prepared_bundle
+    original = publishing.index_prepared_bundles
 
     async def gated_index(session, *args, **kwargs):
         """Pause after real reused-digest indexing while publication holds its mutex."""
         nonlocal holder
-        result = await original(session, *args, **kwargs)
-        assert not result.created
+        results = await original(session, *args, **kwargs)
+        assert results and not any(result.created for result in results)
         holder = await session.scalar(sa.text("SELECT pg_backend_pid()"))
         entered.set()
         await release.wait()
-        return result
+        return results
 
-    monkeypatch.setattr(publishing, "index_prepared_bundle", gated_index)
+    monkeypatch.setattr(publishing, "index_prepared_bundles", gated_index)
     async with run.factory() as deleting:
         waiter = await deleting.scalar(sa.text("SELECT pg_backend_pid()"))
         publication = asyncio.create_task(run.publisher.publish(run.validated))
