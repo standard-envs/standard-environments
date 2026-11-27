@@ -201,7 +201,13 @@ def _moving(
     # Review: "a status change leaves a status-sorted page in its old order" stands as
     # designed: a stored page orders by its rows' columns until the pass rewrites them,
     # as the REST reads note and the Runs guide say; Zero's list orders the same way.
-    return sa.or_(lives.except_(rows).exists(), rows.except_(lives).exists())
+    # Both EXCEPTs use the same inputs. Compiling them twice for JIT took over 10 s
+    # on 2026-11-27, even when the build check skipped both inputs at execution.
+    live_set = sa.select(lives.cte("moving_live").prefix_with("MATERIALIZED"))
+    stored_set = sa.select(rows.cte("moving_rows").prefix_with("MATERIALIZED"))
+    return sa.or_(
+        live_set.except_(stored_set).exists(), stored_set.except_(live_set).exists()
+    )
 
 
 def _served(moving: sa.ColumnElement[bool]) -> tuple[sa.ColumnElement[Any], ...]:

@@ -420,7 +420,19 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
         if alone != expected:
             raise SetupStop(f"control did not admit both: {alone}")
         scene = await _upload_scene(factory, bundle_storage, tmp_path, count)
-        reached, release, holder = _pause(monkeypatch, "upload")
+        reached, release, _ = _pause(monkeypatch, "upload")
+        ingest_reached = asyncio.Event()
+        contested = f"ge:task:{ORG}/{scene.names[-1]}"
+        lock_keys = bundles.lock_keys
+
+        async def before_contested_identity(session, keys, **named):
+            """Pause the import as it reaches the identity held by the upload."""
+            if _ACTOR.get() == "ingest" and contested in keys:
+                ingest_reached.set()
+                await release.wait()
+            await lock_keys(session, keys, **named)
+
+        monkeypatch.setattr(bundles, "lock_keys", before_contested_identity)
         tasks: list[asyncio.Task] = []
         with _deadlocks(isolated_engine) as deadlocks:
             try:
@@ -440,8 +452,29 @@ async def test_a_dataset_ingest_and_a_same_org_upload_both_commit(
                         )
                     )
                 )
+                try:
+                    await asyncio.wait_for(ingest_reached.wait(), 20)
+                except TimeoutError as exc:
+                    raise SetupStop(
+                        "the import never reached the upload's identity"
+                    ) from exc
                 async with factory() as observer:
-                    await _some_lock_waits(observer, tasks[1], holder[0])
+                    identity_free, org_free = (
+                        await observer.execute(
+                            sa.text(
+                                "SELECT "
+                                "pg_try_advisory_xact_lock(hashtextextended(:task, 0))"
+                                ", pg_try_advisory_xact_lock(hashtextextended(:org, 0))"
+                            ),
+                            {"task": contested, "org": f"ge:org:{ORG}"},
+                        )
+                    ).one()
+                assert not identity_free, (
+                    "the upload did not hold the contested identity"
+                )
+                assert org_free, (
+                    "the import acquired the org before the upload's identity"
+                )
                 release.set()
                 uploaded, ingested = await asyncio.wait_for(
                     asyncio.gather(*tasks, return_exceptions=True), 60

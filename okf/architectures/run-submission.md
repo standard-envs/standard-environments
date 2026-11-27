@@ -3920,6 +3920,9 @@ the row's `family:` keys. When the two sets differ (`_moving`), the whole read i
 queries' and logs `run_list_live_read reason=pending`, so a run submitted after the build,
 purged, made private, finishing, moving into or out of a filter, or returned from a fork to its
 parent's history is listed or left out at once, total included (`test_run_list_waiting.py`).
+Both directions of the comparison read the same materialized sets. On 2026-11-27,
+this cut the local by-tasks build check from 11.3 s to 0.4 s. PostgreSQL's JIT was
+compiling each input twice, even when the unfinished build skipped them.
 Undoing a return needs no pair: a returnable fork is private, so the run's stored audience is
 wider than its live one and `withheld_runs` leaves it out (next paragraph). This applies to every lane the routes
 serve: the Runs table, Run activity and the benchmark task expansions that call by-tasks. A
