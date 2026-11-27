@@ -33,3 +33,38 @@
   status: pass
   method: "Reread the State changes arrive as events paragraph after adding the no-subscription sentence, against the batch_events_subscription row in deployment_switches.py (PROD_ONLY) and mark_batch_looks in service.py. The rest of the note was not reread."
   details: "Says a stack with no batch_events_subscription finds every Batch change at the reconcile."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:14:03.219595Z"
+  kind: reread
+  status: pass
+  method: "Reread the State changes arrive as events paragraph against batch_look and BatchLook (moved) in gcp_batch_runner.py, mark_batch_looks and _event_lost in service.py, _start_row's WorkflowAlreadyStartedError return in workflows/reconcile.py:70-80, and wake_due in activities.py:506."
+  details: "A status-only event is found at the next reconcile pass (passes start every 300 s, a running pass delays the next, wake_due wakes the row) and logs no batch event missed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:14:04.238796Z"
+  kind: reread
+  status: pass
+  method: "Reread the remote-lane reconcile row of the Schedules list against mark_batch_looks and _event_lost in service.py: the miss logs only when BatchLook.moved is set and no look was pending."
+  details: "The batch event missed line is logged for a state change over EVENT_DELIVERY_SECONDS old."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:14:05.207547Z"
+  kind: reread
+  status: pass
+  method: "Reread the ge/missed_events paragraph against mark_batch_looks (batch event missed, BatchLook.moved) and the cloud run event missed branch in service.py:7620-7626, which logs an execution's end."
+  details: "The metric counts one line per state change over EVENT_DELIVERY_SECONDS old that no event marked."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:15:33.905238Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for missed_events, event missed, EVENT_DELIVERY, state change, status event, mark_batch_looks, batch_look and reconcile; none appears, so nothing in it describes the missed-event log or the Batch look. The rest of the note was not read."
+  details: "Named because temporal-orchestration.md's reconcile row now says a miss logs per state change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:15:34.830189Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for missed_events, event missed, EVENT_DELIVERY, state change, status event, mark_batch_looks, batch_look and reconcile; the one hit (line 276) is the compute-usage-asks reconcile row, unrelated to the missed-event log. The rest of the note was not read."
+  details: "Named because gcp-control-plane.md's ge/missed_events sentence now says one line per state change."

@@ -4356,7 +4356,9 @@ class GcpBatchRunner:
         if len(view.events) <= record.events_seen and view.state == record.state:
             return None
         return BatchLook(
-            False, view.events[-1].time if view.events else view.create_time
+            False,
+            view.events[-1].time if view.events else view.create_time,
+            view.state != record.state,
         )
 
     async def reconcile(
@@ -4414,10 +4416,12 @@ class GcpBatchRunner:
 
 
 class BatchLook(NamedTuple):
-    """Why a running row needs a look: its job is *missing* or moved at *changed_at*."""
+    """Why a running row needs a look: its job is *missing* or changed at *changed_at*,
+    *moved* when its state changed and not only its status events."""
 
     missing: bool
     changed_at: datetime | None
+    moved: bool = False
 
 
 #: Batch's placement error for a zone with no capacity for the machine type.

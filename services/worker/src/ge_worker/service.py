@@ -7446,7 +7446,7 @@ class JobService:
 
     async def mark_batch_looks(self) -> list[UUID]:
         """Set `look_at` on running Batch rows whose job moved, ended or is gone with no
-        event; a change past event delivery logs as a missed event."""
+        event; a state change past event delivery logs as a missed event."""
         runner = self._services.runners.get(RunnerEnvironment.GCPBATCH.value)
         if not isinstance(runner, GcpBatchRunner):
             return []
@@ -7492,7 +7492,7 @@ class JobService:
                 # A job Batch created since the last pass waits one more pass before it
                 # counts as missing, so a read just after its create never ends its run.
                 continue
-            unseen = not look.missing and look_at is None
+            unseen = look.moved and look_at is None
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
             due.append(job_id)
@@ -7510,8 +7510,8 @@ class JobService:
 
     @staticmethod
     def _event_lost(at: datetime | None, now: datetime, subscription: Any) -> bool:
-        """A change past delivery with no look lost its event, where events are read;
-        the pass interval cannot say, since the next pass sees it younger than that."""
+        """A state change past delivery with no look lost its event, where events are
+        read; the pass interval cannot say, since the next pass sees it younger."""
         if at is None or not subscription:
             return False
         return at < now - timedelta(seconds=EVENT_DELIVERY_SECONDS)

@@ -598,7 +598,7 @@ runs less often than its period says.
 `schedules.housekeeping(settings)` lists the rows: remote-lane reconcile (every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
 also wakes rows whose Batch job changed with no event received, logging `batch event missed`
-for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
+for the `ge/missed_events` metric when a state change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription), the batch status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry

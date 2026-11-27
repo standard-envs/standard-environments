@@ -243,6 +243,29 @@ async def test_a_change_past_event_delivery_logs_as_missed_within_one_pass(
     assert any(str(batch.fresh) in line for line in missed)
 
 
+async def test_a_status_only_event_wakes_its_row_and_logs_no_miss(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Batch publishes only state changes, so a status event that keeps the state (a
+    quota delay) had no message to lose: its row wakes, and no miss is logged."""
+    spec = batch.h.spec()
+    handle = await batch.h.launch(spec)
+    session.add(_ungrouped(job_id=spec.job_id, external_ref=handle.external_ref))
+    await session.flush()
+    batch.h.batch.set_state(
+        batch.h.job_name(spec.job_id, BatchPhase.AGENT),
+        "QUEUED",
+        at=datetime.now(UTC) - timedelta(minutes=3),
+        description="Quota checking process decided to delay scheduling for the job",
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await service.mark_batch_looks()
+    assert spec.job_id in due
+    missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
+    assert not any(str(spec.job_id) in line for line in missed)
+
+
 async def test_the_look_reads_only_the_jobs_this_stacks_running_rows_name(
     session: AsyncSession, tmp_path: Path
 ) -> None:

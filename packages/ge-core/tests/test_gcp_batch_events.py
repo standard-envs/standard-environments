@@ -160,7 +160,7 @@ async def test_the_look_sees_only_status_events_the_handle_has_not(
     )
     views = await h.runner.batch_views([handle.external_ref])
     look = GcpBatchRunner.batch_look(handle.external_ref, views)
-    assert look == BatchLook(False, h.now + timedelta(seconds=30))
+    assert look == BatchLook(False, h.now + timedelta(seconds=30), False)
 
 
 async def test_a_handle_with_no_job_yet_or_that_ended_is_neither_read_nor_looked_at(
@@ -223,7 +223,7 @@ async def test_the_look_reports_an_ended_job_and_a_missing_one(
     h.batch.set_state(name, "SUCCEEDED", at=h.now + timedelta(minutes=5))
     views = await h.runner.batch_views([handle.external_ref])
     assert GcpBatchRunner.batch_look(handle.external_ref, views) == BatchLook(
-        False, h.now + timedelta(minutes=5)
+        False, h.now + timedelta(minutes=5), True
     )
 
     del h.batch.jobs[name]
