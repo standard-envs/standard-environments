@@ -1205,20 +1205,24 @@ async def rerun_credential(
     picked = preferred_credential(candidates)
     if picked is not None:
         return picked.credential_id
-    if spendless and not candidates:
-        # Spendless agents then take any key or none, as `select_credentials_for_job`
-        # picks; a tie leaves the refusal below, which a key of this kind clears.
-        fallback = preferred_credential(usable)
-        if fallback is not None or not usable:
-            return None if fallback is None else fallback.credential_id
     keys = (
         f"{stored.provider.value} "
         f"{CREDENTIAL_KIND_LABELS.get(stored.kind, stored.kind.value)}s"
     )
+    markable = bool(candidates)
+    if spendless and not candidates:
+        # Spendless agents then take any key or none, as `select_credentials_for_job`
+        # picks; tied defaults leave the refusal below, cleared by a key of this kind.
+        fallback = preferred_credential(usable)
+        if fallback is not None or not usable:
+            return None if fallback is None else fallback.credential_id
+        if not any(credential.is_default for credential in usable):
+            # With no default among them, marking any one clears it (review, PR 2846).
+            keys, markable = "keys", True
     fix = (
         f"several of your other {keys} could replace it: mark one as the default in "
         "Settings"
-        if candidates
+        if markable
         else f"none of your other {keys} can replace it: add one in Settings"
     )
     raise CredentialUnusable(

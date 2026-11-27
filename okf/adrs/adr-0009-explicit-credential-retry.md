@@ -70,7 +70,10 @@ grant consent.
 
 Run again, Use latest version and the trial page's one-task offer start new runs, so
 this decision does not bind them: a stored key that no longer runs takes the owner's
-default or only key of its provider and kind, or the rerun is refused naming the Settings fix
+default or only key of its provider and kind, or the rerun is refused naming the Settings fix.
+A run whose agents need no key of their own, such as nop, and that has no key of that
+provider and kind takes the owner's default or only key of any provider, or none when no
+key is usable; an agent that named the judge's own key takes the judge's replacement
 (`rerun_credential`, run-submission.md's Run again section, #2819, 2026-11-26).
 
 Ticket 182 adds single-slot grader-only regrades of retained output. Those retain

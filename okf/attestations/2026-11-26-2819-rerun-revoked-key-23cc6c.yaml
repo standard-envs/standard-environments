@@ -145,3 +145,10 @@
   status: pass
   method: "Round 2 of PR 2846, Codex finding: read the Run again key sentences against _keys_now, where an agent that named the run's judge key now takes the judge's replacement, and select_credentials_for_job, which accepts one named key for both roles; the rest of the note was not re-read this round."
   details: "A run that named one key for agent and judge keeps one key for both on rerun."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2819-rerun-revoked-key"
+  at: "2026-11-27T00:17:08.332429Z"
+  kind: reread
+  status: pass
+  method: "Round 3 of PR 2846: read the Run again paragraph against rerun_credential (same provider and kind first, then for spendless agents preferred_credential over every usable key, or None when none is usable) and _keys_now (the judge first; an agent that named the judge's key takes the judge's replacement)."
+  details: "The paragraph now states the spendless any-key-or-none case and the shared agent and judge key, which it had left out."

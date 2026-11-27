@@ -2387,6 +2387,37 @@ async def test_a_retried_rerun_replays_after_its_replacement_key_was_revoked(
     assert replayed.json()["group_id"] == again.json()["group_id"]
 
 
+async def test_an_own_key_rerun_replays_after_its_replacement_key_was_revoked(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A retried own-key rerun that started on a replacement key returns that rerun once
+    the replacement is revoked too, with no new quote (review, PR 2846)."""
+    source, _, credential, gateway, account_requests = await _own_key_rerun_source(
+        client, api_app, session, tmp_path
+    )
+    await _finish(session, source)
+    await _key_gone(client, session, str(credential.credential_id), "revoked")
+    spare = await _anthropic_key(client, "spare")
+    again = await _rerun(client, source, "own-key-replacement-replay")
+    assert again.status_code == 202, again.text
+    route = await session.get(
+        JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
+    )
+    assert route is not None and str(route.credential_id) == spare
+    await _key_gone(client, session, spare, "revoked")
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    await session.commit()
+    before = len(account_requests)
+
+    replayed = await _rerun(client, source, "own-key-replacement-replay")
+
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["group_id"] == again.json()["group_id"]
+    assert (len(account_requests), gateway.asked) == (before, [])
+
+
 async def test_a_compared_rerun_judges_every_sibling_on_the_replacement_key(
     client, session, users, fake_catalogs
 ) -> None:
@@ -2668,6 +2699,40 @@ async def test_a_spendless_rerun_whose_other_keys_tie_names_a_fix_that_clears_it
     assert "add one in Settings" in detail, detail
     added = await _anthropic_key(client, "added")
     assert await _rerun_agent_key(client, session, first) == added
+
+
+async def test_a_spendless_rerun_whose_other_keys_have_no_default_says_to_mark_one(
+    client, session, users
+) -> None:
+    """With an OpenAI key and an Anthropic subscription, neither the default, a nop
+    run's refusal says to mark one, and marking one starts it (review, PR 2846)."""
+    named = await _anthropic_key(client, "named")
+    first = await _finished_nop_run_on(client, session, named)
+    openai = await _openai_key(client, "openai_other")
+    subscription = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "subscription",
+            "secret": "sk-ant-oat01-" + "N0def_s" * 8,
+        },
+        headers=as_user(OWNER),
+    )
+    assert subscription.status_code == 201, subscription.text
+    await _key_gone(client, session, named, "revoked")
+
+    refused = await _rerun(client, first, "spendless-no-default")
+
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert "several of your other keys could replace it" in detail, detail
+    assert "mark one as the default in Settings" in detail, detail
+    marked = await client.put(
+        f"/settings/credentials/{openai}/default", headers=as_user(OWNER)
+    )
+    assert marked.status_code == 200, marked.text
+    assert await _rerun_agent_key(client, session, first) == openai
 
 
 async def test_an_api_judge_rerun_takes_a_spare_api_key_over_a_default_subscription(
