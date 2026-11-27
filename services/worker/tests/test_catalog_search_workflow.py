@@ -13,8 +13,14 @@ from typing import Any
 import pytest
 import test_analyze_rebuild as rebuild_tests
 from temporalio import activity, workflow
-from temporalio.client import Client, WorkflowHandle, WorkflowHistory
+from temporalio.client import (
+    Client,
+    WorkflowFailureError,
+    WorkflowHandle,
+    WorkflowHistory,
+)
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -180,6 +186,24 @@ async def test_asks_during_failing_builds_keep_to_the_gap_after_a_failure() -> N
     assert 25 <= attempts <= 31
 
 
+async def test_a_build_that_lands_resets_the_wait_after_the_next_failure() -> None:
+    """After a landed build the next one waits the 1 min gap, and its failure waits like
+    a first one: 30 s, then the 2 min gap."""
+    builds = _Builds(failures=2)
+    async with _running(builds) as client:
+
+        async def ask_then_break_the_next_build() -> None:
+            """Ask during the build that lands, and break the one that ask earns."""
+            if builds.calls == 3:
+                await _ask(client)
+            if builds.calls == 4:
+                builds.failures = 1
+
+        builds.during = ask_then_break_the_next_build
+        await (await _ask(client)).result()
+    assert builds.waits() == pytest.approx([150, 180, 60, 150], abs=5)
+
+
 async def test_the_failed_builds_in_a_row_survive_a_continue_as_new(
     monkeypatch,
 ) -> None:
@@ -224,6 +248,23 @@ async def test_a_build_cut_by_a_worker_restart_is_run_again(monkeypatch) -> None
                 await handle.result()
     assert builds.calls == 2
     assert builds.waits()[0] >= 150
+
+
+async def test_cancelling_the_builder_during_a_build_ends_it() -> None:
+    """A cancel during a build reaches the run as a cancelled activity: the run ends
+    cancelled instead of counting it as a failed build and waiting."""
+    builds = _Builds()
+    builds.gate.clear()
+    async with _environment(builds) as env:
+        handle = await _ask(env.client)
+        await env.sleep(search_workflow.BUILD_GAP)
+        async with asyncio.timeout(10):
+            await builds.arrived.wait()
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError) as ended:
+            await asyncio.wait_for(handle.result(), 10)
+    assert isinstance(ended.value.cause, CancelledError)
+    assert builds.calls == 1
 
 
 async def test_an_ask_after_the_last_build_starts_a_new_workflow() -> None:
