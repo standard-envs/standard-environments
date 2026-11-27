@@ -476,10 +476,10 @@ An ordinary submission compares `estimated_usd` exactly, except that an estimate
 The activation reread includes the request fee in the route identity. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write
 price is no higher than its stored counterpart, and a fresh request fee
-refuses the refresh because the stored route has none; the existing estimate remains
-the upper bound checked against the same account ceiling before minting. That bound
-is the token bound plus one request fee per trial; model calls inside a trial sit
-outside it. If the
+refuses the refresh because the stored route has none. On this legacy path, the worker
+keeps the existing estimate and checks it against the same account ceiling before minting.
+For rows with stored budget inputs, the upper bound is the token bound plus one request
+fee per trial; model calls inside a trial sit outside it. If the
 account listing returns a retryable error such as throttling or a timeout, the
 worker uses the existing gateway transport backoff and restores the unstarted
 launch attempt. Exhausting that budget records a retryable gateway transport

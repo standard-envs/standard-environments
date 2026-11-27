@@ -213,7 +213,8 @@ session has no route (created before the rule) fails with "start it again". `cre
 session id and the `default` role (a conversational plugin has no roles) with the key's admitted price, and each generation's launch mints a fresh gateway
 key for the CLI's model into the generation secret, revoking the previous generation's key.
 The order carries `gateway_base_url`, and the runtime sets the CLI's gateway address from it.
-A price older than admission allows is fetched again at launch. Finish revokes the key only
+Before minting each generation key, launch refreshes a stale price or one whose request fee
+is unknown (`request_cost` is null); a recorded zero fee stays fee-free. Finish revokes the key only
 when its generation is still current, under the session lock the next launch takes
 (`okf/architectures/platform-gateway.md`). A release step after finish (`task_qa_release_gateway`,
 behind `task-qa-release-gateway-after-finish-v1`) repeats the revoke and raises while a key is
