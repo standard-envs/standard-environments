@@ -692,6 +692,7 @@ async def test_superseded_committed_harbor_check_leaves_gate_projection_unchange
         await seed_session.commit()
 
     async def _supersede_committed(target_job_id) -> None:
+        """Commit active=False on target_job_id in an independent session."""
         async with factory() as superseder_session:
             await superseder_session.execute(
                 sa.update(HarborCheckRun)
@@ -704,6 +705,7 @@ async def test_superseded_committed_harbor_check_leaves_gate_projection_unchange
     gate_seam_calls = 0
 
     async def _supersede_before_gate_write(session, job_id):
+        """Supersede the run after record_gate_result reads it and before write."""
         nonlocal gate_seam_calls
         if job_id == stale_job_id:
             gate_seam_calls += 1
@@ -738,6 +740,7 @@ async def test_superseded_committed_harbor_check_leaves_gate_projection_unchange
     checks_seam_calls = 0
 
     async def _supersede_before_checks_write(session, gate_run):
+        """Supersede the run after record_harbor_checks reads it and before claim."""
         nonlocal checks_seam_calls
         if gate_run.job_id == stale_job_id_2:
             checks_seam_calls += 1
@@ -886,3 +889,122 @@ async def test_record_harbor_checks_without_report_stores_sql_null(
             )
         )
         assert matched == {active_job_id, cancelled_job_id}
+
+
+async def test_uncommitted_supersede_blocks_gate_projection_until_commit(
+    isolated_engine,
+) -> None:
+    """An uncommitted active=False blocks record_gate_result's claim until commit."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import HarborCheckRun, ValidityGateResult, ValidityGateRun
+    from ge_api.services.gate import GATE_KIND, record_gate_result
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    digest = _digest(f"uncommitted-superseded-{uuid4()}")
+    task_id = uuid4()
+    job_id = uuid4()
+    user_id = f"uncommitted-{uuid4().hex[:8]}"
+
+    async with factory() as seed:
+        seed.add(
+            User(user_id=user_id, role=Role.CONTRIBUTOR, display_name="Uncommitted")
+        )
+        await seed.flush()
+        seed.add(
+            Task(
+                task_id=task_id,
+                org="uncommitted-org",
+                name=f"uncommitted-{uuid4().hex[:6]}",
+                version=1,
+                digest=digest,
+                archive_digest=_digest(f"uncommitted-b-{uuid4()}"),
+                contributor_id=user_id,
+                title="Uncommitted supersede task",
+                domain="testing",
+                provenance=TaskProvenance.CONTRIBUTED,
+                difficulty="medium",
+                category="coding",
+            )
+        )
+        await seed.flush()
+        seed.add(
+            ValidityGateResult(
+                task_id=task_id,
+                digest=digest,
+                schema_valid=True,
+                canary_present=True,
+                nop_reward=0.0,
+                oracle_reward=1.0,
+                quality_check_passed=True,
+                quality_check_notes="Harbor check: pass",
+                checked_at=datetime.now(UTC),
+            )
+        )
+        seed.add(
+            JobSubmission(
+                job_id=job_id,
+                kind=GATE_KIND,
+                submitted_by=user_id,
+                status=RunStatus.RUNNING,
+                environment="gcpbatch",
+                harbor_job_config={},
+            )
+        )
+        await seed.flush()
+        seed.add(
+            ValidityGateRun(
+                job_id=job_id,
+                task_id=task_id,
+                digest=digest,
+                rung=None,
+                oracle_authorized=True,
+            )
+        )
+        await seed.flush()
+        seed.add(
+            HarborCheckRun(
+                job_id=job_id,
+                task_id=task_id,
+                active=True,
+                agent="claude-code",
+                model="claude-sonnet-5-5",
+                harbor_version="0.25.0",
+            )
+        )
+        await seed.commit()
+
+    async def _run_recorder() -> None:
+        """Run record_gate_result and commit in an independent session."""
+        async with factory() as recorder_session:
+            await record_gate_result(
+                recorder_session,
+                job_id,
+                run_status=RunStatus.SUCCEEDED,
+                run_error=None,
+            )
+            await recorder_session.commit()
+
+    async with factory() as superseder_session:
+        await superseder_session.execute(
+            sa.update(HarborCheckRun)
+            .where(HarborCheckRun.job_id == job_id)
+            .values(active=False)
+        )
+        recorder_task = asyncio.create_task(_run_recorder())
+        await asyncio.sleep(0.2)
+        await superseder_session.commit()
+    await asyncio.wait_for(recorder_task, timeout=10.0)
+
+    async with factory() as verify:
+        gate = await verify.get(ValidityGateResult, task_id)
+        gate_run = await verify.get(ValidityGateRun, job_id)
+        assert gate is not None
+        assert gate_run is not None
+        assert gate_run.result_recorded_at is not None
+        assert gate.quality_check_passed is True
+        assert gate.quality_check_notes == "Harbor check: pass"
+        assert gate.nop_reward == 0.0
+        assert gate.oracle_reward == 1.0

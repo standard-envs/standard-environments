@@ -1015,44 +1015,29 @@ async def record_gate_result(
         **values,
     }
     if harbor_run is not None:
-        active_harbor = sa.exists().where(
-            HarborCheckRun.job_id == job_id,
-            HarborCheckRun.active.is_(True),
-        )
-        projection_cols = list(all_values.keys())
-        projected_id = await session.scalar(
-            pg_insert(projection_type)
-            .from_select(
-                projection_cols,
-                sa.select(
-                    *(
-                        sa.literal(val, type_=projection_type.__table__.c[col].type)
-                        for col, val in all_values.items()
-                    )
-                ).where(active_harbor),
+        claimed_job_id = await session.scalar(
+            sa.update(HarborCheckRun)
+            .where(
+                HarborCheckRun.job_id == job_id,
+                HarborCheckRun.active.is_(True),
             )
-            .on_conflict_do_update(
-                index_elements=[conflict_column],
-                set_=values,
-                where=active_harbor,
-            )
-            .returning(conflict_column)
+            .values(active=HarborCheckRun.active)
+            .returning(HarborCheckRun.job_id)
         )
-        if projected_id is None:
+        if claimed_job_id is None:
             run.result_recorded_at = datetime.now(UTC)
             await session.flush()
             return await _gate_projection(session, subject)
-    else:
-        await session.execute(
-            pg_insert(projection_type)
-            .values(**all_values)
-            # `_write_gate` wrote this row at ingest, so the conflict branch is the
-            # real one; the insert branch only covers a task indexed before the gate
-            # row existed. Either way `task_id` is the primary key, which is what
-            # makes "re-gating an unchanged digest updates the existing row" a
-            # property of the schema rather than of this function.
-            .on_conflict_do_update(index_elements=[conflict_column], set_=values)
-        )
+    await session.execute(
+        pg_insert(projection_type)
+        .values(**all_values)
+        # `_write_gate` wrote this row at ingest, so the conflict branch is the
+        # real one; the insert branch only covers a task indexed before the gate
+        # row existed. Either way `task_id` is the primary key, which is what
+        # makes "re-gating an unchanged digest updates the existing row" a
+        # property of the schema rather than of this function.
+        .on_conflict_do_update(index_elements=[conflict_column], set_=values)
+    )
     await session.flush()
 
     gate = await _gate_projection(session, subject)
