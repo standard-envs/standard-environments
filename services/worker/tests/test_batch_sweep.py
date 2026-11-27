@@ -454,17 +454,26 @@ async def _housekeeping_line(
 
 async def test_remote_reconcile_wakes_oldest_held_group_heads(
     session: AsyncSession,
+    batch: SimpleNamespace,
     held: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The five-minute deployment reconcile wakes only one held row per group."""
-    service = _service(session)
+    from ge_worker import runner_build_events
+
+    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
+    monkeypatch.setattr(
+        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    reconcile_remote_lanes = service.reconcile_remote_lanes
     order: list[str] = []
 
     async def reconcile() -> None:
         """Record the remote reconcile before held rows are examined."""
         order.append("reconcile")
+        await reconcile_remote_lanes()
 
     async def heads() -> list[UUID]:
         """Return the actual oldest held rows selected by the shared service."""
@@ -498,7 +507,7 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
         "held",
         "wake",
     )
-    counts = "lanes=0 active=0 known=0 live=0 listed=0 due=0 deleted=0 held=2 woken=2"
+    counts = "lanes=1 active=6 known=6 live=2 listed=2 due=2 deleted=0 held=2 woken=2"
     assert re.fullmatch(_timed("reconcile_remote_lanes", "2", counts, steps), line), (
         line
     )
@@ -506,6 +515,7 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
 
 async def test_remote_reconcile_counts_held_preparation_wakes(
     session: AsyncSession,
+    batch: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -517,12 +527,13 @@ async def test_remote_reconcile_counts_held_preparation_wakes(
     )
     session.add(row)
     await session.flush()
-    service = _service(session)
+    from ge_worker import runner_build_events
 
-    async def reconcile() -> None:
-        """Skip unrelated lane reads in this held-wake tally test."""
-
-    monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
+    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
+    monkeypatch.setattr(
+        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
     monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[row.job_id]))
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
     _ticking(monkeypatch)
@@ -543,7 +554,7 @@ async def test_remote_reconcile_counts_held_preparation_wakes(
         "held",
         "wake",
     )
-    counts = "lanes=0 active=0 known=0 live=0 listed=0 due=0 deleted=0 held=1 woken=1"
+    counts = "lanes=1 active=3 known=3 live=2 listed=2 due=2 deleted=0 held=1 woken=1"
     assert re.fullmatch(_timed("reconcile_remote_lanes", "1", counts, steps), line), (
         line
     )
