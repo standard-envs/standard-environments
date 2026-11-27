@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
+import { API_BASE_URL } from "@/lib/api-base";
 import { BenchmarkCacheProvider, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
@@ -194,7 +195,7 @@ afterEach(() => {
 });
 
 it("re-reads only the matching Standard summary on a cache-ready definition wake", /** A keyed wake leaves another mounted cacheable query idle. */ async () => {
-  const path = `/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
   const [group] = standardGroups.groups;
   let name = group.name;
   const reads: string[] = [];
