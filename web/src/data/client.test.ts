@@ -4078,6 +4078,22 @@ describe("the picker's lazy roster reads", () => {
     expect(verdicts[1]).not.toHaveProperty("compactionMostContext");
   });
 
+  it("reads the roster's release flag, absent when a release can be locked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        page([{ ...row("muse-code"), release_pinnable: false }, row("codex")], {
+          models_deferred: true,
+        }),
+      ),
+    );
+
+    const { verdicts } = await client.fetchAgentVerdicts();
+
+    expect(verdicts[0]).toMatchObject({ name: "muse-code", releasePinnable: false });
+    expect(verdicts[1]).not.toHaveProperty("releasePinnable");
+  });
+
   it("reads a picked OpenRouter agent with two keys and no default in full", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([aiderTwoKeysRow])));
 

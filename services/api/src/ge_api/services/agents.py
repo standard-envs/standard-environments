@@ -1021,6 +1021,7 @@ async def list_agent_roster(
                     if harness_versions_enabled and include_models
                     else None
                 ),
+                release_pinnable=harness_release(definition.name) is not None,
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 **_compaction_facts(definition.name),
                 reason=reason,
