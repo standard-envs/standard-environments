@@ -3,13 +3,13 @@
 `live_leaderboard_built()` found a cleared mark's owner only in the four stored-page
 tables, so a dataset with no saved group sent nothing when its header built.
 
-Revises: 3c5e91a7d2b4
+Revises: e59b6c2a174d
 """
 
 from alembic import op
 
 revision = "9d947f4c332d"
-down_revision = "3c5e91a7d2b4"
+down_revision = "e59b6c2a174d"
 branch_labels = None
 depends_on = None
 
