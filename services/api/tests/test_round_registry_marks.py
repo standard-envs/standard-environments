@@ -1,0 +1,371 @@
+"""The round registry sweeps only the datasets a change marked."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_dataset_reads_api import (
+    _complete_round,
+    _digest,
+    _publication,
+    _run,
+    _score,
+    two_publications,  # noqa: F401  (fixture)
+)
+from test_leaderboard_versions import (
+    _complete_round as _complete_tasks,
+)
+from test_leaderboard_versions import (
+    _first_alpha_tasks,
+    _republish,
+)
+
+from ge_api.db.tables import (
+    CompletedRound,
+    JobSubmission,
+    RoundRegistryMark,
+    ScoreRefreshQueue,
+    Task,
+    TaskRunReturn,
+    Trial,
+)
+from ge_api.services import completed_rounds as completed_rounds_service
+from ge_api.services.completed_rounds import register_completed_rounds
+from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.score_projection import project_queued
+from ge_api.testing import drain_score_queue, worker_sessions
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+FINISHED = datetime(2026, 9, 20, tzinfo=UTC)
+
+
+async def _sweep(session: AsyncSession) -> int:
+    """Project queued families, as the worker does, then run the round sweep."""
+    await drain_score_queue(session)
+    return await register_completed_rounds(session)
+
+
+async def _marked(session: AsyncSession) -> list[UUID]:
+    """The datasets that hold a mark, in id order."""
+    return list(
+        await session.scalars(
+            sa.select(RoundRegistryMark.dataset_id)
+            .distinct()
+            .order_by(RoundRegistryMark.dataset_id)
+        )
+    )
+
+
+async def _fork_of(session: AsyncSession, parent: Task) -> Task:
+    """A private fork of *parent*, with its runs returned to *parent*'s family."""
+    fork = Task(
+        org="fork-org",
+        name=f"{parent.name}-fork",
+        version=1,
+        digest=_digest(f"{parent.digest}-fork"),
+        archive_digest=_digest(f"{parent.digest}-fork-a"),
+        contributor_id=parent.contributor_id,
+        title=parent.title,
+        domain=parent.domain,
+        state=parent.state,
+        provenance=parent.provenance,
+    )
+    fork.visibility = TaskVisibility.PRIVATE
+    session.add(fork)
+    await session.flush()
+    session.add(
+        TaskRunReturn(
+            fork_task_id=fork.task_id,
+            parent_task_id=parent.task_id,
+            fork_digest=fork.digest,
+            parent_org=parent.org,
+            parent_name=parent.name,
+            parent_version=parent.version,
+        )
+    )
+    await session.flush()
+    return fork
+
+
+async def test_a_sweep_with_no_marks_reads_no_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """Once the marks are consumed a sweep registers nothing and reads no round: its
+    only trials read is the re-key's."""
+    await _complete_round(
+        session, two_publications["alpha"], seed="idle", finished_at=FINISHED
+    )
+    assert await _sweep(session) == 1
+    assert await _marked(session) == []
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture_sql(
+        _connection: Any,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _executemany: Any,
+    ) -> None:
+        """Keep each statement the sweep sends."""
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture_sql)
+    try:
+        assert await register_completed_rounds(session) == 0
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture_sql)
+
+    assert statements
+    assert not [
+        sql
+        for sql in statements
+        if re.search(r"scoped_trials|completed_rounds|eligible", sql)
+    ]
+    # The one-day re-key is the sweep's own trials read, and the only one left.
+    assert all(
+        "evaluation_config_digest" in sql
+        for sql in statements
+        if re.search(r"\btrials\b", sql)
+    )
+
+
+async def test_a_sweep_with_no_marks_still_rekeys_a_stale_digest(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The re-key runs on every sweep: a trial that marked no dataset, as a campaign's
+    outside every dataset does, still moves to the key its document gives."""
+    [task, *_] = await _first_alpha_tasks(session, two_publications["alpha"])
+    trial = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="unmarked",
+        config_version="1.0.0",
+        finished_at=datetime.now(UTC),
+    )
+    assert trial.evaluation_config is not None
+    expected = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest != expected
+    assert await _marked(session) == []
+
+    assert await register_completed_rounds(session) == 0
+
+    await session.refresh(trial)
+    assert trial.evaluation_config_digest == expected
+
+
+async def test_a_graded_trial_marks_its_dataset_and_registers_its_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The drain marks the datasets of the family it projected, and only those."""
+    alpha = two_publications["alpha"]
+    await _complete_round(session, alpha, seed="graded", finished_at=FINISHED)
+    await drain_score_queue(session)
+
+    assert await _marked(session) == [alpha]
+    assert await register_completed_rounds(session) == 1
+
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert (stored.dataset_id, len(stored.member_trial_ids)) == (alpha, 3)
+    assert await _marked(session) == []
+
+
+async def test_a_dataset_published_over_graded_runs_registers_its_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A dataset whose members queue their families is marked by that drain."""
+    old = await _first_alpha_tasks(session, two_publications["alpha"])
+    await _complete_tasks(session, old)
+    assert await _sweep(session) == 1
+    assert await _marked(session) == []
+
+    new, _ = await _republish(session, two_publications["alpha"], changed=2)
+
+    assert await _sweep(session) >= 1
+    registered = await session.scalars(
+        sa.select(CompletedRound).where(CompletedRound.dataset_id == new)
+    )
+    assert len(registered.all()) == 1
+
+
+async def test_a_purged_member_marks_its_dataset_and_ends_the_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A run purged after the sweep queues its family, so the next sweep sees it."""
+    alpha = two_publications["alpha"]
+    trials = await _complete_round(session, alpha, seed="purge", finished_at=FINISHED)
+    assert await _sweep(session) == 1
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == trials[0].job_id)
+        .values(purged_at=datetime(2026, 10, 1, tzinfo=UTC))
+    )
+
+    assert await _sweep(session) == 1
+
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert stored.incomplete_since is not None
+
+
+async def test_a_task_made_private_marks_its_dataset_and_ends_the_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A member task made private after the sweep queues its family, so the next drain
+    marks the dataset and the sweep ends the round that task no longer fills."""
+    alpha = two_publications["alpha"]
+    trials = await _complete_round(session, alpha, seed="private", finished_at=FINISHED)
+    assert await _sweep(session) == 1
+    assert await _marked(session) == []
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == trials[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+
+    await drain_score_queue(session)
+    assert await _marked(session) == [alpha]
+    assert await register_completed_rounds(session) == 1
+
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert stored.incomplete_since is not None
+
+
+async def test_a_trial_made_owner_only_marks_its_dataset_and_ends_the_round(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A trial made owner-only after the sweep queues its family, so the next drain
+    marks the dataset and the sweep ends the round that trial filled."""
+    alpha = two_publications["alpha"]
+    trials = await _complete_round(session, alpha, seed="owner", finished_at=FINISHED)
+    assert await _sweep(session) == 1
+    assert await _marked(session) == []
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trials[0].trial_id)
+        .values(owner_only=True)
+    )
+
+    await drain_score_queue(session)
+    assert await _marked(session) == [alpha]
+    assert await register_completed_rounds(session) == 1
+
+    [stored] = (await session.scalars(sa.select(CompletedRound))).all()
+    assert stored.incomplete_since is not None
+
+
+async def test_a_returned_forks_trial_marks_the_dataset_of_its_parent(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A fork's runs count in its parent's family, so its drain marks that dataset."""
+    alpha = two_publications["alpha"]
+    [parent, *_] = await _first_alpha_tasks(session, alpha)
+    fork = await _fork_of(session, parent)
+    job = await _run(session, fork, status=RunStatus.SUCCEEDED)
+    await _score(
+        session, job, fork, seed="fork", config_version="1.0.0", finished_at=FINISHED
+    )
+
+    await drain_score_queue(session)
+
+    assert await _marked(session) == [alpha]
+
+
+async def test_a_mark_that_lands_during_a_sweep_survives_it(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+    monkeypatch,
+) -> None:
+    """The sweep deletes the marks it read, so one written meanwhile waits its turn."""
+    alpha = two_publications["alpha"]
+    await _complete_round(session, alpha, seed="late", finished_at=FINISHED)
+    await drain_score_queue(session)
+    original = completed_rounds_service._register_dataset
+
+    async def marks_again(session, dataset_id, task_count):  # noqa: ANN001, ANN202
+        """Register the dataset, then mark it as a concurrent drain would."""
+        changed = await original(session, dataset_id, task_count)
+        session.add(RoundRegistryMark(dataset_id=dataset_id))
+        await session.flush()
+        return changed
+
+    monkeypatch.setattr(completed_rounds_service, "_register_dataset", marks_again)
+    assert await register_completed_rounds(session) == 1
+
+    assert await _marked(session) == [alpha]
+    monkeypatch.setattr(completed_rounds_service, "_register_dataset", original)
+    assert await register_completed_rounds(session) == 0
+    assert await _marked(session) == []
+
+
+async def test_a_failing_dataset_keeps_its_marks_while_the_others_register(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+    monkeypatch,
+) -> None:
+    """A dataset that fails keeps its marks for the next sweep, which still raises."""
+    first, second = sorted(two_publications.values())
+    await _complete_round(session, first, seed="fails", finished_at=FINISHED)
+    await _complete_round(session, second, seed="kept", finished_at=FINISHED)
+    await session.commit()
+    await drain_score_queue(session)
+    await session.commit()
+    original = completed_rounds_service._register_dataset
+
+    async def failing(session, dataset_id, task_count):  # noqa: ANN001, ANN202
+        """Fail the first dataset the sweep reaches."""
+        if dataset_id == first:
+            raise RuntimeError("dataset failed")
+        return await original(session, dataset_id, task_count)
+
+    monkeypatch.setattr(completed_rounds_service, "_register_dataset", failing)
+    with pytest.raises(RuntimeError, match="1 dataset"):
+        await register_completed_rounds(session)
+
+    assert await _marked(session) == [first]
+    stored = (await session.scalars(sa.select(CompletedRound))).all()
+    assert [row.dataset_id for row in stored] == [second]
+
+
+async def test_the_marks_of_a_dataset_with_no_tasks_are_dropped(
+    session,
+    users,
+) -> None:
+    """A dataset with nothing pinned has no rounds, so its marks must not stay."""
+    empty = await _publication(session, name="empty", seed="e", task_count=0)
+    session.add(RoundRegistryMark(dataset_id=empty))
+    await session.flush()
+
+    assert await register_completed_rounds(session) == 0
+
+    assert await _marked(session) == []
+
+
+async def test_the_start_pass_marks_every_dataset(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The worker's start pass recovers a change an older process marked nothing for."""
+    # That older process dequeued its families, so no drain is left to write a mark.
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await _marked(session) == []
+
+    await project_queued(worker_sessions(session))
+
+    assert set(await _marked(session)) == set(two_publications.values())

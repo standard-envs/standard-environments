@@ -155,7 +155,9 @@ the boards it feeds stale, and a rebuild runs later, once per board owner, asked
 the commit (see "Marks and the rebuild"). The writers:
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
-  marks its boards (`mark_family_boards`) unless the change cannot reach one. After its loop
+  marks its boards (`mark_family_boards`) unless the change cannot reach one, and in the
+  family's savepoint marks the datasets pinning it for the round registry
+  (`round_registry_marks`, see run-outcome-classification.md). After its loop
   it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, passing the
   families of its family-wide rows so a task change's carried tiles follow too (2026-11-24).
   A campaign failure leaves the scores and marks written, and its `campaign_follow_asks` row
@@ -275,7 +277,8 @@ the commit (see "Marks and the rebuild"). The writers:
   trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
   so across several families it waits for the drain, which marks its boards there; until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass) project queued families and mark the same way. Both first drop, in one
+  start-up pass, which marks every dataset with tasks once for the round registry after its families)
+  project queued families and mark the same way. Both first drop, in one
   pass over the whole queue, the rows of every family with only family-wide rows and no
   trial, Harbor job or stored trial or job outcome.
   `skip_unscored` checks under each family's projection lock. It marks a new benchmark's

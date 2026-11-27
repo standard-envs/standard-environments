@@ -1935,6 +1935,17 @@ running is left out of the plan, and a plan with nothing else is refused (2026-1
 Completed rounds have stored ids (2026-10-08). The worker's `round-registry` sweep
 runs every five minutes and reads rounds from the same eligible-trial query
 (`eligible_round_trials`), so the registry and the page agree on every round. It
+registers only the datasets that hold a row in `round_registry_marks` (2026-11-27); a
+sweep with no marks runs the one-day re-key and nothing else. The score drain writes the marks: for each family
+it projects, in the same savepoint as the projection and the queue delete, it marks every
+dataset that pins a task of the family or the parent a returned fork in it counts on, so
+a graded, regraded, retried or purged run, a task visibility or state change, an
+`owner_only` flip and a member added to a dataset (each queues its family by trigger)
+reach the registry. The worker's start pass marks every dataset with tasks once (marks of workers
+starting together coalesce, so a restart costs one pass), and the migration seeded one
+mark per dataset with tasks. The sweep deletes exactly the mark ids it read after each
+dataset's commit, so a mark written meanwhile waits for the next sweep, a dataset that
+fails keeps its marks, and marks of a dataset with no tasks are dropped. It
 records each complete round in `completed_rounds` under its position (dataset,
 configuration digest, round pool, round number) with its member trial ids and their
 digest. The id never changes: recomputation that changes the members replaces them

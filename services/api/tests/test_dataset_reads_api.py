@@ -64,6 +64,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.completed_rounds import (
+    mark_every_round_registry,
     membership_digest,
     register_completed_rounds,
 )
@@ -2093,6 +2094,8 @@ async def test_one_datasets_failure_does_not_stop_the_others(
     await _complete_round(
         session, second, seed="kept", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
+    # The sweep visits only marked datasets; `first` has no graded trial to mark it.
+    await mark_every_round_registry(session)
     await session.commit()
     original = completed_rounds_service._register_dataset
 
@@ -2122,6 +2125,8 @@ async def test_a_dataset_is_locked_before_its_rounds_are_read(
         finished_at=datetime(2026, 9, 20, tzinfo=UTC),
     )
     await drain_score_queue(session)
+    # Both datasets are marked, so the sweep locks and reads each of them.
+    await mark_every_round_registry(session)
     statements: list[str] = []
     connection = (await session.connection()).sync_connection
 

@@ -1303,12 +1303,16 @@ async def _project_and_mark(
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.completed_rounds import mark_round_registry
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(tally.laps, "projection"):
         digests = await project_changes(
             session, [(org, name, row.job_id) for row in rows]
         )
+    # The mark commits with the projection and the dequeue, so a family never leaves the
+    # queue without its datasets marked for the round registry's next sweep.
+    await mark_round_registry(session, org, name)
     _note_projection(session.sync_session, tally.line)
     owners: list[tuple[str, UUID]] = []
     causes: dict[tuple[str, UUID], set[str]] = {}
@@ -1694,6 +1698,15 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)
+    # Every dataset with tasks is marked once for the round registry: a change an older
+    # process wrote queued its family but marked no dataset, and this pass recovers it.
+    # Review: "each restart re-registers every dataset" was shown invalid: marks of
+    # workers starting together coalesce into one pass, replacing twelve passes an hour.
+    from ge_api.services.completed_rounds import mark_every_round_registry
+
+    async with sessions() as session:
+        await mark_every_round_registry(session)
+        await session.commit()
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (

@@ -1,0 +1,112 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:09.382656Z"
+  kind: reread
+  status: unknown
+  method: "Read the 'A run is scored' bullet and the sentence on drain_queued and project_queued (the start-up pass) against score_projection._project_and_mark (mark_round_registry called after project_changes, inside the family's savepoint, before the dequeue) and score_projection._project_queued (mark_every_round_registry at its head, before backfill_stored_inputs). The rest of the note was not read."
+  details: "The score drain's per-family step also marks the datasets pinning the family for the round registry, and the start-up pass first marks every dataset once.\nRetraction: Retracts the 00:50:09 stamp: it described mark_every_round_registry at the head of _project_queued, before backfill_stored_inputs, and f3af31c751 moved it to just after _project_families.\nRetracted: the stamp said the start-up pass first marks every dataset; it marks them after the families it projects."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:10.240559Z"
+  kind: reread
+  status: unknown
+  method: "Read the re-key sentence (the old worker keeps ingesting until the deploy lands) and the 'Completed rounds have stored ids' paragraph against completed_rounds.register_completed_rounds, mark_round_registry, mark_every_round_registry and _rekey_recent_trials, the migration 20261127_round_registry_marks.py and test_round_registry_marks.py. The eligible_round_trials sentence naming the round-registry sweep was re-read and stays true. The rest of the note was not read."
+  details: "The sweep registers only datasets that hold a round_registry_marks row, the score drain and the start pass write the marks, the sweep deletes the mark ids it read, and the one-day re-key runs only on a sweep that has marks, still over every task.\nRetraction: Retracted: the stamp said the re-key runs only on a sweep that has marks; the sweep re-keys on every sweep again."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:11.111176Z"
+  kind: reread
+  status: unknown
+  method: "Read the register_completed_rounds housekeeping-line field list and the round-registry registry-row sentence against completed_rounds.register_completed_rounds and pass_timing (a count that was not counted prints 0, and a sweep with no marks laps only 'datasets'). The rest of the note was not read."
+  details: "The datasets count and datasets_ms now cover the marked datasets, a sweep with no marks logs 0 counts, and the round-registry row registers the datasets a change marked.\nRetraction: Retracted: the stamp said a sweep with no marks logs 0 counts; trials is the re-key's count on every sweep."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:11.989023Z"
+  kind: reread
+  status: pass
+  method: "Read the round-registry mention in the Temporal housekeeping paragraph and the score-projection sentence naming the round-registry sweep against completed_rounds.py, score_projection._project_and_mark, 20261027_public_analyze_boards.py (the tasks triggers watch visibility and state, the trials triggers owner_only), and the writers of harbor_job_config owner_only and draft_revision_runs traced in .notes/plans/sonnet-round-registry-marks.md. The rest of the note was not read."
+  details: "The stale sentence saying visibility inputs queue no family is replaced: the tasks and trials triggers queue task publicity, state and owner_only, a job's owner_only is set before its first trial, and a draft's runs leave a round through purged_at."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:19.511813Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed. Searched campaigns.md for round-registry, round_registry, register_completed_rounds, completed_rounds, CompletedRound, project_queued and score drain wording; found no round-registry term. The note was not read in full."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:20.912274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed. Searched the survey for round-registry, round_registry, register_completed_rounds, completed_rounds, CompletedRound and re-key; found none. The note was not read in full."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:22.139749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because temporal-orchestration.md changed. Searched capacity-model.md for round-registry, round_registry, register_completed_rounds, completed_rounds and housekeeping lap fields; found none. The note was not read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:23.174939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because db/tables/__init__.py changed (it exports the new RoundRegistryMark). Searched for round-registry, round_registry, completed_rounds, CompletedRound and tables/__init__; the one match is the governed-source list at line 12. The note was not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:24.158194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because db/tables/__init__.py changed (it exports the new RoundRegistryMark). Searched for round-registry, round_registry, register_completed_rounds, completed_rounds, CompletedRound, re-key and tables/__init__; the matches are the governed-source list and older attestation history lines about Org and OrgMember. The note was not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:25.091117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because db/tables/__init__.py changed (it exports the new RoundRegistryMark). Searched for round-registry, round_registry, completed_rounds, CompletedRound and tables/__init__; the one match is the file list at line 254. The note was not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:50:25.974249Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because db/tables/__init__.py changed (it exports the new RoundRegistryMark). Searched for round-registry, round_registry, completed_rounds, CompletedRound, re-key and tables/__init__; the matches are the governed-source list at line 113 and an unrelated login-entry re-key sentence at line 222. The note was not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:54:38.238871Z"
+  kind: reread
+  status: pass
+  method: "Read the re-key sentence (an old worker keeps ingesting until the deploy lands) and the 'Completed rounds have stored ids' paragraph against completed_rounds.register_completed_rounds (the re-key runs first on every sweep, then the marks are read, a sweep with none returns 0), mark_round_registry, mark_every_round_registry and _rekey_recent_trials, the migration 20261127_round_registry_marks.py and test_round_registry_marks.py. The eligible_round_trials sentence naming the round-registry sweep was re-read and stays true. The rest of the note was not read."
+  details: "The sweep registers only datasets that hold a round_registry_marks row, the score drain and the start pass write the marks, the sweep deletes the mark ids it read, a restart costs one registration pass, and the one-day re-key still runs on every sweep, over every task."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T00:54:39.102059Z"
+  kind: reread
+  status: pass
+  method: "Read the register_completed_rounds housekeeping-line field list and the round-registry registry-row sentence against completed_rounds.register_completed_rounds and pass_timing (the re-key laps first and counts trials on every sweep; a sweep with no marks lays only the re-key and datasets laps, with datasets and rounds counting 0). The rest of the note was not read."
+  details: "trials counts the re-key's rows on every sweep, datasets counts the marked datasets registered and rounds the complete rounds checked, both 0 on a sweep with no marks, and the round-registry row registers the datasets a change marked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T02:11:25.200624Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on drain_queued and project_queued (the start-up pass) against score_projection._project_queued, where _project_families runs first and mark_every_round_registry follows it (lines 1700-1712), and against score_projection._project_and_mark, which marks after project_changes inside the family's savepoint. The rest of the note was not read."
+  details: "The start-up pass marks every dataset once for the round registry after it has projected its queued families, not before."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T04:52:16.396478Z"
+  kind: reread
+  status: pass
+  method: "Re-read the register_completed_rounds field list after the rebase onto main (the #2860 sweep_batch_status line now sits above it) against every pass_lap and pass_count in completed_rounds.register_completed_rounds: laps rekey, datasets, commit, lock, rounds, stored, apply, flush and counts datasets, trials, rounds all appear in the note. Did not re-read main's sweep_batch_status or reconcile_remote_lanes lines against schedules.py."
+  details: "The rebase kept main's sweep_batch_status text and this PR's register_completed_rounds text side by side; no wording of either line changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T05:19:29.995864Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in each note against completed_rounds.mark_every_round_registry (it inserts SELECT DISTINCT CanonicalDatasetTask.dataset_id, so a dataset with no tasks gets no mark) and, for the run-outcome-classification sentence on the migration seed, against migration 3c5e91a7d2b4 (INSERT INTO round_registry_marks SELECT DISTINCT dataset_id FROM canonical_dataset_tasks). Did not re-read the rest of either note; the rest of each is unchanged by this edit."
+  details: "The start pass and the migration seed mark every dataset with tasks, not every dataset; both notes now say so."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks"
+  at: "2026-11-27T05:19:29.995864Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in each note against completed_rounds.mark_every_round_registry (it inserts SELECT DISTINCT CanonicalDatasetTask.dataset_id, so a dataset with no tasks gets no mark) and, for the run-outcome-classification sentence on the migration seed, against migration 3c5e91a7d2b4 (INSERT INTO round_registry_marks SELECT DISTINCT dataset_id FROM canonical_dataset_tasks). Did not re-read the rest of either note; the rest of each is unchanged by this edit."
+  details: "The start pass and the migration seed mark every dataset with tasks, not every dataset; both notes now say so."

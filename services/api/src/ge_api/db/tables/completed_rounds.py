@@ -58,3 +58,16 @@ class CompletedRound(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
     )
+
+
+class RoundRegistryMark(Base):
+    """A dataset marked for the registry's next sweep; insert-only, so drains never wait
+    on a row, and no foreign key, so a deleted dataset's marks just drop."""
+
+    __tablename__ = "round_registry_marks"
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    marked_at: Mapped[datetime] = created_at()
