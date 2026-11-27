@@ -504,7 +504,10 @@ file tree and viewer (`AnalysisReport` in `analysis-report.tsx`, shared by both)
 no file until it is expanded, then opens on the results table (the sheet already shows the
 master summary; on the full report page the summary is its entry), and a link in the master analysis or a task report to a
 retained report file (`results.csv`, a section or a task) opens that file there instead
-of navigating (`useCitations`, resolved from the citing file's own path). Metrics cards and charts are `.paper` too: white in both themes, inside a mat
+of navigating (`useCitations`, resolved from the citing file's own path). In Model groups,
+the benchmark's SE Analyze workspace keeps that panel's expansion and file selection for
+the same row, evidence and report when it rereads a renamed sibling.
+Metrics cards and charts are `.paper` too: white in both themes, inside a mat
 one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
 (aqua, teal, light green, rose, peach, violet, amber), chosen to stay distinct under
 deuteranopia; green and red still mark pass and fail. A pick holds until SE Analyze is

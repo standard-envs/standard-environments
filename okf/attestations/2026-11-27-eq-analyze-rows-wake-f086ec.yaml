@@ -46,3 +46,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the live-events dependency and seed guide references. The Analyze rows subscription is outside guide publication, whose sections were not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-27T23:45:29.389550Z"
+  kind: reread
+  status: pass
+  method: "Read the Model report selection and files sections against BenchmarkAnalyze's row and evidence scope, the Building transition, and GEAnalysisResults' controlled file panel."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/agent4"
+  at: "2026-11-27T23:45:29.389550Z"
+  kind: reread
+  status: pass
+  method: "Read the Model report selection and files sections against BenchmarkAnalyze's row and evidence scope, the Building transition, and GEAnalysisResults' controlled file panel."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T23:45:31.034047Z"
+  kind: reread
+  status: pass
+  method: "Read the seeded Analyze guide's report paragraph and the database-free content assertion against the Model dismissal and file selection rules."

@@ -1058,8 +1058,10 @@ query key, and under Model groups draws the setup's board with its own lineup
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. An open SE Analyze
-report follows its row in the viewer's setup across edits to other groups. A settled page
-that omits the viewed row dismisses the report. Task QA's handoff
+report follows its row in the viewer's setup across edits to other groups. Its report
+files stay selected across a sibling edit and resume after a Building page only for the
+same row, trial evidence and report. A settled page that omits the viewed row dismisses
+the report. Task QA's handoff
 names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,

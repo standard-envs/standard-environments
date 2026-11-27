@@ -6,6 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import { fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
@@ -571,6 +572,74 @@ it("keeps the viewed Model row report open when another group is renamed", /** T
   await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   expect(screen.queryByRole("heading", { name: "Late window" }), "ANALYZE_MODEL_ROWS_REPORT_RETAINED").not.toBeNull();
   expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", reportHref);
+});
+
+/** Serve a report whose files panel opens on results, with Summary available separately. */
+function serveModelReportFiles() {
+  const details = vi.mocked(fetchAnalysis);
+  const files = vi.mocked(fetchAnalysisFile);
+  const readDetail = details.getMockImplementation()!;
+  const readFile = files.getMockImplementation()!;
+  details.mockImplementation(/** Add a real-format results file to the saved report. */ async (...args) => {
+    const detail = await readDetail(...args);
+    return { ...detail, files: [...detail.files, { path: "results.csv", directory: false, sizeBytes: 0, digest: null, mode: null }] };
+  });
+  files.mockImplementation(/** Return each file in its stored format. */ async (id, path, signal) => {
+    const entry = await readFile(id, path, signal);
+    return path === "results.csv" ? { ...entry, content: "task_name,passed,error_type\ntask-a,True,\n" } : entry;
+  });
+  onTestFinished(/** Restore the shared Analyze fixtures. */ () => {
+    details.mockImplementation(readDetail);
+    files.mockImplementation(readFile);
+  });
+}
+
+/** Open the report's Summary through the files panel instead of its default results file. */
+async function openModelReportFile() {
+  serveModelReportFiles();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  const href = await openLateModelReport();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /Report files/ }));
+  const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+  expect(within(nav).getByRole("button", { name: "Results table" })).toHaveAttribute("aria-current", "page");
+  await user.click(within(nav).getByRole("button", { name: "Summary" }));
+  expect(within(nav).getByRole("button", { name: "Summary" })).toHaveAttribute("aria-current", "page");
+  return href;
+}
+
+it.each(["settled", "building"] as const)("retains the selected report file through a %s sibling rename", /** Preserve the file and expansion when the same evidence returns. */ async (phase) => {
+  const { original, rename } = modelRowsResponses();
+  const href = await openModelReportFile();
+  if (phase === "building") {
+    rename(/** First read observes the definition mark. */ () => ({ ...original, items: [], total: 0, revision: "", building: true }));
+    await act(/** Deliver the definition before its rebuild. */ async () => emitChange([RECIPIENT_DEFINITION]));
+    expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Analysis files" })).not.toBeInTheDocument();
+  }
+  rename();
+  await act(/** Deliver the final page for the rename. */ async () => emitChange([phase === "building" ? `leaderboard:${FIRST}` : RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  expect(await screen.findByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", href);
+  expect(screen.getByRole("button", { name: /Report files/ }).getAttribute("aria-expanded"), "ANALYZE_MODEL_REPORT_FILES_RETAINED").toBe("true");
+  const nav = screen.getByRole("navigation", { name: "Analysis files" });
+  expect(within(nav).getByRole("button", { name: "Summary" })).toHaveAttribute("aria-current", "page");
+});
+
+it("resets the report file panel when the viewed Model row's evidence changes", /** Same report id alone cannot retain files for a changed evidence scope. */ async () => {
+  const { original, rename } = modelRowsResponses();
+  await openModelReportFile();
+  const [early, late] = original.items;
+  rename(/** The viewed row now names a smaller trial set. */ () => ({
+    ...original, revision: "sha256:different-evidence", items: [
+      { ...early, model_group_name: RENAMED_MODEL },
+      { ...late, evidence: late.evidence.slice(1) },
+    ],
+  }));
+  await act(/** Deliver the changed evidence page for this setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  await screen.findByRole("link", { name: "Open complete SE Analyze report" });
+  expect(screen.getByRole("button", { name: /Report files/ })).toHaveAttribute("aria-expanded", "false");
 });
 
 it("dismisses an open Model report when its group is removed from the settled page", /** Saving the group again requires opening its report again. */ async () => {

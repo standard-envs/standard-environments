@@ -138,24 +138,32 @@ function GroupAnalysis({ analysisId, path, initiallyOpen, paths, onOpen }: { ana
   </li>;
 }
 
+/** The expansion and file selected for an analysis. */
+export interface AnalysisFilePanelState {
+  readonly expanded: string | null;
+  readonly opened: (OpenedFile & { analysisId: string }) | null;
+}
+
 /** Read existing GE Analyze outputs without rerunning the analyst or altering the master report. */
-export function GEAnalysisResults({ analysisId, place }: { analysisId: string; place?: { index: number; total: number } }) {
+export function GEAnalysisResults({ analysisId, place, filePanel }: {
+  analysisId: string;
+  place?: { index: number; total: number };
+  filePanel?: { state?: AnalysisFilePanelState; onChange: (state: AnalysisFilePanelState) => void };
+}) {
   const client = useQueryClient();
   const { identity } = useIdentity();
   const [field, setField] = useState("error_type");
   const uid = useId();
-  // The open report file belongs to one analysis; another analysis opens on its summary.
-  const [opened, setOpened] = useState<OpenedFile & { analysisId: string } | null>(null);
-  // The panel reads no file until it is expanded or a citation opens it.
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [localFiles, setLocalFiles] = useState<AnalysisFilePanelState>({ opened: null, expanded: null });
+  const filesState = filePanel?.state ?? localFiles;
+  const setFilesState = filePanel?.onChange ?? setLocalFiles;
   const panel = useRef<HTMLElement>(null);
   /** Show *next* in the report files panel and bring the panel into view. */
   const open = (next: OpenedFile) => {
-    setOpened({ analysisId, ...next });
-    setExpanded(analysisId);
+    setFilesState({ opened: { analysisId, ...next }, expanded: analysisId });
     panel.current?.scrollIntoView({ block: "start" });
   };
-  const filesShown = expanded === analysisId;
+  const filesShown = filesState.expanded === analysisId;
   const query = useQuery({
     queryKey: ["ge-analysis-results", identity.userId, analysisId],
     queryFn: async ({ signal }) => {
@@ -238,10 +246,10 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
       <p className="border-t border-border pt-4 text-xs text-muted">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
     </article>
     <section ref={panel} aria-labelledby={`${uid}-files`} className="scroll-mt-24 space-y-3">
-      <h4 id={`${uid}-files`}><button type="button" aria-expanded={filesShown} onClick={() => setExpanded(filesShown ? null : analysisId)} className="text-base font-semibold text-text hover:text-accent">
+      <h4 id={`${uid}-files`}><button type="button" aria-expanded={filesShown} onClick={/** Toggle this report's files without changing the selected file. */ () => setFilesState({ ...filesState, expanded: filesShown ? null : analysisId })} className="text-base font-semibold text-text hover:text-accent">
         {filesShown ? "▾" : "▸"} Report files <span className="font-normal text-muted">· summary, results table and every section and task report</span>
       </button></h4>
-      {filesShown ? <AnalysisReport analysisId={analysisId} detail={detail} opened={opened?.analysisId === analysisId ? opened : panelStart} onOpen={open} /> : null}
+      {filesShown ? <AnalysisReport analysisId={analysisId} detail={detail} opened={filesState.opened?.analysisId === analysisId ? filesState.opened : panelStart} onOpen={open} /> : null}
     </section>
   </div>;
 }

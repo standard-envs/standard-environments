@@ -1,12 +1,12 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { GEAnalysisResults } from "@/components/ge-analysis-results";
+import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
@@ -342,14 +342,25 @@ function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { ana
 }
 
 /** Render completed GE Analyze findings alongside pending and failed report states. */
-function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen, onDeleted }: WorkspaceProps & {
+function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen, onDeleted, retainModelFiles }: WorkspaceProps & {
   hasPrompts: boolean;
   openRecommendations: (analysisId: string) => void;
   pick: (runId: string, id: string) => void;
   listsOpen: ReadonlySet<string>;
   setListOpen: (id: string, open: boolean) => void;
   onDeleted: (ids: readonly string[]) => void;
+  retainModelFiles: boolean;
 }) {
+  const [savedFiles, setSavedFiles] = useState<{ key: string; state: AnalysisFilePanelState } | null>(null);
+  const modelRow = retainModelFiles ? chosen[0] : undefined;
+  const readyReport = modelRow ? reports[0]?.data?.ready : undefined;
+  const filesKey = modelRow && readyReport ? hashKey([modelRow.id, modelRow.target, modelRow.trialIds, readyReport.analysisId]) : null;
+  // A Building page can hide the viewer before it learns which report is current.
+  if (filesKey && savedFiles && savedFiles.key !== filesKey) setSavedFiles(null);
+  const filePanel = filesKey ? {
+    state: savedFiles?.key === filesKey ? savedFiles.state : undefined,
+    onChange: /** Save only this report's panel and file selection. */ (state: AnalysisFilePanelState) => setSavedFiles({ key: filesKey, state }),
+  } : undefined;
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
     return <article key={c.id} className="space-y-4">
@@ -359,7 +370,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
       {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
-        <GEAnalysisResults analysisId={data.ready.analysisId} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
+        <GEAnalysisResults analysisId={data.ready.analysisId} filePanel={filePanel} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
       </> : !isPending && !error ? <p className="text-sm text-muted">No completed {ANALYZE_NAME} report yet. Use {SITE_SHORT_NAME} analyze to make one; metrics alone do not produce analyst findings.</p> : null}
     </article>;
   })}</div>;
@@ -873,6 +884,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
-    {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
+    {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace key={modelRows ? hashKey([viewKey, viewedId]) : undefined} retainModelFiles={modelRows} chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
 }
