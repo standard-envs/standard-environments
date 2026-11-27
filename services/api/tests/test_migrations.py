@@ -6883,6 +6883,8 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
             draft_id = uuid4()
             rev_a, rev_b = uuid4(), uuid4()
             draft_a_old, draft_a_new, draft_b = uuid4(), uuid4(), uuid4()
+            task_rec_1, task_rec_2 = uuid4(), uuid4()
+            draft_term_1, draft_term_2 = uuid4(), uuid4()
             user_id = f"mig-user-{uuid4().hex[:8]}"
             digest = "sha256:" + "a" * 64
             with engine.begin() as conn:
@@ -6938,20 +6940,87 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                             "u": user_id,
                         },
                     )
-                for job_id, subj_col, subj_id in (
-                    (older_job, "task_id", task_id),
-                    (newer_job, "task_id", task_id),
-                    (draft_a_old, "draft_revision_id", rev_a),
-                    (draft_a_new, "draft_revision_id", rev_a),
-                    (draft_b, "draft_revision_id", rev_b),
+                for job_id, subj_col, subj_id, status_val, ts, rec_at in (
+                    (
+                        older_job,
+                        "task_id",
+                        task_id,
+                        "pending",
+                        "2026-11-26T00:00:00Z",
+                        None,
+                    ),
+                    (
+                        newer_job,
+                        "task_id",
+                        task_id,
+                        "pending",
+                        "2026-11-26T01:00:00Z",
+                        None,
+                    ),
+                    (
+                        task_rec_1,
+                        "task_id",
+                        task_id,
+                        "succeeded",
+                        "2026-11-26T00:10:00Z",
+                        "2026-11-26T00:11:00Z",
+                    ),
+                    (
+                        task_rec_2,
+                        "task_id",
+                        task_id,
+                        "failed",
+                        "2026-11-26T00:20:00Z",
+                        "2026-11-26T00:21:00Z",
+                    ),
+                    (
+                        draft_a_old,
+                        "draft_revision_id",
+                        rev_a,
+                        "pending",
+                        "2026-11-26T00:00:00Z",
+                        None,
+                    ),
+                    (
+                        draft_a_new,
+                        "draft_revision_id",
+                        rev_a,
+                        "pending",
+                        "2026-11-26T01:00:00Z",
+                        None,
+                    ),
+                    (
+                        draft_b,
+                        "draft_revision_id",
+                        rev_b,
+                        "pending",
+                        "2026-11-26T00:30:00Z",
+                        None,
+                    ),
+                    (
+                        draft_term_1,
+                        "draft_revision_id",
+                        rev_a,
+                        "succeeded",
+                        "2026-11-26T00:15:00Z",
+                        None,
+                    ),
+                    (
+                        draft_term_2,
+                        "draft_revision_id",
+                        rev_a,
+                        "failed",
+                        "2026-11-26T00:25:00Z",
+                        None,
+                    ),
                 ):
                     conn.execute(
                         sa.text(
                             "INSERT INTO job_submissions (job_id, kind, submitted_by, "
                             "status, environment, harbor_job_config) VALUES "
-                            "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                            "(:j, 'validity_gate', :u, :st, 'docker', '{}')"
                         ),
-                        {"j": job_id, "u": user_id},
+                        {"j": job_id, "u": user_id, "st": status_val},
                     )
                     conn.execute(
                         sa.text(
@@ -6960,20 +7029,14 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                         ),
                         {"j": job_id, "s": subj_id, "d": digest},
                     )
-                for job_id, ts in (
-                    (older_job, "2026-11-26T00:00:00Z"),
-                    (newer_job, "2026-11-26T01:00:00Z"),
-                    (draft_a_old, "2026-11-26T00:00:00Z"),
-                    (draft_a_new, "2026-11-26T01:00:00Z"),
-                    (draft_b, "2026-11-26T00:30:00Z"),
-                ):
                     conn.execute(
                         sa.text(
                             "INSERT INTO harbor_check_runs "
-                            "(job_id, agent, model, harbor_version, created_at) "
-                            "VALUES (:j, 'claude-code', 'm', 'v', :ts)"
+                            "(job_id, agent, model, harbor_version, created_at, "
+                            "recorded_at) VALUES "
+                            "(:j, 'claude-code', 'm', 'v', :ts, :rec)"
                         ),
-                        {"j": job_id, "ts": ts},
+                        {"j": job_id, "ts": ts, "rec": rec_at},
                     )
             command.upgrade(config, "head")
             with engine.connect() as conn:
@@ -7026,6 +7089,22 @@ def test_harbor_check_run_active_backfill_deduplicates_unrecorded_live_rows(
                     draft_a_new: ("pending", False),
                     draft_b: ("pending", False),
                 }
+                hist = conn.execute(
+                    sa.text(
+                        "SELECT h.job_id, h.active, j.cancel_requested_at "
+                        "FROM harbor_check_runs h "
+                        "JOIN job_submissions j ON j.job_id = h.job_id "
+                        "WHERE h.job_id IN (:tr1, :tr2, :dt1, :dt2)"
+                    ),
+                    {
+                        "tr1": task_rec_1,
+                        "tr2": task_rec_2,
+                        "dt1": draft_term_1,
+                        "dt2": draft_term_2,
+                    },
+                ).all()
+                assert len(hist) == 4
+                assert all(not r[1] and r[2] is None for r in hist)
         finally:
             engine.dispose()
 
@@ -7372,7 +7451,7 @@ def test_harbor_check_run_populate_subject_trigger_fills_null_subject_for_old_po
                 ).scalar_one()
                 assert filled_task_id == task_id
 
-                with pytest.raises(sa.exc.IntegrityError):
+                with pytest.raises(sa.exc.IntegrityError), conn.begin_nested():
                     conn.execute(
                         sa.text(
                             "INSERT INTO harbor_check_runs "
@@ -7380,6 +7459,71 @@ def test_harbor_check_run_populate_subject_trigger_fills_null_subject_for_old_po
                             "VALUES (:j, 'claude-code', 'm', 'v', TRUE)"
                         ),
                         {"j": second_job},
+                    )
+
+                draft_id, rev_id = uuid4(), uuid4()
+                d_first, d_second = uuid4(), uuid4()
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO task_drafts (draft_id, contributor_id, org, "
+                        "name, current_revision_id) VALUES (:dr, :u, 'oldpod', :n, :r)"
+                    ),
+                    {
+                        "dr": draft_id,
+                        "u": user_id,
+                        "n": f"d-{uuid4().hex[:6]}",
+                        "r": rev_id,
+                    },
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO draft_revisions (revision_id, draft_id, "
+                        "sequence, manifest_digest, harbor_digest, created_by) "
+                        "VALUES (:r, :dr, 1, :d, :d, :u)"
+                    ),
+                    {"r": rev_id, "dr": draft_id, "d": digest, "u": user_id},
+                )
+                for jid in (d_first, d_second):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                            "status, environment, harbor_job_config) VALUES "
+                            "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                        ),
+                        {"j": jid, "u": user_id},
+                    )
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO validity_gate_runs "
+                            "(job_id, draft_revision_id, digest) VALUES (:j, :r, :d)"
+                        ),
+                        {"j": jid, "r": rev_id, "d": digest},
+                    )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version, active) "
+                        "VALUES (:j, 'claude-code', 'm', 'v', TRUE)"
+                    ),
+                    {"j": d_first},
+                )
+                filled = conn.execute(
+                    sa.text(
+                        "SELECT task_id, draft_revision_id "
+                        "FROM harbor_check_runs WHERE job_id = :j"
+                    ),
+                    {"j": d_first},
+                ).one()
+                assert (filled[0], filled[1]) == (None, rev_id)
+
+                with pytest.raises(sa.exc.IntegrityError):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO harbor_check_runs "
+                            "(job_id, agent, model, harbor_version, active) "
+                            "VALUES (:j, 'claude-code', 'm', 'v', TRUE)"
+                        ),
+                        {"j": d_second},
                     )
         finally:
             engine.dispose()
@@ -7412,5 +7556,32 @@ def test_harbor_sweep_cancelled_lookup_uses_partial_index(database_url: str) -> 
                     ).scalars()
                 )
                 assert "ix_harbor_check_sweeps_cancelled_current_job" in plan
+        finally:
+            engine.dispose()
+
+
+def test_harbor_check_runs_task_latest_index_upgrade_and_downgrade(
+    database_url: str,
+) -> None:
+    """Concurrent latest-run index builds validly and downgrades cleanly."""
+    with temporary_migrated_database(database_url, purpose="harbor-latest-ix") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        idx_sql = sa.text(
+            "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"
+        )
+        idx_name = {"name": "ix_harbor_check_runs_task_latest"}
+        try:
+            with engine.connect() as conn:
+                assert conn.execute(idx_sql, idx_name).scalar_one_or_none() is True
+            command.downgrade(config, "d4b7e2a19c03")
+            with engine.connect() as conn:
+                after_down = conn.execute(
+                    sa.text("SELECT to_regclass(:name)"), idx_name
+                ).scalar_one()
+                assert after_down is None
+            command.upgrade(config, "head")
+            with engine.connect() as conn:
+                assert conn.execute(idx_sql, idx_name).scalar_one() is True
         finally:
             engine.dispose()

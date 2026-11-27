@@ -51,6 +51,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.harbor_checks import (
     NO_PICK,
     HarborChecksAlreadyPassed,
+    HarborChecksNotAllowed,
     HarborChecksPickRefused,
     HarborChecksRefused,
     checker_of,
@@ -296,6 +297,16 @@ async def _judged(session: AsyncSession, services: Services, task: Task) -> bool
         return False
 
 
+def _can_run_task(principal: Principal) -> sa.ColumnElement[bool]:
+    """SQL predicate matching :func:`may_run_task` for conditional admission."""
+    if principal.is_admin:
+        return sa.true()
+    return sa.or_(
+        Task.contributor_id == principal.user_id,
+        Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+    )
+
+
 async def _enqueue(
     session: AsyncSession,
     services: Services,
@@ -370,28 +381,32 @@ async def _enqueue(
             )
     if not may_run_task(presser, task):
         raise _SweepStop(_MAY_NOT_RUN)
-    result = await enqueue_harbor_checks(
-        session,
-        _subject(task),
-        submitted_by=sweep.submitted_by,
-        pressed_by=sweep.pressed_by,
-        meter=services.meter,
-        environment=sweep.environment,
-        admit=admit,
-        pick=PluginPick(
-            sweep.agent,
-            sweep.model,
-            sweep.credential_id,
-            dict(sweep.agent_options or {}),
-            sweep.picked_model,
-        ),
-        estimated_usd=sweep.estimated_usd,
-        gateway_lifecycle=services.gateway_route_lifecycle,
-        registry=runtime.registry,
-        catalogs=runtime.catalogs,
-        judged=await _judged(session, services, task),
-        job_id=job_id,
-    )
+    try:
+        result = await enqueue_harbor_checks(
+            session,
+            _subject(task),
+            submitted_by=sweep.submitted_by,
+            pressed_by=sweep.pressed_by,
+            meter=services.meter,
+            environment=sweep.environment,
+            admit=admit,
+            pick=PluginPick(
+                sweep.agent,
+                sweep.model,
+                sweep.credential_id,
+                dict(sweep.agent_options or {}),
+                sweep.picked_model,
+            ),
+            estimated_usd=sweep.estimated_usd,
+            gateway_lifecycle=services.gateway_route_lifecycle,
+            registry=runtime.registry,
+            catalogs=runtime.catalogs,
+            judged=await _judged(session, services, task),
+            job_id=job_id,
+            task_guard=_can_run_task(presser),
+        )
+    except HarborChecksNotAllowed as exc:
+        raise _SweepStop(_MAY_NOT_RUN) from exc
     if not result.created and result.job.job_id != job_id:
         raise _HarborChecksRunningElsewhere(
             "another Harbor check is already running for this task"

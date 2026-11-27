@@ -1,0 +1,257 @@
+"""Revalidation of presser and separate payer accounts between Harbor sweep tasks."""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from harbor_check_sweep_test_support import (
+    _admin_pick,
+    _attach_members,
+    _jobs,
+    _patch_lane,
+)
+from run_groups_api_support import _benchmark, _digest
+from test_harbor_checks_api import _claude
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    HarborCheckRun,
+    HarborCheckSweep,
+    JobSubmission,
+    Task,
+    User,
+    ValidityGateRun,
+)
+from ge_api.services.harbor_check_sweeps import (
+    _MAY_NOT_RUN,
+    advance_harbor_check_sweep,
+    start_harbor_check_sweep,
+)
+from ge_api.services.harbor_checks import HarborChecksRefused, record_harbor_checks
+from ge_api.testing import allow_only_lanes, as_user
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+
+async def _start_failed_first_task(
+    client, session, users, api_app, monkeypatch, *, count: int
+) -> tuple[str, list, UUID]:
+    """Start an admin-picked sweep as ``admin`` paid by ``dev`` and fail task one."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, tasks = await _benchmark(session, count=count)
+    await _admin_pick(session, users["dev"])
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+    return started.json()["sweep_id"], tasks, first_job_id
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_reason"),
+    [
+        ("admin", "the presser's account is no longer active"),
+        ("dev", "the payer's account is no longer active"),
+    ],
+)
+async def test_deactivated_account_after_first_task_never_queues_second_task(
+    client, session, users, api_app, monkeypatch, target: str, expected_reason: str
+) -> None:
+    """Deactivating presser or separate payer after task one stops before task two."""
+    sweep_id, _tasks, first_job_id = await _start_failed_first_task(
+        client, session, users, api_app, monkeypatch, count=2
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == users[target]).values(is_active=False)
+    )
+
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, sweep_id)
+    assert sweep is not None and sweep.status == "stopped"
+    assert sweep.stop_reason == expected_reason
+    assert len(await _jobs(session)) == 1
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_reason"),
+    [
+        ("admin", "the presser's account is no longer active"),
+        ("dev", "the payer's account is no longer active"),
+    ],
+)
+async def test_raced_check_deactivated_account_stops_before_next_task(
+    client, session, users, api_app, monkeypatch, target: str, expected_reason: str
+) -> None:
+    """Deactivating presser or payer during a :922 race stops before queueing."""
+    sweep_id, tasks, first_job_id = await _start_failed_first_task(
+        client, session, users, api_app, monkeypatch, count=3
+    )
+
+    from ge_api.services import harbor_check_sweeps as sweep_svc
+
+    orig_enqueue = sweep_svc._enqueue
+    raced = {"done": False}
+
+    async def raced_enqueue(db, services, sweep, task, job_id, *, runtime, presser):
+        """Simulate a direct check racing task two while deactivating *target*."""
+        if task.task_id == tasks[1].task_id and not raced["done"]:
+            raced["done"] = True
+            await db.execute(
+                sa.update(User)
+                .where(User.user_id == users[target])
+                .values(is_active=False)
+            )
+            raise HarborChecksRefused("a direct check is already running")
+        return await orig_enqueue(
+            db, services, sweep, task, job_id, runtime=runtime, presser=presser
+        )
+
+    monkeypatch.setattr(sweep_svc, "_enqueue", raced_enqueue)
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert raced["done"]
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, sweep_id)
+    assert sweep is not None and sweep.status == "stopped"
+    assert sweep.stop_reason == expected_reason
+    assert len(await _jobs(session)) == 1
+
+
+async def test_raced_ownership_transfer_before_admission_write_stops_sweep(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Ownership transfer after may_run_task aborts admission write lock-free."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    allow_only_lanes(api_app, "gcpbatch")
+    services = api_app.state.services
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"xfer-owner-{uuid4().hex[:8]}"
+    new_owner = f"xfer-admin-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add_all(
+            [
+                User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Owner"),
+                User(user_id=new_owner, role=Role.ADMIN, display_name="NewOwner"),
+            ]
+        )
+        await seed.flush()
+        await _claude(seed, owner)
+        own_task = Task(
+            task_id=uuid4(),
+            org="xfer-bench",
+            name=f"own-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"xfer-own-{uuid4()}"),
+            archive_digest=_digest(f"xfer-own-bundle-{uuid4()}"),
+            contributor_id=owner,
+            title="Own Task",
+            domain="testing",
+            state="accepted",
+            visibility="listed",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        other_task = Task(
+            task_id=uuid4(),
+            org="xfer-bench",
+            name=f"other-{uuid4().hex[:6]}",
+            version=1,
+            digest=_digest(f"xfer-other-{uuid4()}"),
+            archive_digest=_digest(f"xfer-other-bundle-{uuid4()}"),
+            contributor_id=owner,
+            title="Other Task",
+            domain="testing",
+            state="accepted",
+            visibility="listed",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        bm = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="xfer-recheck",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([own_task, other_task, bm])
+        await _attach_members(seed, bm.benchmark_id, [own_task, other_task])
+        await seed.flush()
+
+    async def admit_with_transfer(selection, *, task, gateway=None, **_kwargs):
+        """Transfer task 2 ownership in a separate tx once inside admission."""
+        if task.task_id == other_task.task_id:
+            async with factory() as xfer, xfer.begin():
+                await xfer.execute(
+                    sa.update(Task)
+                    .where(Task.task_id == other_task.task_id)
+                    .values(contributor_id=new_owner)
+                )
+        return selection.provider, {"project_id": "p", "region": "r"}
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox", admit_with_transfer
+    )
+    from ge_api.services.harbor_check_sweeps import SweepSource
+
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+    async with factory() as s, s.begin():
+        sweep = await start_harbor_check_sweep(
+            s,
+            services,
+            principal,
+            source=SweepSource("custom", bm.benchmark_id),
+            tasks=[own_task, other_task],
+            estimated_usd=0.10,
+        )
+        sweep_id = sweep.sweep_id
+        first_job_id = sweep.current_job_id
+    assert first_job_id is not None
+
+    async with factory() as s, s.begin():
+        await record_harbor_checks(
+            s, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+        )
+        moved = await advance_harbor_check_sweep(s, services, first_job_id)
+    assert moved == 0
+
+    async with factory() as verify:
+        saved = await verify.get(HarborCheckSweep, sweep_id)
+        assert saved is not None and saved.status == "stopped"
+        assert saved.stop_reason == _MAY_NOT_RUN
+        jobs = list(await verify.scalars(sa.select(JobSubmission.job_id)))
+        assert jobs == [first_job_id]
+        other_runs = list(
+            await verify.scalars(
+                sa.select(HarborCheckRun.job_id).where(
+                    HarborCheckRun.task_id == other_task.task_id
+                )
+            )
+        )
+        other_gates = list(
+            await verify.scalars(
+                sa.select(ValidityGateRun.job_id).where(
+                    ValidityGateRun.task_id == other_task.task_id
+                )
+            )
+        )
+        assert other_runs == []
+        assert other_gates == []

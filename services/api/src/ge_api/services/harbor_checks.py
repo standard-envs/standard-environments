@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobSubmission,
     PluginSettings,
+    Task,
     UserCredential,
     UserPluginPick,
     ValidityGateRun,
@@ -134,6 +135,10 @@ class HarborChecksAlreadyPassed(HarborChecksRefused):
 
 class HarborChecksPickRefused(HarborChecksRefused):
     """A sweep-wide pick, gateway, or route refusal stops remaining tasks."""
+
+
+class HarborChecksNotAllowed(HarborChecksRefused):
+    """Presser run permission failed an unlocked admission write check."""
 
 
 def checks_lane(services: Services) -> str:
@@ -516,6 +521,7 @@ async def enqueue_harbor_checks(
     judged: bool = False,
     pressed_by: str,
     job_id: UUID | None = None,
+    task_guard: sa.ColumnElement[bool] | None = None,
 ) -> GateEnqueueResult:
     """Queue one run for a locked subject on the checker *pick*, run as *submitted_by*
     and pressed by *pressed_by*, who alone names a judge if they are the owner."""
@@ -692,18 +698,53 @@ async def enqueue_harbor_checks(
                 )
             )
             await session.flush()
-            session.add(
-                HarborCheckRun(
-                    job_id=job.job_id,
-                    task_id=subject.task_id,
-                    draft_revision_id=subject.draft_revision_id,
-                    active=True,
-                    agent=agent,
-                    model=model,
-                    harbor_version=HARBOR_PINNED_VERSION,
+            if subject.task_id is not None and task_guard is not None:
+                draft_expr = (
+                    sa.cast(sa.null(), sa.Uuid())
+                    if subject.draft_revision_id is None
+                    else sa.literal(subject.draft_revision_id, type_=sa.Uuid())
                 )
-            )
-            await session.flush()
+                inserted = await session.scalar(
+                    sa.insert(HarborCheckRun)
+                    .from_select(
+                        [
+                            HarborCheckRun.job_id,
+                            HarborCheckRun.task_id,
+                            HarborCheckRun.draft_revision_id,
+                            HarborCheckRun.active,
+                            HarborCheckRun.agent,
+                            HarborCheckRun.model,
+                            HarborCheckRun.harbor_version,
+                        ],
+                        sa.select(
+                            sa.literal(job.job_id, type_=sa.Uuid()),
+                            sa.literal(subject.task_id, type_=sa.Uuid()),
+                            draft_expr,
+                            sa.literal(True),
+                            sa.literal(agent),
+                            sa.literal(model),
+                            sa.literal(HARBOR_PINNED_VERSION),
+                        ).where(Task.task_id == subject.task_id, task_guard),
+                    )
+                    .returning(HarborCheckRun.job_id)
+                )
+                if inserted is None:
+                    raise HarborChecksNotAllowed(
+                        "only the task's author or an admin may run Harbor checks"
+                    )
+            else:
+                session.add(
+                    HarborCheckRun(
+                        job_id=job.job_id,
+                        task_id=subject.task_id,
+                        draft_revision_id=subject.draft_revision_id,
+                        active=True,
+                        agent=agent,
+                        model=model,
+                        harbor_version=HARBOR_PINNED_VERSION,
+                    )
+                )
+                await session.flush()
     except IntegrityError as exc:
         constraint = str(exc.orig)
         if (

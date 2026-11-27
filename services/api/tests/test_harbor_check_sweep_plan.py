@@ -96,7 +96,7 @@ async def _add_runs(
                     agent="claude-code",
                     model="anthropic/claude-sonnet-5-5",
                     harbor_version="1",
-                    passed=True,
+                    passed=False,
                     recorded_at=ts,
                     created_at=ts,
                 )
