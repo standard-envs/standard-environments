@@ -78,3 +78,48 @@
   status: pass
   method: "Read the org_refusal/org_refusals paragraph (line 64) and the membership list under it against orgs.py. The rest of the note was not re-read."
   details: "The org_refusals paragraph now says existence and membership are one statement each however many orgs a list spans, via member_orgs."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:16.854678Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 2850): read the Idempotent Atomic Commits bullet's new sentences against controlled_taxonomy.persist_controlled_taxonomy (render_nulls=True on the bulk run insert), task_taxonomy.resolve_taxonomies (one INSERT ... SELECT unnest for suggestions) and test_harbor_dataset_publish_statements.py (every other member a low_confidence_best_guess). The rest of the note was not re-read."
+  details: "Runs with and without a fallback_reason share one INSERT; suggestions go in as one unnest INSERT of any size."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:25.997555Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 2850): read the advisory-lock sentence (line 87) against orgs.lock_orgs (sorted, one lock_keys statement), orgs.org_refusals and ingest.ingest_dataset's lock_batch. The rest of the note was not re-read."
+  details: "Writers deciding for several orgs, org_refusals and each legacy import batch, take the org locks by name through orgs.lock_orgs."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:26.961725Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 2850): read the legacy-import sentence of the Locks bullet against ingest.ingest_dataset's lock_batch (lock_task_identities, then orgs.lock_orgs) and test_a_batch_takes_its_org_locks_in_name_order_before_any_task. The rest of the note was not re-read."
+  details: "Each legacy import batch locks its orgs by name after its identities, as a canonical publish does."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:27.919682Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because infra/zero/README.md changed again (the open-transaction paragraph now separates restart_lsn from confirmed_flush_lsn). Searched the note for restart_lsn, confirmed_flush, retained and oldest_transaction: no hit describes slot retention; not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:28.846841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:28.846841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq-publish-short-txn"
+  at: "2026-11-27T00:58:28.846841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md changed again (the legacy import now locks each batch's orgs by name through orgs.lock_orgs). Searched each for org lock, lock_orgs and org_refusal: no hits; not re-read otherwise."

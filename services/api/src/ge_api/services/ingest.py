@@ -185,6 +185,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.images import ResolvedImage, record_image, resolve_image
+from ge_api.services.orgs import lock_orgs
 from ge_api.services.results import (
     _checks_agent_lock,
     _read_trial_results,
@@ -604,24 +605,19 @@ async def ingest_dataset(
     )
     report.verify_all = verify_all
     report.sampled = len(sample)
-    # Each batch locks its identities in (org, name) order before any org lock, as
+    # Each batch locks its identities in (org, name) order, then its orgs by name, as
     # harbor_dataset_publish does, so it deadlocks no sorted caller or bundle upload.
     # Keyed on manifest names, which Harbor writes from each task.toml; a hand-edited
     # name only takes its own lock out of order, and no data is corrupted.
     batch = commit_every or len(selected)
 
     async def lock_batch(start: int) -> None:
-        """Lock the task identities of the batch that begins at *start*."""
-        await lock_task_identities(
-            session,
-            (
-                (org, name)
-                for org, _, name in (
-                    e.qualified_name.partition("/")
-                    for e in selected[start : start + batch]
-                )
-            ),
-        )
+        """Lock the identities, then the orgs, of the batch that begins at *start*."""
+        names = [
+            e.qualified_name.partition("/") for e in selected[start : start + batch]
+        ]
+        await lock_task_identities(session, ((org, name) for org, _, name in names))
+        await lock_orgs(session, (org for org, _, _ in names))
 
     # Lock the first batch before recording the build context and extra images.
     if not dry_run and selected:

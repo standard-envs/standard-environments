@@ -263,7 +263,10 @@ async def persist_controlled_taxonomy(
         inserted = await session.scalars(
             sa.insert(TaskTaxonomyClassificationRun)
             .values(created_at=sa.func.clock_timestamp())
-            .returning(TaskTaxonomyClassificationRun, sort_by_parameter_order=True),
+            .returning(TaskTaxonomyClassificationRun, sort_by_parameter_order=True)
+            # A bulk insert drops None keys, so each change in which columns are NULL
+            # would start a new INSERT; sent as NULL, every row has the same columns.
+            .execution_options(render_nulls=True),
             new_runs,
         )
         classifications.update((run.task_id, run) for run in inserted)

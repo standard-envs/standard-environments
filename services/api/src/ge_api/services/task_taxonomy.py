@@ -406,9 +406,20 @@ async def resolve_taxonomies(
             ResolvedTaxonomy(values["domain"], values["category"], tuple(suggestions))
         )
     if rows:
+        # Bind one array per column, as `_supersede` does; a VALUES row per
+        # suggestion would pass asyncpg's 32,767 binds at 4,682 suggestions.
+        columns = list(rows[0])
         await session.execute(
             pg_insert(TaskTaxonomySuggestion)
-            .values(rows)
+            .from_select(
+                columns,
+                sa.select(
+                    *(
+                        sa.func.unnest(text_array(row[column] for row in rows))
+                        for column in columns
+                    )
+                ),
+            )
             .on_conflict_do_nothing(constraint="uq_taxonomy_suggestion")
         )
     if persist:

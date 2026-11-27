@@ -1960,23 +1960,8 @@ class LockRecorder:
 
 @pytest.fixture
 def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
-    """Record the advisory locks the publisher takes on the suite's session.
-
-    Wraps the session rather than reading `pg_locks`, because the claim is
-    about *order* and the catalog view only ever shows the set a transaction
-    currently holds. This module's `_advisory_lock` binds its one key as a
-    parameter, and `lock_order.lock_keys` binds its keys as one array in lock
-    order, so the keys are read from whichever of the two the statement holds.
-
-    **Both `execute` and `scalar` are wrapped, and that is not belt-and-
-    braces.** `AsyncSession.scalars` routes through `AsyncSession.execute`,
-    so wrapping `execute` covers it; `AsyncSession.scalar` does not -- it
-    greenlet-spawns `sync_session.scalar` directly. A lock taken through
-    `session.scalar(...)` would therefore be *missing* from `keys`, and the
-    order assertion would pass while silently proving less than it claims.
-    Wrapping both closes that, and nothing is double-counted because the two
-    entry points do not call each other.
-    """
+    """Record in order the advisory locks the suite's session takes (`pg_locks` shows
+    only a set); `scalar` is wrapped too, as `AsyncSession.scalar` skips `execute`."""
     recorder = LockRecorder(keys=[])
     execute = session.execute
     scalar = session.scalar

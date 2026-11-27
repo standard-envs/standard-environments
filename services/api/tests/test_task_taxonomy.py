@@ -517,6 +517,36 @@ async def test_a_batch_resolves_as_one_call_per_request_does(session, users) -> 
     ]
 
 
+async def test_a_batch_writes_more_suggestions_than_one_statement_can_bind(
+    session,
+) -> None:
+    """100 new labels, each near every earlier one, make 4,950 suggestions: 34,650
+    values, past the 32,767 binds asyncpg allows one statement."""
+    requests = [
+        (
+            ExtractedTaxonomy(
+                domain=TaxonomyCandidate(
+                    f"customer-support-specialist-{index:03d}", "task.metadata.domain"
+                ),
+                category=None,
+            ),
+            "dataset/one",
+            f"task-{index}",
+        )
+        for index in range(100)
+    ]
+
+    await resolve_taxonomies(session, requests, persist=True)
+
+    # Any two of these labels are at least 0.93 similar, so every pair counts: 4,950.
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskTaxonomySuggestion)
+        )
+        == 4950
+    )
+
+
 async def test_a_batch_takes_a_term_committed_after_its_read_as_found(
     isolated_engine,
 ) -> None:
@@ -546,7 +576,11 @@ async def test_a_batch_takes_a_term_committed_after_its_read_as_found(
         pending = asyncio.create_task(
             resolve_taxonomies(batch, [(request, None, None)], persist=True)
         )
-        await inserting.wait()
+        inserted = asyncio.create_task(inserting.wait())
+        await asyncio.wait({pending, inserted}, return_when=asyncio.FIRST_COMPLETED)
+        if not inserted.done():
+            inserted.cancel()
+            raise AssertionError(f"no term insert was sent: {pending.result()!r}")
         await other.commit()
         [resolved] = await pending
         await batch.rollback()

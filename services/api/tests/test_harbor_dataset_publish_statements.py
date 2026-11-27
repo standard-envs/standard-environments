@@ -26,11 +26,13 @@ from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
     TAXONOMY_REPORT_FORMAT,
+    FallbackReason,
 )
 
 
 def _accepted_report(validated: Any) -> dict[str, object]:
-    """A taxonomy report the publish accepts, its evidence matching each member."""
+    """A taxonomy report the publish accepts, its evidence matching each member, with
+    every other member a low-confidence best guess, as in a classifier's mixed run."""
     expected = publishing._taxonomy_evidence_expectations(validated)
     return {
         "format_version": TAXONOMY_REPORT_FORMAT,
@@ -44,7 +46,11 @@ def _accepted_report(validated: Any) -> dict[str, object]:
                 "provider": OPENROUTER_TAXONOMY_PROVIDER,
                 "requested_model": OPENROUTER_JEV_MODEL,
                 "resolved_model": OPENROUTER_JEV_MODEL,
-                "fallback_reason": None,
+                "fallback_reason": (
+                    FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
+                    if index % 2
+                    else None
+                ),
                 "assignments": [
                     {
                         "axis": "domain",
@@ -60,7 +66,9 @@ def _accepted_report(validated: Any) -> dict[str, object]:
                     },
                 ],
             }
-            for name, (source_task_id, evidence_digest) in expected.items()
+            for index, (name, (source_task_id, evidence_digest)) in enumerate(
+                expected.items()
+            )
         ],
     }
 

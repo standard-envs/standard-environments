@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import LockRecorder
+from harbor_dataset_test_support import lock_recorder as lock_recorder
 from test_benchmark_delete_push_lock_order import (
     SetupStop,
     _backend,
@@ -34,7 +36,7 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
 )
 from ge_api.services import bundles
-from ge_api.services.bundles import archive_dir, ingest_bundle
+from ge_api.services.bundles import archive_dir, harbor_content_digest, ingest_bundle
 from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
 from ge_api.testing import as_user, write_bundle
@@ -639,6 +641,28 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
                 await session.invalidate()
         await holder.rollback()
     assert verified == 2
+
+
+async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
+    session, users, bundle_storage, tmp_path, lock_recorder: LockRecorder
+):
+    """A batch listing org-b's task before org-a's locks org-a first, as a canonical
+    publish does, so neither holds one org while it waits on the other."""
+    root = tmp_path / "ds"
+    lines = ["[dataset]", 'name = "org-a/mixed"', 'version = "1.0.0"', ""]
+    for org, name in (("org-b", "first"), ("org-a", "second")):
+        digest = harbor_content_digest(write_bundle(root / name, name=f"{org}/{name}"))
+        lines += ["[[tasks]]", f'name = "{org}/{name}"', f'digest = "{digest}"', ""]
+    (root / "dataset.toml").write_text("\n".join(lines))
+    principal = Principal(user_id=users["admin"], role=Role.ADMIN)
+
+    report = await ingest_dataset(
+        session, bundle_storage, principal, root, record_images=False
+    )
+
+    orgs = [key for key in lock_recorder.keys if key.startswith("ge:org:")]
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"] * 2
+    assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], lock_recorder.keys
 
 
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):

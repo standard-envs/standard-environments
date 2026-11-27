@@ -40,6 +40,7 @@ __all__ = [
     "is_member",
     "link_github",
     "list_orgs",
+    "lock_orgs",
     "org_refusal",
     "org_refusals",
     "remove_member",
@@ -82,10 +83,10 @@ class OrgView:
 
 async def _lock_org(session: AsyncSession, org: str) -> None:
     """Serialize claims and membership decisions about one org until commit."""
-    await _lock_orgs(session, [org])
+    await lock_orgs(session, [org])
 
 
-async def _lock_orgs(session: AsyncSession, orgs: Iterable[str]) -> None:
+async def lock_orgs(session: AsyncSession, orgs: Iterable[str]) -> None:
     """Take several orgs' locks in name order, in one statement."""
     await lock_keys(
         session,
@@ -246,7 +247,7 @@ async def org_refusals(
     if not names:
         return []
     admin = await _is_admin(session, user_id)
-    await _lock_orgs(session, (org for org, _, _ in names))
+    await lock_orgs(session, (org for org, _, _ in names))
     newest = await _versions(session, [(o, n) for o, n, _ in names], newest=True)
     first = {} if admin else await _versions(session, list(newest), newest=False)
     # One statement reads which asked orgs exist and one which hold the user, for any

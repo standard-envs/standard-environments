@@ -1058,18 +1058,7 @@ def _gate_row(
     session: AsyncSession, task: Task, metadata: BundleMetadata
 ) -> ValidityGateResult:
     """Add the two checks answerable without running anything; the caller flushes.
-
-    `nop_reward` and `oracle_reward` stay NULL: they cost a metered trial each
-    and are the worker's to fill in. Writing 0.0 here would be a lie the
-    database's generated `passed` column would then happily act on.
-
-    `nop_exceptions`, `oracle_exceptions`, and `gate_error` stay NULL for
-    exactly the same reason. Writing `0` here would have this row claim two
-    trials ran and threw nothing, when no trial ran at all -- the same class of
-    lie, one column over. The generated column's `COALESCE(..., 0) = 0` reads
-    NULL as clean on purpose; the row already fails on `nop_reward`, and the
-    runner writes the real counts when it has them.
-    """
+    The trial columns stay NULL until a trial runs, as `ValidityGateResult` says."""
     gate = ValidityGateResult(
         task_id=task.task_id,
         digest=task.digest,
