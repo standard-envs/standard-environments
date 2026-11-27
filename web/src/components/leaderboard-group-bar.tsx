@@ -276,7 +276,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     </>}
   </div>;
   const retry = summaryRefusal ? groupsQuery.refetch : query.refetch;
-  return { settings, query, groupsQuery, retry, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, groupsQuery, retry, summaryRefusal, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

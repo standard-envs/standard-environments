@@ -172,3 +172,15 @@
   kind: reread
   status: pass
   method: "Read the comparison event and stored-page passages against the per-key reread during browser cache restore. The exact pending metadata query is marked stale locally so it fetches once when enabled."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T20:22:01.399970Z"
+  kind: reread
+  status: pass
+  method: "Read the Standard summary refusal and comparison event sections against the shared retry and the Analyze Refresh dispatch. The visible Standard bar retries its refused metadata read. Checked that cache restore still marks only the pending summary stale for one read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T20:22:01.399970Z"
+  kind: reread
+  status: pass
+  method: "Read the Standard summary refusal and comparison event sections against the shared retry and the Analyze Refresh dispatch. The visible Standard bar retries its refused metadata read. Checked that cache restore still marks only the pending summary stale for one read."

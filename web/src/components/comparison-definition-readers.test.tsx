@@ -325,7 +325,34 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   await settleChange([PRIVATE_SUBJECT]);
 
   await waitFor(() => expect(client.getQueryState(summaryKey)?.error).toMatchObject({ status: 404 }));
-  expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").toBeNull();
+});
+
+it.each(["custom", "dataset"] as const)("retries the refused Standard summary from Analyze Refresh for %s", /** Refresh repeats the refused read instead of requesting disabled scores. */ async (kind) => {
+  const ownerPath = `${API_BASE_URL}/${kind === "custom" ? "custom-benchmarks" : "datasets"}/${ID}`;
+  const summaryPath = `${ownerPath}/leaderboard/groups${kind === "custom" ? "/summary" : ""}`;
+  const requests = { summary: 0, page: 0 };
+  vi.stubGlobal("fetch", /** Count only the affected comparison reads. */ async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path === summaryPath) {
+      requests.summary += 1;
+      return jsonResponse({ detail: "Comparison access refused" }, 403);
+    }
+    if (path.startsWith(`${ownerPath}/leaderboard`) && path.endsWith("/leaderboard")) {
+      requests.page += 1;
+      return jsonResponse(standardPage);
+    }
+    return jsonResponse({});
+  });
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:${kind}:${ID}`, "standard");
+  window.history.replaceState(null, "", "/?view=analyze");
+  mountCacheReaders(<BenchmarkAnalyze source={{ kind, id: ID }} />);
+  expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
+  expect(requests).toEqual({ summary: 1, page: 0 });
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+
+  await waitFor(() => expect(requests, "ANALYZE_STANDARD_REFUSAL_RETRY").toEqual({ summary: 2, page: 0 }));
 });
 
 it("keeps aged model-group reads idle on focus and still honors Refresh now", /** Focus does no background reads, while the user's explicit refresh still reads the page. */ async () => {

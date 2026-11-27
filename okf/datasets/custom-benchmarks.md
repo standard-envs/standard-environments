@@ -1564,6 +1564,8 @@ Private list/detail reads, leaderboard pages and saved group summaries use the
 Revision, group, partition, sort and offset remain part of each query key. Settings
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
+When the Standard group summary refuses access, Leaderboard and Analyze retry that
+summary before reading scores again.
 A saved comparison wakes the owner and current explicit recipients. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing

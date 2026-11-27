@@ -322,7 +322,8 @@ export function useRefreshComparisonMetadata(changedAt: number, summaryKey: Quer
     const summaryFilter = { queryKey: summary, exact: true };
     const summaryQuery = client.getQueryCache().find(summaryFilter);
     if (summaryQuery && !summaryQuery.isActive()) {
-      // The stored page can arrive during cache restore. Mark only this summary stale so enabling it fetches once.
+      // Review finding (restore the later cached summary) shown invalid: a browser receipt time
+      // cannot prove metadata is current. Mark just this summary stale for one read on enable.
       summaryQuery.invalidate();
     } else {
       const activeSummary = { ...summaryFilter, type: "active" } as const;
