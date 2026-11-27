@@ -340,12 +340,15 @@ grok login. Before, it named `~/.codex/auth.json`, the file the user's own CLI r
 Since 2026-11-27 `ge-ingest credentials import` reads `~/.codex-platform/auth.json` too
 (`CODEX_AUTH_FILE` in `credential_import.py`), where it read `~/.codex/auth.json` before.
 When the platform file has no `OPENAI_API_KEY`, it takes one from `~/.codex/auth.json`
-(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in. It reads
-each file as UTF-8 whatever the host locale, and a Codex or Claude credentials file it cannot
-read, decode as UTF-8 or parse counts as absent, so the other files still import. When no
-Codex sign-in comes back, because the platform file is missing, unreadable or holds none, the
-import prints a line naming that file, and a run that finds nothing names all three files it
-read. An expired access token on a refreshable sign-in reports
+(`CODEX_KEY_FILE`), since no refresh revokes a key, but never that file's sign-in, and it
+reads that file only then. It reads each file as UTF-8 whatever the host locale. Since
+2026-11-27 a Codex or Claude credentials file, or Claude's keychain entry, that it cannot
+read, decode as UTF-8 or parse as a JSON object is reported `unreadable` with the reason;
+the other files still import, and the command exits 2, as it does for a refused credential.
+Before, such a file counted as absent and the command exited 0. When no Codex sign-in comes
+back, because the platform file is missing, unreadable or holds none, the import prints a
+line naming that file and, unless a sign-in is already saved, pointing to the platform login
+CONTRIBUTING.md shows. A run that finds nothing names all three files it read. An expired access token on a refreshable sign-in reports
 `expiring_soon` until use refreshes it; other expired credentials remain expired. Since 2026-10-23 a sign-in saved without an expiry records its access
 token's own (`register_credential` reads it with the row's `expiry`), so a fresh sign-in
 is not refreshed at once. Since 2026-11-21 the file's own expiry (`_row_expiry`, the

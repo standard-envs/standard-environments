@@ -280,8 +280,9 @@ Import that home's `auth.json` in Settings. Keep the laptop CLI in its usual
 home so its token refresh does not invalidate the vault copy. Delete
 `~/.codex-platform` once the credential is saved and never run Codex with that
 home again, because its own refresh would sign the saved copy out. To sign in
-again later, delete the folder if it is still there and repeat these steps. For Claude Code,
-use `claude setup-token` and paste the supported long-lived token into Settings.
+again later, delete the folder if it is still there, repeat these steps, and replace
+the secret with Edit. For Claude Code, use `claude setup-token` and paste the
+supported long-lived token into Settings.
 For other providers, follow the credential form's supported kind and format.
 OAuth bundles are secrets; never commit them or print them in setup logs.
 

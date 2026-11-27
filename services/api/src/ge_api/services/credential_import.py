@@ -13,15 +13,13 @@ An import runs when a human asks, writes rows, and is idempotent; a fallback
 runs inside a job, writes nothing, and is invisible. If anything in the run
 path ever calls into this module, the vault has been reduced to a cache.
 
-Three sources, each discovered rather than assumed, each skipped with a reason
-when absent:
+Three sources, each discovered rather than assumed, each left out when absent
+and reported with the reason when its file is there but unreadable:
 
-* **Codex** -- `~/.codex-platform/auth.json`, the platform's own login
-  (ADR-0008); the laptop CLI's `~/.codex` gives only an API key, which no
-  refresh revokes. A sign-in is imported whole, because that
-  is the unit Harbor's codex agent consumes (codex.py:1301) and the unit the apex tasks'
-  `[verifier.env]` declares as `CODEX_AUTH_JSON_B64`. Splitting out the access
-  token would produce something neither consumer accepts.
+* **Codex** -- `~/.codex-platform/auth.json`, the platform's own login (ADR-0008),
+  imported whole because Harbor's codex agent (codex.py:1301) and the apex tasks'
+  `[verifier.env]` `CODEX_AUTH_JSON_B64` accept only the whole file; the laptop
+  CLI's `~/.codex/auth.json` gives only an API key, which no refresh revokes.
 * **Claude Code** -- the login keychain on macOS (`Claude Code-credentials`),
   or `~/.claude/.credentials.json` elsewhere. Only `claudeAiOauth.accessToken`
   is taken: the blob also holds MCP server tokens for unrelated services, and
@@ -71,6 +69,7 @@ __all__ = [
     "Discovered",
     "ImportOutcome",
     "ImportReport",
+    "Unreadable",
     "discover",
     "import_credentials",
 ]
@@ -112,6 +111,18 @@ class Discovered:
 
 
 @dataclass(frozen=True, slots=True)
+class Unreadable:
+    """A credentials file that is there but cannot be read, decoded as UTF-8 or parsed
+    as a JSON object; the import reports it with `reason` and goes on."""
+
+    provider: CredentialProvider
+    kind: CredentialKind
+    label: str
+    source: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class ImportOutcome:
     """What happened to one discovered credential. Safe to print."""
 
@@ -119,7 +130,7 @@ class ImportOutcome:
     provider: str
     kind: str
     label: str
-    status: str  # imported | already-present | refused | skipped
+    status: str  # imported | already-present | refused | skipped | unreadable
     detail: str = ""
     hint: str = ""
 
@@ -135,6 +146,11 @@ class ImportReport:
     @property
     def refused(self) -> int:
         return sum(1 for o in self.outcomes if o.status == "refused")
+
+    @property
+    def unreadable(self) -> int:
+        """Credentials files that were there but could not be read or parsed."""
+        return sum(1 for o in self.outcomes if o.status == "unreadable")
 
 
 def _keychain_blob() -> str | None:
@@ -162,30 +178,57 @@ def _keychain_blob() -> str | None:
     return completed.stdout.strip() or None
 
 
-def _claude_blob() -> tuple[str, str] | None:
-    """`(blob, source)` for Claude Code's credentials, keychain first; none when the
-    file is missing, unreadable or not UTF-8, so the rest of the import goes on."""
-    blob = _keychain_blob()
-    if blob:
-        return blob, f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
-    try:
-        return CLAUDE_CREDENTIALS_FILE.read_text(encoding="utf-8"), str(
-            CLAUDE_CREDENTIALS_FILE
-        )
-    except (OSError, ValueError):
-        return None
-
-
-def _discover_claude() -> list[Discovered]:
-    found = _claude_blob()
-    if found is None:
-        return []
-    blob, source = found
+def _parse(blob: str) -> dict[str, object]:
+    """The JSON object a credentials blob holds; `ValueError` saying why it has none."""
     try:
         parsed = json.loads(blob)
-    except ValueError:
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("not valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("not a JSON object")
+    return parsed
+
+
+def _load(path: Path) -> tuple[str, dict[str, object]] | None:
+    """A credentials file's text and object, none when it does not exist; `ValueError`
+    naming why when it is there but cannot be read, decoded as UTF-8 or parsed."""
+    try:
+        blob = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError as exc:
+        raise ValueError("not UTF-8") from exc
+    except OSError as exc:
+        raise ValueError(exc.strerror or type(exc).__name__) from exc
+    return blob, _parse(blob)
+
+
+def _discover_claude() -> list[Discovered | Unreadable]:
+    """Claude Code's sign-in, keychain first, else its credentials file; either one is
+    reported as unreadable when it is there but cannot be read or parsed."""
+    keychain = _keychain_blob()
+    source = (
+        f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
+        if keychain
+        else str(CLAUDE_CREDENTIALS_FILE)
+    )
+    try:
+        loaded = (
+            (keychain, _parse(keychain)) if keychain else _load(CLAUDE_CREDENTIALS_FILE)
+        )
+    except ValueError as exc:
+        return [
+            Unreadable(
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                label="claude-code subscription",
+                source=source,
+                reason=str(exc),
+            )
+        ]
+    if loaded is None:
         return []
-    oauth = parsed.get("claudeAiOauth")
+    oauth = loaded[1].get("claudeAiOauth")
     if not isinstance(oauth, dict):
         return []
     token = oauth.get("accessToken")
@@ -215,22 +258,36 @@ def _discover_claude() -> list[Discovered]:
     ]
 
 
-def _read_codex(path: Path) -> tuple[str, dict[str, object]] | None:
-    """A Codex auth.json's text and object; none when it is missing, unreadable, not
-    UTF-8 or not JSON, so one bad file never aborts the rest of the import."""
+def _read_codex(
+    path: Path, kind: CredentialKind, label: str, found: list[Discovered | Unreadable]
+) -> tuple[str, dict[str, object]] | None:
+    """A Codex auth.json's text and object, none when it is missing or unreadable; an
+    unreadable one goes into *found*, so it is reported and never aborts the import."""
     try:
-        blob = path.read_text(encoding="utf-8")
-        parsed = json.loads(blob)
-    except (OSError, ValueError, RecursionError):
+        return _load(path)
+    except ValueError as exc:
+        found.append(
+            Unreadable(
+                provider=CredentialProvider.OPENAI,
+                kind=kind,
+                label=label,
+                source=str(path),
+                reason=str(exc),
+            )
+        )
         return None
-    return (blob, parsed) if isinstance(parsed, dict) else None
 
 
-def _discover_codex() -> list[Discovered]:
+def _discover_codex() -> list[Discovered | Unreadable]:
     """The sign-in in `~/.codex-platform/auth.json`, and an API key from that file or
-    else the laptop CLI's `~/.codex/auth.json`."""
-    discovered: list[Discovered] = []
-    platform = _read_codex(CODEX_AUTH_FILE)
+    else the laptop CLI's `~/.codex/auth.json`, read only when that key is needed."""
+    discovered: list[Discovered | Unreadable] = []
+    platform = _read_codex(
+        CODEX_AUTH_FILE,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        "codex auth.json",
+        discovered,
+    )
     blob, parsed = platform or ("", {})
     mode = parsed.get("auth_mode")
     tokens = parsed.get("tokens")
@@ -250,22 +307,26 @@ def _discover_codex() -> list[Discovered]:
                 source=str(CODEX_AUTH_FILE),
             )
         )
-    for path, read in (
-        (CODEX_AUTH_FILE, platform),
-        (CODEX_KEY_FILE, _read_codex(CODEX_KEY_FILE)),
-    ):
-        api_key = read[1].get("OPENAI_API_KEY") if read else None
-        if isinstance(api_key, str) and api_key:
-            discovered.append(
-                Discovered(
-                    provider=CredentialProvider.OPENAI,
-                    kind=CredentialKind.API_KEY,
-                    secret=api_key,
-                    label="codex auth.json OPENAI_API_KEY",
-                    source=str(path),
-                )
+    key_label = "codex auth.json OPENAI_API_KEY"
+    key_source, api_key = CODEX_AUTH_FILE, parsed.get("OPENAI_API_KEY")
+    if not (isinstance(api_key, str) and api_key):
+        laptop = _read_codex(
+            CODEX_KEY_FILE, CredentialKind.API_KEY, key_label, discovered
+        )
+        key_source, api_key = (
+            CODEX_KEY_FILE,
+            (laptop or ("", {}))[1].get("OPENAI_API_KEY"),
+        )
+    if isinstance(api_key, str) and api_key:
+        discovered.append(
+            Discovered(
+                provider=CredentialProvider.OPENAI,
+                kind=CredentialKind.API_KEY,
+                secret=api_key,
+                label=key_label,
+                source=str(key_source),
             )
-            break
+        )
     return discovered
 
 
@@ -289,16 +350,20 @@ def _discover_env() -> list[Discovered]:
     return discovered
 
 
-def discover(*, include_env: bool = False) -> list[Discovered]:
-    """Everything importable on this machine, in a stable order, each secret clean."""
-    found = [*_discover_claude(), *_discover_codex()]
+def discover(*, include_env: bool = False) -> list[Discovered | Unreadable]:
+    """Everything importable on this machine, in a stable order, each secret clean,
+    and each credentials file there that could not be read or parsed."""
+    found: list[Discovered | Unreadable] = [*_discover_claude(), *_discover_codex()]
     if include_env:
         found.extend(_discover_env())
     # A value saved with stray whitespace would not match its old fingerprint here.
     # Left on purpose: production holds no import-created row (checked 2026-11-08)
     # and Codex writes auth.json with no final newline.
     return [
-        replace(item, secret=without_stray_whitespace(item.secret)) for item in found
+        replace(item, secret=without_stray_whitespace(item.secret))
+        if isinstance(item, Discovered)
+        else item
+        for item in found
     ]
 
 
@@ -359,6 +424,11 @@ async def import_credentials(
             "kind": candidate.kind.value,
             "label": candidate.label,
         }
+        if isinstance(candidate, Unreadable):
+            report.outcomes.append(
+                ImportOutcome(**base, status="unreadable", detail=candidate.reason)
+            )
+            continue
         if dry_run:
             report.outcomes.append(
                 ImportOutcome(**base, status="skipped", detail="dry run")

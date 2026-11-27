@@ -1640,6 +1640,18 @@ def test_a_guide_edit_selects_the_python_tests_that_check_it(
     assert unknown == []
 
 
+def test_a_guide_video_edit_runs_the_test_that_plays_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A guide video, which `test_docs_seed.py` serves from `SEED_MEDIA` without naming
+    its file, selects that test."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    video = "services/api/src/ge_api/docs_seed/media/zz-probe.mp4"
+    roots, _, _ = gate.touched_surfaces([video])
+
+    assert "services/api/tests/test_docs_seed.py" in roots
+
+
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -17,6 +17,7 @@ import dataclasses
 import io
 import json
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -399,6 +400,7 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
     found = {
         item.source: item.secret
         for item in credential_import.discover(include_env=True)
+        if isinstance(item, credential_import.Discovered)
     }
 
     assert found["env:ANTHROPIC_API_KEY"] == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
@@ -424,6 +426,21 @@ def test_import_reads_the_codex_home_the_settings_guide_signs_in_to() -> None:
     assert Path.home() / homes.pop() / "auth.json" == credential_import.CODEX_AUTH_FILE
 
 
+def _shown(found: Iterable[object]) -> list[tuple[str, str, str]]:
+    """Each discovered credential as (kind, secret, source), and each unreadable file as
+    ("unreadable", reason, source), so one list compares both."""
+    from ge_api.services.credential_import import Discovered, Unreadable
+
+    shown = []
+    for item in found:
+        if isinstance(item, Unreadable):
+            shown.append(("unreadable", item.reason, item.source))
+        else:
+            assert isinstance(item, Discovered), item
+            shown.append((item.kind.value, item.secret, item.source))
+    return shown
+
+
 def test_import_takes_an_api_key_but_no_sign_in_from_the_laptop_codex_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -442,11 +459,11 @@ def test_import_takes_an_api_key_but_no_sign_in_from_the_laptop_codex_file(
         )
     )
     monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", tmp_path / "none.json")
-    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", shared, raising=False)
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", shared)
 
-    found = [(d.kind, d.secret, d.source) for d in credential_import._discover_codex()]
+    found = _shown(credential_import._discover_codex())
 
-    assert found == [(CredentialKind.API_KEY, "sk-proj-laptop-key", str(shared))]
+    assert found == [("api_key", "sk-proj-laptop-key", str(shared))]
 
 
 def _default_to_latin_1(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -462,13 +479,19 @@ def _default_to_latin_1(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     ("broken", "how"),
-    [("platform", "not utf-8"), ("platform", "directory"), ("laptop", "not utf-8")],
+    [
+        ("platform", "not utf-8"),
+        ("platform", "directory"),
+        ("platform", "not json"),
+        ("laptop", "not utf-8"),
+        ("laptop", "not json"),
+    ],
 )
-def test_an_unreadable_codex_file_counts_as_absent(
+def test_an_unreadable_codex_file_is_reported_and_the_import_goes_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str, how: str
 ) -> None:
-    """A Codex file that cannot be read or is not UTF-8 counts as absent on any locale,
-    so it adds nothing, the other file still imports and the import does not abort."""
+    """A Codex file that cannot be read, decoded as UTF-8 or parsed is reported with its
+    reason on any locale, adds no credential, and the other file still imports."""
     from ge_api.services import credential_import
 
     files = {name: tmp_path / name / "auth.json" for name in ("platform", "laptop")}
@@ -482,36 +505,75 @@ def test_an_unreadable_codex_file_counts_as_absent(
             continue
         path.parent.mkdir()
         if name == broken:
-            path.write_bytes(b'{"OPENAI_API_KEY": "\xff"}')
+            path.write_bytes(
+                b'{"OPENAI_API_KEY": "\xff"}' if how == "not utf-8" else b"{"
+            )
         else:
             path.write_text(good[name])
     monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", files["platform"])
     monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", files["laptop"])
     _default_to_latin_1(monkeypatch)
 
-    found = [(d.kind, d.secret, d.source) for d in credential_import._discover_codex()]
+    found = _shown(credential_import._discover_codex())
 
+    reason = {
+        "not utf-8": "not UTF-8",
+        "directory": "Is a directory",
+        "not json": "not valid JSON",
+    }[how]
+    unreadable = ("unreadable", reason, str(files[broken]))
     if broken == "platform":
-        key = (CredentialKind.API_KEY, "sk-proj-laptop-key", str(files["laptop"]))
-        assert found == [key]
+        key = ("api_key", "sk-proj-laptop-key", str(files["laptop"]))
+        assert found == [unreadable, key]
     else:
-        oauth = CredentialKind.OAUTH_SUBSCRIPTION
-        assert found == [(oauth, sign_in, str(files["platform"]))]
+        assert found == [
+            ("oauth_subscription", sign_in, str(files["platform"])),
+            unreadable,
+        ]
 
 
-@pytest.mark.parametrize("how", ["not utf-8", "directory"])
-def test_an_unreadable_claude_file_counts_as_absent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+def test_the_laptop_codex_file_is_read_only_for_a_key_the_platform_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Claude credentials file that cannot be read or is not UTF-8 counts as absent
-    on any locale, so the Codex key still imports instead of the import aborting."""
+    """A broken laptop Codex file goes unreported while the platform file holds the key,
+    since the import never needs to read it."""
+    from ge_api.services import credential_import
+
+    platform = tmp_path / "platform.json"
+    platform.write_text('{"OPENAI_API_KEY": "sk-proj-platform-key"}')
+    laptop = tmp_path / "laptop.json"
+    laptop.write_bytes(b"\xff")
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", platform)
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", laptop)
+
+    found = _shown(credential_import._discover_codex())
+
+    assert found == [("api_key", "sk-proj-platform-key", str(platform))]
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b'{"claudeAiOauth": {"accessToken": "\xff"}}', "not UTF-8"),
+        (None, "Is a directory"),
+        (b"[]", "not a JSON object"),
+        (b"null", "not a JSON object"),
+        (b"[" * 100_000, "not valid JSON"),
+    ],
+    ids=["not utf-8", "directory", "array", "null", "nested too deep"],
+)
+def test_an_unreadable_claude_file_is_reported_and_the_import_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes | None, reason: str
+) -> None:
+    """A Claude credentials file that cannot be read, decoded as UTF-8 or parsed as a
+    JSON object is reported with its reason on any locale; the Codex key still loads."""
     from ge_api.services import credential_import
 
     claude = tmp_path / ".credentials.json"
-    if how == "directory":
+    if content is None:
         claude.mkdir()
     else:
-        claude.write_bytes(b'{"claudeAiOauth": {"accessToken": "\xff"}}')
+        claude.write_bytes(content)
     codex = tmp_path / "auth.json"
     codex.write_text(json.dumps({"OPENAI_API_KEY": "sk-proj-platform-key"}))
 
@@ -525,11 +587,31 @@ def test_an_unreadable_claude_file_counts_as_absent(
     monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", tmp_path / "none.json")
     _default_to_latin_1(monkeypatch)
 
-    found = [(d.provider, d.kind, d.secret) for d in credential_import.discover()]
+    found = _shown(credential_import.discover())
 
     assert found == [
-        (CredentialProvider.OPENAI, CredentialKind.API_KEY, "sk-proj-platform-key")
+        ("unreadable", reason, str(claude)),
+        ("api_key", "sk-proj-platform-key", str(codex)),
     ]
+
+
+def test_a_claude_keychain_entry_that_is_not_an_object_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A keychain entry holding JSON that is not an object is reported like the file,
+    naming the keychain, instead of raising out of the import."""
+    from ge_api.services import credential_import
+
+    def array_entry() -> str:
+        """A keychain entry holding a JSON array."""
+        return "[]"
+
+    monkeypatch.setattr(credential_import, "_keychain_blob", array_entry)
+
+    found = _shown(credential_import._discover_claude())
+
+    source = f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}"
+    assert found == [("unreadable", "not a JSON object", source)]
 
 
 def test_credentials_import_help_names_the_codex_files_it_reads(
@@ -549,15 +631,16 @@ def test_credentials_import_help_names_the_codex_files_it_reads(
 
 
 def _stub_import_command(
-    monkeypatch: pytest.MonkeyPatch, found: list[tuple[str, str]]
+    monkeypatch: pytest.MonkeyPatch, found: list[tuple[str, str]] | None
 ) -> argparse.Namespace:
-    """Point `credentials import` at outcomes of these (provider, kind) pairs, with no
-    database or vault, and return its parsed arguments."""
+    """Point `credentials import` at outcomes of these (provider, kind) pairs, or with
+    none at the real discovery and import, with no database or vault, and parse it."""
     from collections.abc import AsyncIterator
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
     from ge_api import cli
+    from ge_api.services import credential_import
     from ge_api.services.credential_import import ImportOutcome, ImportReport
 
     @asynccontextmanager
@@ -575,52 +658,73 @@ def _stub_import_command(
                 ImportOutcome(
                     source="s", provider=p, kind=k, label="l", status="imported"
                 )
-                for p, k in found
+                for p, k in found or []
             ]
         )
+
+    async def register(*args: object, **kwargs: object) -> SimpleNamespace:
+        """Save nothing, and hand back the hint a saved credential carries."""
+        return SimpleNamespace(hint="h")
 
     secrets = SimpleNamespace(default_user_id="u", fingerprint_salt="s")
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(secrets=secrets))
     monkeypatch.setattr(cli, "build_secret_store", lambda settings: None)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
-    monkeypatch.setattr(cli, "import_credentials", report)
+    if found is None:
+        monkeypatch.setattr(credential_import, "register_credential", register)
+    else:
+        monkeypatch.setattr(cli, "import_credentials", report)
     return cli.build_parser().parse_args(["credentials", "import", "--as-user", "u"])
 
 
 @pytest.mark.parametrize(
-    ("platform_file", "codex", "notice"),
+    ("platform_file", "notice", "exit_code"),
     [
-        (None, None, True),
-        ("{", None, True),
-        ('{"auth_mode": "chatgpt"}', None, True),
-        ('{"OPENAI_API_KEY": "sk-proj-key"}', "api_key", True),
-        (FAKE_CODEX_AUTH_JSON, "oauth_subscription", False),
+        (None, True, 0),
+        ("{", True, 2),
+        ('{"auth_mode": "chatgpt"}', True, 0),
+        ('{"OPENAI_API_KEY": "sk-proj-key"}', True, 0),
+        (FAKE_CODEX_AUTH_JSON, False, 0),
     ],
+    ids=["missing", "unreadable", "no tokens", "key only", "sign-in"],
 )
 async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_finds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     platform_file: str | None,
-    codex: str | None,
     notice: bool,
+    exit_code: int,
 ) -> None:
     """A run that finds a Claude credential still says no Codex sign-in came in, naming
     the platform file, whether that file is missing, unreadable or holds no sign-in."""
     from ge_api import cli
+    from ge_api.services import credential_import
 
     path = tmp_path / ".codex-platform" / "auth.json"
     if platform_file is not None:
         path.parent.mkdir()
         path.write_text(platform_file)
-    found = [("anthropic", "oauth_subscription")] + (
-        [("openai", codex)] if codex else []
+    claude = credential_import.Discovered(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret=FAKE_ANTHROPIC_OAUTH,
+        source="keychain",
     )
-    args = _stub_import_command(monkeypatch, found)
+
+    def found_claude() -> list[credential_import.Discovered]:
+        """A Claude Code sign-in, so the run has something other than Codex to show."""
+        return [claude]
+
+    args = _stub_import_command(monkeypatch, None)
+    monkeypatch.setattr(credential_import, "_discover_claude", found_claude)
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", path)
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", tmp_path / "none.json")
     monkeypatch.setattr(cli, "CODEX_AUTH_FILE", path)
 
-    assert await cli._run_credentials_import(args) == 0
+    assert await cli._run_credentials_import(args) == exit_code
     assert (f"no Codex sign-in found in {path}" in capsys.readouterr().out) is notice
 
 
@@ -651,8 +755,8 @@ async def test_credentials_import_names_every_file_it_looked_in(
 def test_import_reads_a_codex_file_nested_too_deep_as_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_in: str
 ) -> None:
-    """Import reads a Codex auth.json nested past the parser's limit, in the file or in
-    its access token's JWT, as unreadable instead of raising RecursionError."""
+    """A Codex auth.json nested past the parser's limit reports as unreadable, and one
+    whose access token's JWT is imports with no expiry, instead of RecursionError."""
     import base64
 
     from ge_api.services import credential_import
@@ -666,17 +770,19 @@ def test_import_reads_a_codex_file_nested_too_deep_as_unreadable(
     auth = tmp_path / "auth.json"
     auth.write_text(blob)
     monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", auth)
-    monkeypatch.setattr(
-        credential_import, "CODEX_KEY_FILE", tmp_path / "none.json", raising=False
-    )
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", tmp_path / "none.json")
 
-    found = [(d.kind, d.expires_at) for d in credential_import._discover_codex()]
+    found = credential_import._discover_codex()
 
-    expected = {
-        "file": [],
-        "access_token": [(CredentialKind.OAUTH_SUBSCRIPTION, None)],
-    }[nested_in]
-    assert found == expected
+    if nested_in == "file":
+        assert _shown(found) == [("unreadable", "not valid JSON", str(auth))]
+    else:
+        (sign_in,) = found
+        assert isinstance(sign_in, credential_import.Discovered)
+        assert (sign_in.kind, sign_in.expires_at) == (
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            None,
+        )
 
 
 def test_cleaning_a_secret_costs_about_its_own_size() -> None:

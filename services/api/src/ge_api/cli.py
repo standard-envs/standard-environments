@@ -5254,23 +5254,28 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
         if outcome.hint:
             line += f" ({outcome.hint})"
         print(line)
-        if outcome.detail and outcome.status in {"refused", "already-present"}:
+        if outcome.detail and outcome.status in {
+            "refused",
+            "already-present",
+            "unreadable",
+        }:
             print(f"      {outcome.detail}")
     # A found Claude credential would otherwise hide that no Codex sign-in came in,
     # whether its file is missing, unreadable or holds no sign-in.
     if not any(
         o.provider == CredentialProvider.OPENAI
         and o.kind == CredentialKind.OAUTH_SUBSCRIPTION
+        and o.status != "unreadable"
         for o in report.outcomes
     ):
         print(
-            f"\nno Codex sign-in found in {CODEX_AUTH_FILE}; sign in with "
-            "the platform login CONTRIBUTING.md shows"
+            f"\nno Codex sign-in found in {CODEX_AUTH_FILE}; unless one is already "
+            "saved, sign in with the platform login CONTRIBUTING.md shows"
         )
-    # A refusal is a non-zero exit: the scrubber refusing a credential means a
-    # run that would have used it will now fail, and a green exit would hide
-    # that behind a wall of successful lines.
-    return 2 if report.refused else 0
+    # A refused credential or unreadable file is a non-zero exit: a run that would
+    # have used it will now fail, and a green exit would hide that behind a wall of
+    # successful lines.
+    return 2 if report.refused or report.unreadable else 0
 
 
 def _parse_model_target(value: str) -> ModelTarget:
