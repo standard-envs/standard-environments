@@ -72,6 +72,10 @@ class RoundRegistryWorkflow:
                 continue
             failed = 0
             if not self.asked:
+                # Review finding (architecture P2) shown invalid: a lost ask leaves its
+                # marks for the next mark's pass or the restarted process's start pass,
+                # as Code rule 11 has the Analyze rebuild recover; a sweep would bring
+                # back the five-minute reconcile row this workflow replaced.
                 return
 
 
