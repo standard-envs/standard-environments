@@ -25101,32 +25101,67 @@
       "RunGroupAttemptsRead": {
         "properties": {
           "complete_count": {
-            "minimum": 0.0,
-            "title": "Complete Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete Count"
           },
           "failed_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Failed Count",
-            "type": "integer"
+            "title": "Failed Count"
           },
           "no_answer_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "No Answer Count",
-            "type": "integer"
+            "title": "No Answer Count"
           },
           "refusal_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Refusal Count",
-            "type": "integer"
+            "title": "Refusal Count"
           },
           "scored_count": {
-            "minimum": 0.0,
-            "title": "Scored Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scored Count"
           },
           "total_count": {
             "minimum": 0.0,
@@ -25134,14 +25169,28 @@
             "type": "integer"
           },
           "unscored_count": {
-            "minimum": 0.0,
-            "title": "Unscored Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unscored Count"
           },
           "void_count": {
-            "minimum": 0.0,
-            "title": "Void Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Count"
           }
         },
         "required": [
@@ -25276,7 +25325,14 @@
             "type": "string"
           },
           "outcomes": {
-            "$ref": "#/components/schemas/TrialOutcomeCountsRead"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialOutcomeCountsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "phase": {
             "anyOf": [
@@ -26739,6 +26795,11 @@
               }
             ],
             "title": "Total Task Count"
+          },
+          "trial_data_visible": {
+            "default": false,
+            "title": "Trial Data Visible",
+            "type": "boolean"
           }
         },
         "required": [
@@ -29443,6 +29504,7 @@
               "run_group",
               "run_group_list",
               "own_run_group_list",
+              "run_group_withheld",
               "analysis",
               "analysis_evidence",
               "analyze_board",
