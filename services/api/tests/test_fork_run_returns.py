@@ -969,6 +969,15 @@ async def test_a_benchmark_closed_after_the_save_keeps_the_dropped_fork_unreturn
         counted = await _counted(fresh, committed.dataset)
     assert returned == []
     assert counted == []
+    # The fixture's run counts once the production return admits it, so the empty
+    # count above is not empty by construction.
+    admitted = await client.post(
+        f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert admitted.status_code == 200, admitted.text
+    async with factory() as fresh:
+        counted_after_return = await _counted(fresh, committed.dataset)
+    assert counted_after_return == [(committed.parent.task_id, 1, 0)]
 
 
 async def test_an_edited_fork_dropped_with_an_unedited_one_keeps_its_runs(
@@ -1329,7 +1338,7 @@ async def committed(isolated_engine, api_app) -> AsyncIterator[SimpleNamespace]:
         fork = await _fork(seed, parent)
         await _scored(seed, fork, seed="fork-run")
         await seed.commit()
-    yield SimpleNamespace(factory=factory, fork=fork, dataset=dataset)
+    yield SimpleNamespace(factory=factory, fork=fork, dataset=dataset, parent=parent)
 
 
 async def test_a_dropped_connection_at_the_gate_still_saves_the_admin_edit(
