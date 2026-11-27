@@ -39,14 +39,15 @@ ALLOWED = {
     # for the reason's incident and date, as Code rule 12 dates its constants, and a
     # dated fact does not go stale.
     "workflows/retry.py:wait_after_failure": (
-        "one rebuild owner's, the score drain's or the round registry's failure-only "
-        "backoff after a failed pass, doubling, ended by an ask (Code rule 11); since "
-        "2026-11-16 (#2109) no "
+        "one rebuild owner's, the score drain's, the round registry's, the gateway "
+        "cleanup's or the catalog builder's failure-only backoff after a failed pass, "
+        "doubling, ended by an ask (Code rule 11); since 2026-11-16 (#2109) no "
         "read asks for the rerun, and since 2026-11-17 (#2145) no clock asks for the "
         "drain: each process's start pass starts one a dead process lost"
     ),
     "workflows/catalog_search.py:CatalogSearchIndexWorkflow.run": (
-        "one builder's gap after a catalog change, so a burst shares one snapshot"
+        "one builder's gap after a catalog change, so a burst shares one snapshot, or "
+        "after a failed build, so asks cannot rerun it within 2 min"
     ),
     "workflows/round_registry.py:RoundRegistryWorkflow.run": (
         "one registrar's gap after a marking commit, so a burst of marks shares a pass"

@@ -1,0 +1,19 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/catalog-build-retry"
+  at: "2026-11-27T19:13:15.397554Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it lists catalog-search-index.md, which this PR changes, among its sources. Searched the note for retry, retries, catalog, search, rebuild, build_gap and ONE_ATTEMPT and read lines 1-22, 53-62 and 170-182: it says nothing about how a build is retried. The rest of the note and its covered code were not read."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/catalog-build-retry"
+  at: "2026-11-27T19:44:49.622328Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note body (lines 34-93) against this PR's diff of workflows/catalog_search.py and workflows/retry.py, which it covers: it states no retry policy for the catalog build, and 'Resilience to Node Termination' holds, since a build cut by a restart counts as a failure, the workflow reruns it, and the failed count is carried across continue-as-new. Its other covered files (activities.py, ge_orchestrator, the other workflows) were not read."
+  details: "Catalog build retry (2026-11-27): no note text changes; the catalog build now runs one attempt and the workflow reruns a failed one."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/catalog-build-retry"
+  at: "2026-11-27T19:45:38.018114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it lists temporal-orchestration.md, which this PR changes, among its sources. Searched the body for temporal, catalog, retry, retries, ONE_ATTEMPT, wait_after_failure and rebuild and read only the matching lines: none speaks of the catalog search build. The rest of the note and its covered code were not read."

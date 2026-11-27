@@ -94,6 +94,10 @@ RESTART_EXEMPT: dict[str, str] = {
         "a failed family keeps its queued row, and the next score change asks for "
         "a drain again"
     ),
+    "catalog_search_build": (
+        "a failed build leaves the stored versions as they were, and the workflow "
+        "runs it again after a wait that doubles"
+    ),
     "repo_import_pending": (
         "the path query only reads, and when it keeps failing finish marks every "
         "folder unread and frees the slot"

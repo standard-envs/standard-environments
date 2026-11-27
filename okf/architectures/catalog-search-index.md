@@ -102,8 +102,19 @@ earlier process left there (a laptop's `.ge-data` outlives each `--reload`), and
 
 A notice can be lost only while LISTEN reconnects or while no API is up, so each API start and each
 listener reconnect ask for a build and re-read the newest version. No timer runs, and a failed ask
-retries with failure-only backoff. A failed build retries under `RESTART_SAFE` until it lands. A
-deploy therefore costs one read-only build.
+retries with failure-only backoff. A deploy therefore costs one read-only build.
+
+Each build is one attempt, and the workflow runs a failed one again until it lands. Before the
+rerun it waits 30 s, doubled for each further failure in a row, and an ask ends that wait early. It
+then waits a 2 min gap (instead of 60 s), which an ask does not shorten. Not counting build time, a
+build that always fails runs 7 times in the first hour with no ask, and ever less often after that.
+With an ask during every build it runs 30 times an hour. A landed build resets the failure count,
+and continue-as-new carries it. A build cut by a worker restart counts as a failure. Cancelling the
+workflow still ends it.
+
+The wait has no limit, and a failure counts even when an ask ended its wait. After many failures
+with asks, the next failure with no ask can leave the build waiting days or longer, until the next
+catalog change, API start, listener reconnect or hand-sent notice.
 
 With no usable index, a search answers 503 and there is no fallback to a database scan.
 
@@ -115,8 +126,10 @@ Send the same notice the triggers send, from any connection to the application d
 NOTIFY catalog_search_changed;
 ```
 
-The build starts within about a minute. `SELECT digest, task_count, built_at FROM
-catalog_search_indexes ORDER BY built_at DESC` shows the versions.
+The build starts within about a minute, or about 2 min when the last build failed; a build already
+running finishes first. Send the notice after fixing whatever made builds fail, because the next
+rerun may be far off. `SELECT digest, task_count, built_at FROM catalog_search_indexes ORDER BY
+built_at DESC` shows the versions.
 
 ## Rules users see
 

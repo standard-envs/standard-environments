@@ -220,6 +220,8 @@ The deployment's control queue also serves `RepoImportWorkflow` (id `repo-import
 starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`).
 It serves `CatalogSearchIndexWorkflow` (id `catalog-search-index.<deployment>`), the one builder of the catalog search
 index, which API processes start or signal when the catalog changes (`okf/architectures/catalog-search-index.md`).
+Each build gets one attempt (`ONE_ATTEMPT`), and the workflow runs a failed one again after `wait_after_failure` and
+a 2 min gap, as that note describes.
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
