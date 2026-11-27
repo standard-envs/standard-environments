@@ -346,7 +346,12 @@ async def _reads(
         group, stored, now = row[0], row[1], row[2]
         read = _stored_read(group.group_id, stored, now)
         owner = principal is not None and group.submitted_by == principal.user_id
-        if read is None or (owner and not read.trial_data_visible):
+        can_read_trials = principal is not None and row[3]
+        if (
+            read is None
+            or (owner and not read.trial_data_visible)
+            or (can_read_trials and not read.trial_data_visible)
+        ):
             (owner_missing if owner else missing).append(group)
         else:
             if principal is not None and read.trial_data_visible and not row[3]:
@@ -354,9 +359,7 @@ async def _reads(
             reads[group.group_id] = read
     for read in await _run_group_reads(session, tuple(owner_missing)):
         reads[read.group_id] = read
-    for read in await _run_group_reads(
-        session, tuple(missing), principal=principal
-    ):
+    for read in await _run_group_reads(session, tuple(missing), principal=principal):
         reads[read.group_id] = read
     return [reads[row[0].group_id] for row in rows]
 
@@ -393,9 +396,7 @@ async def list_run_groups(
     filters = group_list_filters(principal, dataset_id, custom_benchmark_id)
     rows = (
         await session.execute(
-            _joined(
-                group_trial_data_readable_to(principal), sa.func.count().over()
-            )
+            _joined(group_trial_data_readable_to(principal), sa.func.count().over())
             .where(*filters)
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
             .limit(limit)

@@ -166,7 +166,8 @@
         "custom_benchmark_id",
         "dataset_id",
         "group_id",
-        "summary"
+        "summary",
+        "trial_data_visible"
       ]
     },
     {
