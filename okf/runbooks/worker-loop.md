@@ -1701,7 +1701,8 @@ Migrate and Deploy, and a commit it makes for a seeded family projects that fami
 its own code and deletes the seeded row, so after a Deploy whose migration seeds the queue,
 run `score-projection-check` and `--requeue --family` each family it names. The runs table, every leaderboard and the
 `round-registry` sweep read these tables; the drain marks each dataset of every family it
-projects for the sweep, which registers only marked datasets. Round membership also turns on
+projects or skips for the sweep, and a dataset's publish marks itself; the sweep registers
+only marked datasets. Round membership also turns on
 visibility inputs (task publicity and state, `owner_only`, drafts), and each queues its family:
 the `tasks` triggers watch `visibility` and `state` and the `trials` triggers `owner_only`
 since 20261027, a job's `owner_only` is set before its first trial, and a draft's runs leave

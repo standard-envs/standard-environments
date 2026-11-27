@@ -283,7 +283,8 @@ the commit (see "Marks and the rebuild"). The writers:
   pass over the whole queue, the rows of every family with only family-wide rows and no
   trial, Harbor job or stored trial or job outcome.
   `skip_unscored` checks under each family's projection lock. It marks a new benchmark's
-  unscored tasks as a set.
+  unscored tasks as a set, and the datasets pinning each skipped family for the round
+  registry, so a parent only a returned fork's runs fill still registers its round.
   A commit that projects in place skips the same way.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
@@ -582,7 +583,8 @@ A dataset group's board is calculated again when:
   board and marks the judge pairing) and ask for the rebuild after the commit; a failed
   rebuild does not fail the save.
 - **A dataset is published.** `PostgresDatasetPublisher` marks the dataset's boards
-  and asks for the rebuild after its commit.
+  and asks for the rebuild after its commit, and marks the dataset for the round registry
+  (`round_registry_marks`), since a release over task rows with no trial queues no family.
 - **A trial enters or leaves the public pool.** The score queue's triggers also watch a
   task's `visibility` and `state`, a trial's `owner_only`, and `skill2env_task_origins`
   (`security_approved_at`, on update and delete), so publishing or retracting a task,

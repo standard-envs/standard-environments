@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
@@ -58,16 +59,23 @@ def membership_digest(trial_ids: Sequence[UUID]) -> str:
     return "sha256:" + hashlib.sha256(joined.encode()).hexdigest()
 
 
-async def mark_round_registry(session: AsyncSession, org: str, name: str) -> None:
-    """Mark each dataset pinning a task of the family `org/name`, or the parent that a
-    returned fork in it counts on: the datasets a change to the family can alter."""
+async def mark_round_registry(
+    session: AsyncSession, families: Collection[tuple[str, str]]
+) -> None:
+    """Mark each dataset pinning a task of one of *families* (org, name), or the parent
+    that a returned fork in one counts on: the datasets a change to them can alter."""
+    ordered = sorted(families)
+    orgs = text_array(org for org, _ in ordered)
+    names = text_array(name for _, name in ordered)
     pinned = aliased(Task)
     parent = aliased(Task)
     fork = aliased(Task)
+    # Review: "a dataset that loses a member is not marked" was shown invalid: no code
+    # deletes or updates a canonical_dataset_tasks row, so no dataset loses a pin.
     direct = (
         sa.select(CanonicalDatasetTask.dataset_id)
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
-        .where(pinned.org == org, pinned.name == name)
+        .where(in_arrays((pinned.org, pinned.name), orgs, names))
     )
     # Review: "the fork arm scans task_run_returns" was shown invalid: its parent family
     # has ix_task_run_returns_parent_family, fork_task_id is its key, and tasks has the
@@ -83,7 +91,7 @@ async def mark_round_registry(session: AsyncSession, org: str, name: str) -> Non
             ),
         )
         .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
-        .where(fork.org == org, fork.name == name)
+        .where(in_arrays((fork.org, fork.name), orgs, names))
     )
     await session.execute(
         sa.insert(RoundRegistryMark).from_select(
@@ -143,7 +151,8 @@ async def register_completed_rounds(session: AsyncSession) -> int:
             # Only the marks read above: one committed since belongs to the next sweep.
             await session.execute(
                 sa.delete(RoundRegistryMark).where(
-                    RoundRegistryMark.mark_id.in_(mark_ids)
+                    RoundRegistryMark.mark_id
+                    == sa.any_(sa.literal(mark_ids, sa.ARRAY(sa.BigInteger)))
                 )
             )
             with pass_lap("commit"):
@@ -194,6 +203,9 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
     # older member, so an old worker can only complete a round under an old digest if
     # every task of it was ingested inside the minutes between migrate and deploy; the
     # sweep then registers that round under the new key and the old row goes incomplete.
+    # Review: "a re-key marks no dataset" was shown invalid: score_refresh_update
+    # watches evaluation_config_digest (20261022_in_transaction_scores.py), so the
+    # UPDATE below queues the family and the drain marks its datasets.
     for trial_id, document, digest, levels in rows.tuples():
         read += 1
         current = round_identity_digest(document)
