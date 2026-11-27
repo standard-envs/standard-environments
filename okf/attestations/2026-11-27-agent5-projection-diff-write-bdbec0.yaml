@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T18:41:58.703928Z"
+  kind: reread
+  status: pass
+  method: "Read the score queue, stored usage, and board mark passages against score_projection.py; searched projection and timestamp references, not the full note."
+  details: "Diff-writing projection rows keeps queue state, usage data, and board marks."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T18:41:59.647499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for project_family, projected_at, score queue and outcome tables; did not reread the notes."
+  details: "Dependency-only: no claim about projection writes was found."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T18:41:59.647499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for project_family, projected_at, score queue and outcome tables; did not reread the notes."
+  details: "Dependency-only: no claim about projection writes was found."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T18:41:59.647499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for project_family, projected_at, score queue and outcome tables; did not reread the notes."
+  details: "Dependency-only: no claim about projection writes was found."

@@ -3,15 +3,19 @@ writing transaction, and never cost a write when the projection fails."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from time import perf_counter
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from asyncpg.exceptions import DeadlockDetectedError
+from run_groups_api_support import USER, _request
+from run_groups_api_support import _benchmark as _route_benchmark
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_attempt_outcome_ingest import _trial_result
 from test_custom_benchmark_rounds_api import (
     OWNER,
     _benchmark,
@@ -25,6 +29,7 @@ from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
     RunGroupAttemptExecution,
+    RunListAsk,
     ScoreRefreshQueue,
     Task,
     Trial,
@@ -35,6 +40,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import analyze_stats, score_projection
 from ge_api.services.lock_order import LockOrderError, reach
+from ge_api.services.results import ingest_job_result
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -46,7 +52,7 @@ from ge_api.services.score_projection import (
     project_family,
     projection_differences,
 )
-from ge_api.testing import plan_modes_seen
+from ge_api.testing import as_user, drain_score_queue, plan_modes_seen
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
@@ -54,6 +60,52 @@ from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 JOBS_READ_MARKER = "SELECT job_submissions.job_id, job_submissions.status ="
+
+
+async def test_projection_write_uses_key_index(session):
+    """The real write can probe the projection primary key for each incoming row."""
+    table = sa.Table(
+        "projection_index_probe",
+        sa.MetaData(),
+        sa.Column("trial_id", sa.Integer, primary_key=True),
+        sa.Column("metric_key", sa.Integer, primary_key=True),
+        sa.Column("value", sa.String, nullable=True),
+    )
+    await session.execute(
+        sa.text(
+            "CREATE TEMPORARY TABLE projection_index_probe "
+            "(trial_id integer NOT NULL, metric_key integer NOT NULL, value varchar, "
+            "PRIMARY KEY (trial_id, metric_key)) ON COMMIT DROP"
+        )
+    )
+    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+
+    class ExplainSession:
+        """Explain the statement the write helper actually executes."""
+
+        plan: list[str]
+
+        async def execute(self, statement):
+            """Run PostgreSQL's planner on the helper's complete insert statement."""
+            sql = statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+            self.plan = list((await session.scalars(sa.text(f"EXPLAIN {sql}"))).all())
+
+    explain = ExplainSession()
+    model = type("ProjectionIndexProbe", (), {"__table__": table})
+    await score_projection._write_projection(
+        explain, model, {(1, 2): {"trial_id": 1, "metric_key": 2, "value": "a"}}
+    )
+    plan = "\n".join(explain.plan)
+    print(f"PROJECTION_INDEX_PLAN\n{plan}", flush=True)
+    assert "Seq Scan on projection_index_probe" not in plan
+    index_cond = next((line for line in explain.plan if "Index Cond:" in line), "")
+    print(f"INDEX_CONDITION_WITNESS={index_cond}", flush=True)
+    assert "trial_id =" in index_cond and "metric_key =" in index_cond
+    assert (
+        "Index Scan using projection_index_probe_pkey on projection_index_probe" in plan
+    )
 
 
 def _sessions(session):
@@ -1824,3 +1876,250 @@ async def test_a_bulk_publish_of_families_without_trials_projects_nothing(
         .where(ScoreRefreshQueue.task_name.in_([task.name for task in tasks]))
     )
     assert left == 0
+
+
+async def test_unchanged_projection_keeps_its_computed_values(client, session, users):
+    """Family and lineage reprojections retain the values computed for their scope."""
+    dataset_id, tasks = await _route_benchmark(session, count=1)
+    job_ids = []
+    for index in range(20):
+        request = _request(dataset_id, tasks, key=f"agent5-projection-witness-{index}")
+        request["run"]["n_attempts"] = 1
+        response = await client.post("/run-groups", json=request, headers=as_user(USER))
+        assert response.status_code == 202, response.text
+        job_id = UUID(response.json()["children"][0]["job_id"])
+        job_ids.append(job_id)
+        trial_id = uuid4()
+        rewards = {"reward": 1.0, **{f"quality_{n}": 0.5 for n in range(21)}}
+        result = _trial_result(trial_id, usage=412, rewards=rewards)
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "n_total_trials": 1, "trial_results": [result]},
+            submitted_by=USER,
+            _task_id_overrides={trial_id: tasks[0].task_id},
+        )
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    task = tasks[0]
+    initial = await project_family(session, task.org, task.name)
+    assert all((initial.outcomes, initial.grades, initial.jobs, initial.metric_values))
+    print(
+        f"TIMED_ROWS outcomes={len(initial.outcomes)} grades={len(initial.grades)} "
+        f"jobs={len(initial.jobs)} metric_values={len(initial.metric_values)}",
+        flush=True,
+    )
+    assert len(initial.outcomes) == 20
+    scope = await lineage_jobs(session, [job_ids[0]])
+    assert job_ids[0] in scope
+    for label, jobs in (("family", None), ("lineage", scope)):
+        timings = []
+        for _ in range(3):
+            started = perf_counter()
+            await project_family(session, task.org, task.name, jobs)
+            timings.append((perf_counter() - started) * 1000)
+        print(f"WARM scope={label} elapsed_ms={timings}", flush=True)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await projection_differences(session, [(task.org, task.name)]) == ([], 0)
+
+
+async def _projection_versions(session, trial_ids, job_ids):
+    """Read each stored row's business values and Postgres tuple-version markers."""
+    specs = (
+        ("trial_outcomes", ("trial_id",), "trial_id", trial_ids),
+        ("trial_grades", ("grade_trial_id",), "grade_trial_id", trial_ids),
+        ("trial_metric_values", ("trial_id", "metric_key"), "trial_id", trial_ids),
+        ("job_outcomes", ("job_id", "task_org", "task_name"), "job_id", job_ids),
+    )
+    versions = {}
+    for table, keys, lookup, ids in specs:
+        key_sql = ", ".join(f"t.{key}" for key in keys)
+        query = sa.text(
+            f"SELECT {key_sql}, t.xmin::text, t.xmax::text, "
+            f"to_jsonb(t) - 'projected_at' FROM {table} t "
+            f"WHERE t.{lookup} = ANY(:ids)"
+        ).bindparams(sa.bindparam("ids", type_=sa.ARRAY(sa.Uuid)))
+        found = (await session.execute(query, {"ids": ids})).all()
+        versions[table] = {
+            tuple(row[: len(keys)]): tuple(row[len(keys) :]) for row in found
+        }
+    return versions
+
+
+@pytest.mark.parametrize("scope", ["family", "lineage"])
+async def test_unchanged_score_drain_preserves_row_versions(isolated_engine, scope):
+    """A committed score ask changes only one outcome version per affected job."""
+    from ge_api.services.payload_patch import patch_payload
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await _benchmark(seed, 1)
+        group = await _group(seed, benchmark, tasks)
+        jobs_and_trials = [
+            await _trial(seed, group, tasks[0], reward=0.5) for _ in range(2)
+        ]
+        job, first = jobs_and_trials[0]
+        sibling = Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name=f"trial-{uuid4().hex[:8]}",
+            started_at=first.started_at,
+            finished_at=first.finished_at,
+            task_id=first.task_id,
+            task_name=first.task_name,
+            task_digest=first.task_digest,
+            agent_name=first.agent_name,
+            model_name=first.model_name,
+            model_provider=first.model_provider,
+            evaluation_config=first.evaluation_config,
+            evaluation_config_digest=first.evaluation_config_digest,
+            submitted_by=first.submitted_by,
+            credential_source=first.credential_source,
+            harbor_payload=dict(first.harbor_payload),
+        )
+        seed.add(sibling)
+        seed.add(TrialReward(trial_id=sibling.trial_id, dimension="reward", value=0.5))
+        await seed.execute(
+            sa.update(Job)
+            .where(Job.job_id == job.job_id)
+            .values(n_total_trials=2, n_completed_trials=2)
+        )
+        await seed.commit()
+        await seed.execute(
+            sa.update(TrialOutcome)
+            .where(TrialOutcome.trial_id == first.trial_id)
+            .values(
+                projected_at=sa.func.clock_timestamp() - sa.text("interval '2 days'")
+            )
+        )
+        await seed.execute(
+            sa.update(TrialOutcome)
+            .where(TrialOutcome.trial_id == sibling.trial_id)
+            .values(
+                projected_at=sa.func.clock_timestamp() - sa.text("interval '1 day'")
+            )
+        )
+        await seed.commit()
+    job_ids = [job.job_id for job, _ in jobs_and_trials]
+    trial_to_job = {trial.trial_id: job.job_id for job, trial in jobs_and_trials}
+    trial_to_job[sibling.trial_id] = job_ids[0]
+    trial_ids = list(trial_to_job)
+    maxima = (
+        sa.select(TrialOutcome.job_id, sa.func.max(TrialOutcome.projected_at))
+        .where(TrialOutcome.job_id.in_(job_ids))
+        .group_by(TrialOutcome.job_id)
+    )
+    async with factory() as reader:
+        before = await _projection_versions(reader, trial_ids, job_ids)
+        before_maxima = {
+            job_id: value for job_id, value in (await reader.execute(maxima))
+        }
+        sibling_time = await reader.scalar(
+            sa.select(TrialOutcome.projected_at).where(
+                TrialOutcome.trial_id == sibling.trial_id
+            )
+        )
+        first_time = await reader.scalar(
+            sa.select(TrialOutcome.projected_at).where(
+                TrialOutcome.trial_id == first.trial_id
+            )
+        )
+        asks_before = set(await reader.scalars(sa.select(RunListAsk.ask_id)))
+    assert all(before.values()), {table: len(rows) for table, rows in before.items()}
+    assert (
+        sibling_time is not None
+        and first_time is not None
+        and sibling_time > first_time
+    )
+    assert before_maxima[job_ids[0]] == sibling_time
+    async with factory() as writer:
+        if scope == "family":
+            await score_projection.requeue_families(
+                writer, [(tasks[0].org, tasks[0].name)]
+            )
+        else:
+            trial = await writer.get(Trial, jobs_and_trials[0][1].trial_id)
+            assert trial is not None
+            await patch_payload(writer, trial, {"_ge_reasoning_efforts": ["medium"]})
+        await writer.commit()
+    async with factory() as reader:
+        after = await _projection_versions(reader, trial_ids, job_ids)
+        after_maxima = {
+            job_id: value for job_id, value in (await reader.execute(maxima))
+        }
+        asks_after = set(await reader.scalars(sa.select(RunListAsk.ask_id)))
+    for table in before:
+        assert before[table].keys() == after[table].keys(), (scope, table, "row keys")
+        for key in before[table]:
+            assert before[table][key][2] == after[table][key][2], (scope, table, key)
+    changed = {
+        table: [
+            key
+            for key in before[table]
+            if before[table][key][:2] != after[table][key][:2]
+        ]
+        for table in before
+    }
+    print(f"VERSION_WITNESS scope={scope} changed={changed}", flush=True)
+    for table in ("trial_grades", "trial_metric_values", "job_outcomes"):
+        assert changed[table] == [], (scope, table, changed[table])
+    changed_trials = [key[0] for key in changed["trial_outcomes"]]
+    expected_jobs = set(job_ids if scope == "family" else job_ids[:1])
+    assert len(changed_trials) == len(expected_jobs)
+    assert {trial_to_job[trial] for trial in changed_trials} == expected_jobs
+    for trial_id in changed_trials:
+        assert (
+            before["trial_outcomes"][(trial_id,)][0]
+            != after["trial_outcomes"][(trial_id,)][0]
+        )
+    if scope == "family":
+        assert asks_after == asks_before
+    print(f"VERSION_ASSERTIONS_CONFIRMED scope={scope}", flush=True)
+    for job_id in expected_jobs:
+        assert after_maxima[job_id] > before_maxima[job_id], (scope, job_id)
+    for job_id in set(job_ids) - expected_jobs:
+        assert after_maxima[job_id] == before_maxima[job_id], (scope, job_id)
+
+
+async def test_changed_and_removed_rewards_preserve_the_other_jobs_projection(
+    session, users
+):
+    """Reprojection updates and removes changed rows while keeping sibling rows."""
+    _benchmark_row, task, group = await _family(session)
+    first_job, first = await _trial(session, group, task, reward=0.5)
+    _second_job, second = await _trial(session, group, task, reward=0.75)
+    await project_family(session, task.org, task.name)
+    job_reward = sa.select(JobOutcome.best_display_reward).where(
+        JobOutcome.job_id == first_job.job_id,
+        JobOutcome.task_org == task.org,
+        JobOutcome.task_name == task.name,
+    )
+    assert await session.scalar(job_reward) == 0.5
+    sibling_at = await session.scalar(
+        sa.select(TrialOutcome.projected_at).where(
+            TrialOutcome.trial_id == second.trial_id
+        )
+    )
+    reward = await session.get(TrialReward, (first.trial_id, "reward"))
+    assert reward is not None
+    reward.value = 0.25
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    assert (await _outcome(session, first)).score_reward == 0.25
+    assert (await _outcome(session, second)).score_reward == 0.75
+    print("TRIAL_REWARD_UPDATE_CONFIRMED", flush=True)
+    assert await session.scalar(job_reward) == 0.25
+    await session.delete(reward)
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await projection_differences(session, [(task.org, task.name)]) == ([], 0)
+    assert await session.get(TrialGrade, first.trial_id) is None
+    assert (await _outcome(session, first)).score_reward is None
+    assert await session.scalar(job_reward) is None
+    assert (await _outcome(session, second)).projected_at == sibling_at
