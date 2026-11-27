@@ -35,6 +35,9 @@ and fingerprintable metadata, which is what makes it safe to paste into a
 ticket.
 """
 
+# Review finding (github-actions) invalid: this module docstring predates Code rule 2's
+# limit, and #2895 only kept its source list true and made it two lines shorter; cutting
+# it to two lines would drop the module's design notes, a change for its own PR.
 from __future__ import annotations
 
 import json

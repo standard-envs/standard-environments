@@ -438,6 +438,9 @@ def test_import_reads_the_codex_home_the_settings_guide_signs_in_to() -> None:
     assert Path.home() / homes.pop() / "auth.json" == credential_import.CODEX_AUTH_FILE
 
 
+# Review finding (github-actions) invalid: the importer's tests already lived in this
+# module, so moving only #2895's cases would split one flow across two files, and moving
+# them all is a refactor for its own PR (Git rule 3).
 def _shown(found: Iterable[object]) -> list[tuple[str, str, str]]:
     """Each discovered credential as (kind, secret, source), and each unreadable one as
     ("unreadable", reason, source), so one list compares both."""
@@ -701,7 +704,7 @@ def test_credentials_import_help_names_the_codex_files_it_reads(
 
 
 def _stub_import_command(
-    monkeypatch: pytest.MonkeyPatch, found: list[tuple[str, str]] | None
+    monkeypatch: pytest.MonkeyPatch, found: list[tuple[str, str]] | None, *flags: str
 ) -> argparse.Namespace:
     """Point `credentials import` at outcomes of these (provider, kind) pairs, or with
     none at the real discovery and import, with no database or vault, and parse it."""
@@ -745,7 +748,9 @@ def _stub_import_command(
         monkeypatch.setattr(credential_import, "register_credential", register)
     else:
         monkeypatch.setattr(cli, "import_credentials", report)
-    return cli.build_parser().parse_args(["credentials", "import", "--as-user", "u"])
+    return cli.build_parser().parse_args(
+        ["credentials", "import", "--as-user", "u", *flags]
+    )
 
 
 @pytest.mark.parametrize(
@@ -806,6 +811,41 @@ async def test_credentials_import_names_a_missing_codex_sign_in_beside_other_fin
     assert [
         line.strip() for line in out.splitlines() if line.startswith(" " * 6)
     ] == details
+
+
+async def test_a_dry_run_import_still_reports_an_unreadable_file_and_exits_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A `--dry-run` preflight reports a malformed platform file with why and exits 2,
+    and skips only the readable Claude sign-in as a dry run."""
+    from ge_api import cli
+    from ge_api.services import credential_import
+
+    path = tmp_path / "auth.json"
+    path.write_text("{")
+    claude = credential_import.Discovered(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret=FAKE_ANTHROPIC_OAUTH,
+        source="keychain",
+    )
+    args = _stub_import_command(monkeypatch, None, "--dry-run")
+    monkeypatch.setattr(credential_import, "_discover_claude", lambda: [claude])
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", path)
+    monkeypatch.setattr(credential_import, "CODEX_KEY_FILE", tmp_path / "none.json")
+
+    assert await cli._run_credentials_import(args) == 2
+    out = capsys.readouterr().out
+    rows = sorted(
+        line.split()[0] for line in out.splitlines() if line.startswith("  [")
+    )
+    assert rows == ["[skipped]", "[unreadable]"]
+    assert [line.strip() for line in out.splitlines() if line.startswith(" " * 6)] == [
+        "not valid JSON"
+    ]
 
 
 async def test_credentials_import_names_every_file_it_looked_in(

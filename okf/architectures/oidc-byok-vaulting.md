@@ -345,9 +345,10 @@ reads that file only then. It reads each file as UTF-8 whatever the host locale.
 2026-11-27 it reports `unreadable`, with the reason, for a Codex or Claude credentials file
 it cannot read, decode as UTF-8 or parse as a JSON object, and for a Claude keychain entry
 that is not UTF-8 or not a JSON object. The other files still import, and the command exits
-2, as it does for a refused credential. Before, such a file or entry counted as absent, a
-keychain entry that was not UTF-8 could abort the import, and the command exited 0. A host
-without `security`, or a keychain with no Claude entry (`security` exit 44), counts as
+2, as it does for a refused credential, also under `--dry-run`. Before, such a file or entry
+counted as absent, a keychain entry that was not UTF-8 could abort the import, and the
+command exited 0, or 1 with "no importable credentials found" when it found nothing else. A
+host without `security`, or a keychain with no Claude entry (`security` exit 44), counts as
 absent. Any other failed keychain lookup, such as a locked keychain, a refused prompt or a
 timeout, falls back to Claude's credentials file too, and when that file is missing the
 failed lookup is reported `unreadable` with `security`'s error. When no Codex sign-in comes

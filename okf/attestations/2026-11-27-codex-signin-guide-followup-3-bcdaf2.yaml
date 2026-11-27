@@ -46,3 +46,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the ge-ingest credentials import paragraph against _run_credentials_import: it prints one line per outcome, prints the detail line beneath refused, already-present and unreadable outcomes, and returns 2 when report.refused or report.unreadable is non-zero."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/codex-signin-guide-followup-3"
+  at: "2026-11-27T22:20:42.471664Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Reread the credential-import paragraph against _run_credentials_import and import_credentials: an Unreadable candidate is reported before the dry-run skip, so --dry-run also exits 2; before this branch a run with only unreadable files had no outcomes and returned 1 after printing no importable credentials found, else 0."
