@@ -147,6 +147,7 @@ async def test_lane_readiness_notifies_on_committed_check_outcomes(isolated_engi
                 probe_id=uuid4(),
             )
             writer.add(check)
+            await writer.flush()
             assert await _sent(writer, heard) == []
             key = (deployment, environment)
             update = sa.update(RunnerContractCheck).where(
@@ -185,6 +186,7 @@ async def test_lane_readiness_notifies_on_committed_check_outcomes(isolated_engi
             )
             assert await _sent(writer, heard) == []
             await writer.delete(await writer.get_one(RunnerContractCheck, key))
+            await writer.flush()
             assert await _sent(writer, heard) == [subject]
 
 
@@ -203,6 +205,7 @@ async def test_lane_readiness_notifies_on_policy_selection_changes(isolated_engi
             updated_at=generation,
         )
         writer.add(policy)
+        await writer.flush()
         subject = f"lane_readiness:{deployment}"
         assert await _sent(writer, heard) == [subject]
         policy.preparation_identity = "rotated-runner-selection"
@@ -211,8 +214,10 @@ async def test_lane_readiness_notifies_on_policy_selection_changes(isolated_engi
             "us-east1-docker.pkg.dev/proj/runners/harbor:rotated"
         )
         policy.updated_at = generation.replace(second=1)
+        await writer.flush()
         assert await _sent(writer, heard) == [subject]
         await writer.delete(policy)
+        await writer.flush()
         assert await _sent(writer, heard) == [subject]
 
 
