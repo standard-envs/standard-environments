@@ -766,9 +766,14 @@ async def _board(factory, benchmark_id: UUID):
 
 
 @pytest.mark.parametrize(
-    ("role", "picks", "keeps"),
-    [(Role.ADMIN, 2, False), (Role.CONTRIBUTOR, 1, False), (Role.CONTRIBUTOR, 0, True)],
-    ids=["admin-two-chunks", "owner-adding", "owner-keeping"],
+    ("role", "picks", "keeps", "built_first"),
+    [
+        (Role.ADMIN, 2, False, 0),
+        (Role.ADMIN, 2, False, 1),
+        (Role.CONTRIBUTOR, 1, False, 0),
+        (Role.CONTRIBUTOR, 0, True, 0),
+    ],
+    ids=["admin-two-chunks", "admin-between-chunks", "owner-adding", "owner-keeping"],
 )
 async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write(
     api_app,
@@ -779,9 +784,10 @@ async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write
     role,
     picks,
     keeps,
+    built_first,
 ):
-    """A build on a benchmark published after its list was shown, an admin's or its
-    owner's, writes nothing and answers that the benchmark changes on its page."""
+    """A build call on a benchmark published since its list was shown, even between
+    two chunks, writes nothing and answers that the benchmark changes on its page."""
     # One pick per call, so two picks take two calls.
     monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
     factory = await _committed(api_app, isolated_engine, monkeypatch)
@@ -809,6 +815,15 @@ async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write
             picked[1:],
             keep=(parent.task_id,) if keeps else (),
         )
+        build = {
+            "turn_id": turn_id,
+            "name": "build_benchmark",
+            "arguments": {"list_id": list_id},
+        }
+        for _ in range(built_first):
+            built = await http.post(path + "/tools", json=build, headers=headers)
+            if built.json().get("status") != "building" or not built.json()["added"]:
+                raise SetupStop(f"the first chunk added no fork: {built.text}")
         published = await http.post(
             f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user(ADMIN)
         )
@@ -816,15 +831,7 @@ async def test_a_chat_build_on_a_published_benchmark_is_refused_before_any_write
             raise SetupStop(f"publish refused: {published.text}")
         before = await _board(factory, benchmark_id)
         for _ in range(2):
-            built = await http.post(
-                path + "/tools",
-                json={
-                    "turn_id": turn_id,
-                    "name": "build_benchmark",
-                    "arguments": {"list_id": list_id},
-                },
-                headers=headers,
-            )
+            built = await http.post(path + "/tools", json=build, headers=headers)
             if built.status_code != 200 or built.json()["status"] != "building":
                 break
     after = await _board(factory, benchmark_id)

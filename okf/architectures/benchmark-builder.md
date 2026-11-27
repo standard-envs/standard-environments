@@ -102,9 +102,12 @@ digests, `experiment` the benchmark fields, and `result` the build record. Showi
 earlier one `replaced`. The approval and experiment routes return 404 for it.
 
 `show_picks` refuses what the benchmark form would, through `CustomBenchmarkWrite`, so a list can never
-build a benchmark its own page cannot save. For a chat that has built its benchmark, `show_picks` and
-`build_benchmark` check it through one helper (`BuilderTools._editable`) and give the same `archived`,
-`published` or `deleted` refusal, so no list is stored for a benchmark in one of those states.
+build a benchmark its own page cannot save. For a chat whose benchmark still exists, `show_picks` and
+`build_benchmark` check it through one helper (`BuilderTools._editable`) and give the same `archived`
+or `published` refusal, so no list is stored for a benchmark in either state. A delete clears the
+chat's `built_benchmark_id`. `show_picks` then stores a list that keeps no member, which builds a new
+benchmark, and answers 422 `Not members` for a list that keeps any. `build_benchmark` answers
+`deleted` for a list that had started building or that keeps members.
 
 `build_benchmark` refuses a replaced list and a list stored in the active turn. Every turn is one user
 message, so an earlier turn proves the user replied after seeing it. The server cannot read what the
