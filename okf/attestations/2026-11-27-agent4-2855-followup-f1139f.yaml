@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-11-27T03:47:33.339872Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run rows against PARTS, store_runs and _store_changed and checked the dated ge-dev-pg measurements in the orchestrator logbook and message."
+  details: "Recorded the post-deploy start pass and steady-state WAL figures with the attribution boundary."
