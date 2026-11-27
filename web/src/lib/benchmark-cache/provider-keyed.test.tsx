@@ -545,26 +545,26 @@ it("a whole local invalidation queued during a held pass clears and announces", 
   calls.clear();
 
   let releaseAdopt = () => {};
-  fake.waiter = new Promise<void>((done) => { releaseAdopt = done; });
+  fake.waiter = new Promise<void>(/** Resolve when the test releases the held pass. */ (done) => { releaseAdopt = done; });
   // Tab B's keyed pass lets its clear through, then reaches tab A as a remote adopt that clears
   // nothing — a held local pass would wipe the fixture and hide whether the drain cleared.
   fake.letThrough = 1;
   const opening = tabB.client.invalidateQueries({ queryKey: DETAIL, exact: true });
-  await waitFor(() => expect(fake.waiter, "tab A adopted tab B's pass and is suspended in it").toBeNull());
+  await waitFor(/** Wait until tab A has taken the hold. */ () => expect(fake.waiter, "tab A adopted tab B's pass and is suspended in it").toBeNull());
   // Predicate-only, so the held pass parks a whole request that the drain then runs.
-  const queued = tabA.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  const queued = tabA.client.invalidateQueries({ predicate: /** A predicate-only request names no key, so it parks a whole pass. */ (query) => query.queryKey[0] === "custom-benchmarks" });
   // A read this tab never mounts, stored in the generation the suspended pass adopted.
   const key = hashKey(UNMOUNTED);
   fake.entries.set(key, { key, value: "kept", updatedAt: Date.now(), epoch: fake.epoch });
 
   // A request that escaped the queue would do all its work here, while the pass is still held; a
   // parked one does nothing until the release below. The macrotask keeps the two phases disjoint.
-  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-  await act(async () => { releaseAdopt(); await Promise.allSettled([opening, queued]); });
+  await act(/** Give a request that escaped the queue its window before the release. */ async () => { await new Promise(/** Wait one timer turn, so queued microtasks run first. */ (done) => setTimeout(done, 0)); });
+  await act(/** Release the held pass and let the queue drain. */ async () => { releaseAdopt(); await Promise.allSettled([opening, queued]); });
 
   // `queued` resolves as soon as the request is parked, so the drain needs its own wait: the peer's
   // read is what shows the drain ran at all, and only then does the store say whether it cleared.
-  await waitFor(() => expect(ranIn(tabB.tab, "dataset"), "RED-WITNESS whole local: the queued pass announced the whole invalidation").toBe(1));
+  await waitFor(/** Wait for the drain's whole announcement to reach the peer. */ () => expect(ranIn(tabB.tab, "dataset"), "RED-WITNESS whole local: the queued pass announced the whole invalidation").toBe(1));
   const fresh = await openedPort();
   expect(fake.wholeWhileSuspended, "RED-WITNESS whole local: the held pass parked the whole request").toBe(0);
   expect(await fresh.get(key), "RED-WITNESS whole local: the queued pass cleared the stored generation").toBeUndefined();
