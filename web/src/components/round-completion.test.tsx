@@ -192,6 +192,10 @@ it("reopens Library completion with the displayed key after the round changes", 
   }), null, null, null);
 
   await user.click(screen.getByRole("button", { name: "Launch 1 task" }));
+  expect(plan).toHaveBeenCalledTimes(3);
+  expect(plan, "Launch did not re-read round two's full key").toHaveBeenLastCalledWith(expect.objectContaining({
+    roundKey: { ...baseKey, round_number: 2 },
+  }), null, null, null);
   await screen.findByRole("link", { name: "Open run group" });
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit, "The reopened Library round did not submit its planned task and setup").toHaveBeenCalledWith({
