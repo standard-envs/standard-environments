@@ -68,11 +68,12 @@ from ge_api.services.sandbox import (
     ImagePublishStarter,
     resolve_sandbox,
 )
-from ge_api.services.task_access import may_run_task, runnable_to
+from ge_api.services.task_access import may_run_task, runnable_to, visible_to
 from ge_api.services.task_display import stored_task_display
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -139,11 +140,20 @@ async def _pick(
         raise HarborSweepRefused(refused)
     if launch == PluginLaunch.OFF:
         raise HarborSweepRefused(launch_refusal(launch, {}, principal) or "off")
-    pick = pick_of(row) if oss else await own_checker_pick(session, principal.user_id)
+    shared = pick_of(row)
+    if oss and checker_of(shared) is not None:
+        pick, paying = shared, PluginLaunch.ADMINS
+    elif oss and launch == PluginLaunch.EVERYONE:
+        pick = await own_checker_pick(session, principal.user_id)
+        paying = PluginLaunch.EVERYONE
+    elif oss:
+        pick, paying = shared, PluginLaunch.ADMINS
+    else:
+        pick = await own_checker_pick(session, principal.user_id)
+        paying = PluginLaunch.EVERYONE
     if checker_of(pick) is None:
         raise HarborSweepRefused(NO_PICK)
     credential = await session.get(UserCredential, pick.credential_id)
-    paying = PluginLaunch.ADMINS if oss else PluginLaunch.EVERYONE
     if (
         refused := await pick_credential_refusal(session, paying, credential)
     ) is not None:
@@ -692,34 +702,39 @@ async def latest_sweep(
 
 
 async def sweep_tasks(
-    session: AsyncSession, sweep: HarborCheckSweep
+    session: AsyncSession, sweep: HarborCheckSweep, principal: Principal
 ) -> list[SweepTaskView]:
-    """Each selected task with the card state the benchmark page lists."""
+    """Each selected task readable by *principal* with its benchmark card state."""
     tasks = {
         task.task_id: task
         for task in await session.scalars(
-            sa.select(Task).where(Task.task_id.in_(sweep.task_ids))
+            sa.select(Task).where(
+                Task.task_id.in_(sweep.task_ids), visible_to(principal)
+            )
         )
     }
-    by_task: dict[UUID, HarborCheckRun] = {}
+    by_task: dict[UUID, tuple[HarborCheckRun, RunStatus]] = {}
     if sweep.job_ids:
         pairs = await session.execute(
-            sa.select(ValidityGateRun.task_id, HarborCheckRun)
+            sa.select(ValidityGateRun.task_id, HarborCheckRun, JobSubmission.status)
             .join(HarborCheckRun, HarborCheckRun.job_id == ValidityGateRun.job_id)
+            .join(JobSubmission, JobSubmission.job_id == HarborCheckRun.job_id)
             .where(ValidityGateRun.job_id.in_(sweep.job_ids))
         )
-        for task_id, run in pairs:
+        for task_id, run, job_status in pairs:
             if task_id is not None:
-                by_task[task_id] = run
+                by_task[task_id] = (run, RunStatus(job_status))
     views: list[SweepTaskView] = []
     for index, task_id in enumerate(sweep.task_ids):
-        run = by_task.get(task_id)
-        task = tasks.get(task_id)
+        if (task := tasks.get(task_id)) is None:
+            continue
+        entry = by_task.get(task_id)
+        run, job_status = entry if entry is not None else (None, None)
         views.append(
             SweepTaskView(
                 task_id,
-                task.name if task is not None else "",
-                _state(index, sweep, run),
+                task.name,
+                _state(index, sweep, run, job_status),
                 None if run is None else run.job_id,
                 None if run is None else run.passed,
             )
@@ -727,7 +742,12 @@ async def sweep_tasks(
     return views
 
 
-def _state(index: int, sweep: HarborCheckSweep, run: HarborCheckRun | None) -> str:
+def _state(
+    index: int,
+    sweep: HarborCheckSweep,
+    run: HarborCheckRun | None,
+    job_status: RunStatus | None,
+) -> str:
     """The word the page shows for the task at *index*."""
     if run is None and index >= sweep.next_index and sweep.status == "stopped":
         return "stopped"
@@ -740,8 +760,22 @@ def _state(index: int, sweep: HarborCheckSweep, run: HarborCheckRun | None) -> s
             else "waiting"
         )
     if run.recorded_at is None:
+        if job_status == RunStatus.CANCELLED:
+            return "cancelled"
+        if job_status in (RunStatus.FAILED, RunStatus.SUCCEEDED):
+            return "failed"
         return "running"
     return "passed" if run.passed else "failed"
+
+
+def _can_cancel_job(job: JobSubmission, principal: Principal) -> bool:
+    """True when *principal* is allowed to cancel an active job a sweep holds."""
+    if principal.is_admin or job.submitted_by == principal.user_id:
+        return True
+    pressed_by = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY, {}).get(
+        "pressed_by"
+    )
+    return pressed_by == principal.user_id
 
 
 async def cancel_harbor_check_sweep(
@@ -749,7 +783,7 @@ async def cancel_harbor_check_sweep(
     principal: Principal,
     sweep: HarborCheckSweep,
 ) -> HarborCheckSweep:
-    """Stop enqueueing and cancel the in-flight job the way one check cancels."""
+    """Stop enqueueing and cancel the in-flight job when owned by the caller."""
     from ge_api.services.jobs import request_job_cancellation
 
     if sweep.pressed_by != principal.user_id and not principal.is_admin:
@@ -765,7 +799,7 @@ async def cancel_harbor_check_sweep(
     )
     if job_id is not None:
         job = await session.get(JobSubmission, job_id)
-        if job is not None:
+        if job is not None and _can_cancel_job(job, principal):
             await request_job_cancellation(session, job)
     await session.refresh(sweep)
     return sweep

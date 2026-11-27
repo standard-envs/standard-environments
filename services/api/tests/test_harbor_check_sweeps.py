@@ -32,7 +32,7 @@ from ge_api.services.harbor_check_sweeps import (
 )
 from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.testing import allow_only_lanes, as_user
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -932,3 +932,302 @@ async def test_concurrent_sweeps_over_shared_task_enqueue_one_active_check(
             )
         )
         assert len(jobs) == 1
+
+
+async def test_cancelling_sweep_does_not_cancel_another_users_adopted_job(
+    client, session, users, api_app, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Adopting another account's active check does not let sweep cancel kill it."""
+    from test_harbor_checks_api import _admit_on, _task
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
+    task = await _task(session, bundle_storage, tmp_path, users)
+    benchmark = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=users["contributor"],
+        name="adopt-bm",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    bm_id = benchmark.benchmark_id
+    await _claude(session, users["admin"])
+    await _claude(session, users["contributor"])
+
+    direct = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+    )
+    assert direct.status_code == 202, direct.text
+    admin_job_id = UUID(direct.json()["run"]["job_id"])
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    assert started.json()["tasks"][0]["job_id"] == str(admin_job_id)
+
+    cancelled = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks/cancel",
+        headers=as_user(users["contributor"]),
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    job = await session.get(JobSubmission, admin_job_id)
+    assert job is not None and job.cancel_requested_at is None
+
+
+async def test_custom_sweep_read_remains_accessible_after_benchmark_is_archived(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Archiving a custom benchmark still lets its viewer read the sweep status."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(session, users["admin"], "arch-bm", count=1)
+    await _claude(session, users["admin"])
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == bm_id)
+        .values(archived_at=datetime.now(UTC))
+    )
+    read = await client.get(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["sweep_id"] == started.json()["sweep_id"]
+
+
+async def test_cancel_private_custom_sweep_returns_404_not_403_to_outsider(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Non-owners get 404 on cancel regardless of whether an active sweep exists."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(session, users["admin"], "priv-cancel", count=1)
+    await _claude(session, users["admin"])
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+
+    outsider = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks/cancel",
+        headers=as_user(users["contributor"]),
+    )
+    assert outsider.status_code == 404, outsider.text
+
+
+async def test_failed_unstarted_launch_reports_failed_not_running_in_sweep_cards(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A job failed before recording a report card renders failed instead of running."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _ = await _benchmark(session, count=1)
+    await _admin_pick(session, users["admin"])
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .values(status=RunStatus.FAILED)
+    )
+    await session.flush()
+
+    card = await client.get(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+    )
+    assert card.status_code == 200, card.text
+    assert card.json()["tasks"][0]["state"] == "failed"
+
+
+async def test_library_sweep_works_when_admin_saved_pick_under_default_everyone(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Admin settings save under default Everyone mode enables library sweeps."""
+    from test_harbor_checks_api import CLAUDE_PICK, _set_switch
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _ = await _benchmark(session, count=1)
+    cred = await _claude(session, users["admin"], pick=False)
+    await _set_switch(
+        client,
+        users,
+        "everyone",
+        **CLAUDE_PICK,
+        credential_id=str(cred.credential_id),
+    )
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    assert started.json()["tasks"][0]["state"] == "running"
+
+
+async def test_sweep_hides_private_tasks_no_longer_visible_to_viewer(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Removing a private task from a shared benchmark hides its historical card."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(session, users["admin"], "shared-hide", count=1)
+    private_task = Task(
+        task_id=uuid4(),
+        org="other-priv",
+        name=f"secret-task-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest(f"priv-secret-{uuid4()}"),
+        archive_digest=_digest(f"priv-secret-b-{uuid4()}"),
+        contributor_id=users["contributor"],
+        title="Secret task title",
+        domain="testing",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    session.add(private_task)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=bm_id,
+            ordinal=1,
+            task_id=private_task.task_id,
+            task_digest=private_task.digest,
+        )
+    )
+    await _claude(session, users["admin"])
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == bm_id,
+            CustomBenchmarkTask.task_id == private_task.task_id,
+        )
+    )
+    # A shared launch viewer still cannot read another author's removed private task.
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=bm_id,
+            user_id=users["reviewer"],
+            can_edit=True,
+            granted_by=users["admin"],
+        )
+    )
+    await session.flush()
+    view = await client.get(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["reviewer"]),
+    )
+    assert view.status_code == 200, view.text
+    names = [task["name"] for task in view.json()["tasks"]]
+    assert private_task.name not in names
+    task_ids = [task["task_id"] for task in view.json()["tasks"]]
+    assert str(private_task.task_id) not in task_ids
+
+
+async def test_reconcile_recovers_sweep_whose_job_ended_without_advance(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Positive reconcile recovery enqueues the next task after a terminal job."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _ = await _benchmark(session, count=2)
+    await _admin_pick(session, users["admin"])
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == first_job_id)
+        .values(status=RunStatus.SUCCEEDED)
+    )
+    await session.flush()
+
+    assert await reconcile_harbor_check_sweeps(session, api_app.state.services) == 1
+    assert len(await _jobs(session)) == 2
+
+
+async def test_cancelled_sweep_ignores_terminal_advance_and_reconcile(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """After cancelling a sweep, ending its in-flight job enqueues no later task."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _ = await _benchmark(session, count=2)
+    await _admin_pick(session, users["admin"])
+    headers = as_user(users["admin"])
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    cancelled = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks/cancel", headers=headers
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    job = await session.get(JobSubmission, first_job_id)
+    assert job is not None and job.cancel_requested_at is not None
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.CANCELLED, output_dir=None
+    )
+    assert (
+        await advance_harbor_check_sweep(
+            session, api_app.state.services, first_job_id
+        )
+        == 0
+    )
+    assert await reconcile_harbor_check_sweeps(session, api_app.state.services) == 0
+    assert len(await _jobs(session)) == 1

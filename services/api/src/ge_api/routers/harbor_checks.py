@@ -55,6 +55,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.gate import GateRunRefused, _GateSubject
 from ge_api.services.harbor_check_sweeps import (
     HarborSweepNotFound,
@@ -611,7 +612,7 @@ async def _sweep_body(
                 job_id=view.job_id,
                 passed=view.passed,
             )
-            for view in await sweep_tasks(session, sweep)
+            for view in await sweep_tasks(session, sweep, principal)
         ],
     )
 
@@ -774,6 +775,16 @@ async def run_custom_harbor_checks(
     )
 
 
+async def _require_custom_sweep_access(
+    session: DbSession, principal: Principal, benchmark_id: UUID
+) -> None:
+    """Authorize read or cancel on a custom benchmark's sweep without a launch check."""
+    try:
+        await load_owned(session, principal, benchmark_id, launch=True)
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @router.get(
     "/custom-benchmarks/{benchmark_id}/harbor-checks",
     response_model=HarborCheckSweepRead,
@@ -783,12 +794,7 @@ async def get_custom_harbor_checks(
     principal: CurrentUser, session: DbSession, benchmark_id: UUID
 ) -> HarborCheckSweepRead:
     """Someone who can launch the benchmark can read its sweep."""
-    try:
-        await _custom_tasks(session, principal, benchmark_id, None)
-    except HarborSweepNotFound as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except HarborSweepRefused as exc:
-        raise HTTPException(exc.status, detail=str(exc)) from exc
+    await _require_custom_sweep_access(session, principal, benchmark_id)
     sweep = await latest_sweep(session, "custom", benchmark_id)
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
@@ -805,6 +811,7 @@ async def cancel_custom_harbor_checks(
     principal: CurrentUser, session: DbSession, benchmark_id: UUID
 ) -> HarborCheckSweepRead:
     """Stop enqueueing and cancel the in-flight job; finished cards stay."""
+    await _require_custom_sweep_access(session, principal, benchmark_id)
     sweep = await latest_sweep(session, "custom", benchmark_id)
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
