@@ -1067,9 +1067,20 @@ live Batch job, waiting for capacity or a runner image, including a zone hop tha
 its ended job's name until the next job exists; no event can wake such a phase, so the
 `held_heads` sweep retries it. `PhaseRecord.events_seen` counts the status events `_merge_view` has
 read. `batch_views(external_refs)` reads the job each running handle names, by name and
-concurrently. `batch_look(external_ref, views, settled)` then reports a job whose view shows
-events its handle has not seen, and the batch status sweep and the reconcile wake that job's
-row (`temporal-orchestration.md`, Schedules). The lists these reads replace took seconds
+concurrently. `batch_look(external_ref, views)` then reports a job whose view shows events
+or a state its handle has not seen, or no job at all. The remote-lane reconcile wakes that
+job's row every `reconcile_interval_seconds` (300 s; `temporal-orchestration.md`,
+Schedules). Until 2026-11-27 the batch status sweep also ran this look every 10 s, one
+`GetJob` per running row, and production made 41,607 `GetJob` calls in the 24 h to 01:10Z
+that day. Batch publishes only state changes, so a status event that leaves the state
+unchanged (`QUOTA_CHECK`, or `RESOURCE_POOL_EXHAUSTED` on a lane without reserve-first) is
+now found at the next reconcile pass instead of within 10 s: passes start every 300 s, a pass
+still running delays the next one, and `wake_due` then wakes the row. Such an event logs no
+`batch event missed`, since it sent no message to lose (`BatchLook.moved`). A stack with no
+`batch_events_subscription` (a laptop; the setting is production-only) finds every Batch
+change at the reconcile, live state moves included. In the 30 days to that date, none of
+10,151 agent phases was recreated for quota, and create to running took p99 95 s. The lists
+these reads replace took seconds
 whatever they returned. On 2026-11-17, with 10 jobs live, listing the 8,451 kept jobs took up
 to 14.7 s, and the list filtered to live states took up to 9.9 s. A job Batch no longer has is
 absent from the views, and any other failed read fails the pass, as a failed list did. On the

@@ -614,16 +614,16 @@ async def test_the_cloud_run_listing_holds_no_database_transaction(
         assert (await db.get(TaskQaSession, session_id)).look_at is not None
 
 
-async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
-    """A Batch outage cannot hold back a revocation or a local exit; each table gets
-    its own wake."""
+async def test_the_sweep_wakes_lost_access_before_it_reads_held_rows() -> None:
+    """A failed held-row read cannot hold back a revocation or a local exit; each table
+    gets its own wake."""
     run, conversation, local = uuid4(), uuid4(), uuid4()
     calls: list[Any] = []
     activities: Any = JobActivities.__new__(JobActivities)
     activities._service = SimpleNamespace(
         mark_revoked_runs=AsyncMock(return_value=([run], [conversation])),
         mark_exited_supervisors=AsyncMock(return_value=[local]),
-        mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
+        held_heads=AsyncMock(side_effect=ConnectionError("database down")),
     )
 
     async def wake(ids: list[Any], table: Any = JOBS, *, source: str = "event") -> int:

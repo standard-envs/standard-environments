@@ -1,5 +1,5 @@
 """Held Batch rows retry one per run group, a placement passes the turn on, and the
-sweep and reconcile wake rows whose Batch job moved without an event (U6)."""
+reconcile, never the sweep, wakes rows whose Batch job moved without an event (U6)."""
 
 from __future__ import annotations
 
@@ -190,12 +190,22 @@ async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(h=h, runner=h.runner, old=old, fresh=fresh)
 
 
-async def test_the_sweep_leaves_ended_jobs_to_their_event(
+# Review finding (no service-level status-only case) shown invalid: `mark_batch_looks`
+# leaves the call to `batch_look`, whose test_gcp_batch_events.py test holds that case.
+async def test_the_sweep_reads_no_batch_job(
     session: AsyncSession, batch: SimpleNamespace
 ) -> None:
-    """The live sweep leaves an ended job to its event or the reconcile."""
+    """The sweep reads no running row's Batch job; the job's messages and the
+    reconcile's look bring each change."""
     service = _service(session, {"gcpbatch": batch.runner})
-    assert await service.mark_batch_looks(settled=False) == []
+    service._services.runner = None
+    service._services.settings.runner = SimpleNamespace(
+        environment=SimpleNamespace(value="local")
+    )
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    batch.h.batch.got.clear()
+    await activities.sweep_batch_status()
+    assert batch.h.batch.got == []
 
 
 async def test_the_reconcile_wakes_ended_jobs_and_logs_only_a_late_event(
@@ -205,7 +215,7 @@ async def test_the_reconcile_wakes_ended_jobs_and_logs_only_a_late_event(
     event; a newer one may still be in flight."""
     service = _service(session, {"gcpbatch": batch.runner})
     with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
-        due = await service.mark_batch_looks(settled=True)
+        due = await service.mark_batch_looks()
     assert sorted(due) == sorted([batch.old, batch.fresh])
     missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
     assert len(missed) == 1 and str(batch.old) in missed[0]
@@ -228,15 +238,38 @@ async def test_a_change_past_event_delivery_logs_as_missed_within_one_pass(
     )
     service = _service(session, {"gcpbatch": batch.runner})
     with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
-        await service.mark_batch_looks(settled=True)
+        await service.mark_batch_looks()
     missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
     assert any(str(batch.fresh) in line for line in missed)
 
 
-async def test_both_looks_read_only_the_jobs_this_stacks_running_rows_name(
+async def test_a_status_only_event_wakes_its_row_and_logs_no_miss(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Batch publishes only state changes, so a status event that keeps the state (a
+    quota delay) had no message to lose: its row wakes, and no miss is logged."""
+    spec = batch.h.spec()
+    handle = await batch.h.launch(spec)
+    session.add(_ungrouped(job_id=spec.job_id, external_ref=handle.external_ref))
+    await session.flush()
+    batch.h.batch.set_state(
+        batch.h.job_name(spec.job_id, BatchPhase.AGENT),
+        "QUEUED",
+        at=datetime.now(UTC) - timedelta(minutes=3),
+        description="Quota checking process decided to delay scheduling for the job",
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await service.mark_batch_looks()
+    assert spec.job_id in due
+    missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
+    assert not any(str(spec.job_id) in line for line in missed)
+
+
+async def test_the_look_reads_only_the_jobs_this_stacks_running_rows_name(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Each look lists nothing and reads by name only the jobs of this stack's running
+    """The look lists nothing and reads by name only the jobs of this stack's running
     rows, never a finished row's job or another stack's."""
     h = Harness(tmp_path)
     now = datetime.now(UTC)
@@ -262,20 +295,18 @@ async def test_both_looks_read_only_the_jobs_this_stacks_running_rows_name(
     named = [h.job_name(job, BatchPhase.AGENT) for job in seeded["live"]]
     named.append(h.job_name(seeded["vanished"][0], BatchPhase.AGENT))
     service = _service(session, {"gcpbatch": h.runner})
-    swept, reconciled = seeded["live"], seeded["live"] + seeded["vanished"]
-    for settled, marked in ((False, swept), (True, reconciled)):
-        h.batch.got.clear()
-        due = await service.mark_batch_looks(settled=settled)
-        assert h.batch.listed_filters == []
-        assert sorted(h.batch.got) == sorted(named)
-        assert sorted(due) == sorted(marked)
+    h.batch.got.clear()
+    due = await service.mark_batch_looks()
+    assert h.batch.listed_filters == []
+    assert sorted(h.batch.got) == sorted(named)
+    assert sorted(due) == sorted(seeded["live"] + seeded["vanished"])
 
 
 @pytest.mark.corrupt_gcpbatch_ref
 async def test_a_handle_that_will_not_parse_leaves_the_other_rows_looked_at(
     session: AsyncSession, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Both looks log the row whose handle will not parse and still read and mark
+    """The look logs the row whose handle will not parse and still reads and marks
     every other running row, so one bad handle never stops a pass."""
     h = Harness(tmp_path)
     spec = h.spec()
@@ -288,14 +319,12 @@ async def test_a_handle_that_will_not_parse_leaves_the_other_rows_looked_at(
     )
     await session.flush()
     service = _service(session, {"gcpbatch": h.runner})
-    for settled in (False, True):
-        h.batch.got.clear()
-        caplog.clear()
-        with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
-            assert await service.mark_batch_looks(settled=settled) == [spec.job_id]
-        assert h.batch.got == [name]
-        [failed] = [r.getMessage() for r in caplog.records if "batch look" in r.msg]
-        assert str(broken.job_id) in failed and "not a gcpbatch handle" in failed
+    h.batch.got.clear()
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        assert await service.mark_batch_looks() == [spec.job_id]
+    assert h.batch.got == [name]
+    [failed] = [r.getMessage() for r in caplog.records if "batch look" in r.msg]
+    assert str(broken.job_id) in failed and "not a gcpbatch handle" in failed
 
 
 async def test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missing(
@@ -312,7 +341,7 @@ async def test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missin
     moved.batch = h.batch
     h.batch.got.clear()
     service = _service(session, {"gcpbatch": moved.runner})
-    assert await service.mark_batch_looks(settled=True) == []
+    assert await service.mark_batch_looks() == []
     assert h.batch.got == [h.job_name(spec.job_id, BatchPhase.AGENT)]
 
 
@@ -334,7 +363,7 @@ async def test_a_job_created_since_the_last_pass_is_not_counted_missing_yet(
     session.add(_ungrouped(job_id=spec.job_id, external_ref=ref))
     await session.flush()
     service = _service(session, {"gcpbatch": h.runner})
-    assert await service.mark_batch_looks(settled=True) == []
+    assert await service.mark_batch_looks() == []
 
 
 async def test_a_read_that_fails_other_than_missing_fails_the_pass(
@@ -344,9 +373,8 @@ async def test_a_read_that_fails_other_than_missing_fails_the_pass(
     with nothing marked, as a failed list did; the next pass retries every read."""
     batch.h.batch.fail_get = True
     service = _service(session, {"gcpbatch": batch.runner})
-    for settled in (False, True):
-        with pytest.raises(RuntimeError, match="api down"):
-            await service.mark_batch_looks(settled=settled)
+    with pytest.raises(RuntimeError, match="api down"):
+        await service.mark_batch_looks()
     looks = await session.scalars(
         sa.select(JobSubmission.look_at).where(
             JobSubmission.job_id.in_([batch.old, batch.fresh])
@@ -355,13 +383,13 @@ async def test_a_read_that_fails_other_than_missing_fails_the_pass(
     assert list(looks) == [None, None]
 
 
-async def test_with_no_running_row_the_sweep_lists_nothing(
+async def test_with_no_running_row_the_look_lists_nothing(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """Measured 2026-10-30: 3,030 retained jobs took 5.7 s to list with none live."""
     h = Harness(tmp_path)
     service = _service(session, {"gcpbatch": h.runner})
-    assert await service.mark_batch_looks(settled=False) == []
+    assert await service.mark_batch_looks() == []
     assert h.batch.listed_filters == []
 
 
@@ -371,7 +399,7 @@ async def test_a_stack_reading_no_events_wakes_ended_jobs_and_logs_no_miss(
     """With no subscription no message was expected, so an end found late is no miss."""
     service = _service(session, {"gcpbatch": batch.runner}, subscription=None)
     with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
-        due = await service.mark_batch_looks(settled=True)
+        due = await service.mark_batch_looks()
     assert sorted(due) == sorted([batch.old, batch.fresh])
     assert not [r for r in caplog.records if "batch event missed" in r.msg]
 
@@ -387,7 +415,7 @@ async def test_a_pending_wake_is_not_counted_as_a_missed_event(
     )
     service = _service(session, {"gcpbatch": batch.runner})
     with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
-        await service.mark_batch_looks(settled=True)
+        await service.mark_batch_looks()
     assert not [r for r in caplog.records if "batch event missed" in r.msg]
 
 
@@ -429,7 +457,6 @@ async def test_a_sweep_run_logs_each_step_and_what_it_read(
 ) -> None:
     """The batch sweep's line adds its counts and each step's milliseconds, so the log
     shows which step slows the sweep while trials run."""
-    await batch.h.launch(batch.h.spec())  # not read: no row here runs it
     service = _service(session, {"gcpbatch": batch.runner})
     # No local lane, as on a stack that runs only Batch.
     service._services.runner = None
@@ -443,14 +470,13 @@ async def test_a_sweep_run_logs_each_step_and_what_it_read(
 
     line = await _housekeeping_line(activities, "sweep_batch_status", caplog)
 
-    steps: tuple[str, ...] = ("revoked", "exited", "deleted", "batch_rows")
-    steps += ("batch_list", "batch_marks", "held", "wake")
-    counts = "live=2 listed=2 due=0 held=2 woken=1"
+    steps = ("revoked", "exited", "deleted", "held", "wake")
+    counts = "held=2 woken=1"
     assert re.fullmatch(_timed("sweep_batch_status", "1", counts, steps), line), line
     assert client.signals == [job_workflow_id(held.first.job_id)]
 
 
-async def test_a_sweep_the_batch_list_fails_still_logs_what_it_reached(
+async def test_a_sweep_whose_step_fails_still_logs_what_it_reached(
     session: AsyncSession,
     batch: SimpleNamespace,
     held: SimpleNamespace,
@@ -458,14 +484,14 @@ async def test_a_sweep_the_batch_list_fails_still_logs_what_it_reached(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A run that raises keeps its fields: the counts so far and each step that ran,
-    the failed Batch list included; the error still reaches the workflow."""
+    the failed held-row read included; the error still reaches the workflow."""
     service = _service(session, {"gcpbatch": batch.runner})
     service._services.runner = None
     service._services.settings.runner = SimpleNamespace(
         environment=SimpleNamespace(value="local")
     )
-    outage = AsyncMock(side_effect=RuntimeError("Batch unavailable"))
-    monkeypatch.setattr(batch.runner, "batch_views", outage)
+    outage = AsyncMock(side_effect=RuntimeError("database unavailable"))
+    monkeypatch.setattr(service, "held_heads", outage)
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
     _ticking(monkeypatch)
 
@@ -481,12 +507,11 @@ async def test_a_sweep_the_batch_list_fails_still_logs_what_it_reached(
         for record in caplog.records
         if record.getMessage().startswith("housekeeping row=")
     ]
-    reached = ("revoked", "exited", "deleted", "batch_rows", "batch_list")
+    reached = ("revoked", "exited", "deleted", "held", "wake")
     ran = "".join(rf" {step}_ms=[1-9]\d*" for step in reached)
     assert re.fullmatch(
         r"housekeeping row=sweep_batch_status ms=\d+ result=error:RuntimeError"
-        rf" live=2 listed=0 due=0 held=0 woken=0{ran}"
-        r" batch_marks_ms=0 held_ms=0 wake_ms=[1-9]\d*",
+        rf" held=0 woken=0{ran}",
         line,
     ), line
 

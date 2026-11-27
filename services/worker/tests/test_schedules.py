@@ -457,6 +457,18 @@ def test_the_secret_gc_is_scheduled_weekly_unless_disabled() -> None:
     assert "secret-gc" not in {row.schedule_id for row in disabled}
 
 
+def test_the_remote_lane_reconcile_runs_at_the_reconcile_interval() -> None:
+    """The reconcile holds the only Batch look, so its row keeps the configured period:
+    a faster one brings back per-row reads, a slower one delays status events."""
+    rows = {
+        row.schedule_id: row
+        for row in housekeeping(WorkerSettings(reconcile_interval_seconds=420))
+    }
+
+    assert rows["remote-lane-reconcile"].every == timedelta(seconds=420)
+    assert rows["remote-lane-reconcile"].method == "reconcile_remote_lanes"
+
+
 async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
     session, users, tmp_path
 ) -> None:

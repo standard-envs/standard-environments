@@ -1,0 +1,98 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:01.126235Z"
+  kind: reread
+  status: pass
+  method: "Read the State changes arrive as events section against batch_views, batch_look and BatchLook in gcp_batch_runner.py, mark_batch_looks and reconcile_remote_lanes in service.py, and sweep_batch_status in activities.py. The rest of the note was not reread."
+  details: "The batch status sweep no longer runs the Batch look; only the remote-lane reconcile does, every 300 s, and batch_look has no settled mode."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:02.376507Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping line fields (sweep_batch_status and reconcile_remote_lanes) against SweepCount, SweepStep, LaneCount, LaneStep and ROW_FIELDS in pass_timing.py, the Schedules list against schedules.housekeeping, and the batch status sweep paragraph against sweep_batch_status. The rest of the note was not reread."
+  details: "The sweep's line drops live, listed, due and the three Batch step timings, which stay on the reconcile's line, and the sweep paragraph says the sweep reads no Batch job."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:03.608976Z"
+  kind: reread
+  status: pass
+  method: "Read The pass's timing line section against pass_timing.py (Counted, Lapped, ROW_FIELDS, timed_row, lap); it names the housekeeping rows' labels only through temporal-orchestration.md, and its claims hold with the sweep's labels cut. The rest of the note was not reread."
+  details: "No change: the batch sweep's count and step labels shrank in pass_timing.py, which this section does not list."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T01:50:04.805725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for sweep_batch_status, batch status sweep, mark_batch_looks, batch_look, GetJob, reconcile, poll_interval and status event; none appears, so nothing in it describes the Batch look. The note was not reread."
+  details: "Named because temporal-orchestration.md's sweep counters and sweep paragraph changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T02:02:49.456244Z"
+  kind: reread
+  status: pass
+  method: "Reread the State changes arrive as events paragraph after adding the no-subscription sentence, against the batch_events_subscription row in deployment_switches.py (PROD_ONLY) and mark_batch_looks in service.py. The rest of the note was not reread."
+  details: "Says a stack with no batch_events_subscription finds every Batch change at the reconcile."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:14:03.219595Z"
+  kind: reread
+  status: pass
+  method: "Reread the State changes arrive as events paragraph against batch_look and BatchLook (moved) in gcp_batch_runner.py, mark_batch_looks and _event_lost in service.py, _start_row's WorkflowAlreadyStartedError return in workflows/reconcile.py:70-80, and wake_due in activities.py:506."
+  details: "A status-only event is found at the next reconcile pass (passes start every 300 s, a running pass delays the next, wake_due wakes the row) and logs no batch event missed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:14:04.238796Z"
+  kind: reread
+  status: pass
+  method: "Reread the remote-lane reconcile row of the Schedules list against mark_batch_looks and _event_lost in service.py: the miss logs only when BatchLook.moved is set and no look was pending."
+  details: "The batch event missed line is logged for a state change over EVENT_DELIVERY_SECONDS old."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:14:05.207547Z"
+  kind: reread
+  status: pass
+  method: "Reread the ge/missed_events paragraph against mark_batch_looks (batch event missed, BatchLook.moved) and the cloud run event missed branch in service.py:7620-7626, which logs an execution's end."
+  details: "The metric counts one line per state change over EVENT_DELIVERY_SECONDS old that no event marked."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:15:33.905238Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for missed_events, event missed, EVENT_DELIVERY, state change, status event, mark_batch_looks, batch_look and reconcile; none appears, so nothing in it describes the missed-event log or the Batch look. The rest of the note was not read."
+  details: "Named because temporal-orchestration.md's reconcile row now says a miss logs per state change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:15:34.830189Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for missed_events, event missed, EVENT_DELIVERY, state change, status event, mark_batch_looks, batch_look and reconcile; the one hit (line 276) is the compute-usage-asks reconcile row, unrelated to the missed-event log. The rest of the note was not read."
+  details: "Named because gcp-control-plane.md's ge/missed_events sentence now says one line per state change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:37:58.153740Z"
+  kind: reread
+  status: pass
+  method: "Reread the ge/missed_events paragraph against mark_batch_looks in service.py:7484-7498 (logs only a moved look, timed by BatchLook.changed_at), batch_look in gcp_batch_runner.py:4352-4363 (changed_at is the view's latest status event; a missing job keeps moved=False) and the cloud run event missed branch in service.py:7618-7626 (an ended execution, timed by completion_time)."
+  details: "Round 2 (Devin D3): one line per Batch job whose state differs from its handle's, or ended Cloud Run execution, with no event marked and its last event over EVENT_DELIVERY_SECONDS old; several missed Batch transitions log as one line."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:37:59.057156Z"
+  kind: reread
+  status: pass
+  method: "Reread the remote-lane reconcile row of the Schedules list against mark_batch_looks and _event_lost in service.py:7484-7517 and batch_look's changed_at in gcp_batch_runner.py:4360: the miss logs when BatchLook.moved is set, no look was pending, and the latest status event is past delivery."
+  details: "Round 2 (Devin D3): the row now says a miss logs when a job's state moved and its latest status event is over EVENT_DELIVERY_SECONDS old."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T04:10:27.686237Z"
+  kind: reread
+  status: pass
+  method: "Reread the ge/missed_events paragraph against batch_look in gcp_batch_runner.py:4343-4363 (changed_at is the view's latest status event, or view.create_time when it has none) and mark_batch_looks in service.py:7484-7498, which times a moved look's miss by that changed_at through _event_lost."
+  details: "Round 4 (Devin D5): the last event of a Batch job is its latest status event, or its creation when it has none."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T04:10:28.636549Z"
+  kind: reread
+  status: pass
+  method: "Reread the remote-lane reconcile row of the Schedules list against batch_look in gcp_batch_runner.py:4343-4363 (changed_at falls back to view.create_time with no status events) and _event_lost in service.py:7496-7517."
+  details: "Round 4 (Devin D5): the row says a miss is timed by the latest status event, or the job's creation when it has none."

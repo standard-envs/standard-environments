@@ -566,23 +566,25 @@ first the counts that scale the row, then each step's milliseconds. `timed_row` 
 `ROW_FIELDS` in `pass_timing.py` write them from the same kind of tally the rebuild pass
 keeps, and every other row's line is unchanged.
 
-- `sweep_batch_status`: `live` (this stack's running Batch rows looked at), `listed` (Batch
-  jobs read, one by name for each of those rows whose handle names a live job; a job Batch
-  no longer has is not counted), `due` (rows marked for a look), `held` (held rows retried,
-  the oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
-  `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (reading those jobs by name,
-  concurrently; the step kept the name it had as one list call), `batch_marks_ms`, `held_ms`
-  and `wake_ms`.
+- `sweep_batch_status`: `held` (held rows retried, the oldest of each run group) and
+  `woken` (workflows signalled), then `revoked_ms`, `exited_ms`, `deleted_ms`, `held_ms`
+  and `wake_ms`. Until 2026-11-27 the sweep also ran the Batch look, and its line carried
+  `live`, `listed`, `due`, `batch_rows_ms`, `batch_list_ms` and `batch_marks_ms`, which
+  now appear only on the reconcile's line.
 - `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
   `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
   task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
   aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
 - `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
   `reconcile` is handed; `known` is every row the lane ever ran, in every deployment), then
-  `live`, `listed` and `due` from `mark_batch_looks(settled=True)`, which reads the same
-  jobs and also counts one that ended or is gone, then `publish_ms`, `lane_rows_ms`,
+  `live` (this stack's running Batch rows looked at), `listed` (Batch jobs read, one by
+  name for each of those rows whose handle names a live job; a job Batch no longer has is
+  not counted) and `due` (rows marked for a look) from `mark_batch_looks()`, which also
+  counts a job that ended or is gone, then `publish_ms`, `lane_rows_ms`,
   `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
-  managed job), `batch_rows_ms`, `batch_list_ms`, `batch_marks_ms`, `cloud_run_ms` and
+  managed job), `batch_rows_ms`, `batch_list_ms` (reading the running rows' jobs by name,
+  concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
+  `cloud_run_ms` and
   `refinements_ms`. Since 2026-11-19 each lane's two reads commit before its `reconcile`
   runs, so no database connection idles in an open transaction during its provider calls.
 
@@ -596,7 +598,7 @@ runs less often than its period says.
 `schedules.housekeeping(settings)` lists the rows: remote-lane reconcile (every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
 also wakes rows whose Batch job changed with no event received, logging `batch event missed`
-for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
+for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription), the batch status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
@@ -701,10 +703,10 @@ kept in the shape of the Zero timers in Code rule 11 only until ticket `zombie-f
 post-reap event and removed in that ticket's PR), open plugin and Task QA workflows whose row a
 delete removed (`wake_deleted_rows`, one visibility listing of this deployment's control queue,
 since an analysis delete leaves a tombstone but a benchmark delete cascades its Task QA rows
-away), live Batch jobs whose listing shows status events their handle has not seen, and the
-oldest placement-held row of each run group (`held_heads`; a head that places wakes the next
-one). The first three come before Batch so an outage there cannot delay them. The sweep lists
-only live Batch states, and lists nothing when no Batch row is running.
+away), and the oldest placement-held row of each run group (`held_heads`; a head that places
+wakes the next one). Since 2026-11-27 the sweep reads no Batch job. A Batch status event that
+sends no message waits for the remote-lane reconcile's look (`two-vm-gcp-batch.md`, State
+changes arrive as events).
 
 Four writes that end a person's or credential's access set `look_at` on the live rows each
 reaches that this stack owns (`deployment`), in the write's own transaction

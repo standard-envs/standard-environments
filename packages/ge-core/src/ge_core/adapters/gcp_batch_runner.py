@@ -4341,10 +4341,10 @@ class GcpBatchRunner:
 
     @staticmethod
     def batch_look(
-        external_ref: str, views: Mapping[str, BatchJobView], *, settled: bool
+        external_ref: str, views: Mapping[str, BatchJobView]
     ) -> BatchLook | None:
         """Why a running row's live Batch job needs a look no event brought: status
-        events its last evaluation did not see, or (with *settled*) no job at all."""
+        events or a state its last evaluation did not see, or no job at all."""
         typed = _parse_handle(external_ref, "external_ref")
         name = _look_job_name(typed)
         if name is None:
@@ -4352,13 +4352,13 @@ class GcpBatchRunner:
         record = typed.live()
         view = views.get(name)
         if view is None:
-            return BatchLook(True, record.created_at) if settled else None
-        if not settled and view.state not in LIVE_STATES:
-            return None  # an ended job's message brings it; the reconcile backs it up
+            return BatchLook(True, record.created_at)
         if len(view.events) <= record.events_seen and view.state == record.state:
             return None
         return BatchLook(
-            False, view.events[-1].time if view.events else view.create_time
+            False,
+            view.events[-1].time if view.events else view.create_time,
+            view.state != record.state,
         )
 
     async def reconcile(
@@ -4416,10 +4416,12 @@ class GcpBatchRunner:
 
 
 class BatchLook(NamedTuple):
-    """Why a running row needs a look: its job is *missing* or moved at *changed_at*."""
+    """Why a running row needs a look: its job is *missing* or changed at *changed_at*,
+    *moved* when its state changed and not only its status events."""
 
     missing: bool
     changed_at: datetime | None
+    moved: bool = False
 
 
 #: Batch's placement error for a zone with no capacity for the machine type.

@@ -58,17 +58,8 @@ REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
 )
 
 #: The batch sweep's counts, then its steps, as its housekeeping line logs them.
-SweepCount = Literal["live", "listed", "due", "held", "woken"]
-SweepStep = Literal[
-    "revoked",
-    "exited",
-    "deleted",
-    "batch_rows",
-    "batch_list",
-    "batch_marks",
-    "held",
-    "wake",
-]
+SweepCount = Literal["held", "woken"]
+SweepStep = Literal["revoked", "exited", "deleted", "held", "wake"]
 #: The round registry's counts and steps, in its line's order.
 RoundCount = Literal["trials", "datasets", "rounds"]
 RoundStep = Literal[
