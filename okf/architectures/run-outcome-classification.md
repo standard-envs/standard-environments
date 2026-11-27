@@ -1953,10 +1953,16 @@ it projects, in the same savepoint as the projection and the queue delete, it ma
 dataset that pins a task of the family or the parent a returned fork in it counts on, so
 a graded, regraded, retried or purged run, a task visibility or state change, an
 `owner_only` flip and a member added to a dataset (each queues its family by trigger)
-reach the registry. The worker's start pass marks every dataset with tasks once (marks of workers
+reach the registry. A family the drain or the start pass skips as unscored marks the same
+way (2026-11-27): a parent that only a returned fork's runs fill holds no trial under its
+own name, yet `return_runs`, `undo_return` and `revalidate_returns` queue it. A dataset's
+publish writes its own mark after its members flush, because a release that reuses task
+rows no run is on queues no family, while the runs of an older version still complete its
+round. The worker's start pass marks every dataset with tasks once (marks of workers
 starting together coalesce, so a restart costs one pass), and the migration seeded one
 mark per dataset with tasks. The sweep deletes exactly the mark ids it read after each
-dataset's commit, so a mark written meanwhile waits for the next sweep, a dataset that
+dataset's commit (one array bind, since asyncpg binds at most 32,767 parameters), so a
+mark written meanwhile waits for the next sweep, a dataset that
 fails keeps its marks, and marks of a dataset with no tasks are dropped. It
 records each complete round in `completed_rounds` under its position (dataset,
 configuration digest, round pool, round number) with its member trial ids and their

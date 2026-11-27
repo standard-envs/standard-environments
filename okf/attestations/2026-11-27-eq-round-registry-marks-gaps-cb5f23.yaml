@@ -1,0 +1,39 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:27:42.588323Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A dataset is published' bullet and the skip_unscored sentence against harbor_dataset_publish._publish_locked (the RoundRegistryMark add after the member flush) and score_projection.skip_unscored and _mark_skipped (mark_round_registry after the dequeue). Tests not run when stamped; the rest of the note was not re-read."
+  details: "A dataset's publish and every skipped family also mark the datasets for the round registry."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:27:43.524899Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Completed rounds have stored ids' paragraph against completed_rounds.mark_round_registry (a set of families in one statement) and register_completed_rounds (the delete by one array bind), score_projection skip sites, fork_run_returns._refresh_family and harbor_dataset_publish._publish_locked. Tests not run when stamped; the rest of the note was not re-read."
+  details: "Skipped families and a dataset's publish write marks, and the sweep deletes marks by one array bind."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:27:44.487446Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence naming the round-registry sweep and the drain's marks against score_projection._project_and_mark, skip_unscored, _mark_skipped and harbor_dataset_publish._publish_locked. The rest of the note was not re-read."
+  details: "The drain marks the datasets of skipped families too, and a dataset's publish marks itself."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:27:45.437098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for round_registry, round-registry, completed_rounds, skip_unscored and mark_round; none found (its 'publish' hits are Community benchmark publication). Not read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:27:46.414080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for round_registry, round-registry, completed_rounds, skip_unscored and mark_round; none found (its 'published' hits are published graders). Not read otherwise."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/round-registry-marks-gaps"
+  at: "2026-11-27T02:27:47.336702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for round_registry, round-registry, completed_rounds, skip_unscored, mark_round and RoundRegistry; none found. The change adds one insert-only mark row inside the dataset publish transaction, with no new credential, route or permission. Not read otherwise."

@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import (
+    CanonicalFixture,
+    dataset_id_for,
+    publisher_for_session,
+    seed_conflicting_task,
+    valid_storage,
+    validated_import,
+    write_base_fixture,
+)
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
@@ -41,7 +52,12 @@ from ge_api.db.tables import (
 from ge_api.services import completed_rounds as completed_rounds_service
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.evaluation_config import round_identity_digest
-from ge_api.services.score_projection import project_queued
+from ge_api.services.harbor_dataset_curate import MANIFEST_NAME, write_manifest
+from ge_api.services.score_projection import (
+    QUEUE_COLUMNS,
+    project_queued,
+    skip_unscored,
+)
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
@@ -483,3 +499,123 @@ async def test_the_start_pass_marks_every_dataset(
     await project_queued(worker_sessions(session))
 
     assert set(await _marked(session)) == set(two_publications.values())
+
+
+async def _parent_queued_alone(session: AsyncSession, alpha: UUID) -> None:
+    """Return a graded fork run to alpha's first task and sweep, then queue only the
+    parent's family as `return_runs` does; the parent holds no run of its own."""
+    [parent, *_] = await _first_alpha_tasks(session, alpha)
+    fork = await _fork_of(session, parent)
+    job = await _run(session, fork, status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        job,
+        fork,
+        seed="returned",
+        config_version="1.0.0",
+        finished_at=FINISHED,
+    )
+    await _sweep(session)
+    assert await _marked(session) == []
+    session.add(ScoreRefreshQueue(task_org=parent.org, task_name=parent.name))
+    await session.flush()
+
+
+async def test_a_skipped_parent_family_marks_its_datasets_in_the_drain(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A parent only a returned fork's run fills is dequeued as unscored by the drain,
+    which marks the datasets pinning it so the round registers."""
+    alpha = two_publications["alpha"]
+    await _parent_queued_alone(session, alpha)
+
+    await drain_score_queue(session)
+
+    assert await _marked(session) == [alpha]
+
+
+async def test_a_skipped_parent_family_marks_its_datasets_in_the_skip(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """The start pass's own skip dequeues that parent too, and marks it as the drain
+    does."""
+    alpha = two_publications["alpha"]
+    await _parent_queued_alone(session, alpha)
+    queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
+
+    assert await skip_unscored(session, queued) == []
+
+    assert await _marked(session) == [alpha]
+
+
+def _next_release(root: Path) -> CanonicalFixture:
+    """The base dataset at version 1.0.1: the same task bytes under a new manifest."""
+    write_base_fixture(root)
+    document = json.loads((root / MANIFEST_NAME).read_bytes())
+    document["dataset"]["version"] = "1.0.1"
+    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
+
+
+async def test_a_release_over_reused_task_rows_registers_its_round(
+    session,
+    users,
+    tmp_path: Path,
+) -> None:
+    """A release that reuses task rows no run is on queues nothing, so its publish marks
+    it; the run on the task's older version then completes the release's round."""
+    admin = users["admin"]
+    first = await validated_import(
+        write_base_fixture(tmp_path / "first"), tmp_path / "keep-first"
+    )
+    await seed_conflicting_task(session, admin, first, "bundle_digest")
+    org, _, name = first.tasks[0].record.harbor_name.partition("/")
+    older = await session.scalar(
+        sa.select(Task).where(Task.org == org, Task.name == name, Task.version == 1)
+    )
+    assert older is not None
+    older.visibility = TaskVisibility.BENCHMARK
+    job = await _run(session, older, status=RunStatus.SUCCEEDED)
+    await _score(
+        session, job, older, seed="older", config_version="1.0.0", finished_at=FINISHED
+    )
+    publisher = publisher_for_session(session, admin, storage=valid_storage())
+    assert (await publisher.publish(first)).status == "accepted"
+    assert await _sweep(session) == 1
+    second = await validated_import(
+        _next_release(tmp_path / "second"), tmp_path / "keep-second"
+    )
+    report = await publisher.publish(second)
+    assert report.status == "accepted"
+    release = await dataset_id_for(session, report.dataset_identity)
+
+    assert await _sweep(session) == 1
+
+    [stored] = (
+        await session.scalars(
+            sa.select(CompletedRound).where(CompletedRound.dataset_id == release)
+        )
+    ).all()
+    assert len(stored.member_trial_ids) == 1
+
+
+async def test_a_sweep_deletes_more_marks_than_one_statement_can_bind(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """A dataset with 32,768 marks, one past asyncpg's bind limit, still clears them."""
+    alpha = two_publications["alpha"]
+    await session.execute(
+        sa.insert(RoundRegistryMark).from_select(
+            ["dataset_id"],
+            sa.select(sa.literal(alpha, sa.Uuid)).select_from(
+                sa.func.generate_series(1, 32_768).alias("marks")
+            ),
+        )
+    )
+    await session.commit()
+
+    await register_completed_rounds(session)
+
+    assert await _marked(session) == []
