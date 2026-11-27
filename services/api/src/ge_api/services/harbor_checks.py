@@ -938,7 +938,11 @@ async def record_harbor_checks(
 ) -> HarborCheckRun | None:
     """Keep the finished run's card and write its check line where submission reads
     it; runs after `record_gate_result` wrote nop and oracle."""
-    run = await session.get(HarborCheckRun, job_id)
+    run = await session.scalar(
+        sa.select(HarborCheckRun)
+        .where(HarborCheckRun.job_id == job_id)
+        .execution_options(populate_existing=True)
+    )
     if run is None or run.recorded_at is not None:
         return run
     gate_run = await session.get(ValidityGateRun, job_id)
@@ -955,17 +959,46 @@ async def record_harbor_checks(
         nop=_score(rungs[GateRung.NOP.value]),
         oracle=_score(rungs[GateRung.ORACLE.value]),
     )
-    was_active = run.active
+    recorded_at = datetime.now(UTC)
+    passed = all_passed(lines)
     subject = None
-    if run_status is not RunStatus.CANCELLED and was_active:
+    was_active = False
+    if run_status is not RunStatus.CANCELLED and run.active:
         subject = await _locked_run_subject(session, gate_run)
-        await session.refresh(run, attribute_names=["active"], with_for_update=True)
-        was_active = run.active
-    run.report = report
-    run.passed = all_passed(lines)
-    run.recorded_at = datetime.now(UTC)
-    run.active = False
-    if run_status is not RunStatus.CANCELLED and was_active:
+        # Other writers clear `HarborCheckRun.active` outside `_locked_run_subject`
+        # (cancel / job-end triggers); claim `active = True` conditionally so
+        # no row lock is added and only a winning active claim updates `gate`.
+        claimed_job_id = await session.scalar(
+            sa.update(HarborCheckRun)
+            .where(
+                HarborCheckRun.job_id == job_id,
+                HarborCheckRun.active.is_(True),
+            )
+            .values(
+                report=report,
+                passed=passed,
+                recorded_at=recorded_at,
+                active=False,
+            )
+            .returning(HarborCheckRun.job_id)
+        )
+        was_active = claimed_job_id is not None
+    if not was_active:
+        await session.execute(
+            sa.update(HarborCheckRun)
+            .where(
+                HarborCheckRun.job_id == job_id,
+                HarborCheckRun.recorded_at.is_(None),
+            )
+            .values(
+                report=report,
+                passed=passed,
+                recorded_at=recorded_at,
+                active=False,
+            )
+        )
+    await session.refresh(run)
+    if was_active:
         assert subject is not None
         gate = await _gate_projection(session, subject)
         if gate is not None:

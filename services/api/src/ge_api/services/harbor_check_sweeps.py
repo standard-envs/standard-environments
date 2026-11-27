@@ -1117,9 +1117,6 @@ async def reconcile_harbor_check_sweeps(
                         moved += advanced
         if len(rows) < effective_page_size:
             break
-        # Review (recovery pass has no work bound) does not hold: this keyset walk
-        # pages the finite set of ready sweeps in RELEASE_PAGE batches (Rule 10);
-        # a per-pass work cap with no dated incident would violate Rule 12.
         ready_after = (rows[-1][2], rows[-1][0])
     return moved
 

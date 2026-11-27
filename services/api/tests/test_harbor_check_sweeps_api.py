@@ -849,6 +849,60 @@ async def test_dataset_sweep_read_returns_404_when_dataset_is_unpublished(
     assert read.status_code == 404
 
 
+async def test_pressing_admin_can_cancel_dataset_sweep_after_unpublish(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """An unpublished library dataset lets its pressing admin cancel cleanly."""
+    from ge_api.db.tables import CanonicalDatasetPublication
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["admin"])
+    dataset_id, _ = await _benchmark(session, count=2)
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = started.json()["tasks"][0]["job_id"]
+    assert first_job_id is not None
+
+    await session.execute(
+        sa.delete(CanonicalDatasetPublication).where(
+            CanonicalDatasetPublication.dataset_id == dataset_id
+        )
+    )
+    await session.commit()
+
+    assert (
+        await client.get(
+            f"/datasets/{dataset_id}/harbor-checks",
+            headers=as_user(users["admin"]),
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            f"/datasets/{dataset_id}/harbor-checks/cancel",
+            headers=as_user(users["contributor"]),
+        )
+    ).status_code == 404
+
+    cancelled = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks/cancel",
+        headers=as_user(users["admin"]),
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    body = cancelled.json()
+    assert body["status"] == "cancelled"
+    assert body["tasks"] == []
+    job = await session.get(JobSubmission, first_job_id)
+    assert job is not None and job.cancel_requested_at is not None
+    sweep = await session.get(HarborCheckSweep, body["sweep_id"])
+    assert sweep is not None and sweep.status == "cancelled"
+
+
 async def test_active_presser_matches_pick_source_for_custom_and_library(
     client, session, users, api_app, monkeypatch
 ) -> None:

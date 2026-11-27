@@ -820,10 +820,15 @@ async def record_gate_result(
     if run.result_recorded_at is not None:
         return await _gate_projection(session, subject)
 
-    # A superseded Harbor-checks run (`active = False`) may still finish or exhaust
-    # later; never let it overwrite the subject's newer gate projection.
+    # Other writers clear `HarborCheckRun.active` outside `_locked_run_subject`
+    # (cancel / job-end triggers); use a fresh read here and gate the
+    # projection write below on `active = True` rather than taking a row lock.
     harbor_run = (
-        await session.get(HarborCheckRun, job_id, with_for_update=True)
+        await session.scalar(
+            sa.select(HarborCheckRun)
+            .where(HarborCheckRun.job_id == job_id)
+            .execution_options(populate_existing=True)
+        )
         if run.rung is None
         else None
     )
@@ -884,7 +889,7 @@ async def record_gate_result(
             # Neither check job, the ladder's or a Harbor run's, names the new verdict.
             values["quality_check_job_id"] = None
             values["harbor_checks_job_id"] = None
-    elif run.rung is None and await session.get(HarborCheckRun, job_id) is not None:
+    elif run.rung is None and harbor_run is not None:
         # A Harbor-checks run re-judges the check: the last verdict must not seal this
         # run, and `record_harbor_checks` writes the new one in this transaction.
         values["quality_check_passed"] = False
@@ -1003,22 +1008,52 @@ async def record_gate_result(
         if subject.task_id is not None
         else DraftRevisionGateResult.revision_id
     )
-    await session.execute(
-        pg_insert(projection_type)
-        .values(
-            **projection_id,
-            digest=subject.digest,
-            canary_present=False,
-            schema_valid=False,
-            **values,
+    all_values: dict[str, Any] = {
+        **projection_id,
+        "digest": subject.digest,
+        "canary_present": False,
+        "schema_valid": False,
+        **values,
+    }
+    if harbor_run is not None:
+        active_harbor = sa.exists().where(
+            HarborCheckRun.job_id == job_id,
+            HarborCheckRun.active.is_(True),
         )
-        # `_write_gate` wrote this row at ingest, so the conflict branch is the
-        # real one; the insert branch only covers a task indexed before the gate
-        # row existed. Either way `task_id` is the primary key, which is what
-        # makes "re-gating an unchanged digest updates the existing row" a
-        # property of the schema rather than of this function.
-        .on_conflict_do_update(index_elements=[conflict_column], set_=values)
-    )
+        projection_cols = list(all_values.keys())
+        projected_id = await session.scalar(
+            pg_insert(projection_type)
+            .from_select(
+                projection_cols,
+                sa.select(
+                    *(
+                        sa.literal(val, type_=projection_type.__table__.c[col].type)
+                        for col, val in all_values.items()
+                    )
+                ).where(active_harbor),
+            )
+            .on_conflict_do_update(
+                index_elements=[conflict_column],
+                set_=values,
+                where=active_harbor,
+            )
+            .returning(conflict_column)
+        )
+        if projected_id is None:
+            run.result_recorded_at = datetime.now(UTC)
+            await session.flush()
+            return await _gate_projection(session, subject)
+    else:
+        await session.execute(
+            pg_insert(projection_type)
+            .values(**all_values)
+            # `_write_gate` wrote this row at ingest, so the conflict branch is the
+            # real one; the insert branch only covers a task indexed before the gate
+            # row existed. Either way `task_id` is the primary key, which is what
+            # makes "re-gating an unchanged digest updates the existing row" a
+            # property of the schema rather than of this function.
+            .on_conflict_do_update(index_elements=[conflict_column], set_=values)
+        )
     await session.flush()
 
     gate = await _gate_projection(session, subject)
