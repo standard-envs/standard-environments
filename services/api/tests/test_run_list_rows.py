@@ -1086,6 +1086,227 @@ async def test_a_run_that_leaves_the_listed_set_loses_its_row_keys_and_parts(
         assert held == {kept.job_id}, table.__tablename__
 
 
+async def _row_versions(
+    session, job_id: UUID
+) -> dict[tuple[str, ...], tuple[str, str]]:
+    """Each stored key and part row of *job_id*, keyed by name, with its `(xmin, ctid)`;
+    a row deleted and reinserted in a later worker commit gets new values for both."""
+    keys = await session.execute(
+        sa.text(
+            "SELECT key, xmin::text, ctid::text FROM run_list_keys WHERE job_id = :job"
+        ),
+        {"job": job_id},
+    )
+    parts = await session.execute(
+        sa.text(
+            "SELECT part, key, xmin::text, ctid::text FROM run_list_parts"
+            " WHERE job_id = :job"
+        ),
+        {"job": job_id},
+    )
+    return {
+        **{("key", key): (xmin, ctid) for key, xmin, ctid in keys},
+        **{("part", part, key): (xmin, ctid) for part, key, xmin, ctid in parts},
+    }
+
+
+async def _drained_run(session) -> tuple[JobSubmission, Task, Any]:
+    """One private-task run stored by a drain, its task, and the worker factory."""
+    benchmark, tasks = await _benchmark(session, 1)
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    group = await _group(session, benchmark, tasks)
+    job, _trial = await _graded_trial(session, group, tasks[0])
+    await session.flush()
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+    return job, tasks[0], factory
+
+
+async def _redrained(factory, table: Any, clause: Any, **changed: Any) -> None:
+    """Commit one update of *table*'s rows matching *clause* in a worker, then drain."""
+    async with factory() as writer, writer.begin():
+        await writer.execute(sa.update(table).where(clause).values(**changed))
+    await drain_queued(factory)
+    await stored.drain_run_asks(factory)
+
+
+async def test_a_token_only_commit_rewrites_the_row_and_no_key_or_part_row(
+    session, users
+) -> None:
+    """A commit that moves only a run's token count rewrites its row and leaves every
+    stored key and part row as it was, so Zero copies none of them."""
+    job, _task, factory = await _drained_run(session)
+    before = await _row_versions(session, job.job_id)
+    assert {name[0] for name in before} == {"key", "part"}
+
+    await _redrained(factory, Job, Job.job_id == job.job_id, n_input_tokens=1234)
+
+    tokens = await session.scalar(
+        sa.select(RunListRow.row["n_input_tokens"].as_integer()).where(
+            RunListRow.job_id == job.job_id
+        )
+    )
+    assert tokens == 1234
+    assert await _row_versions(session, job.job_id) == before
+
+
+async def test_a_moved_part_body_rewrites_that_part_alone(session, users) -> None:
+    """A commit that moves only what the owner part shows updates that one part row;
+    every key and every other part keeps its row."""
+    job, _task, factory = await _drained_run(session)
+    before = await _row_versions(session, job.job_id)
+    assert sum(name[0] == "part" for name in before) > 1
+    assert {"evidence_part", "submitter_part"} <= {
+        name[1] for name in before if name[0] == "part"
+    }
+
+    await _redrained(
+        factory,
+        JobSubmission,
+        JobSubmission.job_id == job.job_id,
+        external_ref="lane-machine-2",
+    )
+
+    after = await _row_versions(session, job.job_id)
+    owner = ("part", "owner_part", stored.OWNER_KEY)
+    assert set(after) == set(before)
+    assert {name for name in after if after[name] != before[name]} == {owner}
+    body = await session.scalar(
+        sa.select(RunListPart.body).where(
+            RunListPart.job_id == job.job_id, RunListPart.part == "owner_part"
+        )
+    )
+    assert body["external_ref"] == "lane-machine-2"
+
+
+async def test_a_visibility_change_moves_only_its_key_and_ends_as_a_full_rebuild(
+    session, users
+) -> None:
+    """A private task curated into the benchmark corpus moves only the audience key and
+    trial-gated parts, and the rows end equal to storing the run from nothing."""
+    job, task, factory = await _drained_run(session)
+    before = await _row_versions(session, job.job_id)
+    assert {"evidence_part", "submitter_part"} <= {
+        name[1] for name in before if name[0] == "part"
+    }
+
+    await _redrained(
+        factory,
+        Task,
+        Task.task_id == task.task_id,
+        visibility=TaskVisibility.BENCHMARK,
+        state=ReviewState.ACCEPTED,
+    )
+
+    after = await _row_versions(session, job.job_id)
+    moved_keys = {name for name in set(before) ^ set(after) if name[0] == "key"}
+    assert moved_keys and all(key.startswith("audience:") for _, key in moved_keys)
+    assert {name for name in after if name[0] == "part"} < {
+        name for name in before if name[0] == "part"
+    }
+    assert {name: after[name] for name in after if name in before} == {
+        name: before[name] for name in after if name in before
+    }
+
+    diffed = await _contents(session, job.job_id)
+    # A fresh worker session, as a pass uses, since the test session's identity map
+    # still holds the task at its old visibility.
+    async with factory() as writer, writer.begin():
+        await writer.execute(
+            sa.delete(RunListRow).where(RunListRow.job_id == job.job_id)
+        )
+        assert await stored.store_runs(writer, [job.job_id]) == 1
+    assert await _contents(session, job.job_id) == diffed
+
+
+async def _contents(
+    session, job_id: UUID
+) -> tuple[set[str], dict[tuple[str, str], Any]]:
+    """The run's stored keys and its part bodies by `(part, key)`."""
+    keys = set(
+        await session.scalars(
+            sa.select(RunListKey.key).where(RunListKey.job_id == job_id)
+        )
+    )
+    parts = await session.execute(
+        sa.select(RunListPart.part, RunListPart.key, RunListPart.body).where(
+            RunListPart.job_id == job_id
+        )
+    )
+    return keys, {(part, key): body for part, key, body in parts}
+
+
+async def test_a_rewrite_dropping_more_rows_than_binds_allow_deletes_them_all(
+    session, users, monkeypatch
+) -> None:
+    """A rewrite that drops more key and part rows than one statement may bind (32767)
+    deletes them all, and the rows end equal to a plain store's."""
+    job, _task, factory = await _drained_run(session)
+    plain = await _contents(session, job.job_id)
+    calculate = stored.calculate_runs
+    # One row past the limit for a key row's 2 values and a part row's 3.
+    extra_keys = [f"dataset:{uuid4()}" for _ in range(32767 // 2 + 1)]
+    extra_parts = [
+        ("share_part", f"bench:{uuid4()}", {"trial_rewards": {}})
+        for _ in range(32767 // 3 + 1)
+    ]
+
+    async def widened(db, job_ids):
+        """The real calculation, with the extra keys and parts on every run."""
+        return {
+            job_id: (values, sorted([*held, *extra_keys]), [*bodies, *extra_parts])
+            for job_id, (values, held, bodies) in (await calculate(db, job_ids)).items()
+        }
+
+    monkeypatch.setattr(stored, "calculate_runs", widened)
+    async with factory() as writer, writer.begin():
+        assert await stored.store_runs(writer, [job.job_id]) == 1
+    widened_keys, widened_parts = await _contents(session, job.job_id)
+    assert len(widened_keys) == len(plain[0]) + len(extra_keys)
+    assert len(widened_parts) == len(plain[1]) + len(extra_parts)
+
+    monkeypatch.setattr(stored, "calculate_runs", calculate)
+    async with factory() as writer, writer.begin():
+        assert await stored.store_runs(writer, [job.job_id]) == 1
+    assert await _contents(session, job.job_id) == plain
+
+
+async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
+    session, users, monkeypatch
+) -> None:
+    """Two runs rewritten in one store each drop the key and part the other keeps, and
+    each keeps the other's: a delete matches whole rows, never column by column."""
+    first, _, factory = await _drained_run(session)
+    second, _, _ = await _drained_run(session)
+    runs = [first.job_id, second.job_id]
+    calculate = stored.calculate_runs
+    pair = [f"dataset:{uuid4()}" for _ in runs]
+    dropped: dict[UUID, str] = {}
+
+    async def extended(db, job_ids):
+        """The real calculation, with both extra keys and their parts on every run, less
+        the one that run drops."""
+        result = {}
+        for job_id, (values, held, bodies) in (await calculate(db, job_ids)).items():
+            extra = [key for key in pair if key != dropped.get(job_id)]
+            shares = [("share_part", key, {"trial_rewards": {}}) for key in extra]
+            result[job_id] = (values, sorted([*held, *extra]), [*bodies, *shares])
+        return result
+
+    monkeypatch.setattr(stored, "calculate_runs", extended)
+    async with factory() as writer, writer.begin():
+        assert await stored.store_runs(writer, runs) == 2
+    dropped.update(zip(runs, pair, strict=True))
+    async with factory() as writer, writer.begin():
+        assert await stored.store_runs(writer, runs) == 2
+    for job_id, gone, kept in ((runs[0], *pair), (runs[1], *reversed(pair))):
+        keys, parts = await _contents(session, job_id)
+        assert kept in keys and gone not in keys
+        assert ("share_part", kept) in parts and ("share_part", gone) not in parts
+
+
 async def test_worker_start_asks_for_each_run_with_no_row_or_an_older_shape(
     session, users
 ) -> None:

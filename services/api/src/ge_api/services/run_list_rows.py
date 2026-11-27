@@ -14,7 +14,9 @@ import sqlalchemy as sa
 from pydantic_core import to_jsonable_python
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import QueryableAttribute
 
+from ge_api.db.base import in_arrays
 from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmarkTask,
@@ -979,12 +981,79 @@ async def store_runs(
         ),
         written,
     )
-    rewritten = _bound(row["job_id"] for row in written)
-    for table, added in ((RunListKey, keys), (RunListPart, parts)):
-        await session.execute(sa.delete(table).where(table.job_id == rewritten))
-        if added:
-            await session.execute(sa.insert(table), added)
+    await _store_changed(session, [row["job_id"] for row in written], keys, parts)
     return len(written)
+
+
+def _rows_bound(
+    columns: Sequence[QueryableAttribute[Any]], rows: Collection[tuple[Any, ...]]
+) -> sa.ColumnElement[bool]:
+    """*columns* equal one of *rows*, sent as one array bind per column however many
+    rows there are, where an expanding IN sends a bind per value."""
+    ordered = list(rows)
+    return in_arrays(
+        columns,
+        *(
+            sa.literal([row[at] for row in ordered], sa.ARRAY(column.type))
+            for at, column in enumerate(columns)
+        ),
+    )
+
+
+async def _store_changed(
+    session: AsyncSession,
+    job_ids: list[UUID],
+    keys: list[dict[str, Any]],
+    parts: list[dict[str, Any]],
+) -> None:
+    """Store *keys* and *parts* as the rows of *job_ids*, writing only the rows that
+    differ, so a row that does not change keeps its version and Zero sees no write."""
+    rewritten = _bound(job_ids)
+    paired = (RunListKey.job_id, RunListKey.key)
+    held = {
+        (job_id, key)
+        for job_id, key in await session.execute(
+            sa.select(*paired).where(RunListKey.job_id == rewritten)
+        )
+    }
+    want = {(key["job_id"], key["key"]) for key in keys}
+    if held - want:
+        await session.execute(
+            sa.delete(RunListKey).where(_rows_bound(paired, held - want))
+        )
+    # Review finding (a concurrent store races this read and the key insert) shown
+    # invalid: the one caller, `_answer`, takes pg_advisory_xact_lock(1526, 0) first.
+    if want - held:
+        await session.execute(
+            sa.insert(RunListKey),
+            [{"job_id": job_id, "key": key} for job_id, key in sorted(want - held)],
+        )
+    named = (RunListPart.job_id, RunListPart.part, RunListPart.key)
+    stored = {
+        (job_id, part, key): body
+        for job_id, part, key, body in await session.execute(
+            sa.select(*named, RunListPart.body).where(RunListPart.job_id == rewritten)
+        )
+    }
+    bodies = {(part["job_id"], part["part"], part["key"]): part for part in parts}
+    if gone := set(stored) - set(bodies):
+        await session.execute(sa.delete(RunListPart).where(_rows_bound(named, gone)))
+    # Review finding (a non-JSON body never equals its JSONB read-back) shown invalid:
+    # every body is `model_dump(mode="json")` output or `{str: float | None}` rewards,
+    # held by `test_a_token_only_commit_rewrites_the_row_and_no_key_or_part_row`.
+    moved = [
+        part
+        for name, part in bodies.items()
+        if name not in stored or stored[name] != part["body"]
+    ]
+    if moved:
+        statement = insert(RunListPart)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=list(named), set_={"body": statement.excluded.body}
+            ),
+            moved,
+        )
 
 
 async def _answer(

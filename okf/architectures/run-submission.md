@@ -3847,7 +3847,17 @@ statement, for every listed run with no row or a row of another shape (the backf
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
 first; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
-commit that fails retries each of its runs alone, and a failed run keeps its asks with a 1 to
+rewrite writes only the key and part rows that differ (`_store_changed`): it deletes the
+stored keys and parts the run no longer has, inserts the new ones, and updates a part whose
+body moved, so a row it keeps is untouched and Zero copies no change for it. Until
+2026-11-27 it deleted and reinserted every key and part of the run, so a commit that moved
+only a token count rewrote all of them (about 200 `run_list_keys` and 110 `run_list_parts`
+writes a second on production, 00:07-00:12Z that day, with no grant changing). A second
+five-minute window, 01:59:56-02:04:59Z, wrote no key or part rows, and the write-ahead log
+grew about 14 MB a minute against about 32 MB in the first. The load follows `store_runs`
+passes, so the re-measure after deploy compares windows that hold passes, per rewritten run
+rather than per minute. How much of the log gap the key and part writes caused is
+unverified. A commit that fails retries each of its runs alone, and a failed run keeps its asks with a 1 to
 30 s backoff. One commit over all 10,670 runs of the production copy took 38.8 s and 746 MB on
 an 8 GB worker VM (2026-11-15), about 70 KB a run, so a batch of 500 holds about 35 MB for
 about 2 s, however many runs a write such as a member removal asks for. Nothing is refused or
