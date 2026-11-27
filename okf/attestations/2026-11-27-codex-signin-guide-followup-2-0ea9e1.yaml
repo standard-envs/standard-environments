@@ -238,3 +238,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: this round made credential_import._read_codex treat an unreadable, non-UTF-8 or unparseable Codex auth.json as absent instead of raising, so the other file and other credentials still import. Searched each body for credential_import, credentials import, codex/auth.json, codex-platform, read_text and unreadable; no hits. Not read beyond that search."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T20:05:56.844953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round made credential_import read both Codex auth.json files and Claude's .credentials.json as UTF-8 regardless of host locale, and made an unreadable or non-UTF-8 Claude credentials file count as absent instead of aborting the import. Searched each body for credentials.json, _claude_blob, keychain, encoding, utf-8 and locale; no hits. Not read beyond that search."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T20:05:56.844953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round made credential_import read both Codex auth.json files and Claude's .credentials.json as UTF-8 regardless of host locale, and made an unreadable or non-UTF-8 Claude credentials file count as absent instead of aborting the import. Searched each body for credentials.json, _claude_blob, keychain, encoding, utf-8 and locale; no hits. Not read beyond that search."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T20:05:56.844953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round made credential_import read both Codex auth.json files and Claude's .credentials.json as UTF-8 regardless of host locale, and made an unreadable or non-UTF-8 Claude credentials file count as absent instead of aborting the import. Searched each body for credentials.json, _claude_blob, keychain, encoding, utf-8 and locale; no hits. Not read beyond that search."

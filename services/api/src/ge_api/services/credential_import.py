@@ -163,13 +163,17 @@ def _keychain_blob() -> str | None:
 
 
 def _claude_blob() -> tuple[str, str] | None:
-    """`(blob, source)` for Claude Code's credentials, keychain first."""
+    """`(blob, source)` for Claude Code's credentials, keychain first; none when the
+    file is missing, unreadable or not UTF-8, so the rest of the import goes on."""
     blob = _keychain_blob()
     if blob:
         return blob, f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
-    if CLAUDE_CREDENTIALS_FILE.exists():
-        return CLAUDE_CREDENTIALS_FILE.read_text(), str(CLAUDE_CREDENTIALS_FILE)
-    return None
+    try:
+        return CLAUDE_CREDENTIALS_FILE.read_text(encoding="utf-8"), str(
+            CLAUDE_CREDENTIALS_FILE
+        )
+    except (OSError, ValueError):
+        return None
 
 
 def _discover_claude() -> list[Discovered]:
@@ -215,7 +219,7 @@ def _read_codex(path: Path) -> tuple[str, dict[str, object]] | None:
     """A Codex auth.json's text and object; none when it is missing, unreadable, not
     UTF-8 or not JSON, so one bad file never aborts the rest of the import."""
     try:
-        blob = path.read_text()
+        blob = path.read_text(encoding="utf-8")
         parsed = json.loads(blob)
     except (OSError, ValueError, RecursionError):
         return None
