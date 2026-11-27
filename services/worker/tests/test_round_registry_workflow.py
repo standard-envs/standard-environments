@@ -7,10 +7,12 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Any, cast
 
 import test_analyze_rebuild as rebuild_tests
+import test_score_drain_workflow as drain_tests
 from temporalio import activity
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -50,8 +52,8 @@ class _Passes:
 
 
 @asynccontextmanager
-async def _running(passes: _Passes) -> AsyncIterator[Client]:
-    """A time-skipping Temporal client with a worker serving the stand-in pass."""
+async def _running(passes: _Passes) -> AsyncIterator[WorkflowEnvironment]:
+    """A time-skipping Temporal environment with a worker serving the stand-in pass."""
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
         Worker(
@@ -61,35 +63,38 @@ async def _running(passes: _Passes) -> AsyncIterator[Client]:
             activities=[passes.run],
         ),
     ):
-        yield env.client
+        yield env
 
 
-async def _ask(client: Client) -> None:
-    """Ask exactly as a marking commit's starter does."""
-    await TemporalDatasetWorkflowClient(SETTINGS, client=client).start_round_registry()
+async def _ask(client: Client) -> WorkflowHandle[Any, Any]:
+    """Ask exactly as a marking commit's starter does, and return the registrar's
+    handle, which lets the time-skipping server skip its gap while the test waits."""
+    starts = drain_tests._Starts(client)
+    starter = TemporalDatasetWorkflowClient(SETTINGS, client=cast(Client, starts))
+    await starter.start_round_registry()
+    assert starts.handle is not None
+    return starts.handle
 
 
-async def _finished(client: Client) -> None:
-    """Wait for the deployment's registrar to end."""
-    await client.get_workflow_handle(SETTINGS.round_registry_workflow_id).result()
+async def _finished(registrar: WorkflowHandle[Any, Any]) -> None:
+    """Wait for the deployment's registrar to end, across any continue-as-new."""
+    await registrar.result(follow_runs=True)
 
 
 async def test_one_ask_runs_the_round_sweep_once_and_the_workflow_ends() -> None:
     """The pass is the registry sweep, and no later mark means no later pass."""
     passes = _Passes()
-    async with _running(passes) as client:
-        await _ask(client)
-        await _finished(client)
+    async with _running(passes) as env:
+        await _finished(await _ask(env.client))
     assert passes.methods == ["register_completed_rounds"]
 
 
 async def test_a_burst_of_asks_before_the_pass_shares_one_pass() -> None:
     """Every mark committed in the gap is read by the pass that follows it."""
     passes = _Passes()
-    async with _running(passes) as client:
-        for _ in range(6):
-            await _ask(client)
-        await _finished(client)
+    async with _running(passes) as env:
+        registrars = [await _ask(env.client) for _ in range(6)]
+        await _finished(registrars[-1])
     assert len(passes.methods) == 1
 
 
@@ -97,33 +102,32 @@ async def test_an_ask_during_a_pass_earns_exactly_one_more() -> None:
     """A mark after the pass read the marks needs another pass; many cost only one."""
     passes = _Passes()
     passes.gate.clear()
-    async with _running(passes) as client:
-        await _ask(client)
-        await passes.arrived.wait()
-        for _ in range(3):
-            await _ask(client)
+    async with _running(passes) as env:
+        await _ask(env.client)
+        # Skip the gap so the first pass opens; the server skips nothing on its own.
+        await env.sleep(registry_workflow.REGISTRY_GAP)
+        async with asyncio.timeout(10):
+            await passes.arrived.wait()
+        registrars = [await _ask(env.client) for _ in range(3)]
         passes.gate.set()
-        await _finished(client)
+        await _finished(registrars[-1])
     assert len(passes.methods) == 2
 
 
 async def test_a_pass_that_keeps_failing_is_retried_until_it_lands() -> None:
     """With no row behind it, a failed dataset's marks wait for this retry."""
     passes = _Passes(failures=4)
-    async with _running(passes) as client:
-        await _ask(client)
-        await _finished(client)
+    async with _running(passes) as env:
+        await _finished(await _ask(env.client))
     assert len(passes.methods) == 5
 
 
 async def test_an_ask_after_the_last_pass_starts_a_new_workflow() -> None:
     """The next mark after a quiet end still reaches a pass."""
     passes = _Passes()
-    async with _running(passes) as client:
-        await _ask(client)
-        await _finished(client)
-        await _ask(client)
-        await _finished(client)
+    async with _running(passes) as env:
+        await _finished(await _ask(env.client))
+        await _finished(await _ask(env.client))
     assert len(passes.methods) == 2
 
 

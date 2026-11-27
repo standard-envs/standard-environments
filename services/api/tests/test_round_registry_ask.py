@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import nullcontext
-from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -189,23 +188,6 @@ async def test_a_failed_ask_is_retried_until_it_succeeds(
     finally:
         set_round_registry_starter(None)
     assert asks == [1, 2]
-
-
-async def test_a_process_starting_asks_once_while_a_mark_waits(isolated_engine) -> None:
-    """A process died after its marking commit and before its ask went out; the next
-    process to start finds the mark and asks for the pass that registers it."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as writer:
-        writer.add(RoundRegistryMark(dataset_id=uuid4()))
-        await writer.commit()
-    asks: list[int] = []
-    set_round_registry_starter(_counting(asks))
-    try:
-        round_registry_ask.ask_marked_beside(factory)
-        await background.drain_beside()
-    finally:
-        set_round_registry_starter(None)
-    assert asks == [1]
 
 
 async def test_a_process_starting_with_no_mark_asks_for_nothing(

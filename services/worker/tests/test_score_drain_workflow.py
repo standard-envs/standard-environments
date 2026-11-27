@@ -561,7 +561,6 @@ async def test_the_score_workers_marking_commits_ask_for_a_registry_pass(
 ) -> None:
     """The drain and its start-up projection mark datasets, and with no reconcile row
     their commits' asks are the only thing that registers those rounds."""
-    from ge_api.db import background
     from ge_api.services import analyze_rebuild, round_registry_ask, score_projection
 
     stops: list[Callable[[], None]] = []
@@ -570,12 +569,12 @@ async def test_the_score_workers_marking_commits_ask_for_a_registry_pass(
         loop, "add_signal_handler", lambda _sig, stop: stops.append(stop)
     )
     client = AsyncMock()
+    # The ask reaching Temporal stops the worker, so the run ends on the ask itself.
+    client.start_workflow.side_effect = lambda *_args, **_kwargs: stops[0]()
 
     async def project(_sessions) -> None:
-        """Commit marks as the start-up projection does, then stop the worker."""
+        """Commit marks as the start-up projection does; their ask stops the worker."""
         round_registry_ask.start_round_registry()
-        await background.drain_beside()
-        stops[0]()
 
     @asynccontextmanager
     async def worker(*_args) -> AsyncIterator[None]:
