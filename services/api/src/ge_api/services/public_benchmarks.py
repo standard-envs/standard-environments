@@ -97,9 +97,7 @@ from ge_api.services.run_visibility import counted_trials
 from ge_api.services.runs import (
     RUN_GATEWAY_COLUMNS,
     RUN_JOB_COLUMNS,
-    RUN_TRIAL_CONFIGURATION,
-    RUN_TRIAL_HARNESS,
-    RUN_TRIAL_SUMMARY_COLUMNS,
+    RUN_TRIAL_NARROW_COLUMNS,
     RunRow,
     list_graded_runs_by_tasks,
     read_trial_summaries,
@@ -343,6 +341,16 @@ async def _fingerprints(
         ]
         for number, chunk in chunks.items()
     }
+    # Payload backfills queue scores; the drain rewrites outcome timestamps and asks
+    # for this pass. Fingerprinting payloads here would read them on every pass.
+    job_columns = tuple(
+        column for column in RUN_JOB_COLUMNS if column.key != "harbor_job_config"
+    )
+    route_columns = tuple(
+        column
+        for column in RUN_GATEWAY_COLUMNS
+        if column.key != "model_load_llama_extra_args"
+    )
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_org,
@@ -353,16 +361,15 @@ async def _fingerprints(
             sa.func.count(),
             sa.func.sum(TrialOutcome.display_reward),
             sa.func.max(TrialOutcome.projected_at),
-            *RUN_JOB_COLUMNS,
-            *RUN_GATEWAY_COLUMNS,
+            *job_columns,
+            *route_columns,
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_array(
                         Trial.cost_measurement_source,
                         Trial.cost_usd,
-                        *RUN_TRIAL_SUMMARY_COLUMNS,
-                        *RUN_TRIAL_CONFIGURATION,
-                        RUN_TRIAL_HARNESS,
+                        *RUN_TRIAL_NARROW_COLUMNS,
+                        Trial.evaluation_config_digest,
                     ),
                     Trial.trial_id,
                 )
@@ -384,8 +391,8 @@ async def _fingerprints(
             TrialOutcome.job_id,
             JobSubmission.status,
             JobSubmission.purged_at.is_not(None),
-            *RUN_JOB_COLUMNS,
-            *RUN_GATEWAY_COLUMNS,
+            *job_columns,
+            *route_columns,
         )
     )
     for org, name, *facts in rows:

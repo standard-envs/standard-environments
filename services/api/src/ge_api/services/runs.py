@@ -926,7 +926,7 @@ def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
     ]
 
 
-#: The job columns a run read can use; asks and public fingerprints share this set.
+#: The job columns a run read can use; asks and public fingerprints share these facts.
 RUN_JOB_COLUMNS = (
     JobSubmission.job_id,
     JobSubmission.kind,
@@ -1265,31 +1265,15 @@ def _measured_trial_cost() -> sa.ColumnElement[float | None]:
     )
 
 
-#: Trial evidence the public run read and listing fingerprint both consume.
-RUN_TRIAL_METRICS = Trial.harbor_payload[RETAINED_METRICS_KEY]
-RUN_TRIAL_EFFORTS = Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
-RUN_TRIAL_KWARGS = Trial.harbor_payload["config"]["agent"]["kwargs"]
-RUN_TRIAL_HARNESS = Trial.harbor_payload["agent_info"]["name"].astext
-RUN_TRIAL_CONFIGURATION = (
-    Trial.evaluation_config_digest,
-    Trial.evaluation_config,
-    Trial.evaluation_config_unrecorded,
-)
-RUN_TRIAL_SUMMARY_COLUMNS = (
+#: Narrow trial columns shared by the run read and public fingerprint.
+RUN_TRIAL_NARROW_COLUMNS = (
     Trial.trial_id,
-    Trial.started_at,
-    Trial.finished_at,
     Trial.agent_name,
     Trial.agent_version,
     Trial.model_name,
-    _measured_trial_cost().label("cost_usd"),
     Trial.n_input_tokens,
     Trial.n_cache_tokens,
     Trial.n_output_tokens,
-    RUN_TRIAL_METRICS.label("metrics"),
-    RUN_TRIAL_EFFORTS.label("efforts"),
-    RUN_TRIAL_KWARGS.label("kwargs"),
-    Trial.evaluation_config["reasoning_effort"].astext.label("configured_effort"),
 )
 
 
@@ -1302,7 +1286,18 @@ async def read_trial_summaries(
     if not trial_ids:
         return {}
     rows = await session.execute(
-        sa.select(*RUN_TRIAL_SUMMARY_COLUMNS).where(
+        sa.select(
+            *RUN_TRIAL_NARROW_COLUMNS,
+            Trial.started_at,
+            Trial.finished_at,
+            _measured_trial_cost().label("cost_usd"),
+            Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
+            Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),
+            Trial.evaluation_config["reasoning_effort"].astext.label(
+                "configured_effort"
+            ),
+        ).where(
             Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
             Trial.job_id.in_(
                 sa.select(JobSubmission.job_id).where(
@@ -1783,10 +1778,14 @@ async def _trial_evidence_by_job(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
-            RUN_TRIAL_METRICS,
-            RUN_TRIAL_HARNESS.label("observed_harness"),
-            RUN_TRIAL_EFFORTS.label("trajectory_efforts"),
-            RUN_TRIAL_KWARGS.label("observed_agent_kwargs"),
+            Trial.harbor_payload[RETAINED_METRICS_KEY],
+            Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label(
+                "trajectory_efforts"
+            ),
+            Trial.harbor_payload["config"]["agent"]["kwargs"].label(
+                "observed_agent_kwargs"
+            ),
             authoritative_trial(Trial).label("is_authoritative"),
             Job.n_total_trials,
             is_visible,
@@ -1837,7 +1836,9 @@ async def _trial_evidence_by_job(
     configuration_rows = await session.execute(
         sa.select(
             Trial.job_id,
-            *RUN_TRIAL_CONFIGURATION,
+            Trial.evaluation_config_digest,
+            Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
             scored,
             sa.func.count(Trial.trial_id),
         )
