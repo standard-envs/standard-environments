@@ -42,3 +42,41 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the board, builder and RandomBench notes for comparison definitions, recipient wakes, published or shared access, and revocation. The changed client effect rereads existing detail authority. It changes no stored comparison rows, score marks, benchmark creation contract or dataset publication rule. These notes were not reread in full."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:25.094193Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and current detail and draft reset against CustomBenchmarkDetailView, MemberTable, the Standard and Model editors, and PromptEditor. The matching Edit-to-View response advances the reset; an unchanged grant keeps drafts."
+  details: "The open detail restores saved content and closes editing on a confirmed downgrade."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:25.094193Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and current detail and draft reset against CustomBenchmarkDetailView, MemberTable, the Standard and Model editors, and PromptEditor. The matching Edit-to-View response advances the reset; an unchanged grant keeps drafts."
+  details: "The open detail restores saved content and closes editing on a confirmed downgrade."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:26.523447Z"
+  kind: reread
+  status: pass
+  method: "Read the open draft and retained recovery passages against PromptEditor and the detail-owned Edit-to-View transition. The reset clears browser text buffers while the saved file and recovery version remain readable."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:28.002424Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA and comparison notes for prompt view selection, proposal permissions, and repository comparisons. Those flows stay separate from a benchmark share and no QA behavior changes. These notes were not reread in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:28.002424Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA and comparison notes for prompt view selection, proposal permissions, and repository comparisons. Those flows stay separate from a benchmark share and no QA behavior changes. These notes were not reread in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-27T23:10:29.478422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the stored leaderboard and detail-reconnect passages and traced the group bar draft reset. The change clears client edit forms while keeping the stored page, query key and reconnect contract. This note was not reread in full."

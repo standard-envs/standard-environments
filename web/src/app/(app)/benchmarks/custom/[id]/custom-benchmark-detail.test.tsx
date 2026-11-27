@@ -2182,11 +2182,59 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
 });
 
-it("keeps Standard readable and disables editing after a live share downgrade", /** The recipient wake refreshes the detail permission without a focus event. */ async () => {
-  serve([member(1)]);
+it.each([false, true])("keeps drafts only while the refreshed share allows editing (canEdit=%s)", /** Retain local edits through an Edit reread and discard them when the reader moves to View. */ async (canEdit) => {
+  serve([member(1), member(2)]);
+  const editable = customBenchmark({ ownerId: "another-account", taskCount: 2, canEdit: true, canShare: false });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  const user = userEvent.setup();
+  const { client } = renderDetail("tasks");
+  await chooseRowAction(user, "task-1-fork", "Remove from benchmark");
+  await user.click(screen.getByRole("button", { name: "Remove task-1-fork" }));
+  await chooseHeader(user, "Edit");
+  const region = { name: "Edit benchmark" };
+  const input = within(screen.getByRole("region", region)).getByRole("textbox", { name: "name" });
+  await user.clear(input);
+  await user.type(input, "Unsaved rename");
+  expect(rowNames()).toEqual(["task-2-fork"]);
+  expect(input).toHaveValue("Unsaved rename");
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const savedName = "Saved after share refresh";
+  detail.mockResolvedValue({ ...editable, name: savedName, canEdit });
+  const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
+
+  await act(async () => { emitChange([subject]); });
+  expect(await screen.findByRole("heading", { name: savedName })).toBeVisible();
+
+  const warning = "Your access changed to View. Any unsaved benchmark edits were discarded.";
+  if (canEdit) {
+    expect(rowNames()).toEqual(["task-2-fork"]);
+    expect(input).toHaveValue("Unsaved rename");
+    expect(screen.getByRole("button", { name: "Save order" })).toBeEnabled();
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  } else {
+    expect.soft(rowNames(), "DOWNGRADE_SAVED_MEMBERS").toEqual(["task-1-fork", "task-2-fork"]);
+    expect.soft(screen.queryByRole("region", region), "DOWNGRADE_CLOSED_FIELD_FORM").not.toBeInTheDocument();
+    expect.soft(screen.queryByText(warning)).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("button", { name: "Save order" })).not.toBeInTheDocument();
+  }
+});
+
+it("keeps Standard readable and disables editing after a live share downgrade", /** Close the open Standard settings while retaining the comparison. */ async () => {
+  const first = member(1);
+  serve([first]);
   const editable = customBenchmark({ ownerId: "another-account", canEdit: true, canShare: false });
   const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
   const summary = vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [] });
+  vi.spyOn(leaderboardApi, "fetchLeaderboardSettings").mockResolvedValue({
+    version: "saved",
+    task_ids: null,
+    archived: false,
+    tasks: [{ task_id: first.task.id, task_digest: first.task.digest, task_name: first.task.name }],
+    source_group_id: null,
+    source_unavailable: false,
+    ignore_task_versions: false,
+    run_groups: [],
+  });
   vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
@@ -2194,6 +2242,9 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create group" });
   expect(create).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Leaderboard settings" }));
+  const save = { name: "Save and recalculate" };
+  expect(await screen.findByRole("button", save)).toBeEnabled();
   const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
   await waitFor(() => {
     expect(client.isFetching()).toBe(0);
@@ -2209,7 +2260,35 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
   expect(detail).toHaveBeenCalledTimes(detailReads + 1);
   expect(summary).toHaveBeenCalledTimes(summaryReads + 1);
   expect(screen.getByRole("button", { name: "Leaderboard settings" })).toBeDisabled();
+  expect(screen.queryByRole("button", save), "DOWNGRADE_CLOSED_STANDARD_FORM").not.toBeInTheDocument();
   expect(screen.getByText(/No configuration has completed/)).toBeVisible();
+});
+
+it("closes an open Model group draft on a live share downgrade", /** Losing Edit closes the draft and keeps the saved rankings readable. */ async () => {
+  serve([member(1)]);
+  const editable = customBenchmark({ ownerId: "another-account", canEdit: true, canShare: false });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  vi.spyOn(modelGroupsApi, "fetchModelGroupSummary").mockResolvedValue(modelGroupsApi.modelGroupSummarySchema.parse(modelSettings()));
+  vi.spyOn(modelGroupsApi, "fetchModelGroupSettings").mockResolvedValue(modelGroupsApi.modelGroupSettingsSchema.parse(modelSettings()));
+  vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue(modelGroupsApi.modelGroupPageSchema.parse(modelPage()));
+  vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue({ audience: "custom", settings_ids: { custom: MODEL_SETUP } });
+  const { client } = renderDetail("leaderboard");
+  const ranks = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(ranks).getByText(savedModel.name)).toBeVisible();
+  const manage = screen.getByRole("button", { name: /Manage model groups/ });
+  if (manage.getAttribute("aria-expanded") === "false") await userEvent.click(manage);
+  await userEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  const form = { name: "Model group editor" };
+  expect(await screen.findByRole("region", form)).toBeVisible();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const savedName = "Model detail after downgrade";
+  detail.mockResolvedValue({ ...editable, canEdit: false, name: savedName });
+
+  await act(async () => { emitChange([`comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`]); });
+
+  expect(await screen.findByRole("heading", { name: savedName })).toBeVisible();
+  expect(screen.queryByRole("region", form), "DOWNGRADE_CLOSED_MODEL_FORM").not.toBeInTheDocument();
+  expect(within(ranks).getByText(savedModel.name)).toBeVisible();
 });
 
 it.each([
@@ -2254,6 +2333,9 @@ it("withdraws prompt editing while keeping the published prompt readable", /** O
   const editor = { name: `Edit ${SKILL}` };
   expect(await screen.findByRole("textbox", editor)).not.toHaveAttribute("readonly");
   await waitFor(() => expect(screen.getByRole("textbox", editor)).toHaveValue(prompts.state.fileText));
+  const draft = "Unsaved prompt changes";
+  fireEvent.change(screen.getByRole("textbox", editor), { target: { value: draft } });
+  expect(screen.getByRole("textbox", editor)).toHaveValue(draft);
   await waitFor(() => expect(client.isFetching()).toBe(0));
   detail.mockResolvedValue({ ...published, canEdit: false });
 
@@ -2264,12 +2346,12 @@ it("withdraws prompt editing while keeping the published prompt readable", /** O
     ]);
   });
   expect(screen.getByRole("textbox", editor)).not.toHaveAttribute("readonly");
-  expect(screen.getByRole("textbox", editor)).toHaveValue(prompts.state.fileText);
+  expect(screen.getByRole("textbox", editor)).toHaveValue(draft);
 
   await act(async () => { emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]); });
 
   await waitFor(() => expect(screen.getByRole("textbox", editor), "REVOKED_PUBLIC_PROMPT_EDIT").toHaveAttribute("readonly"));
-  expect(screen.getByRole("textbox", editor)).toHaveValue(prompts.state.fileText);
+  expect(screen.getByRole("textbox", editor), "DOWNGRADE_SAVED_PROMPT").toHaveValue(prompts.state.fileText);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
