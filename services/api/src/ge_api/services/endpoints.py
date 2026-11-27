@@ -159,8 +159,8 @@ def effective_status(endpoint: ModelEndpoint, now: datetime) -> EndpointStatus:
 
 async def reconcile_relay_lapses(session: AsyncSession, *, now: datetime) -> int:
     """Store silent relay disconnects and let the status trigger notify their owners."""
-    # Review: The reconcile skips a second start while this row is running.
-    # Code rule 12 requires an incident to justify a per-tick row cap.
+    # Review finding (per-tick row cap) shown invalid: the reconcile skips a second
+    # start while this row runs, and the cap rule requires a dated incident.
     changed = await session.execute(
         sa.update(ModelEndpoint)
         .where(
