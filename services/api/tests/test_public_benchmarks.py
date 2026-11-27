@@ -969,6 +969,25 @@ async def test_a_cost_correction_rebuilds_the_public_run_before_scoring(session,
     assert after == "$0.75"
 
 
+async def test_a_token_correction_rebuilds_the_public_run_before_scoring(
+    session, users
+):
+    """A changed token count reaches the public run before a score projection."""
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
+    trial.n_input_tokens = 1200
+    await session.flush()
+    await refresh_listing(session, listing)
+    after = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
+    assert before == "1,200 total"
+    assert after == "1,400 total"
+
+
 async def test_a_public_run_moves_when_its_projection_is_unchanged(session, users):
     """A job start changes a public run without changing outcome business fields."""
     listing, _, tasks, _ = await _listed(session)

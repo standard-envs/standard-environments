@@ -97,6 +97,9 @@ from ge_api.services.run_visibility import counted_trials
 from ge_api.services.runs import (
     RUN_GATEWAY_COLUMNS,
     RUN_JOB_COLUMNS,
+    RUN_TRIAL_CONFIGURATION,
+    RUN_TRIAL_HARNESS,
+    RUN_TRIAL_SUMMARY_COLUMNS,
     RunRow,
     list_graded_runs_by_tasks,
     read_trial_summaries,
@@ -355,7 +358,11 @@ async def _fingerprints(
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_array(
-                        Trial.trial_id, Trial.cost_measurement_source, Trial.cost_usd
+                        Trial.cost_measurement_source,
+                        Trial.cost_usd,
+                        *RUN_TRIAL_SUMMARY_COLUMNS,
+                        *RUN_TRIAL_CONFIGURATION,
+                        RUN_TRIAL_HARNESS,
                     ),
                     Trial.trial_id,
                 )
