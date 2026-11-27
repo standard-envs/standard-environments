@@ -139,11 +139,10 @@ async def decide(
         endpoint.last_seen_at = now
         await session.flush()
         return accept()
-    if request.op is PluginOp.CLOSE_PROXY:
-        if _owns_proxy(endpoint, request):
-            endpoint.status = EndpointStatus.DISCONNECTED
-            endpoint.relay_lapsed_at = None
-            endpoint.relay_run_id = None
-            endpoint.last_seen_at = now
-            await session.flush()
+    if request.op is PluginOp.CLOSE_PROXY and _owns_proxy(endpoint, request):
+        endpoint.status = EndpointStatus.DISCONNECTED
+        endpoint.relay_lapsed_at = None
+        endpoint.relay_run_id = None
+        endpoint.last_seen_at = now
+        await session.flush()
     return accept()

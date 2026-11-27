@@ -8203,7 +8203,7 @@ class JobService:
             return published
 
     async def reconcile_relay_lapses(self) -> int:
-        """Commit silent relay disconnects and return the number of changed endpoints."""
+        """Commit silent relay disconnects and return their count."""
         from ge_api.services.endpoints import reconcile_relay_lapses
 
         async with self._sessionmaker() as session, session.begin():
