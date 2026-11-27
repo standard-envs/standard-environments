@@ -216,7 +216,7 @@ export interface DatasetLeaderboardMissingTask {
   readonly taskVersion: number;
 }
 
-/** The stored key a Library panel passes back when planning or converting its round. */
+/** The public key a Library panel passes back when planning or converting its round. */
 type DatasetRoundKey = z.infer<typeof datasetRoundKeyWireSchema>;
 
 export interface DatasetLeaderboardProgress {
@@ -349,7 +349,7 @@ const datasetLeaderboardContributorsWireSchema = z.array(z.object({
 })).default([]);
 
 const datasetRoundKeyWireSchema = z.object({
-  stored_config_digest: z.string().min(1),
+  config_digest: z.string().min(1),
   round_pool: z.string().min(1),
   round_number: z.number().int().positive(),
 });
@@ -867,7 +867,8 @@ function roundRoute(target: RoundTarget, leaf: "completion" | "round-gap"): { pa
   if (target.kind === "dataset") {
     const params = new URLSearchParams({ config_digest: target.configDigest, incomplete_offset: String(target.incompleteOffset) });
     if (target.roundKey) {
-      for (const [name, value] of Object.entries(target.roundKey)) params.set(name, String(value));
+      params.set("round_pool", target.roundKey.round_pool);
+      params.set("round_number", String(target.roundKey.round_number));
     }
     return { path: `/datasets/${encodeURIComponent(target.datasetId)}/leaderboard/${leaf}`, params };
   }

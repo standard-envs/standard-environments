@@ -1421,18 +1421,19 @@ def progress_read(
 ) -> DatasetLeaderboardProgressRead:
     """The nearest incomplete round from its relation row, as a read or a stored row
     gives it; `missing_tasks` is already the window the caller asked for."""
+    configuration = progress_configuration(
+        row["config"],
+        row["config_digest"],
+        row["judges"],
+        row["credential_sources"],
+        levels=_levels(row, observed),
+    )
     return DatasetLeaderboardProgressRead(
-        configuration=progress_configuration(
-            row["config"],
-            row["config_digest"],
-            row["judges"],
-            row["credential_sources"],
-            levels=_levels(row, observed),
-        ),
+        configuration=configuration,
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],
         round_key=DatasetRoundKey(
-            stored_config_digest=row["config_digest"],
+            config_digest=configuration.digest,
             round_pool=row["round_pool"],
             round_number=row["round_number"],
         ),

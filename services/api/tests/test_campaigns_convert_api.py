@@ -56,6 +56,7 @@ from ge_api.services.campaign_reconcile import (
 )
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
@@ -247,7 +248,7 @@ async def test_a_library_action_refuses_a_same_config_round_that_replaced_its_pa
     assert shown["round_number"] == 1
     assert shown["configuration"]["digest"] == ROUND_DIGEST
     key = {
-        "stored_config_digest": ROUND_DIGEST,
+        "config_digest": ROUND_DIGEST,
         "round_pool": "community",
         "round_number": shown["round_number"],
     }
@@ -267,7 +268,7 @@ async def test_a_library_action_refuses_a_same_config_round_that_replaced_its_pa
         if action == "completion":
             return await client.get(
                 completion,
-                params={"config_digest": ROUND_DIGEST, **round_key},
+                params=round_key,
                 headers=headers,
             )
         return await client.post(
@@ -301,6 +302,71 @@ async def test_a_library_action_refuses_a_same_config_round_that_replaced_its_pa
         assert {tile.job_id for tile in tiles if tile.state == "finished"} == {
             next_job_id
         }
+
+
+async def test_library_round_actions_keep_the_stored_digest_private(
+    client, session, users, fake_catalogs
+) -> None:
+    """A public Library key names the round while Studio arguments stay masked."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    scored_job_id = children[0].job_id
+    missing_task_id = children[1].task_id
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == scored_job_id))
+    assert trial is not None
+    trial_id = trial.trial_id
+    configuration = {
+        **trial.evaluation_config,
+        "model_load_settings": {"llama_extra_args": ["--model-alias", "studio-local"]},
+    }
+    stored_digest = round_identity_digest(configuration)
+    assert stored_digest is not None
+    trial.evaluation_config = configuration
+    trial.evaluation_config_digest = stored_digest
+    await session.commit()
+
+    path = f"/datasets/{dataset_id}/leaderboard"
+    board = await client.get(path, params={"section": "progress"})
+    assert board.status_code == 200, board.text
+    assert stored_digest not in board.text, (
+        "Public Library progress exposed its stored digest"
+    )
+    progress = board.json()["nearest_incomplete_round"]
+    key = progress["round_key"]
+    assert key == {
+        "config_digest": progress["configuration"]["digest"],
+        "round_pool": "community",
+        "round_number": 1,
+    }
+
+    await _own_api_key(client, session, OTHER)
+    headers = as_user(OTHER)
+    preview = await client.get(f"{path}/completion", params=key, headers=headers)
+    assert preview.status_code == 200, preview.text
+    assert stored_digest not in preview.text
+    assert preview.json()["progress"]["round_key"] == key
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(missing_task_id)]
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            request["run"],
+            0,
+            1,
+            "convert",
+            dataset_id=str(dataset_id),
+            round={
+                "kind": "dataset",
+                "config_digest": key["config_digest"],
+                "round_key": key,
+            },
+        ),
+        headers=headers,
+    )
+    assert converted.status_code == 202, converted.text
+    assert converted.json()["claimed"] == 1
+    tiles = await _cells(session, converted.json()["campaign_id"])
+    assert {tile.trial_id for tile in tiles if tile.state == "finished"} == {trial_id}
 
 
 async def test_a_convert_on_another_setup_is_refused(

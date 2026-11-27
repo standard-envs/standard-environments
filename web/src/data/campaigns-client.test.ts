@@ -178,7 +178,7 @@ describe("launchCampaignRange", () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
     const wire = { agents: ["codex"], gateway: "litellm", credential_id: "cred-1", max_concurrency: 4 };
-    const roundKey = { stored_config_digest: "sha256:stored", round_pool: "community", round_number: 2 };
+    const roundKey = { config_digest: "sha256:abc", round_pool: "community", round_number: 2 };
 
     await launchCampaignRange({
       target: { source: { kind: "dataset", id: DATASET } },

@@ -12,3 +12,17 @@
   status: pass
   method: "Read Convert to Campaign against the Library conversion request, initial live selection and post-prime check in routers/campaigns.py and services/round_completion.py."
   details: "Library conversion uses the same round identity and refresh refusal as Library completion."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-11-27T06:28:09.023844Z"
+  kind: reread
+  status: pass
+  method: "Reread Library completion and campaign conversion against their response, submitted key and private stored-digest match."
+  details: "The wire key uses the published round digest, while coverage and live rereads keep the stored digest on the server."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T06:28:09.023844Z"
+  kind: reread
+  status: pass
+  method: "Reread Library completion and campaign conversion against their response, submitted key and private stored-digest match."
+  details: "The wire key uses the published round digest, while coverage and live rereads keep the stored digest on the server."

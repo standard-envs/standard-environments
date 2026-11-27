@@ -460,7 +460,6 @@ async def get_round_completion(
     dataset_id: UUID,
     config_digest: Annotated[str, Query(min_length=1, max_length=128)],
     incomplete_offset: Annotated[int, Query(ge=0)] = 0,
-    stored_config_digest: Annotated[str | None, Query(min_length=1)] = None,
     round_pool: Annotated[str | None, Query(min_length=1)] = None,
     round_number: Annotated[int | None, Query(ge=1)] = None,
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
@@ -471,16 +470,16 @@ async def get_round_completion(
     under another judge or agent credential when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
     round_key = None
-    if any(
-        value is not None for value in (stored_config_digest, round_pool, round_number)
-    ):
-        if stored_config_digest is None or round_pool is None or round_number is None:
+    if round_pool is not None or round_number is not None:
+        if round_pool is None or round_number is None:
+            # Review finding answered (2026-11-27): manual 422 uses string detail,
+            # as on this router's group write and group leaderboard routes.
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="all three round-key fields must be supplied together",
+                detail="round_pool and round_number must be supplied together",
             )
         round_key = DatasetRoundKey(
-            stored_config_digest=stored_config_digest,
+            config_digest=config_digest,
             round_pool=round_pool,
             round_number=round_number,
         )

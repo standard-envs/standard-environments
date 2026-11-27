@@ -10301,8 +10301,13 @@
       },
       "DatasetRoundKey": {
         "additionalProperties": false,
-        "description": "A Library round's stored configuration, pool and position within that pool.",
+        "description": "A Library round's published configuration digest, pool and round number.",
         "properties": {
+          "config_digest": {
+            "minLength": 1,
+            "title": "Config Digest",
+            "type": "string"
+          },
           "round_number": {
             "minimum": 1.0,
             "title": "Round Number",
@@ -10312,15 +10317,10 @@
             "minLength": 1,
             "title": "Round Pool",
             "type": "string"
-          },
-          "stored_config_digest": {
-            "minLength": 1,
-            "title": "Stored Config Digest",
-            "type": "string"
           }
         },
         "required": [
-          "stored_config_digest",
+          "config_digest",
           "round_pool",
           "round_number"
         ],
@@ -42918,23 +42918,6 @@
               "minimum": 0,
               "title": "Incomplete Offset",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "stored_config_digest",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Stored Config Digest"
             }
           },
           {

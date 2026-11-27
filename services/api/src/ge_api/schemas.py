@@ -1416,11 +1416,11 @@ class CampaignRangeRequest(BaseModel):
 
 
 class DatasetRoundKey(BaseModel):
-    """A Library round's stored configuration, pool and position within that pool."""
+    """A Library round's published configuration digest, pool and round number."""
 
     model_config = ConfigDict(extra="forbid")
 
-    stored_config_digest: str = Field(min_length=1)
+    config_digest: str = Field(min_length=1)
     round_pool: str = Field(min_length=1)
     round_number: int = Field(ge=1)
 

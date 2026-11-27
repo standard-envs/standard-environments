@@ -727,7 +727,12 @@ async def _round_gap(
         )
         page = board.nearest_incomplete_round
         if page is None or (
-            progress is not None and page.round_key != progress.round_key
+            progress is not None
+            and (
+                page.round_key != progress.round_key
+                or page.configuration.stored_digest
+                != progress.configuration.stored_digest
+            )
         ):
             raise RoundCompletionRefused(
                 "this round is complete or no longer offered; refresh the leaderboard"
@@ -769,7 +774,7 @@ async def convertible_round(
         )
         key = progress.round_key
         assert key is not None
-        digest = key.stored_config_digest
+        digest = progress.configuration.stored_digest
         eligible = eligible_round_trials(
             community_scope(source.dataset_id), include_run_metrics=False
         )
