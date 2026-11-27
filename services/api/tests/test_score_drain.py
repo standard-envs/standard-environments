@@ -112,6 +112,10 @@ async def test_a_change_to_several_families_leaves_its_rows_for_one_drain(world,
 
 async def test_the_drain_writes_the_scores_the_commit_would_have(world, asks):
     """The drain commits each public family and a fresh projection finds no drift."""
+    # Review finding shown invalid: the savepoint fixture shares the writer's
+    # transaction ID, so its commit hook sees the remaining family after marks.
+    # The worker commits each family separately, and the no-starter test covers
+    # projection of both families in the writer's commit.
     factory, tasks, group = world
     assert all(task.visibility.is_public for task in tasks)
     runs = await _write_both(factory, tasks, group)
