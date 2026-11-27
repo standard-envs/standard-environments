@@ -66,6 +66,7 @@ type MutationTarget = {
   targetSelection?: SubmitRunGroupInput["selection"];
 };
 
+/** Whether a mutation targets the current user and benchmark (ignoring selection). */
 function matchesTarget(
   vars: MutationTarget | undefined,
   devUserId: string,
