@@ -926,7 +926,7 @@ def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
     ]
 
 
-#: The job columns a run read can use; asks and public fingerprints share this set.
+#: The job columns a run read can use; asks and public fingerprints share these facts.
 RUN_JOB_COLUMNS = (
     JobSubmission.job_id,
     JobSubmission.kind,
@@ -1265,6 +1265,18 @@ def _measured_trial_cost() -> sa.ColumnElement[float | None]:
     )
 
 
+#: Narrow trial columns shared by the run read and public fingerprint.
+RUN_TRIAL_NARROW_COLUMNS = (
+    Trial.trial_id,
+    Trial.agent_name,
+    Trial.agent_version,
+    Trial.model_name,
+    Trial.n_input_tokens,
+    Trial.n_cache_tokens,
+    Trial.n_output_tokens,
+)
+
+
 async def read_trial_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
@@ -1275,16 +1287,10 @@ async def read_trial_summaries(
         return {}
     rows = await session.execute(
         sa.select(
-            Trial.trial_id,
+            *RUN_TRIAL_NARROW_COLUMNS,
             Trial.started_at,
             Trial.finished_at,
-            Trial.agent_name,
-            Trial.agent_version,
-            Trial.model_name,
             _measured_trial_cost().label("cost_usd"),
-            Trial.n_input_tokens,
-            Trial.n_cache_tokens,
-            Trial.n_output_tokens,
             Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
             Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),

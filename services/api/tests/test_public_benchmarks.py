@@ -949,28 +949,45 @@ async def test_a_gateway_reasoning_change_rebuilds_the_public_run(session, users
     before = (await _parts(session, listing))["runs:0"]["runs"][0]["reasoning"]
     route.model_default_reasoning_effort = "medium"
     await session.flush()
+    # Frozen-route corrections do not queue scores; exercise the next listing pass.
+    await drain_score_queue(session, rebuild=False)
     await refresh_listing(session, listing)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["reasoning"]
     assert before == "model default: high"
     assert after == "model default: medium"
 
 
-async def test_a_cost_correction_rebuilds_the_public_run_before_scoring(session, users):
-    """A changed cost reaches the public run even when its authority stays the same."""
+async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
+    session, users, tmp_path
+):
+    """A cost backfill reaches the public run with unchanged cost authority."""
     listing, _, tasks, _ = await _listed(session)
     trial = await session.scalar(
         sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
     )
     assert trial is not None
-    await _refresh(session, listing)
-    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
-    authority = trial.cost_measurement_source
-    trial.cost_usd = 0.75
+    trial.cost_usd = 0
+    trial.cost_measurement_source = CostMeasurementSource.ATIF_FINAL_METRICS
+    trial.trial_uri = tmp_path.as_uri()
+    _trajectory(tmp_path, {"total_cost_usd": 0.75})
     await session.flush()
-    await refresh_listing(session, listing)
+    await _age_public_projection(session, listing, tasks[0])
+    before = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
+    report = await backfill_cost_metrics(session, agent_name="codex")
+    await session.flush()
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.task_org == tasks[0].org,
+            ScoreRefreshQueue.task_name == tasks[0].name,
+        )
+    )
+    assert report.updated == 1 and waiting > 0
+    await drain_score_queue(session)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
-    assert trial.cost_measurement_source == authority
-    assert before == "$0.25"
+    assert trial.cost_measurement_source == CostMeasurementSource.ATIF_FINAL_METRICS
+    assert before == "$0.00"
     assert after == "$0.75"
 
 
