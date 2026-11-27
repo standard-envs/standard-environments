@@ -8,11 +8,12 @@
  */
 
 import { QueryClient } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { DocsDock } from "@/components/docs/docs-dock";
 import type { GradeReport, Task, Transcript } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as analysesApi from "@/data/analyses-client";
@@ -25,6 +26,7 @@ import * as trialStream from "@/data/trial-stream";
 import type { TrialStreamEvent } from "@/data/trial-stream";
 
 
+import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { Workbench } from "./workbench";
@@ -34,6 +36,12 @@ vi.mock("@/components/harbor-checks", () => ({ HarborChecks: () => null }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: /** Return the workbench route. */ () => `/tasks/${TASK_ID}`,
+  useSearchParams: /** Read the fixture URL. */ () => new URLSearchParams(window.location.search),
+}));
+
+vi.mock("@/components/docs/docs-reader", /** Keep the reader's guide fetch out of the workbench test. */ () => ({
+  DocsReader: /** Render guide content without contacting the API. */ () => <p>Guide content</p>,
 }));
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -116,6 +124,12 @@ const RETRY_STATE_UNAVAILABLE = {
   grading_retry_reason: "trial has no retryable grading failure",
   grading_retry_job_id: null,
 };
+const RETRY_STATE_AVAILABLE = {
+  ...TRIAL_DETAIL,
+  grading_retryable: true,
+  grading_retry_reason: null,
+  grading_retry_job_id: null,
+};
 
 const DEFAULT_ARCHIVE_MEMBERS = [
   { name: "app/answer.md", media_type: "text/markdown", size_bytes: 5375 },
@@ -187,13 +201,27 @@ function liveStatePublisher(streamRef: string) {
   };
 }
 
-/** Render the workbench for an active run with optional fixture overrides for job, transcript, fetch, and stream. */
+/** Mount the workbench in the real dock with its header's documentation action. */
+function WorkbenchDocs({ children }: { children: ReactNode }) {
+  const docs = useDocs();
+  return (
+    <>
+      <button type="button" data-docs-trigger onClick={/** Open the guide. */ () => docs.setOpen(true)}>
+        Open documentation
+      </button>
+      <DocsDock>{children}</DocsDock>
+    </>
+  );
+}
+
+/** Render the workbench for a run with optional fixture overrides. */
 async function renderActiveWorkbench(options: {
   retryState?: Record<string, unknown>;
   job?: Partial<api.PlatformJob>;
   transcript?: Partial<Transcript>;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   streamImpl?: typeof trialStream.streamTrial;
+  withDocs?: boolean;
 } = {}) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
     task: TASK,
@@ -246,7 +274,11 @@ async function renderActiveWorkbench(options: {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
-  render(<Workbench taskId={TASK_ID} initialJobId={JOB_ID} />, { wrapper: Wrapper });
+  const workbench = <Workbench taskId={TASK_ID} initialJobId={JOB_ID} />;
+  render(
+    options.withDocs ? <DocsProvider><WorkbenchDocs>{workbench}</WorkbenchDocs></DocsProvider> : workbench,
+    { wrapper: Wrapper },
+  );
   // Transcript is always present once the run slot renders, whether the
   // active trial is a live reference or a retained one; Outputs is not
   // (round 2 finding 1) — callers that need it await it themselves.
@@ -259,6 +291,51 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", window.location.pathname);
+});
+
+it("shows one grading refusal while the workbench judge picker is open", /** Exercise the refused POST with the real retained-run picker open. */ async () => {
+  const user = userEvent.setup();
+  const refusal = "The retained grading evidence is unavailable";
+  const get = defaultFetchImpl(RETRY_STATE_AVAILABLE);
+  const fetchImpl = vi.fn(/** Refuse only a grading retry POST. */ async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith(`/trials/${TRIAL_ID}/retry-grading`) && init?.method === "POST") {
+      return Response.json({ detail: refusal }, { status: 409 });
+    }
+    return get(input);
+  });
+  await renderActiveWorkbench({ withDocs: true, fetchImpl });
+  await user.click(await screen.findByRole("button", { name: "Change judge" }));
+  const picker = screen.getByRole("region", { name: "Grading judge panel" });
+  await user.click(screen.getByRole("button", { name: "Retry grading" }));
+
+  const notices = await screen.findAllByText(refusal);
+  expect(notices, "the open picker must show one grading refusal").toHaveLength(1);
+  expect(within(picker).getByText(refusal)).toBeVisible();
+
+  await user.click(within(picker).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("region", { name: "Grading judge panel" })).not.toBeInTheDocument();
+  expect(screen.getByText(refusal)).toBeVisible();
+});
+
+it("makes the open workbench judge picker inert under narrow Documentation", /** Exercise the dock's modal interaction boundary with the picker already open. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Render the narrow documentation layout. */ () => ({
+    matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  })));
+  const user = userEvent.setup();
+  await renderActiveWorkbench({ withDocs: true, retryState: RETRY_STATE_AVAILABLE });
+  await user.click(await screen.findByRole("button", { name: "Change judge" }));
+  const cancel = within(screen.getByRole("group", { name: "Regrade judge" }))
+    .getByRole("button", { name: "Cancel" });
+  expect(cancel.closest("[inert]")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Open documentation" }));
+  const dialog = screen.getByRole("dialog", { name: "Documentation" });
+  expect(dialog).toHaveFocus();
+  expect(cancel.closest("[inert]"), "narrow Documentation must make the grading picker inert").not.toBeNull();
+
+  await user.click(within(dialog).getByRole("button", { name: "Close documentation" }));
+  expect(cancel).toBeVisible();
+  expect(cancel.closest("[inert]")).toBeNull();
 });
 
 it("workbench shows an Outputs tab listing app/answer.md from the collected archive", async () => {
