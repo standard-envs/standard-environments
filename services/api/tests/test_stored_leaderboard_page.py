@@ -1334,6 +1334,7 @@ async def test_stored_groups_summary_equals_live_read_groups(
     with statement_log(session) as statements:
         hidden = await client.get(url, headers=as_user(STRANGER))
     assert [s for s in statements if live_slots in s]
+    assert not [s for s in statements if EVIDENCE in s]
     expected = await read_groups(
         session,
         benchmark,
