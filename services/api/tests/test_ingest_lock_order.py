@@ -22,7 +22,7 @@ from test_benchmark_delete_push_lock_order import (
     no_files,  # noqa: F401  (autouse: keeps the run purge off real files)
 )
 from test_campaign_follow_asks import _committed
-from test_corpus_ingest import fake_resolver, write_dataset
+from test_corpus_ingest import fake_resolver, write_build_context, write_dataset
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, _group, _trial
 from test_transaction_lock_order import _deadlocks
 
@@ -36,9 +36,11 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
 )
 from ge_api.services import bundles
+from ge_api.services import ingest as ingest_service
 from ge_api.services.bundles import archive_dir, harbor_content_digest, ingest_bundle
 from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
+from ge_api.services.orgs import lock_orgs
 from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
 
@@ -646,8 +648,8 @@ async def test_a_dry_run_verifies_while_another_transaction_holds_a_task(
 async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
     session, users, bundle_storage, tmp_path, lock_recorder: LockRecorder
 ):
-    """A batch listing org-b's task before org-a's locks org-a first, as a canonical
-    publish does, so neither holds one org while it waits on the other."""
+    """A batch that lists org-b's task first still locks both task identities, then
+    org-a before org-b, in a canonical publish's order, so the two cannot deadlock."""
     root = tmp_path / "ds"
     lines = ["[dataset]", 'name = "org-a/mixed"', 'version = "1.0.0"', ""]
     for org, name in (("org-b", "first"), ("org-a", "second")):
@@ -660,9 +662,81 @@ async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
         session, bundle_storage, principal, root, record_images=False
     )
 
-    orgs = [key for key in lock_recorder.keys if key.startswith("ge:org:")]
+    keys = lock_recorder.keys
+    orgs = [key for key in keys if key.startswith("ge:org:")]
     assert [outcome.status for outcome in report.outcomes] == ["ingested"] * 2
-    assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], lock_recorder.keys
+    assert orgs[:2] == ["ge:org:org-a", "ge:org:org-b"], keys
+    identities = {"ge:task:org-a/second", "ge:task:org-b/first"}
+    assert identities <= set(keys[: keys.index(orgs[0])]), keys
+
+
+async def test_a_same_org_lock_is_free_while_the_build_context_uploads(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """While the import uploads its build context, another session takes the task's
+    identity and org locks at once; the import takes both before the context row."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    corpus = write_build_context(tmp_path / "corpus")
+    name = f"ctx-{uuid4().hex[:12]}"
+    dataset = write_dataset(corpus / "tasks", [name])
+    uploading, release = asyncio.Event(), asyncio.Event()
+    put_dir = bundle_storage.put_dir
+    take_identities = ingest_service.lock_task_identities
+    take_orgs = ingest_service.lock_orgs
+    upsert_component = ingest_service._upsert_part_component
+    steps: list[str] = []
+
+    async def held_put_dir(source: Path):
+        """Signal the upload, then upload *source* once the test releases it."""
+        uploading.set()
+        await release.wait()
+        return await put_dir(source)
+
+    async def noted_identities(*args, **kwargs):
+        """Note that the import takes its identity locks, then take them."""
+        steps.append("identity")
+        return await take_identities(*args, **kwargs)
+
+    async def noted_orgs(*args, **kwargs):
+        """Note that the import takes its org locks, then take them."""
+        steps.append("org")
+        return await take_orgs(*args, **kwargs)
+
+    async def noted_component(*args, **kwargs):
+        """Note that the import writes a component row, then write it."""
+        steps.append("row")
+        return await upsert_component(*args, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "put_dir", held_put_dir)
+    monkeypatch.setattr(ingest_service, "lock_task_identities", noted_identities)
+    monkeypatch.setattr(ingest_service, "lock_orgs", noted_orgs)
+    monkeypatch.setattr(ingest_service, "_upsert_part_component", noted_component)
+    task = asyncio.create_task(
+        _ingest(factory, bundle_storage, dataset, ADMIN_PRINCIPAL, extra_images=())
+    )
+    try:
+        try:
+            await asyncio.wait_for(uploading.wait(), 20)
+        except TimeoutError as exc:
+            raise SetupStop(
+                "the import never reached its build-context upload"
+            ) from exc
+        async with factory() as other:
+            await other.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+            await bundles.lock_task_identities(other, [(ORG, name)])
+            await lock_orgs(other, [ORG])
+            await other.rollback()
+        release.set()
+        report = await asyncio.wait_for(task, 60)
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert [outcome.status for outcome in report.outcomes] == ["ingested"]
+    assert report.build_context_component_id is not None
+    assert steps[:3] == ["identity", "org", "row"], steps
 
 
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):

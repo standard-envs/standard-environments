@@ -710,7 +710,9 @@ async def index_prepared_bundle(
 
 
 def _named(
-    org: Any, name: Any, pairs: Sequence[tuple[str, str]]
+    org: sa.ColumnExpressionArgument[str],
+    name: sa.ColumnExpressionArgument[str],
+    pairs: Sequence[tuple[str, str]],
 ) -> sa.ColumnElement[bool]:
     """Whether `(org, name)` is one of *pairs*, in one bind per column."""
     return in_arrays(
@@ -853,8 +855,10 @@ async def index_prepared_bundles(
         )
     }
 
-    # Only a canonical dataset publication persists terms into the shared vocabulary;
-    # one resolution per raw pair, in first-seen order, writes what one per task did.
+    # Only a canonical dataset publication persists terms into the shared vocabulary.
+    # Review finding shown invalid: later tasks of a raw pair get no
+    # suggestion row, as on main, where the first task's new term made each later task
+    # an exact match (`resolve_taxonomy`). One resolution per pair writes the same rows.
     def labels_of(item: PreparedBundle) -> tuple[str | None, ...]:
         """The raw pair, with its dataset, that one taxonomy resolution answers."""
         domain, category = item.metadata.domain, item.metadata.category
@@ -1047,6 +1051,8 @@ async def ingest_bundle(
     )
 
 
+# Review finding shown invalid: `_write_gate` is not dead code, since
+# `private_versions.py` and `test_gate.py` call it and `gate.py` reads the gate row.
 async def _write_gate(
     session: AsyncSession, task: Task, metadata: BundleMetadata
 ) -> ValidityGateResult:
@@ -1060,7 +1066,7 @@ def _gate_row(
     session: AsyncSession, task: Task, metadata: BundleMetadata
 ) -> ValidityGateResult:
     """Add the two checks answerable without running anything; the caller flushes.
-    The trial columns stay NULL until a trial runs, as `ValidityGateResult` says."""
+    Trial columns stay NULL, not 0, until a trial runs: a 0 would claim one ran."""
     gate = ValidityGateResult(
         task_id=task.task_id,
         digest=task.digest,
