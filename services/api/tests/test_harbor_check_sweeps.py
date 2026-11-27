@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -16,12 +16,14 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     HarborCheckRun,
     HarborCheckSweep,
+    JobGatewayRoute,
     JobSubmission,
     PluginSettings,
     Task,
 )
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.harbor_check_sweeps import (
+    SweepRuntime,
     advance_harbor_check_sweep,
     reconcile_harbor_check_sweeps,
 )
@@ -449,3 +451,266 @@ async def test_a_cancelled_sweep_does_not_leave_later_tasks_waiting(
         "cancelled",
         "cancelled",
     ]
+
+
+async def test_a_gateway_pick_queues_sweep_tasks_through_the_gateway(
+    client, session, users, api_app, tmp_path, monkeypatch
+) -> None:
+    """Gateway picks pass the harness registry on initial press and continuation."""
+    from test_harbor_checks_api import _save_pick
+    from test_jobs_api import _with_deepseek_byok
+
+    from ge_api.deps import get_harness_registry
+    from ge_worker.service import JobService
+
+    allow_only_lanes(api_app, "docker")
+    _patch_lane(monkeypatch)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+    )
+    tasks = []
+    for index, name in enumerate(("gw-one", "gw-two")):
+        task = Task(
+            task_id=uuid4(),
+            org="gw",
+            name=name,
+            version=1,
+            digest=_digest(f"gw-task-{index}"),
+            archive_digest=_digest(f"gw-bundle-{index}"),
+            contributor_id=key.user_id,
+            title=f"Gateway {name}",
+            domain="testing",
+            visibility="private",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        session.add(task)
+        tasks.append(task)
+    benchmark = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=key.user_id,
+        name="Gateway Sweep",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/harbor-checks",
+        headers=as_user(key.user_id),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first = started.json()
+    assert first["status"] == "running"
+    assert [task["state"] for task in first["tasks"]] == ["running", "waiting"]
+
+    first_job_id = first["tasks"][0]["job_id"]
+    assert first_job_id is not None
+    route_one = await session.get(JobGatewayRoute, first_job_id)
+    assert route_one is not None and route_one.credential_id == key.credential_id
+
+    registry = await api_app.dependency_overrides[get_harness_registry]()
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    worker = object.__new__(JobService)
+    worker._services = api_app.state.services
+    worker._model_catalogs = api_app.state.model_catalogs
+    worker._sessionmaker = api_app.state.sessionmaker
+    monkeypatch.setattr(
+        worker, "_harness_registry", lambda: _return_async(registry), raising=False
+    )
+    await worker._advance_harbor_check_sweep(session, first_job_id)
+    await session.commit()
+
+    second = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/harbor-checks",
+        headers=as_user(key.user_id),
+    )
+    assert second.status_code == 200, second.text
+    assert [task["state"] for task in second.json()["tasks"]] == ["failed", "running"]
+    second_job_id = second.json()["tasks"][1]["job_id"]
+    route_two = await session.get(JobGatewayRoute, second_job_id)
+    assert route_two is not None and route_two.credential_id == key.credential_id
+
+
+async def _return_async(value):
+    """Return *value* from an async stub."""
+    return value
+
+
+async def _custom_benchmark(
+    session, owner_id: str, name: str, *, count: int = 2
+) -> tuple[UUID, list[Task]]:
+    """A custom benchmark owned by *owner_id* holding *count* tasks."""
+    tasks = []
+    for index in range(count):
+        task = Task(
+            task_id=uuid4(),
+            org=f"bench-{name}",
+            name=f"task-{index}",
+            version=1,
+            digest=_digest(f"{name}-task-{index}"),
+            archive_digest=_digest(f"{name}-bundle-{index}"),
+            contributor_id=owner_id,
+            title=f"{name} {index}",
+            domain="testing",
+            visibility="private",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        session.add(task)
+        tasks.append(task)
+    benchmark = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=owner_id,
+        name=name,
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    return benchmark.benchmark_id, tasks
+
+
+async def test_reconcile_ignores_sweeps_waiting_on_another_deployment(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Reconciliation skips sweeps whose current job belongs to another deployment."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["admin"])
+    headers = as_user(users["admin"])
+    local_bm, _ = await _custom_benchmark(session, users["admin"], "dep-local")
+    other_bm, _ = await _custom_benchmark(session, users["admin"], "dep-other")
+
+    first = await client.post(
+        f"/custom-benchmarks/{local_bm}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    second = await client.post(
+        f"/custom-benchmarks/{other_bm}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    assert first.status_code == 202 and second.status_code == 202
+
+    job_local = await session.get(JobSubmission, first.json()["tasks"][0]["job_id"])
+    job_other = await session.get(JobSubmission, second.json()["tasks"][0]["job_id"])
+    assert job_local is not None and job_other is not None
+    job_local.deployment = "local"
+    job_other.deployment = "other"
+    job_local.status = RunStatus.FAILED
+    job_other.status = RunStatus.FAILED
+    await session.flush()
+
+    moved = await reconcile_harbor_check_sweeps(
+        session, api_app.state.services, runtime=SweepRuntime(deployment="local")
+    )
+    assert moved == 1
+    sweep_local = await session.get(HarborCheckSweep, first.json()["sweep_id"])
+    sweep_other = await session.get(HarborCheckSweep, second.json()["sweep_id"])
+    assert sweep_local is not None and sweep_local.next_index == 1
+    assert sweep_other is not None and sweep_other.next_index == 0
+
+
+async def test_reconcile_commits_each_sweep_independently(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """An unexpected failure advancing one sweep does not roll back an earlier sweep."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["admin"])
+    headers = as_user(users["admin"])
+    bm_one, _ = await _custom_benchmark(session, users["admin"], "iso-one")
+    bm_two, _ = await _custom_benchmark(session, users["admin"], "iso-two")
+
+    first = await client.post(
+        f"/custom-benchmarks/{bm_one}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    second = await client.post(
+        f"/custom-benchmarks/{bm_two}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    assert first.status_code == 202 and second.status_code == 202
+
+    job_one = await session.get(JobSubmission, first.json()["tasks"][0]["job_id"])
+    job_two = await session.get(JobSubmission, second.json()["tasks"][0]["job_id"])
+    assert job_one is not None and job_two is not None
+    job_one.status = RunStatus.FAILED
+    job_two.status = RunStatus.FAILED
+    await session.commit()
+
+    failing_sweep_id = UUID(second.json()["sweep_id"])
+    real_advance = advance_harbor_check_sweep
+
+    async def flaky_advance(
+        s, services, ended_job_id, *, sweep_id=None, runtime=None
+    ) -> int:
+        """Advance the first sweep and raise on the second."""
+        if sweep_id == failing_sweep_id:
+            raise RuntimeError("transient second-sweep error")
+        return await real_advance(
+            s, services, ended_job_id, sweep_id=sweep_id, runtime=runtime
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.advance_harbor_check_sweep",
+        flaky_advance,
+    )
+    from ge_worker.service import JobService
+
+    worker = object.__new__(JobService)
+    worker._services = api_app.state.services
+    worker._model_catalogs = api_app.state.model_catalogs
+    worker._sessionmaker = api_app.state.sessionmaker
+
+    async def fake_registry():
+        """Skip DB snapshot lookups inside the isolation unit test."""
+        return None
+
+    monkeypatch.setattr(worker, "_harness_registry", fake_registry)
+
+    moved = await worker.continue_harbor_check_sweeps()
+    assert moved == 1
+
+    async with api_app.state.sessionmaker() as verify_session:
+        s1 = await verify_session.get(HarborCheckSweep, first.json()["sweep_id"])
+        s2 = await verify_session.get(HarborCheckSweep, second.json()["sweep_id"])
+        assert s1 is not None and s1.next_index == 1
+        assert s2 is not None and s2.next_index == 0

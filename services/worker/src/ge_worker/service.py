@@ -8197,56 +8197,78 @@ class JobService:
         async with self._sessionmaker() as session:
             return await register_completed_rounds(session)
 
+    async def _harness_registry(self) -> Any:
+        """Load or rebuild the shared harness registry snapshot for sweep checks."""
+        from ge_api.services.harness_registry_rows import (
+            PostgresRegistrySnapshots,
+            load_harness_registry_view,
+        )
+
+        store = getattr(self, "_harness_registry_snapshots", None)
+        if store is None:
+            store = PostgresRegistrySnapshots(self._sessionmaker)
+            self._harness_registry_snapshots = store
+        lock = getattr(self, "_harness_registry_refresh_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._harness_registry_refresh_lock = lock
+        return await load_harness_registry_view(
+            store, lock, seed=self._services.settings.registry.smoke_proof_seed
+        )
+
+    async def _harbor_sweep_runtime(self):
+        """Construct the typed runtime collaborators shared by sweep advances."""
+        from ge_api.services.harbor_check_sweeps import SweepRuntime
+
+        async def publish(dataset: str) -> tuple[str, str | None] | None:
+            """Start the image publish an admin's later task may wait on."""
+            started = await self._images_client().start_images(dataset)
+            return started.workflow_id, started.run_id
+
+        return SweepRuntime(
+            catalogs=self._model_catalogs,
+            image_publisher=publish,
+            image_liveness=image_liveness_from_settings(
+                get_api_settings(), self._services.settings
+            ),
+            registry=await self._harness_registry(),
+            deployment=self.deployment if hasattr(self, "_settings") else None,
+        )
+
     async def _advance_harbor_check_sweep(
         self, session: AsyncSession, job_id: UUID
     ) -> None:
         """Enqueue the benchmark sweep's next task now that *job_id* has ended."""
-        from ge_api.services.harbor_check_sweeps import (
-            SweepRuntime,
-            advance_harbor_check_sweep,
-        )
+        from ge_api.db.tables import HarborCheckSweep
+        from ge_api.services.harbor_check_sweeps import advance_harbor_check_sweep
 
-        async def publish(dataset: str) -> tuple[str, str | None] | None:
-            """Start the image publish an admin's later task may wait on."""
-            started = await self._images_client().start_images(dataset)
-            return started.workflow_id, started.run_id
-
+        if session is not None:
+            sweep_id = await session.scalar(
+                sa.select(HarborCheckSweep.sweep_id).where(
+                    HarborCheckSweep.current_job_id == job_id,
+                    HarborCheckSweep.status == "running",
+                )
+            )
+            if sweep_id is None:
+                return
         await advance_harbor_check_sweep(
             session,
             self._services,
             job_id,
-            runtime=SweepRuntime(
-                catalogs=self._model_catalogs,
-                image_publisher=publish,
-                image_liveness=image_liveness_from_settings(
-                    get_api_settings(), self._services.settings
-                ),
-            ),
+            runtime=await self._harbor_sweep_runtime(),
         )
 
     async def continue_harbor_check_sweeps(self) -> int:
         """Continue sweeps whose job ended without the next task being queued."""
-        from ge_api.services.harbor_check_sweeps import (
-            SweepRuntime,
-            reconcile_harbor_check_sweeps,
-        )
+        from ge_api.services.harbor_check_sweeps import reconcile_harbor_check_sweeps
 
-        async def publish(dataset: str) -> tuple[str, str | None] | None:
-            """Start the image publish an admin's later task may wait on."""
-            started = await self._images_client().start_images(dataset)
-            return started.workflow_id, started.run_id
-
+        runtime = await self._harbor_sweep_runtime()
         async with self._sessionmaker() as session:
             moved = await reconcile_harbor_check_sweeps(
                 session,
                 self._services,
-                runtime=SweepRuntime(
-                    catalogs=self._model_catalogs,
-                    image_publisher=publish,
-                    image_liveness=image_liveness_from_settings(
-                        get_api_settings(), self._services.settings
-                    ),
-                ),
+                runtime=runtime,
+                session_factory=self._sessionmaker,
             )
             await session.commit()
             return moved

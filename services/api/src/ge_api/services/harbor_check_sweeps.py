@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import tomllib
 from dataclasses import dataclass
 from typing import Any
@@ -9,7 +10,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import (
@@ -68,6 +69,8 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.task_judge import task_forwards_judge
+
+logger = logging.getLogger(__name__)
 
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _OSS_FORBIDDEN = "only an admin can run Harbor checks on a library benchmark"
@@ -475,38 +478,65 @@ async def reconcile_harbor_check_sweeps(
     services: Services,
     *,
     runtime: SweepRuntime | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> int:
     """Continue a sweep whose job ended and whose next task was not queued."""
     resolved_runtime = runtime or SweepRuntime()
+    filters = [
+        HarborCheckSweep.status == "running",
+        sa.or_(
+            JobSubmission.status.in_(_TERMINAL),
+            sa.exists(
+                sa.select(HarborCheckRun.job_id).where(
+                    HarborCheckRun.job_id == HarborCheckSweep.current_job_id,
+                    HarborCheckRun.recorded_at.is_not(None),
+                )
+            ),
+        ),
+    ]
+    if resolved_runtime.deployment is not None:
+        filters.append(JobSubmission.deployment == resolved_runtime.deployment)
     rows = (
         await session.execute(
             sa.select(HarborCheckSweep.sweep_id, HarborCheckSweep.current_job_id)
             .join(
                 JobSubmission, JobSubmission.job_id == HarborCheckSweep.current_job_id
             )
-            .where(
-                HarborCheckSweep.status == "running",
-                sa.or_(
-                    JobSubmission.status.in_(_TERMINAL),
-                    sa.exists(
-                        sa.select(HarborCheckRun.job_id).where(
-                            HarborCheckRun.job_id == HarborCheckSweep.current_job_id,
-                            HarborCheckRun.recorded_at.is_not(None),
-                        )
-                    ),
-                ),
-            )
+            .where(*filters)
+            .order_by(HarborCheckSweep.created_at, HarborCheckSweep.sweep_id)
         )
     ).all()
+    if session_factory is None:
+        moved = 0
+        for sweep_id, job_id in rows:
+            moved += await advance_harbor_check_sweep(
+                session,
+                services,
+                job_id,
+                sweep_id=sweep_id,
+                runtime=resolved_runtime,
+            )
+        return moved
+
     moved = 0
     for sweep_id, job_id in rows:
-        moved += await advance_harbor_check_sweep(
-            session,
-            services,
-            job_id,
-            sweep_id=sweep_id,
-            runtime=resolved_runtime,
-        )
+        async with session_factory() as sweep_session:
+            try:
+                advanced = await advance_harbor_check_sweep(
+                    sweep_session,
+                    services,
+                    job_id,
+                    sweep_id=sweep_id,
+                    runtime=resolved_runtime,
+                )
+                await sweep_session.commit()
+            except Exception:  # noqa: BLE001 -- keep isolated sweeps advancing
+                logger.exception(
+                    "Harbor checks sweep reconcile failed for %s", sweep_id
+                )
+                await sweep_session.rollback()
+            else:
+                moved += advanced
     return moved
 
 

@@ -913,6 +913,12 @@ async def test_worker_continuations_pass_image_liveness(monkeypatch) -> None:
     worker._model_catalogs = object()
     worker._sessionmaker = open_session
 
+    async def fake_registry():
+        """Skip DB snapshot lookups inside the liveness-forwarding unit test."""
+        return None
+
+    monkeypatch.setattr(worker, "_harness_registry", fake_registry)
+
     await worker._advance_harbor_check_sweep(None, uuid4())
     await worker.continue_harbor_check_sweeps()
 
