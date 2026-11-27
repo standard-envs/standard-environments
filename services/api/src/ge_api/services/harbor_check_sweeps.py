@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import PluginLaunch
@@ -252,9 +253,7 @@ async def _enqueue(
             return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
         return kwargs, {}
 
-    if not may_run_task(
-        Principal(user_id=sweep.pressed_by, role=Role.CONTRIBUTOR), task
-    ):
+    if not may_run_task(_presser(sweep), task):
         raise HarborChecksRefused(
             "only the task's author or an admin may run Harbor checks"
         )
@@ -291,6 +290,12 @@ async def _enqueue(
         job_id = result.job.job_id
     sweep.job_ids = [*(sweep.job_ids or []), job_id]
     await session.flush()
+
+
+def _presser(sweep: HarborCheckSweep) -> Principal:
+    """The account that pressed; publish_images stores that they were an admin."""
+    role = Role.ADMIN if sweep.publish_images else Role.CONTRIBUTOR
+    return Principal(user_id=sweep.pressed_by, role=role)
 
 
 def _subject(task: Task):
@@ -515,7 +520,22 @@ async def start_harbor_check_sweep(
         job_ids=[],
     )
     session.add(sweep)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        if "ix_harbor_check_sweeps_one_running" not in str(exc.orig):
+            raise
+        await session.rollback()
+        running = await session.scalar(
+            sa.select(HarborCheckSweep).where(
+                HarborCheckSweep.source_kind == source_kind,
+                HarborCheckSweep.source_id == source_id,
+                HarborCheckSweep.status == "running",
+            )
+        )
+        if running is None:
+            raise
+        return running
     await advance_harbor_check_sweep(
         session,
         services,

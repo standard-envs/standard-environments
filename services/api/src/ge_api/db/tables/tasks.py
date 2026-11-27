@@ -761,6 +761,14 @@ class HarborCheckSweep(Base):
             name="harbor_sweep_status_known",
         ),
         sa.CheckConstraint("next_index >= 0", name="harbor_sweep_index_nonnegative"),
+        sa.Index("ix_harbor_check_sweeps_source", "source_kind", "source_id"),
+        sa.Index(
+            "ix_harbor_check_sweeps_one_running",
+            "source_kind",
+            "source_id",
+            unique=True,
+            postgresql_where=sa.text("status = 'running'"),
+        ),
         sa.Index(
             "ix_harbor_check_sweeps_current_job",
             "current_job_id",
@@ -772,7 +780,7 @@ class HarborCheckSweep(Base):
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
     )
     source_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    source_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     pressed_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
     submitted_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
     agent: Mapped[str] = mapped_column(sa.Text, nullable=False)

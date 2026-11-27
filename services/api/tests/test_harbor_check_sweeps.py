@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
-from run_groups_api_support import _benchmark
+from run_groups_api_support import _benchmark, _digest
+from sqlalchemy.exc import IntegrityError
 from test_harbor_checks_api import _claude
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     HarborCheckRun,
     HarborCheckSweep,
     JobSubmission,
     PluginSettings,
+    Task,
 )
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.harbor_check_sweeps import (
@@ -21,6 +26,7 @@ from ge_api.services.harbor_check_sweeps import (
 )
 from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.testing import allow_only_lanes, as_user
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import RunStatus
 
@@ -157,4 +163,88 @@ async def test_a_spend_ceiling_refusal_stops_the_sweep(
     sweep = await session.get(HarborCheckSweep, response.json()["sweep_id"])
     assert sweep.status == "stopped"
     assert sweep.stop_reason == "over the Harbor checks ceiling"
+
+
+async def test_an_admin_runs_another_users_private_benchmark(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """An admin press keeps the admin bit, so another user's task is queued."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    task = Task(
+        org="ticket-154",
+        name=f"private-{uuid4().hex[:8]}",
+        version=1,
+        digest=_digest(f"private-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=users["contributor"],
+        title="Private task",
+        domain="testing",
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    benchmark = CustomBenchmark(
+        owner_id=users["contributor"],
+        name="Private benchmark",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add_all([task, benchmark])
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await _claude(session, users["admin"])
+    await session.commit()
+
+    response = await client.post(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["tasks"][0]["state"] == "running"
     assert len(await _jobs(session)) == 1
+
+
+async def test_one_benchmark_cannot_have_two_running_sweeps(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A second running row for the same benchmark is refused."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _tasks = await _benchmark(session, count=1)
+    await _admin_pick(session, users["admin"])
+    response = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert response.status_code == 202, response.text
+    sweep = await session.get(HarborCheckSweep, response.json()["sweep_id"])
+    session.add(
+        HarborCheckSweep(
+            source_kind=sweep.source_kind,
+            source_id=sweep.source_id,
+            pressed_by=sweep.pressed_by,
+            submitted_by=sweep.submitted_by,
+            agent=sweep.agent,
+            model=sweep.model,
+            picked_model=sweep.picked_model,
+            agent_options=dict(sweep.agent_options or {}),
+            credential_id=sweep.credential_id,
+            environment=sweep.environment,
+            estimated_usd=sweep.estimated_usd,
+            publish_images=sweep.publish_images,
+            task_ids=list(sweep.task_ids),
+        )
+    )
+
+    with pytest.raises(IntegrityError):
+        await session.flush()
