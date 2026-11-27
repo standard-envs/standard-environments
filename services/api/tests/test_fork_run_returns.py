@@ -101,6 +101,30 @@ async def _fork(
     return fork
 
 
+async def _owned_task(
+    session: AsyncSession, parent: Task, *, task_id: UUID, name: str
+) -> Task:
+    """A private task the admin owns that no fork came from, with the id asked for,
+    so a test can control the order its ids take in a set."""
+    task = Task(
+        org=CURATOR,
+        name=name,
+        version=1,
+        digest=_digest(name),
+        archive_digest=_digest(f"{name}-archive"),
+        contributor_id=CURATOR,
+        title=parent.title,
+        domain=parent.domain,
+        state=ReviewState.DRAFT,
+        provenance=parent.provenance,
+    )
+    task.visibility = TaskVisibility.PRIVATE
+    task.task_id = task_id
+    session.add(task)
+    await session.flush()
+    return task
+
+
 async def _scored(session: AsyncSession, task: Task, *, seed: str) -> Trial:
     """One graded, eligible trial of *task*, launched by a contributor, projected."""
     job = await _run(session, task, status=RunStatus.SUCCEEDED)
@@ -1181,13 +1205,27 @@ async def test_a_partial_save_by_an_admin_returns_only_the_dropped_fork(
     assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
 
 
+# Ascending, these three are FORK_B, OWNED, FORK_A; a set of them iterates FORK_A,
+# OWNED, FORK_B, so a log that skips the sort fails the exact list.
+FORK_A_ID = UUID(int=(1 << 120) + 2)
+OWNED_ID = UUID(int=(1 << 119) + 5)
+FORK_B_ID = UUID(int=(1 << 118) + 7)
+
+
 async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
     client, session, library, monkeypatch, caplog
 ) -> None:
-    """A publication check that raises leaves the admin's saved edit at 200, the fork
-    dropped and its runs unreturned, and the log says the benchmark kept them."""
-    fork_id = library.fork.task_id
-    benchmark_id = await _published_with(client, library.fork)
+    """A publication check that raises leaves the admin's saved edit at 200, the three
+    dropped tasks unreturned, and the log says the benchmark kept their runs."""
+    parent = library.parent
+    fork_a = await _fork(
+        session, parent, seed="fork-a", name="source-fork-a", task_id=FORK_A_ID
+    )
+    owned = await _owned_task(session, parent, task_id=OWNED_ID, name="owned-task")
+    fork_b = await _fork(
+        session, parent, seed="fork-b", name="source-fork-b", task_id=FORK_B_ID
+    )
+    benchmark_id = await _published_with(client, fork_a, owned, fork_b)
 
     def broken_check():
         """The publication query failing before any return."""
@@ -1198,7 +1236,10 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
 
     saved = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
-        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        json={
+            "task_ids": [],
+            "expected_task_ids": [str(FORK_A_ID), str(OWNED_ID), str(FORK_B_ID)],
+        },
         headers=as_user(CURATOR),
     )
 
@@ -1219,7 +1260,7 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
         f"dropped tasks of benchmark {UUID(benchmark_id)} kept their runs "
         "(the publication check or fork lookup failed, so forks among them are "
         "unknown): "
-        f"{fork_id}"
+        f"{FORK_B_ID}, {OWNED_ID}, {FORK_A_ID}"
     ]
 
 
@@ -1286,6 +1327,7 @@ async def committed(isolated_engine, api_app) -> AsyncIterator[SimpleNamespace]:
         )
         await seed.flush()
         fork = await _fork(seed, parent)
+        await _scored(seed, fork, seed="fork-run")
         await seed.commit()
     yield SimpleNamespace(factory=factory, fork=fork, dataset=dataset)
 

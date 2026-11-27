@@ -200,6 +200,9 @@ async def return_removed_forks(
                 "also failed",
                 benchmark_id,
             )
+        # Review finding (drop log exceeds the entry size) shown invalid: a drop names
+        # at most one benchmark's members, which production keeps far below the logging
+        # entry limit. No cap (Code rule 12).
         logger.exception(
             "dropped tasks of benchmark %s kept their runs (the publication check or "
             "fork lookup failed, so forks among them are unknown): %s",
