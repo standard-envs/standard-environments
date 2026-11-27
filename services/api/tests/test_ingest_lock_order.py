@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
 )
 from ge_api.services import bundles
+from ge_api.services import ingest as ingest_service
 from ge_api.services.bundles import archive_dir, harbor_content_digest, ingest_bundle
 from ge_api.services.images import record_image
 from ge_api.services.ingest import DatasetIngestReport, ingest_dataset
@@ -672,14 +673,18 @@ async def test_a_batch_takes_its_org_locks_in_name_order_before_any_task(
 async def test_a_same_org_lock_is_free_while_the_build_context_uploads(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ):
-    """While the import uploads its build context, another session takes the dataset's
-    org lock at once instead of timing out behind the import."""
+    """While the import uploads its build context, another session takes the task's
+    identity and org locks at once; the import locks before writing the context row."""
     monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
     factory = await _committed(api_app, isolated_engine, monkeypatch)
     corpus = write_build_context(tmp_path / "corpus")
-    dataset = write_dataset(corpus / "tasks", [f"ctx-{uuid4().hex[:12]}"])
+    name = f"ctx-{uuid4().hex[:12]}"
+    dataset = write_dataset(corpus / "tasks", [name])
     uploading, release = asyncio.Event(), asyncio.Event()
     put_dir = bundle_storage.put_dir
+    take_identities = ingest_service.lock_task_identities
+    upsert_component = ingest_service._upsert_part_component
+    steps: list[str] = []
 
     async def held_put_dir(source: Path):
         """Signal the upload, then upload *source* once the test releases it."""
@@ -687,7 +692,19 @@ async def test_a_same_org_lock_is_free_while_the_build_context_uploads(
         await release.wait()
         return await put_dir(source)
 
+    async def noted_lock(*args, **kwargs):
+        """Note that the import takes its identity locks, then take them."""
+        steps.append("lock")
+        return await take_identities(*args, **kwargs)
+
+    async def noted_component(*args, **kwargs):
+        """Note that the import writes a component row, then write it."""
+        steps.append("row")
+        return await upsert_component(*args, **kwargs)
+
     monkeypatch.setattr(bundle_storage, "put_dir", held_put_dir)
+    monkeypatch.setattr(ingest_service, "lock_task_identities", noted_lock)
+    monkeypatch.setattr(ingest_service, "_upsert_part_component", noted_component)
     task = asyncio.create_task(
         _ingest(factory, bundle_storage, dataset, ADMIN_PRINCIPAL, extra_images=())
     )
@@ -700,6 +717,7 @@ async def test_a_same_org_lock_is_free_while_the_build_context_uploads(
             ) from exc
         async with factory() as other:
             await other.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+            await bundles.lock_task_identities(other, [(ORG, name)])
             await lock_orgs(other, [ORG])
             await other.rollback()
         release.set()
@@ -711,6 +729,7 @@ async def test_a_same_org_lock_is_free_while_the_build_context_uploads(
         await asyncio.gather(task, return_exceptions=True)
     assert [outcome.status for outcome in report.outcomes] == ["ingested"]
     assert report.build_context_component_id is not None
+    assert steps[:2] == ["lock", "row"], steps
 
 
 def test_a_negative_commit_every_is_refused_before_any_import(monkeypatch, tmp_path):
