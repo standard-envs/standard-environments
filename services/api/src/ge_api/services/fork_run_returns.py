@@ -140,6 +140,14 @@ async def _returned_after_failure(
         logger.exception(
             "dropped fork %s: its return state could not be read", fork_task_id
         )
+        # A failed read aborts the transaction, so the next fork needs a rollback here.
+        try:
+            await session.rollback()
+        except Exception:
+            logger.exception(
+                "dropped fork %s: the rollback after its failed read also failed",
+                fork_task_id,
+            )
         return None
     return row is not None
 
@@ -153,6 +161,10 @@ async def return_removed_forks(
 ) -> None:
     """Return each fork an admin's saved member edit dropped from a live published
     benchmark; a refusal or failure is logged and the other forks still return."""
+    # A publish can commit between a contributor's save and the gate below, so only
+    # an admin's save may return runs.
+    if not principal.is_admin:
+        return
     # A return publishes the fork's runs, so an edit to an unpublished, archived or
     # deleting benchmark leaves them for POST /forks/{id}/return-runs.
     try:

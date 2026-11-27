@@ -955,3 +955,74 @@ async def test_a_dropped_fork_whose_state_read_fails_is_logged_as_unknown(
         f"dropped fork {broken_id} kept or lost its runs after an error; "
         "its return state is unknown",
     ]
+
+
+async def test_a_state_read_that_fails_in_the_database_does_not_skip_the_next_fork(
+    client, session, library, monkeypatch
+) -> None:
+    """A state read that hits a database error aborts its transaction; the next dropped
+    fork still returns, and the saved edit still answers 200."""
+    # Forks return in task id order: the broken one, with the lowest id, goes first.
+    broken = await _fork(
+        session, library.parent, seed="aborted", version=2, task_id=UUID(int=1)
+    )
+    assert broken.task_id < library.fork.task_id
+    broken_id, fork_id = broken.task_id, library.fork.task_id
+    parent_id = library.parent.task_id
+    real = fork_run_returns.unedited_forks
+    real_get = AsyncSession.get
+
+    async def flaky(session, principal, storage, task_ids):
+        """The broken fork's storage read times out, so its return fails."""
+        if broken_id in task_ids:
+            raise TimeoutError("storage read timed out")
+        return await real(session, principal, storage, task_ids)
+
+    async def aborting_get(self, entity, *args, **kwargs):
+        """The broken fork's state read fails inside the database, aborting the
+        transaction the way a real statement error does."""
+        if entity is TaskRunReturn and args[:1] == (broken_id,):
+            await self.execute(sa.text("select 1 / 0"))
+        return await real_get(self, entity, *args, **kwargs)
+
+    monkeypatch.setattr(fork_run_returns, "unedited_forks", flaky)
+    monkeypatch.setattr(AsyncSession, "get", aborting_get)
+
+    returned = await _drop_members(client, session, CURATOR, library.fork, broken)
+
+    assert returned == [fork_id]
+    assert await _counted(session, library.dataset) == [(parent_id, 1, 0)]
+
+
+async def test_a_contributors_removal_keeps_its_runs_when_an_admin_publishes_first(
+    client, session, library, users, monkeypatch
+) -> None:
+    """A contributor's removal from a private benchmark keeps its runs, even when an
+    admin publishes the benchmark after the member save and before the gate reads it."""
+    real = fork_run_returns.return_removed_forks
+    admin = users["admin"]
+
+    async def publish_then_return(session, principal, storage, benchmark_id, task_ids):
+        """The publish route's column values, committed after the member save."""
+        await session.execute(
+            sa.update(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == benchmark_id)
+            .values(
+                visibility="public",
+                published_at=datetime.now(UTC),
+                published_by=admin,
+            )
+        )
+        await session.commit()
+        return await real(session, principal, storage, benchmark_id, task_ids)
+
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.return_removed_forks", publish_then_return
+    )
+
+    returned = await _drop_members(
+        client, session, READER, library.fork, published=False
+    )
+
+    assert returned == []
+    assert await _counted(session, library.dataset) == []
