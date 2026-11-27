@@ -77,6 +77,7 @@ async def _listed(session, rewards=REWARDS):
         benchmark.benchmark_id,
         published=True,
     )
+    await drain_score_queue(session)
     listing = PublicBenchmark(
         benchmark_id=benchmark.benchmark_id, settings_id=settings.id, listed_by=ADMIN
     )

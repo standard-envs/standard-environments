@@ -1012,11 +1012,8 @@ async def project_pending(session: AsyncSession) -> None:
     change that removes nothing waits for the drain, and a failure marks its rows."""
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
-    xact = await session.scalar(sa.select(sa.func.txid_current_if_assigned()))
-    if xact is None:
-        return
     mine = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).where(
-        ScoreRefreshQueue.xact_id == xact
+        ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned()
     )
     queued = (
         await session.execute(
