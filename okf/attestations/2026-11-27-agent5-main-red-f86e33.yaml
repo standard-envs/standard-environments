@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:28.637946Z"
+  kind: reread
+  status: pass
+  method: "Read REST reads and Read-only bulk task results against _moving, _served, and the returned-fork route test. Compared baseline and fixed EXPLAIN ANALYZE on the same local PostgreSQL request."
+  details: "Both directions of the stored-run comparison share the same materialized inputs. Local build-check execution fell from 11.3 seconds to 0.4 seconds. Production timings were not measured."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:29.829113Z"
+  kind: reread
+  status: pass
+  method: "Read the Locks entry against ingest_dataset.lock_batch, bundles.lock_task_identities and the same-org upload test. Ran both batch cases and verified an org-first mutation fails the later-batch case."
+  details: "The test pauses both requests at the contested identity and confirms both lock states with one PostgreSQL query."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:31.092827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared run-submission.md references in frontmatter and the diff of the REST reads section. The dependent note bodies and their code were not re-read."
+  details: "The REST query evaluates each side of the same set comparison once. The dependency interfaces are unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:31.092827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared run-submission.md references in frontmatter and the diff of the REST reads section. The dependent note bodies and their code were not re-read."
+  details: "The REST query evaluates each side of the same set comparison once. The dependency interfaces are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:31.092827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared run-submission.md references in frontmatter and the diff of the REST reads section. The dependent note bodies and their code were not re-read."
+  details: "The REST query evaluates each side of the same set comparison once. The dependency interfaces are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:31.092827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared run-submission.md references in frontmatter and the diff of the REST reads section. The dependent note bodies and their code were not re-read."
+  details: "The REST query evaluates each side of the same set comparison once. The dependency interfaces are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:31.092827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared run-submission.md references in frontmatter and the diff of the REST reads section. The dependent note bodies and their code were not re-read."
+  details: "The REST query evaluates each side of the same set comparison once. The dependency interfaces are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:32.686640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared custom-benchmarks.md references in frontmatter and the added test description under its Locks entry. The dependent note bodies and their code were not re-read."
+  details: "The same-org test now stages the race with an event. The ingest contract is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:32.686640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared custom-benchmarks.md references in frontmatter and the added test description under its Locks entry. The dependent note bodies and their code were not re-read."
+  details: "The same-org test now stages the race with an event. The ingest contract is unchanged."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent5"
+  at: "2026-11-27T18:48:32.686640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the declared custom-benchmarks.md references in frontmatter and the added test description under its Locks entry. The dependent note bodies and their code were not re-read."
+  details: "The same-org test now stages the race with an event. The ingest contract is unchanged."
