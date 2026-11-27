@@ -926,35 +926,36 @@ def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
     ]
 
 
-#: The columns the projection reads off each joined row: a stored row loads only these,
-#: and reading any other raises, so the stored row's asks can name every one.
+#: The job columns a run read can use; asks and public fingerprints share this set.
+RUN_JOB_COLUMNS = (
+    JobSubmission.job_id,
+    JobSubmission.kind,
+    JobSubmission.status,
+    JobSubmission.environment,
+    JobSubmission.external_ref,
+    JobSubmission.wait_reason,
+    JobSubmission.terminal_status,
+    JobSubmission.cancel_requested_at,
+    JobSubmission.task_id,
+    JobSubmission.harbor_job_config,
+    JobSubmission.submitted_by,
+    JobSubmission.submitted_at,
+    JobSubmission.started_at,
+    JobSubmission.finished_at,
+    JobSubmission.purged_at,
+    JobSubmission.attempts,
+    JobSubmission.last_error,
+    JobSubmission.failure_stage,
+    JobSubmission.failure_reason,
+    JobSubmission.failure_retryable,
+    JobSubmission.retry_of_job_id,
+    JobSubmission.retry_of_trial_id,
+    JobSubmission.estimated_usd,
+)
+
+#: The columns the projection reads off each joined row; unlisted reads raise.
 _PROJECTED = (
-    sa.orm.load_only(
-        JobSubmission.job_id,
-        JobSubmission.kind,
-        JobSubmission.status,
-        JobSubmission.environment,
-        JobSubmission.external_ref,
-        JobSubmission.wait_reason,
-        JobSubmission.terminal_status,
-        JobSubmission.cancel_requested_at,
-        JobSubmission.task_id,
-        JobSubmission.harbor_job_config,
-        JobSubmission.submitted_by,
-        JobSubmission.submitted_at,
-        JobSubmission.started_at,
-        JobSubmission.finished_at,
-        JobSubmission.purged_at,
-        JobSubmission.attempts,
-        JobSubmission.last_error,
-        JobSubmission.failure_stage,
-        JobSubmission.failure_reason,
-        JobSubmission.failure_retryable,
-        JobSubmission.retry_of_job_id,
-        JobSubmission.retry_of_trial_id,
-        JobSubmission.estimated_usd,
-        raiseload=True,
-    ),
+    sa.orm.load_only(*RUN_JOB_COLUMNS, raiseload=True),
     sa.orm.load_only(
         Job.job_id,
         Job.harbor_payload,
@@ -1175,6 +1176,7 @@ def _graded_runs_by_tasks_statement(
             JobSubmission.job_id.desc(),
         )
         .options(
+            sa.orm.load_only(*RUN_JOB_COLUMNS, raiseload=True),
             sa.orm.selectinload(JobSubmission.env),
             sa.orm.noload(JobSubmission.credentials),
             sa.orm.noload(JobSubmission.model_route),

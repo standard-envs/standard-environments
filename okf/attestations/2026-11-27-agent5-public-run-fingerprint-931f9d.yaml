@@ -1,0 +1,63 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/agent5-projection-diff-write"
+  at: "2026-11-27T09:37:51.442340Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for RUN_JOB_COLUMNS, public_benchmarks, _fingerprints, score_projection and run_list_rows; did not reread the notes in full."
+  details: "Dependency links from the changed run and listing notes; no behavior in these notes was reverified."

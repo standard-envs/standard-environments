@@ -48,6 +48,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
+    RUN_JOB_COLUMNS,
     RunOwnerPart,
     config_agent_entries,
     run_owner_part,
@@ -210,31 +211,11 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         UNION ALL SELECT {{r}}.source_agent_job_id
         UNION ALL {_TRIAL_JOBS.format(trial="{r}.retry_of_trial_id")}
         UNION ALL {_JOB_REVIEWS.format(job="{r}.job_id")}""",
-        (
-            "attempts",
-            "cancel_requested_at",
-            "environment",
-            "estimated_usd",
-            "external_ref",
-            "failure_reason",
-            "failure_retryable",
-            "failure_stage",
-            "finished_at",
-            "grading_purpose",
-            "harbor_job_config",
-            "kind",
-            "last_error",
-            "purged_at",
-            "retry_of_job_id",
-            "retry_of_trial_id",
-            "source_agent_job_id",
-            "started_at",
-            "status",
-            "submitted_at",
-            "submitted_by",
-            "task_id",
-            "terminal_status",
-            "wait_reason",
+        tuple(
+            sorted(
+                {column.key for column in RUN_JOB_COLUMNS if column.key != "job_id"}
+                | {"grading_purpose", "source_agent_job_id"}
+            )
         ),
     ),
     (
