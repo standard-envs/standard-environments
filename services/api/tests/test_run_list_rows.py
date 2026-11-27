@@ -1291,9 +1291,14 @@ async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
         result = {}
         for job_id, (values, held, bodies) in (await calculate(db, job_ids)).items():
             extra = [pair for pair in pairs if pair != dropped.get(job_id)]
-            keys = sorted([*held, *(key for key, _ in extra)])
+            keys = sorted([*held, *itertools.chain.from_iterable(extra)])
+            rewards = next(
+                body["trial_rewards"]
+                for _, key, body in bodies
+                if key == stored.EVIDENCE_KEY
+            )
             shares = [
-                ("share_part", bench, {"trial_rewards": {}}) for _, bench in extra
+                ("share_part", bench, {"trial_rewards": rewards}) for _, bench in extra
             ]
             result[job_id] = (values, keys, [*bodies, *shares])
         return result
@@ -1311,6 +1316,8 @@ async def test_a_rewrite_of_two_runs_deletes_only_the_rows_each_run_dropped(
         keys, parts = await _contents(session, job_id)
         assert kept_key in keys
         assert gone_key not in keys
+        assert kept_bench in keys
+        assert gone_bench not in keys
         assert ("share_part", kept_bench) in parts
         assert ("share_part", gone_bench) not in parts
 
