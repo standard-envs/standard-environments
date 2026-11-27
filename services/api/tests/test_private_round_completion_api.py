@@ -622,6 +622,9 @@ async def test_a_comparison_that_keeps_task_versions_separate_is_refused(
     assert "keeps task versions separate" in response.json()["detail"]
 
 
+# Review finding (module length) shown invalid: this repository has no module-length
+# rule, and API feature suites live in one module per feature (test_jobs_api.py,
+# test_credentials.py).
 async def _stored_group(client, session, benchmark) -> str:
     """Save one comparison over the benchmark's tasks and store its board, as the
     worker does; the group's id."""
