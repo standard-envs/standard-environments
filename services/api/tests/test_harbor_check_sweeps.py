@@ -20,6 +20,8 @@ from ge_api.db.tables import (
     JobSubmission,
     PluginSettings,
     Task,
+    User,
+    UserCredential,
 )
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.harbor_check_sweeps import (
@@ -30,6 +32,7 @@ from ge_api.services.harbor_check_sweeps import (
 from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.testing import allow_only_lanes, as_user
 from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import RunStatus
 
@@ -714,3 +717,124 @@ async def test_reconcile_commits_each_sweep_independently(
         s2 = await verify_session.get(HarborCheckSweep, second.json()["sweep_id"])
         assert s1 is not None and s1.next_index == 1
         assert s2 is not None and s2.next_index == 0
+
+
+async def test_revoked_credential_stops_sweep_after_recording_completed_check(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Mid-sweep credential revocation stops the sweep instead of rolling back."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _tasks = await _benchmark(session, count=2)
+    await _admin_pick(session, users["admin"])
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.user_id == users["admin"])
+        .values(revoked_at=datetime.now(UTC))
+    )
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    run = await session.get(HarborCheckRun, first_job_id)
+    assert run is not None and run.recorded_at is not None
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None and sweep.status == "stopped"
+    assert sweep.stop_reason is not None
+
+
+async def test_demoted_presser_stops_sweep_without_admin_privileges(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Demoting the presser after task 1 stops remaining sweep tasks."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    bm_id, _ = await _custom_benchmark(
+        session, users["contributor"], "demoted-presser", count=2
+    )
+    await _claude(session, users["admin"])
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == users["admin"])
+        .values(role=Role.CONTRIBUTOR)
+    )
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None and sweep.status == "stopped"
+    assert len(await _jobs(session)) == 1
+
+
+async def test_unprivileged_reader_does_not_see_payer_balance_in_stop_reason(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Dollar balance details in SpendRefused stop_reason are hidden from non-owners."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _tasks = await _benchmark(session, count=2)
+    await _admin_pick(session, users["admin"])
+    calls = {"n": 0}
+
+    async def ceiling(meter, *, user_id, estimated_usd):
+        """Allow task 1 then report remaining balance on task 2."""
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None
+        raise SpendRefused(
+            CeilingDecision(
+                allowed=False,
+                estimated_usd=estimated_usd,
+                reason="estimated $2.00 exceeds the remaining balance of $0.50",
+            )
+        )
+
+    monkeypatch.setattr("ge_api.services.harbor_checks.enforce_ceiling", ceiling)
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    await advance_harbor_check_sweep(session, api_app.state.services, first_job_id)
+    await session.flush()
+
+    public_view = await client.get(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+    )
+    admin_view = await client.get(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+    )
+    assert public_view.status_code == 200 and admin_view.status_code == 200
+    assert "$0.50" not in (public_view.json()["stop_reason"] or "")
+    assert "$2.00" not in (public_view.json()["stop_reason"] or "")
+    assert "$0.50" in (admin_view.json()["stop_reason"] or "")

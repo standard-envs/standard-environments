@@ -66,6 +66,7 @@ from ge_api.services.harbor_check_sweeps import (
     latest_sweep,
     start_harbor_check_sweep,
     sweep_tasks,
+    visible_stop_reason,
 )
 from ge_api.services.harbor_checks import (
     HarborChecksCard,
@@ -595,13 +596,13 @@ def _selected(body: HarborCheckSweepRequest) -> set[UUID] | None:
 
 
 async def _sweep_body(
-    session: DbSession, sweep: HarborCheckSweep
+    session: DbSession, sweep: HarborCheckSweep, principal: Principal
 ) -> HarborCheckSweepRead:
     """The sweep and each task's card state."""
     return HarborCheckSweepRead(
         sweep_id=sweep.sweep_id,
         status=sweep.status,
-        stop_reason=sweep.stop_reason,
+        stop_reason=visible_stop_reason(sweep, principal),
         tasks=[
             HarborCheckSweepTaskRead(
                 task_id=view.task_id,
@@ -650,7 +651,7 @@ async def _start_sweep(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except HarborSweepRefused as exc:
         raise HTTPException(exc.status, detail=str(exc)) from exc
-    return await _sweep_body(session, sweep)
+    return await _sweep_body(session, sweep, principal)
 
 
 @router.post(
@@ -707,11 +708,10 @@ async def get_dataset_harbor_checks(
     principal: CurrentUser, session: DbSession, dataset_id: UUID
 ) -> HarborCheckSweepRead:
     """Anyone signed in can read the sweep; the cards stay on the tasks."""
-    del principal
     sweep = await latest_sweep(session, "dataset", dataset_id)
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
-    return await _sweep_body(session, sweep)
+    return await _sweep_body(session, sweep, principal)
 
 
 @router.post(
@@ -731,7 +731,7 @@ async def cancel_dataset_harbor_checks(
         sweep = await cancel_harbor_check_sweep(session, principal, sweep)
     except HarborSweepRefused as exc:
         raise HTTPException(exc.status, detail=str(exc)) from exc
-    return await _sweep_body(session, sweep)
+    return await _sweep_body(session, sweep, principal)
 
 
 @router.post(
@@ -792,7 +792,7 @@ async def get_custom_harbor_checks(
     sweep = await latest_sweep(session, "custom", benchmark_id)
     if sweep is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no Harbor checks sweep")
-    return await _sweep_body(session, sweep)
+    return await _sweep_body(session, sweep, principal)
 
 
 @router.post(
@@ -812,4 +812,4 @@ async def cancel_custom_harbor_checks(
         sweep = await cancel_harbor_check_sweep(session, principal, sweep)
     except HarborSweepRefused as exc:
         raise HTTPException(exc.status, detail=str(exc)) from exc
-    return await _sweep_body(session, sweep)
+    return await _sweep_body(session, sweep, principal)

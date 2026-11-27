@@ -32,6 +32,13 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
     read_bundle_text,
 )
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialRolesConflict,
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -47,6 +54,7 @@ from ge_api.services.harbor_checks import (
     enqueue_harbor_checks,
     own_checker_pick,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import image_publish_hold
 from ge_api.services.plugin_runs import (
     PluginPick,
@@ -65,7 +73,7 @@ from ge_api.services.task_display import stored_task_display
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.task_judge import task_forwards_judge
@@ -92,6 +100,10 @@ class HarborSweepForbidden(HarborSweepRefused):
 
 class HarborSweepNotFound(LookupError):
     """The benchmark or its sweep is not there for this caller."""
+
+
+class _SweepStop(Exception):
+    """A sweep-wide policy, credential, or account refusal stops remaining tasks."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,7 +283,8 @@ async def _enqueue(
             return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
         return kwargs, {}
 
-    if not may_run_task(_presser(sweep), task):
+    presser = await _active_presser(session, sweep)
+    if not may_run_task(presser, task):
         raise HarborChecksRefused(_MAY_NOT_RUN)
     result = await enqueue_harbor_checks(
         session,
@@ -309,10 +322,46 @@ async def _enqueue(
     await session.flush()
 
 
-def _presser(sweep: HarborCheckSweep) -> Principal:
-    """The account that pressed; publish_images stores that they were an admin."""
-    role = Role.ADMIN if sweep.publish_images else Role.CONTRIBUTOR
-    return Principal(user_id=sweep.pressed_by, role=role)
+async def _active_presser(session: AsyncSession, sweep: HarborCheckSweep) -> Principal:
+    """Rehydrate the live presser and payer accounts and enforce sweep-wide policy."""
+    presser = await DatabasePrincipalRepository.read_principal(
+        session, sweep.pressed_by
+    )
+    if presser is None:
+        raise _SweepStop("the presser's account is no longer active")
+    payer = await DatabasePrincipalRepository.read_principal(
+        session, sweep.submitted_by
+    )
+    if payer is None:
+        raise _SweepStop("the payer's account is no longer active")
+    if sweep.publish_images and not presser.is_admin:
+        raise _SweepStop("only an admin can publish benchmark images for Harbor checks")
+    launch, _ = await checks_launch(session)
+    if launch == PluginLaunch.OFF:
+        raise _SweepStop(
+            launch_refusal(launch, {}, presser)
+            or "an admin has switched this plugin off"
+        )
+    if launch == PluginLaunch.ADMINS and not presser.is_admin:
+        raise _SweepStop("an admin has limited this plugin to admins")
+    if sweep.source_kind == "dataset" and not presser.is_admin:
+        raise _SweepStop(_OSS_FORBIDDEN)
+    return presser
+
+
+def visible_stop_reason(sweep: HarborCheckSweep, principal: Principal) -> str | None:
+    """Hide payer budget or account details from signed-in non-owner viewers."""
+    if sweep.stop_reason is None:
+        return None
+    if principal.is_admin or principal.user_id in (
+        sweep.pressed_by,
+        sweep.submitted_by,
+    ):
+        return sweep.stop_reason
+    lowered = sweep.stop_reason.lower()
+    if "$" in sweep.stop_reason or "balance" in lowered or "ceiling" in lowered:
+        return "stopped by account spend ceiling"
+    return "stopped before completion"
 
 
 def _same_press(
@@ -458,7 +507,15 @@ async def advance_harbor_check_sweep(
                 job_id,
                 runtime=resolved_runtime,
             )
-        except SpendRefused as exc:
+        except (
+            SpendRefused,
+            _SweepStop,
+            CredentialUnusable,
+            CredentialNotFound,
+            CredentialForbidden,
+            CredentialSelectionAmbiguous,
+            CredentialRolesConflict,
+        ) as exc:
             await _stop(session, sweep_id, job_id, str(exc))
             return enqueued
         except HarborChecksAlreadyPassed:
