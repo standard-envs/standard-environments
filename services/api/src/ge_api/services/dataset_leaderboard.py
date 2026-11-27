@@ -291,6 +291,10 @@ def unbuilt_boards_showing(
     pinned = sa.orm.aliased(Task, name="pinned_task")
     named: list[sa.ColumnElement[bool]] = []
     if users:
+        # Review finding (unindexed contributor read in a profile write) shown invalid:
+        # timed on production, the read is quick for an account that matches nothing and
+        # slower for a heavy contributor, and runs only when a name is saved or filled.
+        # No recorded incident calls for an index or a deferred wake.
         named.append(TrialOutcome.contributor_user_id == sa.any_(text_array(users)))
     if configs:
         named.append(Trial.evaluation_config_digest == sa.any_(text_array(configs)))
