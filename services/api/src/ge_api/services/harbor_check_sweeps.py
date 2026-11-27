@@ -83,7 +83,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.models.task import TaskProvenance
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import ADMIN_ROLES, Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.task_judge import task_forwards_judge
@@ -313,11 +313,11 @@ def _can_run_task(sweep: HarborCheckSweep) -> sa.ColumnElement[bool]:
         ~tombstoned(presser_row.user_id),
     ]
     if requires_admin:
-        presser_conditions.append(presser_row.role == Role.ADMIN)
+        presser_conditions.append(presser_row.role.in_(ADMIN_ROLES))
     else:
         presser_conditions.append(
             sa.or_(
-                presser_row.role == Role.ADMIN,
+                presser_row.role.in_(ADMIN_ROLES),
                 Task.contributor_id == sweep.pressed_by,
                 Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
             )

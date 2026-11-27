@@ -416,3 +416,25 @@ async def test_raced_account_revocation_inside_admit_stops_sweep_without_job(
         )
         assert second_runs == []
         assert second_gates == []
+
+
+async def test_dev_operator_sweep_admits_first_task(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Dev operators (in ADMIN_ROLES) can launch a dataset sweep and queue task 1."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, tasks = await _benchmark(session, count=2)
+    await _admin_pick(session, users["admin"])
+
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["dev"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    body = started.json()
+    assert body["status"] == "running"
+    assert body["tasks"][0]["task_id"] == str(tasks[0].task_id)
+    assert body["tasks"][0]["job_id"] is not None
+    assert len(await _jobs(session)) == 1
