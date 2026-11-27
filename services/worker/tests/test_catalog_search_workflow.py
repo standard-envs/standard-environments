@@ -257,6 +257,9 @@ async def test_cancelling_the_builder_during_a_build_ends_it() -> None:
     builds.gate.clear()
     async with _environment(builds) as env:
         handle = await _ask(env.client)
+        # Review finding (sleep may outrun the build timer) shown invalid: the test
+        # server holds its clock while the first workflow task is pending, so it cannot
+        # jump past a timer not yet set; the arrival wait covers the rest of that task.
         await env.sleep(search_workflow.BUILD_GAP)
         async with asyncio.timeout(10):
             await builds.arrived.wait()
