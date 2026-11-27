@@ -1286,7 +1286,9 @@ def _writer_page_ids(monkeypatch) -> dict:
     ids: dict = {}
     keep = analyze_stats._keep_page
 
-    async def spy(session, row, page, key, covered, runs, named, tasks):
+    async def spy(
+        session, row, page, key: tuple[UUID, UUID, str], covered, runs, named, tasks
+    ):
         """Note the writer's id for *key*, then keep the page."""
         ids[key] = page_id_for(*key, covered, runs, named, tasks)
         await keep(session, row, page, key, covered, runs, named, tasks)
@@ -1302,22 +1304,25 @@ async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
     sync_enabled,  # noqa: F811
     monkeypatch,
 ):
-    """A page naming a newer version, as its owner lost the saved one, is granted only
-    to a viewer of that version too; a page whose keys are covered keeps its id."""
+    """A page naming a version only a run holds, as its owner lost the saved one, is
+    granted only to a viewer of that version; a page with covered keys keeps its id."""
     benchmark, [saved] = await _benchmark(session, 1)
     saved.contributor_id, saved.visibility = STRANGER, TaskVisibility.SHARED
-    newer = Task(
-        org=saved.org,
-        name=saved.name,
-        version=2,
-        digest=_digest("newer-version"),
-        archive_digest=_digest("newer-version-archive"),
-        contributor_id=OWNER,
-        title=saved.title,
-        visibility=TaskVisibility.SHARED,
-    )
+    queued, newer = [
+        Task(
+            org=saved.org,
+            name=saved.name,
+            version=version,
+            digest=_digest(f"version-{version}"),
+            archive_digest=_digest(f"version-{version}-archive"),
+            contributor_id=OWNER,
+            title=saved.title,
+            visibility=TaskVisibility.SHARED,
+        )
+        for version in (2, 3)
+    ]
     lost = TaskShare(task_id=saved.task_id, user_id=OWNER, granted_by=STRANGER)
-    session.add_all([newer, lost])
+    session.add_all([queued, newer, lost])
     run = await _launch(session, benchmark, [saved], [saved])
     await _trial(session, run, saved)
     await session.execute(
@@ -1347,6 +1352,7 @@ async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
     assert granted == [str(row.page_id)]
 
     await session.delete(lost)
+    await _launch(session, benchmark, [queued], [queued])
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
@@ -1354,9 +1360,9 @@ async def test_a_stored_page_is_granted_only_to_a_viewer_of_every_task_it_names(
     )
     row, writer_id = await built()
     granted = await _authorize_page(client, STRANGER, benchmark, group_id)
-    assert (granted, row.page["task_keys"]) == ([], [str(newer.task_id)])
+    assert (granted, row.page["task_keys"]) == ([], [str(queued.task_id)])
     assert row.page_id != writer_id
-    session.add(TaskShare(task_id=newer.task_id, user_id=STRANGER, granted_by=OWNER))
+    session.add(TaskShare(task_id=queued.task_id, user_id=STRANGER, granted_by=OWNER))
     await session.flush()
     granted = await _authorize_page(client, STRANGER, benchmark, group_id)
     assert granted == [str(row.page_id)]
