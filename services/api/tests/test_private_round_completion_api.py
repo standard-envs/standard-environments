@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    ScoreRefreshQueue,
     Task,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -829,12 +830,28 @@ async def _drop_task_keys(session, boards) -> None:
     )
 
 
-@pytest.mark.parametrize("settle", [_mark_board, _drop_task_keys])
+async def _fail_score_refresh(session, boards) -> None:
+    """Leave a failed score refresh for a task family of the page, as the drain does."""
+    covered = await session.scalar(
+        sa.select(AnalyzeGroupStats.task_ids).where(
+            AnalyzeGroupStats.board_id.in_(boards)
+        )
+    )
+    task = await session.get(Task, covered[0])
+    session.add(
+        ScoreRefreshQueue(
+            task_org=task.org, task_name=task.name, failed_at=sa.func.now()
+        )
+    )
+    await session.flush()
+
+
+@pytest.mark.parametrize("settle", [_mark_board, _drop_task_keys, _fail_score_refresh])
 async def test_a_stored_page_not_settled_for_the_gap_is_read_live(
     client, session, users, fake_catalogs, monkeypatch, settle
 ) -> None:
-    """A board marked for a rebuild, or a page stored before `task_keys`, sends the
-    gap to the live build, which gives the same gap."""
+    """A page marked for a rebuild, with stale scores or stored before `task_keys`
+    sends the gap to the live build, which gives the same gap."""
     tasks, stored, live = await _gap_both_ways(
         client, session, fake_catalogs, monkeypatch, settle=settle
     )

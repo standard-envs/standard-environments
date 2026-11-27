@@ -135,12 +135,16 @@ projection has failed (`scores_stale`), and it holds `task_keys`. Any other stat
 the page live as before, so a marked board never plans a round from old rows. `task_keys`
 is a field of `BenchmarkLeaderboardPage` that no response carries (the task ids its rows
 were scored over, which can name a member the reader may not see, so the model excludes
-it from every dump); `_keep_page` writes it into the page row beside `evidence_board_id`,
-and `backfill_board_sections` marks and rebuilds a group page stored without it, once. A
-dataset group or model setup page gets it at its next build and has no backfill, as
-nothing reads it there. The gap never reads an attempt's `completion_seconds`, the one
-field the stored page fills and the completion read's live build leaves empty. The
-dataset and model-group completion reads still build live.
+it from every dump); `_keep_page` writes it into a Standard group's page row beside
+`evidence_board_id`, and `backfill_board_sections` marks and rebuilds a group page stored
+without it, once. A dataset group or model setup page does not store it, as nothing reads
+it there. Zero syncs the stored `page` whole, so that row's `task_ids` also hold every id
+in `task_keys`. When the owner cannot read a saved task version, a key names another
+version of its family. A viewer who cannot see that version is granted no page id and
+reads live, on the REST read and through Zero, whatever lane ran the trials. A row that
+gains an id this way gets a new `page_id`. The gap never reads an attempt's
+`completion_seconds`, the one field the stored page fills and the completion read's live
+build leaves empty. The dataset and model-group completion reads still build live.
 
 A custom benchmark's rounds are stored once, in the owner's principal, at the end of
 `rebuild_benchmark` (a definition change is that same function). Header presence is the
@@ -639,7 +643,8 @@ trial lists Export reads.
 group's source run), `board_id` and `computed_at`, its document stored as parts
 (see "Stored as parts"), with `page` and `task_ids`. `page` is the
 partition's ranked leaderboard page, usage summed, calculated live as the owner
-with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares, on a
+Standard group row every id in `page.task_keys` among them (2026-11-27). Since
 2026-11-19 each row's evidence is a separate shared part named by the page's coverage
 version and row identity; the page stores its count and part name. For a partly covered
 round after a completed one, the page also stores the mean of that round's scores so its

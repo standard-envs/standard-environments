@@ -1080,6 +1080,11 @@ async def _keep_page(
     with pass_lap("page"):
         if row.board_id is None:
             row.board_id = uuid4()
+        # Only round completion reads `task_keys`, and it reads a group page.
+        group = isinstance(row, AnalyzeGroupStats)
+        if group:
+            # Zero syncs `page` whole, so its grant (`task_ids`) covers each key.
+            tasks = sorted({*tasks, *map(UUID, page.task_keys)})
         row.page_trial_ids = covered
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
@@ -1087,7 +1092,8 @@ async def _keep_page(
         row.page = json.loads(page.model_dump_json())
         row.page["evidence_board_id"] = str(row.board_id)
         # `task_keys` is never dumped (no response carries it); the row keeps it here.
-        row.page["task_keys"] = page.task_keys
+        if group:
+            row.page["task_keys"] = page.task_keys
         await store_evidence(
             session, row.board_id, split_evidence(row.page, row.page_id)
         )
