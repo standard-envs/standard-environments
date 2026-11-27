@@ -247,7 +247,9 @@ describe("useDatasetLeaderboard", () => {
       expect(streamSubjects()).toEqual(["scores"]);
       await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
       expect(progress).toHaveBeenCalledTimes(2);
-      expect(completed).toHaveBeenCalledTimes(completedUpdating ? 2 : 1);
+      // A finished last pending round adds one to the completed table, so that page re-reads even
+      // when only progress reported the drain.
+      expect(completed, "RED-WITNESS score drain: the completed page re-reads").toHaveBeenCalledTimes(2);
       mounted.unmount();
       client.clear();
     } finally {

@@ -179,7 +179,7 @@ it("a live event naming one read refetches only that read", async () => {
   expect(ran("dataset"), "RED-WITNESS keyed invalidation: the dataset read stayed put").toBe(0);
 });
 
-it("two scoped events during one pass refetch both reads and nothing else", async () => {
+it("three scoped events during one pass refetch all three reads and nothing else", async () => {
   const tab = mount();
   const { client } = tab;
   await settled(tab.tab);
@@ -188,11 +188,12 @@ it("two scoped events during one pass refetch both reads and nothing else", asyn
 
   const first = client.invalidateQueries({ queryKey: DETAIL, exact: true });
   const second = client.invalidateQueries({ queryKey: DATASET, exact: true });
-  await act(async () => { release(); await Promise.allSettled([first, second]); });
+  const third = client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
+  await act(async () => { release(); await Promise.allSettled([first, second, third]); });
 
-  expect(ran("detail"), "RED-WITNESS queued scopes: the first scope refetched").toBe(1);
-  expect(ran("dataset"), "RED-WITNESS queued scopes: the second scope refetched").toBe(1);
-  expect(ran("leaderboard"), "RED-WITNESS queued scopes: the unnamed read stayed put").toBe(0);
+  expect(ran("detail"), "RED-WITNESS queued scopes: the running pass refetched its own read").toBe(1);
+  expect(ran("dataset"), "RED-WITNESS queued scopes: the second queued key refetched").toBe(1);
+  expect(ran("leaderboard"), "RED-WITNESS queued scopes: the third queued key refetched").toBe(1);
 });
 
 it("a scoped local invalidation makes the other tab refetch only that read", async () => {
@@ -204,10 +205,10 @@ it("a scoped local invalidation makes the other tab refetch only that read", asy
   calls.clear();
 
   await act(async () => { await tabA.client.invalidateQueries({ queryKey: DATASET, exact: true }); });
-  await waitFor(() => expect(ran("dataset")).toBeGreaterThanOrEqual(1));
+  await waitFor(() => expect(ranIn(tabB.tab, "dataset")).toBeGreaterThanOrEqual(1));
 
-  expect(ran("detail")).toBe(0);
-  expect(ran("leaderboard")).toBe(0);
+  expect(ranIn(tabB.tab, "detail"), "the receiving tab left the detail read alone").toBe(0);
+  expect(ranIn(tabB.tab, "leaderboard"), "the receiving tab left the leaderboard read alone").toBe(0);
 });
 
 it("a tab holding no matching read still broadcasts the key the other tab holds", async () => {
@@ -280,4 +281,46 @@ it("a remote whole request after a local key still broadcasts that key", async (
   // Tab B ran its own whole pass once; the queued local key in tab A must broadcast, so tab B
   // refetches that key a second time. Without the broadcast it stays at one and keeps a stale read.
   expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS queued local key behind whole: the keyed read refetched again").toBe(2);
+});
+
+it("a cacheable scope keeps react-query's prefix matching", async () => {
+  const tab = mount();
+  const { client } = tab;
+  await settled(tab.tab);
+
+  // DETAIL is a prefix of LEADERBOARD, so an inexact scope must refresh both and nothing else.
+  await act(async () => { await client.invalidateQueries({ queryKey: DETAIL }); });
+
+  expect(ran("detail"), "RED-WITNESS prefix scope: the named read refetched").toBe(1);
+  expect(ran("leaderboard"), "RED-WITNESS prefix scope: the descendant read refetched").toBe(1);
+  expect(ran("dataset"), "RED-WITNESS prefix scope: the unrelated read stayed put").toBe(0);
+});
+
+it("a caller who asks for no refetch gets no refetch", async () => {
+  const tab = mount();
+  await settled(tab.tab);
+
+  // refetchType is the caller's own filter and must survive the cacheable scope.
+  await act(async () => {
+    await tab.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true, refetchType: "none" });
+  });
+
+  expect(ran("leaderboard"), "RED-WITNESS no-refetch request: the named read stayed put").toBe(0);
+  expect(ran("detail"), "RED-WITNESS no-refetch request: the other reads stayed put").toBe(0);
+});
+
+it("one key named twice during a pass refetches once", async () => {
+  const tab = mount();
+  await settled(tab.tab);
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+
+  // The same key arrives twice behind a held pass, once with `exact` omitted and once as false:
+  // react-query reads both as the same prefix match, so they must coalesce.
+  const held = tab.client.invalidateQueries({ queryKey: DETAIL, exact: true });
+  const omitted = tab.client.invalidateQueries({ queryKey: LEADERBOARD });
+  const explicit = tab.client.invalidateQueries({ queryKey: LEADERBOARD, exact: false });
+  await act(async () => { release(); await Promise.allSettled([held, omitted, explicit]); });
+
+  expect(ran("leaderboard"), "RED-WITNESS same key twice: the read refetched once").toBe(1);
 });

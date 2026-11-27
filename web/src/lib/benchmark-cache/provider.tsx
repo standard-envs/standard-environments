@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { hashKey, useQuery, useQueryClient, type QueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { useIdentity } from "@/lib/identity";
 import { getSnapshot } from "@/lib/identity-store";
 import { BenchmarkCache, setBenchmarkCache } from "./client";
@@ -15,14 +15,19 @@ const CacheStatusContext = createContext<CacheStatus>("ready");
 export function useBenchmarkCacheStatus(): CacheStatus { return useContext(CacheStatusContext); }
 
 /** The caller's own invalidation scope, as react-query understands it. */
-type InvalidationScope = { queryKey?: readonly unknown[]; exact?: boolean };
+type InvalidationScope = {
+  queryKey?: readonly unknown[];
+  exact?: boolean;
+  predicate?: (query: Query<unknown, Error, unknown, readonly unknown[]>) => boolean;
+  refetchType?: "active" | "inactive" | "all" | "none";
+  type?: "all" | "active" | "inactive";
+  stale?: boolean;
+};
 
 /** The caller's scope when it names one cacheable query, else undefined for the whole pass. */
 function keyedScope(filters?: InvalidationScope): InvalidationScope | undefined {
   const key = filters?.queryKey;
-  return key !== undefined && key.length > 0 && cacheableKey(key)
-    ? { queryKey: key, exact: filters?.exact }
-    : undefined;
+  return key !== undefined && key.length > 0 && cacheableKey(key) ? { ...filters } : undefined;
 }
 
 /** Observe invalidation requests that may target snapshots absent from the in-memory query cache. */
@@ -128,7 +133,10 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
             pendingInvalidation = { whole: { local: !remote || (held.whole?.local ?? false) }, scopes: held.scopes };
             return;
           }
-          const at = held.scopes.findIndex((entry) => JSON.stringify(entry.scope) === JSON.stringify(keyed));
+          // Omitted `exact` and `exact: false` are the same prefix match, so they coalesce.
+          const same = (other: InvalidationScope) => JSON.stringify({ ...other, exact: other.exact === true }) ===
+            JSON.stringify({ ...keyed, exact: keyed.exact === true });
+          const at = held.scopes.findIndex((entry) => same(entry.scope));
           pendingInvalidation = {
             whole: held.whole,
             scopes: at < 0
@@ -149,7 +157,8 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
             // non-cacheable ones, and a private read is not refetched by a live event.
             const scoped = {
               ...keyed,
-              predicate: (query: { queryKey: readonly unknown[] }) => cacheableKey(query.queryKey),
+              predicate: (query: Query<unknown, Error, unknown, readonly unknown[]>) =>
+                cacheableKey(query.queryKey) && (!keyed.predicate || keyed.predicate(query)),
             };
             await client.cancelQueries(scoped);
             await originalInvalidate.call(client, scoped);

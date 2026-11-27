@@ -2636,7 +2636,12 @@ Access failures from uncached benchmark reads also purge saved results; a missin
 private benchmark reported by its detail, members or editor read clears that benchmark across tabs.
 
 Benchmark invalidation requests clear stored reads and notify other tabs, including
-keys absent from memory. Dedicated workers without IndexedDB advance their local
+keys absent from memory. A request that names one cacheable query re-reads only the cacheable
+reads under that key, with react-query's own prefix matching and the caller's `exact`, `type`,
+`stale` and `refetchType`, so one live event no longer re-reads the page. A request queued behind a
+running pass keeps its own direction: a remote one never rebroadcasts, a local one always does, and
+a queued whole pass broadcasts when any queued scope is local. Storage stays conservative — a
+keyed pass still clears the stored generation. Dedicated workers without IndexedDB advance their local
 generation on remote invalidation; shared workers and persisted state adopt the
 originating invalidation without clearing another tab's fresh results. Unrelated keyed invalidations and successful mutations
 without a benchmark invalidation leave the cache intact. Generation checks

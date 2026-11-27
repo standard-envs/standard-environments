@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "deepseek/eq-cache-invalidate-key"
+  at: "2026-11-27T16:14:09.544361Z"
+  kind: reread
+  status: pass
+  method: "read the browser-cache paragraph at 2638-2648 and the wrapper's observeInvalidation/invalidate, then rewrote the keyed-invalidation sentences to match what this PR refetches and what stays conservative"
