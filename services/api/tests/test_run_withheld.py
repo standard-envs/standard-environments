@@ -15,7 +15,10 @@ from test_run_audience_keys import VIEWERS, _corpus
 from test_run_list_rows import _reviewed_regrade
 
 from ge_api.db.tables import (
+    CustomBenchmarkTask,
     JobSubmission,
+    RunGroupJob,
+    RunGroupTask,
     RunListAsk,
     RunListFloor,
     RunListKey,
@@ -23,20 +26,23 @@ from ge_api.db.tables import (
     RunListRow,
     ScoreRefreshQueue,
     Task,
+    TaskShare,
     Trial,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services import run_list_reads, sync_reads
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_visibility import (
     job_visible_to,
     run_floors,
     viewer_run_extras,
+    viewer_run_grants,
     viewer_run_keys,
     withheld_runs,
 )
-from ge_api.services.score_projection import drain_queued
+from ge_api.services.score_projection import drain_queued, project_family
 from ge_api.services.sync_reads import (
     RunListSelection,
     SyncAuthorizationRequest,
@@ -583,6 +589,96 @@ async def test_a_preference_live_key_does_not_require_the_sources_list_row(
     assert not any(
         r.kind == "run_preference_source" and r.id == source.job_id for r in resources
     )
+
+
+async def test_stale_live_preference_is_withheld_without_a_source_row(
+    session, users
+) -> None:
+    """A live preference grant withholds a regrade when its source trial closes."""
+    jobs, _source_benchmark, successor = await _corpus(
+        session, include_unapproved_skill2env_cases=False
+    )
+    successor.visibility = TaskVisibility.SHARED
+    session.add(
+        TaskShare(
+            task_id=successor.task_id,
+            user_id=GRANTEE.user_id,
+            granted_by="dev-contributor",
+            can_edit=False,
+        )
+    )
+    benchmark, _tasks = await _benchmark(session, 1)
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=1,
+            task_id=successor.task_id,
+            task_digest=successor.digest,
+        )
+    )
+    await session.flush()
+    group = await _group(session, benchmark, [successor])
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.group_id == group.group_id)
+        .values(machine_result_role="execution_integrity")
+    )
+    source = jobs["changed version"]
+    source_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    session.add(
+        RunGroupJob(
+            group_id=group.group_id, task_id=successor.task_id, job_id=source.job_id
+        )
+    )
+    regrade, _trial = await _graded_trial(session, group, successor, member=False)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == regrade.job_id)
+        .values(
+            retry_of_trial_id=source_trial.trial_id,
+            source_agent_job_id=source.job_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+    )
+    await session.flush()
+    await project_family(session, successor.org, successor.name)
+    await stored.store_runs(session, [source.job_id, regrade.job_id])
+    await session.flush()
+    await session.execute(
+        sa.delete(RunListRow).where(RunListRow.job_id == source.job_id)
+    )
+    await session.flush()
+    key = f"live:{source.job_id}"
+    assert (
+        await session.scalar(
+            sa.select(RunListPart.job_id).where(
+                RunListPart.job_id == regrade.job_id,
+                RunListPart.key == key,
+                RunListPart.has_preference,
+            )
+        )
+        == regrade.job_id
+    )
+    assert source.job_id not in await viewer_run_extras(session, GRANTEE)
+    keys = await viewer_run_keys(session, GRANTEE)
+    live, preference_keys = await viewer_run_grants(session, GRANTEE)
+    assert key in preference_keys and key not in keys
+    assert regrade.job_id not in set(
+        await session.scalars(withheld_runs(GRANTEE, keys, live, preference_keys))
+    )
+
+    source_trial.owner_only = True
+    await session.flush()
+    assert regrade.job_id in await _asked(session)
+    live, preference_keys = await viewer_run_grants(session, GRANTEE)
+    assert key in preference_keys and source.job_id not in live
+    assert regrade.job_id in set(
+        await session.scalars(withheld_runs(GRANTEE, keys, live, preference_keys))
+    )
+    _keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
+    assert regrade.job_id in {r.id for r in resources if r.kind == "run_withheld"}
 
 
 async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_wait(

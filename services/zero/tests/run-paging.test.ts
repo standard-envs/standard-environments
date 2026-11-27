@@ -17,7 +17,7 @@ const job = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0'
 const TASK = 'fedcba00-0000-4000-8000-000000000001', DATASET = 'fedcba00-0000-4000-8000-000000000002', BENCHMARK = 'fedcba00-0000-4000-8000-000000000003';
 
 /** An in-memory replica of the two run tables under the schema's own names, holding RUNS and their keys, the *running* ones in flight, each row computed at *computed* (else 0). */
-function replica(running: number[] = [], computed: Record<number, number> = {}): QueryDelegate {
+function replica(running: number[] = [], computed: Record<number, number> = {}, hidden: number[] = []): QueryDelegate {
   const db = new Database(silent, ':memory:');
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
@@ -26,7 +26,7 @@ function replica(running: number[] = [], computed: Record<number, number> = {}):
   for (const [n, reward] of RUNS) {
     db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, ?)`)
       .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null, computed[n] ?? 0);
-    for (const key of ['audience:public', ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
+    for (const key of [...(hidden.includes(n) ? [] : ['audience:public']), ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     }
   }
@@ -61,9 +61,10 @@ test('a live source grant opens its preference and removing the grant closes it'
 });
 
 test('a preference-source grant opens only its part, not a run', async () => {
-  const delegate = replica();
+  const delegate = replica([], {}, [4]);
   const context = {userId: 'u', runKeys: ['audience:public'], runExtras: [], runPreferenceSources: [job(4)]};
-  const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1)]}, ctx: context}) as any) as any[];
+  const rows = await delegate.run(mustGetQuery(queries, 'runs.byIds').fn({args: {jobIds: [job(1), job(4)]}, ctx: context}) as any) as any[];
+  assert.deepEqual(rows.map(row => row.jobId), [job(1)]);
   assert.deepEqual(rows[0].preferenceParts.map((part: any) => part.preference), [{human_preference: {preferred_count: 7}}]);
 });
 

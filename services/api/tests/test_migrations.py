@@ -50,7 +50,7 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
 ) -> None:
     """One rewrite preserves missing, null and valued preferences on upgrade."""
     config = _alembic_config(migrated_database)
-    command.downgrade(config, "f6b967361a4f")
+    command.downgrade(config, "b4e8a1c72d09")
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     job_id = uuid4()
     with engine.begin() as connection:
@@ -72,9 +72,21 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
             {"id": job_id},
         )
         for key, body in [
-            ("missing", {"trial_rewards": {}}),
-            ("null", {"human_preference": None}),
-            ("value", {"human_preference": {"leading": True}, "trial_rewards": {}}),
+            ("bench:00000000-0000-4000-8000-000000000001", {"trial_rewards": {}}),
+            ("bench:00000000-0000-4000-8000-000000000002", {"human_preference": None}),
+            (
+                "live:00000000-0000-4000-8000-000000000003",
+                {
+                    "human_preference": {
+                        "machine_result_role": "execution_integrity",
+                        "review_enabled": True,
+                        "preferred_count": 1,
+                        "decided_count": 1,
+                        "leading": True,
+                    },
+                    "trial_rewards": {},
+                },
+            ),
         ]:
             connection.execute(
                 sa.text(
@@ -86,6 +98,7 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
     statements: list[str] = []
 
     def record(_conn, _cursor, statement, *_args) -> None:
+        """Keep SQL sent by the upgrade for the rewrite assertion."""
         statements.append(statement)
 
     sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
@@ -103,9 +116,25 @@ def test_preference_projection_backfills_existing_parts_in_one_rewrite(
         ).all()
     engine.dispose()
     assert rows == [
-        ("missing", False, None),
-        ("null", True, {"human_preference": None}),
-        ("value", True, {"human_preference": {"leading": True}}),
+        ("bench:00000000-0000-4000-8000-000000000001", False, None),
+        (
+            "bench:00000000-0000-4000-8000-000000000002",
+            True,
+            {"human_preference": None},
+        ),
+        (
+            "live:00000000-0000-4000-8000-000000000003",
+            True,
+            {
+                "human_preference": {
+                    "machine_result_role": "execution_integrity",
+                    "review_enabled": True,
+                    "preferred_count": 1,
+                    "decided_count": 1,
+                    "leading": True,
+                }
+            },
+        ),
     ]
     additions = [
         statement

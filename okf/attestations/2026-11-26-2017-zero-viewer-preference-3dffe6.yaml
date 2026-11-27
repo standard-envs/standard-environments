@@ -135,6 +135,13 @@
   by: "codex/lane5"
   at: "2026-11-27T00:06:32.679819Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Searched the Skill2Env note for migration, schema, and backfill, and compared its retirement and generated-origin passages with the new run-part migration test; did not re-read the remaining passages."
-  details: "The test adds run-part preference backfill coverage and does not change Skill2Env migration behavior."
+  details: "The test adds run-part preference backfill coverage and does not change Skill2Env migration behavior.\nRetraction: Retract reread: only targeted searches were performed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane5"
+  at: "2026-11-27T01:37:52.745298Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Skill2Env note for migration, schema and backfill, including its retirement and generated-origin passages; did not re-read the rest."
+  details: "Run-part preference tests do not change Skill2Env behavior."
