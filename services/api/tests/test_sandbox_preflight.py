@@ -2007,3 +2007,43 @@ async def test_the_docker_lane_refuses_an_unpublished_compose_build_base(
             session=session,
             storage=object(),
         )
+
+
+async def test_resolve_sandbox_classifies_preflight_and_gateway_failures_as_sweep_wide(
+    monkeypatch,
+) -> None:
+    """Real preflight and gateway failures raise SweepWideAdmissionRefused."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import SweepWideAdmissionRefused, resolve_sandbox
+    from ge_core.config import Settings
+
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:any",
+        org="example",
+    )
+    with pytest.raises(SweepWideAdmissionRefused, match="gcpbatch refused at submit"):
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch"),
+            settings=Settings(),
+            storage=object(),
+            task=task,
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.gateway_reach_reasons",
+        lambda *_a, **_k: ["litellm gateway is unreachable"],
+    )
+    with pytest.raises(
+        SweepWideAdmissionRefused, match="litellm gateway is unreachable"
+    ):
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=Settings(),
+            storage=object(),
+            task=task,
+            gateway="litellm",
+        )

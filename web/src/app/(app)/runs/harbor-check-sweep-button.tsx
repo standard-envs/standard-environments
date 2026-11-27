@@ -60,6 +60,25 @@ function stateClass(state: HarborCheckSweepTaskState): string {
   }
 }
 
+type MutationTarget = {
+  targetDevUserId: string;
+  targetSource: BenchmarkSource;
+  targetSelection?: SubmitRunGroupInput["selection"];
+};
+
+function matchesTarget(
+  vars: MutationTarget | undefined,
+  devUserId: string,
+  source: BenchmarkSource,
+): boolean {
+  return (
+    vars !== undefined &&
+    vars.targetDevUserId === devUserId &&
+    vars.targetSource.kind === source.kind &&
+    vars.targetSource.id === source.id
+  );
+}
+
 /** Run Harbor Checks on the panel's selection, and list each task's card. */
 export function HarborCheckSweepControl({
   source,
@@ -80,31 +99,45 @@ export function HarborCheckSweepControl({
   });
   useLiveSubjects([liveSubject.harborSweep(source.id)], queryKey);
   const press = useMutation({
-    mutationFn: () => runHarborCheckSweep(source, selection),
-    onSuccess: (next) => queryClient.setQueryData(queryKey, next),
+    mutationFn: ({ targetSource, targetSelection }: MutationTarget) =>
+      runHarborCheckSweep(targetSource, targetSelection ?? selection),
+    onSuccess: (next, { targetDevUserId, targetSource }) =>
+      queryClient.setQueryData(harborCheckSweepKey(targetDevUserId, targetSource), next),
   });
   const cancel = useMutation({
-    mutationFn: () => cancelHarborCheckSweep(source),
-    onSuccess: (next) => queryClient.setQueryData(queryKey, next),
+    mutationFn: ({ targetSource }: MutationTarget) => cancelHarborCheckSweep(targetSource),
+    onSuccess: (next, { targetDevUserId, targetSource }) =>
+      queryClient.setQueryData(harborCheckSweepKey(targetDevUserId, targetSource), next),
   });
-  const error = press.error ?? cancel.error ?? (sweep.isError ? sweep.error : null);
-  const current = sweep.data ?? press.data;
+  const pressForSource = matchesTarget(press.variables, devUserId, source) ? press : null;
+  const cancelForSource = matchesTarget(cancel.variables, devUserId, source) ? cancel : null;
+  const error =
+    pressForSource?.error ?? cancelForSource?.error ?? (sweep.isError ? sweep.error : null);
+  const current = sweep.data ?? pressForSource?.data;
+  const pressPending = Boolean(pressForSource?.isPending);
+  const cancelPending = Boolean(cancelForSource?.isPending);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          onClick={() => void press.mutate()}
-          disabled={disabled || sweep.isError || press.isPending || current?.status === "running"}
+          onClick={() =>
+            void press.mutate({
+              targetDevUserId: devUserId,
+              targetSource: source,
+              targetSelection: selection,
+            })
+          }
+          disabled={disabled || sweep.isError || pressPending || current?.status === "running"}
         >
-          {press.isPending ? "Starting Harbor checks…" : "Run Harbor Checks"}
+          {pressPending ? "Starting Harbor checks…" : "Run Harbor Checks"}
         </Button>
         {current?.status === "running" && current.canCancel ? (
           <Button
             type="button"
             variant="ghost"
-            onClick={() => void cancel.mutate()}
-            disabled={cancel.isPending}
+            onClick={() => void cancel.mutate({ targetDevUserId: devUserId, targetSource: source })}
+            disabled={cancelPending}
           >
             Cancel Harbor checks
           </Button>

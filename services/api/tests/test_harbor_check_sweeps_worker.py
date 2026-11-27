@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_check_sweep_test_support import (
     _admin_pick,
+    _attach_members,
     _custom_benchmark,
     _jobs,
     _patch_lane,
@@ -377,6 +378,7 @@ async def test_ack_terminal_persists_record_and_ack_when_sweep_advance_raises(
             taxonomy_version="v1",
         )
         seed.add_all([*tasks, bm])
+        await _attach_members(seed, bm.benchmark_id, tasks)
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
@@ -482,6 +484,7 @@ async def test_ack_terminal_ships_local_gate_output_before_ack_commit(
             taxonomy_version="v1",
         )
         seed.add_all([task, bm])
+        await _attach_members(seed, bm.benchmark_id, [task])
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
@@ -604,6 +607,7 @@ async def test_ack_terminal_upload_failure_still_acks_and_advances_sweep(
             taxonomy_version="v1",
         )
         seed.add_all([*tasks, bm])
+        await _attach_members(seed, bm.benchmark_id, tasks)
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)

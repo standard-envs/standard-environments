@@ -137,10 +137,35 @@ CREATE TRIGGER harbor_check_run_clear_active_on_job_end
     FOR EACH ROW EXECUTE FUNCTION harbor_check_run_clear_active_on_job_end()
 """
     )
+    op.execute(
+        """
+CREATE FUNCTION harbor_check_run_populate_subject() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.task_id IS NULL AND NEW.draft_revision_id IS NULL THEN
+        SELECT g.task_id, g.draft_revision_id
+        INTO NEW.task_id, NEW.draft_revision_id
+        FROM validity_gate_runs g
+        WHERE g.job_id = NEW.job_id;
+    END IF;
+    RETURN NEW;
+END;
+$$
+"""
+    )
+    op.execute(
+        """
+CREATE TRIGGER harbor_check_run_populate_subject
+    BEFORE INSERT ON harbor_check_runs
+    FOR EACH ROW EXECUTE FUNCTION harbor_check_run_populate_subject()
+"""
+    )
 
 
 def downgrade() -> None:
     """Drop active subject triggers, partial unique indexes, and columns."""
+    op.execute("DROP TRIGGER harbor_check_run_populate_subject ON harbor_check_runs")
+    op.execute("DROP FUNCTION harbor_check_run_populate_subject()")
     op.execute(
         "DROP TRIGGER harbor_check_run_clear_active_on_job_end ON job_submissions"
     )

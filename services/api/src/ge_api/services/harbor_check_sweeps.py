@@ -325,8 +325,40 @@ async def _enqueue(
         return kwargs, {}
 
     presser = await _active_presser(session, sweep)
+    if sweep.source_kind == "custom":
+        try:
+            await load_launchable(
+                session, presser, sweep.source_id, campaign=False, for_share=True
+            )
+        except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
+            raise _SweepStop(
+                "the presser can no longer run this custom benchmark"
+                if isinstance(exc, CustomBenchmarkNotFound)
+                else str(exc)
+            ) from exc
+        member = await session.scalar(
+            sa.select(CustomBenchmarkTask.task_id)
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CustomBenchmarkTask.task_id,
+                    Task.digest == CustomBenchmarkTask.task_digest,
+                ),
+            )
+            .where(
+                CustomBenchmarkTask.benchmark_id == sweep.source_id,
+                CustomBenchmarkTask.task_id == task.task_id,
+                CustomBenchmarkTask.task_digest == task.digest,
+                visible_to(presser),
+            )
+        )
+        if member is None:
+            raise _SweepStop(
+                "a task was removed from this custom benchmark or is no longer "
+                "accessible"
+            )
     if not may_run_task(presser, task):
-        raise HarborChecksRefused(_MAY_NOT_RUN)
+        raise _SweepStop(_MAY_NOT_RUN)
     result = await enqueue_harbor_checks(
         session,
         _subject(task),
@@ -800,9 +832,23 @@ async def start_harbor_check_sweep(
 ) -> HarborCheckSweep:
     """Queue the first task of a new sweep, or return the one already running."""
     task_ids = [task.task_id for task in tasks]
-    blocked = [task.name for task in tasks if not may_run_task(principal, task)]
-    if blocked:
-        raise HarborSweepRefused(f"{_MAY_NOT_RUN}: {', '.join(blocked)}")
+    blocked_tasks = [task for task in tasks if not may_run_task(principal, task)]
+    if blocked_tasks:
+        readable_ids = set(
+            await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id.in_([task.task_id for task in blocked_tasks]),
+                    visible_to(principal),
+                )
+            )
+        )
+        visible_names = [
+            task.name if task.task_id in readable_ids else "[restricted]"
+            for task in blocked_tasks
+        ]
+        if not any(task.task_id in readable_ids for task in blocked_tasks):
+            raise HarborSweepRefused(_MAY_NOT_RUN)
+        raise HarborSweepRefused(f"{_MAY_NOT_RUN}: {', '.join(visible_names)}")
     running = await session.scalar(
         sa.select(HarborCheckSweep).where(
             HarborCheckSweep.source_kind == source.kind,

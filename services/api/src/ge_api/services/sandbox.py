@@ -1109,9 +1109,6 @@ async def resolve_run_group_sandboxes(
         raise SweepWideAdmissionRefused(
             "gcpbatch refused at submit: " + "; ".join(preflight)
         )
-    reasons: list[str] = []
-    if reasons:
-        raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
     # Every stored task's admission files are read, concurrently; the bundle,
     # never a stale row, decides source approval (297), and nothing else is read.

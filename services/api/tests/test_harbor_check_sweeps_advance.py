@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from harbor_check_sweep_test_support import (
     _admin_pick,
+    _attach_members,
     _custom_benchmark,
     _jobs,
     _patch_lane,
@@ -242,6 +243,8 @@ async def test_concurrent_sweeps_over_shared_task_enqueue_one_active_check(
             taxonomy_version="v1",
         )
         seed.add_all([task, bm1, bm2])
+        await _attach_members(seed, bm1.benchmark_id, [task])
+        await _attach_members(seed, bm2.benchmark_id, [task])
         await seed.flush()
         assert cred.credential_id is not None
 
@@ -570,6 +573,7 @@ async def test_cancel_sweep_does_not_deadlock_with_concurrent_job_completion(
             taxonomy_version="v1",
         )
         seed.add_all([*tasks, bm])
+        await _attach_members(seed, bm.benchmark_id, tasks)
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
@@ -741,6 +745,7 @@ async def test_concurrent_advance_harbor_check_sweep_enqueues_next_task_once(
             taxonomy_version="v1",
         )
         seed.add_all([*tasks, bm])
+        await _attach_members(seed, bm.benchmark_id, tasks)
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
@@ -955,3 +960,196 @@ async def test_switching_admins_to_everyone_stops_sweep_on_other_admins_key(
     assert sweep.stop_reason is not None
     assert "personal" in sweep.stop_reason.lower()
     assert len(await _jobs(session)) == 1
+
+
+async def test_revoked_custom_share_stops_sweep_over_benchmark_reference_tasks(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Revoking Edit access stops a custom sweep even on BENCHMARK_REFERENCE tasks."""
+    from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.models.task import TaskProvenance, TaskVisibility
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    ref_tasks = []
+    for idx in range(2):
+        task = Task(
+            task_id=uuid4(),
+            org=f"ext-ref-{uuid4().hex[:6]}",
+            name=f"ref-task-{idx}",
+            version=1,
+            digest=_digest(f"ref-task-{idx}"),
+            archive_digest=_digest(f"ref-bundle-{idx}"),
+            contributor_id=users["admin"],
+            title=f"Ref {idx}",
+            domain="testing",
+            visibility=TaskVisibility.PRIVATE,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            difficulty="medium",
+            category="coding",
+        )
+        session.add(task)
+        ref_tasks.append(task)
+    bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=users["admin"],
+        name=f"shared-ref-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(bm)
+    await session.flush()
+    for ordinal, task in enumerate(ref_tasks):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=bm.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    share = CustomBenchmarkShare(
+        benchmark_id=bm.benchmark_id,
+        user_id=users["contributor"],
+        granted_by=users["admin"],
+        can_edit=True,
+    )
+    session.add(share)
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await session.execute(
+        sa.delete(CustomBenchmarkShare).where(
+            CustomBenchmarkShare.benchmark_id == bm.benchmark_id,
+            CustomBenchmarkShare.user_id == users["contributor"],
+        )
+    )
+    await session.commit()
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None
+    assert sweep.status == "stopped"
+    assert sweep.stop_reason is not None
+    assert len(await _jobs(session)) == 1
+
+
+async def test_removed_task_from_custom_benchmark_stops_sweep(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Removing a remaining task from a custom benchmark stops the sweep."""
+    from ge_api.db.tables import CustomBenchmarkTask
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    bm_id, tasks = await _custom_benchmark(
+        session, users["contributor"], "remove-member", count=2
+    )
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == bm_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+    await session.commit()
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 0
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None
+    assert sweep.status == "stopped"
+    assert sweep.stop_reason is not None
+    assert "removed" in sweep.stop_reason.lower()
+    assert len(await _jobs(session)) == 1
+
+
+async def test_normal_sweep_completion_releases_benchmark_slot(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Completing every task marks the sweep done and frees the benchmark slot."""
+    from ge_api.services.harbor_checks import record_harbor_checks
+    from ge_core.ports.runner import RunStatus
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    bm_id, _ = await _custom_benchmark(
+        session, users["contributor"], "complete-slot", count=2
+    )
+    await session.commit()
+
+    started = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first_job_id = UUID(started.json()["tasks"][0]["job_id"])
+
+    await record_harbor_checks(
+        session, first_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+    moved = await advance_harbor_check_sweep(
+        session, api_app.state.services, first_job_id
+    )
+    assert moved == 1
+
+    sweep = await session.get(HarborCheckSweep, started.json()["sweep_id"])
+    assert sweep is not None and sweep.current_job_id is not None
+    second_job_id = sweep.current_job_id
+
+    await record_harbor_checks(
+        session, second_job_id, run_status=RunStatus.FAILED, output_dir=None
+    )
+    moved_done = await advance_harbor_check_sweep(
+        session, api_app.state.services, second_job_id
+    )
+    assert moved_done == 0
+    await session.refresh(sweep)
+    assert sweep.status == "done"
+    assert sweep.current_job_id is None
+    await session.commit()
+
+    restarted = await client.post(
+        f"/custom-benchmarks/{bm_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert restarted.status_code == 202, restarted.text
+    assert restarted.json()["sweep_id"] != started.json()["sweep_id"]

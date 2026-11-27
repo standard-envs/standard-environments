@@ -716,6 +716,7 @@ async def run_dataset_harbor_checks(
 @router.get(
     "/datasets/{dataset_id}/harbor-checks",
     response_model=HarborCheckSweepRead,
+    responses={404: {"description": "No benchmark or Harbor checks sweep"}},
     summary="The library benchmark's latest Harbor checks sweep",
 )
 async def get_dataset_harbor_checks(
@@ -815,6 +816,7 @@ async def _require_custom_sweep_access(
 @router.get(
     "/custom-benchmarks/{benchmark_id}/harbor-checks",
     response_model=HarborCheckSweepRead,
+    responses={404: {"description": "No benchmark or Harbor checks sweep"}},
     summary="A custom benchmark's latest Harbor checks sweep",
 )
 async def get_custom_harbor_checks(

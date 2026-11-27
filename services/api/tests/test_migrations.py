@@ -7235,3 +7235,81 @@ def test_harbor_check_run_active_trigger_clears_on_recorded_at(
                 assert updated_active is False
         finally:
             engine.dispose()
+
+
+def test_harbor_check_run_populate_subject_trigger_fills_null_subject_for_old_pods(
+    database_url: str,
+) -> None:
+    """Old-API inserts omitting task_id still populate subject IDs and uniqueness."""
+    from uuid import uuid4
+
+    with temporary_migrated_database(database_url, purpose="harbor-oldpod") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            task_id = uuid4()
+            first_job = uuid4()
+            second_job = uuid4()
+            user_id = f"oldpod-user-{uuid4().hex[:8]}"
+            digest = "sha256:" + "d" * 64
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"
+                    ),
+                    {"u": user_id},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, state, "
+                        "digest, archive_digest, contributor_id, title, domain, "
+                        "provenance) VALUES (:t, 'oldpod', :n, 1, 'draft', :d, :d, "
+                        ":u, 'T', 'd', 'contributed')"
+                    ),
+                    {
+                        "t": task_id,
+                        "n": f"t-{uuid4().hex[:6]}",
+                        "d": digest,
+                        "u": user_id,
+                    },
+                )
+                for jid in (first_job, second_job):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO job_submissions (job_id, kind, submitted_by, "
+                            "status, environment, harbor_job_config) VALUES "
+                            "(:j, 'validity_gate', :u, 'pending', 'docker', '{}')"
+                        ),
+                        {"j": jid, "u": user_id},
+                    )
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO validity_gate_runs (job_id, task_id, digest) "
+                            "VALUES (:j, :t, :d)"
+                        ),
+                        {"j": jid, "t": task_id, "d": digest},
+                    )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO harbor_check_runs "
+                        "(job_id, agent, model, harbor_version, active) "
+                        "VALUES (:j, 'claude-code', 'm', 'v', TRUE)"
+                    ),
+                    {"j": first_job},
+                )
+                filled_task_id = conn.execute(
+                    sa.text("SELECT task_id FROM harbor_check_runs WHERE job_id = :j"),
+                    {"j": first_job},
+                ).scalar_one()
+                assert filled_task_id == task_id
+
+                with pytest.raises(sa.exc.IntegrityError):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO harbor_check_runs "
+                            "(job_id, agent, model, harbor_version, active) "
+                            "VALUES (:j, 'claude-code', 'm', 'v', TRUE)"
+                        ),
+                        {"j": second_job},
+                    )
+        finally:
+            engine.dispose()

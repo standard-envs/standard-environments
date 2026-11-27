@@ -951,3 +951,67 @@ async def test_sweep_response_sets_can_cancel_only_for_presser_or_admin(
         headers=as_user(users["contributor"]),
     )
     assert owner_cancel.status_code == 403, owner_cancel.text
+
+
+async def test_start_refusal_redacts_hidden_unapproved_task_name(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Starting a sweep refuses without disclosing unreadable unapproved task names."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+    from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
+
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    await _claude(session, users["contributor"])
+    hidden_name = "secret-unapproved-task"
+    hidden_task = Task(
+        task_id=uuid4(),
+        org="hidden-org",
+        name=hidden_name,
+        version=1,
+        digest=_digest("hidden-unapproved"),
+        archive_digest=_digest("hidden-unapproved-bundle"),
+        contributor_id=users["admin"],
+        title="Secret",
+        domain="testing",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        generated_origin=GENERATED_ORIGIN_UNAPPROVED,
+        difficulty="medium",
+        category="coding",
+    )
+    bm = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=users["admin"],
+        name=f"hidden-leak-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add_all([hidden_task, bm])
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=bm.benchmark_id,
+            ordinal=0,
+            task_id=hidden_task.task_id,
+            task_digest=hidden_task.digest,
+        )
+    )
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=bm.benchmark_id,
+            user_id=users["contributor"],
+            granted_by=users["admin"],
+            can_edit=True,
+        )
+    )
+    await session.commit()
+
+    response = await client.post(
+        f"/custom-benchmarks/{bm.benchmark_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert response.status_code == 409, response.text
+    assert hidden_name not in response.json()["detail"]

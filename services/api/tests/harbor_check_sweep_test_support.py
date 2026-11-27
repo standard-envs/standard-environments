@@ -60,6 +60,20 @@ async def _return_async(value):
     return value
 
 
+async def _attach_members(session, benchmark_id: UUID, tasks: list[Task]) -> None:
+    """Attach *tasks* in order as current members of *benchmark_id*."""
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+
+
 async def _custom_benchmark(
     session, owner_id: str, name: str, *, count: int = 2
 ) -> tuple[UUID, list[Task]]:
@@ -92,14 +106,5 @@ async def _custom_benchmark(
         taxonomy_version="v1",
     )
     session.add(benchmark)
-    await session.flush()
-    for ordinal, task in enumerate(tasks):
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=ordinal,
-                task_id=task.task_id,
-                task_digest=task.digest,
-            )
-        )
+    await _attach_members(session, benchmark.benchmark_id, tasks)
     return benchmark.benchmark_id, tasks

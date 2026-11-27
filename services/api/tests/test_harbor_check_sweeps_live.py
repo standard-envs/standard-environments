@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from harbor_check_sweep_test_support import (
+    _attach_members,
     _custom_benchmark,
     _patch_lane,
     _return_async,
@@ -120,6 +121,7 @@ async def test_sweep_live_notify_emits_channel_and_source_payload_on_commit(
             taxonomy_version="v1",
         )
         seed.add_all([task, bm])
+        await _attach_members(seed, bm.benchmark_id, [task])
         await seed.flush()
         bm_id = bm.benchmark_id
 
@@ -250,6 +252,9 @@ async def test_external_check_notifies_both_active_sweeps_carrying_its_task(
             taxonomy_version="v1",
         )
         seed.add_all([shared, lead_one, lead_two, ext_bm, bm_one, bm_two])
+        await _attach_members(seed, ext_bm.benchmark_id, [shared])
+        await _attach_members(seed, bm_one.benchmark_id, [lead_one, shared])
+        await _attach_members(seed, bm_two.benchmark_id, [lead_two, shared])
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
@@ -347,6 +352,8 @@ async def test_external_check_does_not_notify_finished_sweeps(
             taxonomy_version="v1",
         )
         seed.add_all([shared, done_bm, ext_bm])
+        await _attach_members(seed, done_bm.benchmark_id, [shared])
+        await _attach_members(seed, ext_bm.benchmark_id, [shared])
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
@@ -437,6 +444,7 @@ async def test_cancelled_sweep_notifies_when_its_inflight_check_finishes(
             taxonomy_version="v1",
         )
         seed.add_all([task, bm])
+        await _attach_members(seed, bm.benchmark_id, [task])
         await seed.flush()
 
     principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)

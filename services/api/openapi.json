@@ -39453,6 +39453,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "No benchmark or Harbor checks sweep"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -43067,6 +43070,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "No benchmark or Harbor checks sweep"
           },
           "422": {
             "content": {

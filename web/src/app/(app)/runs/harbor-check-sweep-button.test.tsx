@@ -250,4 +250,54 @@ describe("Harbor checks sweep refresh", () => {
     expect(await screen.findByText("task-0 · running")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel Harbor checks" })).toBeNull();
   });
+
+  it("does not leak prior source mutation data when switching benchmarks", async () => {
+    const sourceA = { kind: "dataset" as const, id: "dataset-a" };
+    const sourceB = { kind: "dataset" as const, id: "dataset-b" };
+    let startedA = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url.includes("dataset-a")) {
+          startedA = true;
+          return Response.json(sweep("running", "running"));
+        }
+        if (url.includes("dataset-a") && startedA) {
+          return Response.json(sweep("running", "running"));
+        }
+        return new Response("missing", { status: 404 });
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const selection = { mode: "all" as const };
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <HarborCheckSweepControl
+          source={sourceA}
+          devUserId="admin"
+          selection={selection}
+          disabled={false}
+        />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Run Harbor Checks" }));
+    expect(await screen.findByRole("button", { name: "Cancel Harbor checks" })).toBeInTheDocument();
+    expect(await screen.findByText("task-0 · running")).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <HarborCheckSweepControl
+          source={sourceB}
+          devUserId="admin"
+          selection={selection}
+          disabled={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText("task-0 · running")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel Harbor checks" })).toBeNull();
+    const button = await screen.findByRole("button", { name: "Run Harbor Checks" });
+    expect(button).toBeEnabled();
+  });
 });
