@@ -291,6 +291,17 @@ async def _runs_of_a_new_task(session, count: int) -> Task:
     return tasks[0]
 
 
+async def _store_runs_without_asks(
+    session, asked: Task, count: int, title: str
+) -> None:
+    """Store the rows of *count* new runs, then rename the task *asked* so only its
+    runs have asks."""
+    await _runs_of_a_new_task(session, count)
+    await _answer_asks(session)
+    asked.title = title
+    await session.flush()
+
+
 async def _withheld_trial_reads(session) -> dict[str, int]:
     """The `trials` tuples `withheld_runs` reads for each viewer in `VIEWERS`, counted
     by `pg_stat_xact_user_tables` over this transaction."""
@@ -317,7 +328,7 @@ async def _withheld_trial_reads(session) -> dict[str, int]:
 async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
     session, users
 ) -> None:
-    """With 150 stored runs asked, adding runs that have no stored row leaves each
+    """With 150 stored runs asked, adding stored runs that have no ask leaves each
     viewer's reads of `trials` unchanged. The rule is read per asked run."""
     task = await _runs_of_a_new_task(session, 150)
     await _answer_asks(session)
@@ -325,11 +336,12 @@ async def test_the_withheld_rule_reads_the_asked_runs_trials_not_every_trial(
     await session.flush()
     assert len(await _asked(session)) == 150
 
-    await _runs_of_a_new_task(session, 100)
+    await _store_runs_without_asks(session, task, 100, "Renamed twice")
     few = await _withheld_trial_reads(session)
-    await _runs_of_a_new_task(session, 600)
+    await _store_runs_without_asks(session, task, 600, "Renamed thrice")
     many = await _withheld_trial_reads(session)
 
+    assert len(await _asked(session)) == 150
     assert few["visitor"] > 0
     # Review finding (exact equality is plan-fragile) shown invalid: each asked run's
     # reads are fixed by its own index entries, so growth with the table is the

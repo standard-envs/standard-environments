@@ -503,23 +503,26 @@ def withheld_runs(
     )
     reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
     refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
-    # `limit(1)` keeps Postgres from pulling this lateral up into a filter, where it may
-    # hash the rule over every trial. It has no FROM, so its EXISTS clauses correlate.
+    asked = sa.select(RunListAsk.job_id).distinct().subquery("asked")
+    # `limit(1)` keeps Postgres from pulling this lateral up into a filter that hashes
+    # the rule over every trial. It reads `asked`, so a run's ask joins before it runs.
     rule = (
-        sa.select(sa.or_(refused, narrowed_row()).label("withheld"))
-        .correlate(RunListRow, JobSubmission)
+        sa.select(
+            sa.and_(
+                asked.c.job_id == RunListRow.job_id, sa.or_(refused, narrowed_row())
+            ).label("withheld")
+        )
+        .correlate(asked, RunListRow, JobSubmission)
         .limit(1)
         .lateral("withheld_rule")
     )
     return (
         sa.select(RunListRow.job_id)
+        .select_from(asked)
+        .join(RunListRow, RunListRow.job_id == asked.c.job_id)
         .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
         .join(rule, sa.true())
-        .where(
-            sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
-            reached,
-            rule.c.withheld,
-        )
+        .where(reached, rule.c.withheld)
         .correlate(None)
     )
 
