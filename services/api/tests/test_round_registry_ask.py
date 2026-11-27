@@ -17,7 +17,7 @@ from test_round_registry_marks import FINISHED
 from ge_api import cli
 from ge_api.db import background
 from ge_api.db.tables import CompletedRound, RoundRegistryMark
-from ge_api.services import round_registry_ask
+from ge_api.services import completed_rounds, round_registry_ask
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.completed_rounds import (
     mark_every_round_registry,
@@ -79,15 +79,9 @@ async def test_a_committed_mark_registers_its_round_with_no_row_firing(
     assert registered == 1
 
 
-async def test_a_cli_command_registers_its_marked_round_before_it_exits(
-    session,
-    two_publications,  # noqa: F811 (the imported fixture)
-    monkeypatch,
-) -> None:
-    """The CLI starts no workflow. A command's marking commit asks the starter `_main`
-    installs, and the passes `_main` runs as the command ends register the round."""
-    dataset = two_publications["alpha"]
-    await _complete_round(session, dataset, seed="cli", finished_at=FINISHED)
+def _cli_marking_command(session, monkeypatch) -> None:
+    """Make `controlled-taxonomy-status` a command that projects the round and commits,
+    with the board passes skipped and `_main`'s sessions on the test's connection."""
 
     async def command(_args) -> int:
         """Project the round and commit, as a command's marking write does."""
@@ -96,7 +90,7 @@ async def test_a_cli_command_registers_its_marked_round_before_it_exits(
         return 0
 
     async def rebuild(_sessions, _kind, _owner_id) -> RebuildPass:
-        """Skip the board passes the projection asked; this test counts rounds."""
+        """Skip the board passes the projection asked; these tests count rounds."""
         return RebuildPass()
 
     async def dispose() -> None:
@@ -109,14 +103,54 @@ async def test_a_cli_command_registers_its_marked_round_before_it_exits(
     monkeypatch.setattr(cli, "_asked_passes", set())
     monkeypatch.setattr(cli, "_registry_asked", False)
 
+
+async def _count(session, table, dataset) -> int:
+    """Count *table*'s rows for *dataset*."""
+    return await session.scalar(
+        sa.select(sa.func.count()).select_from(table).where(table.dataset_id == dataset)
+    )
+
+
+async def test_a_cli_command_registers_its_marked_round_before_it_exits(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+    monkeypatch,
+) -> None:
+    """The CLI starts no workflow. A command's marking commit asks the starter `_main`
+    installs, and the passes `_main` runs as the command ends register the round."""
+    dataset = two_publications["alpha"]
+    await _complete_round(session, dataset, seed="cli", finished_at=FINISHED)
+    _cli_marking_command(session, monkeypatch)
+
     assert await cli._main(["controlled-taxonomy-status"]) == 0
 
-    registered = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(CompletedRound)
-        .where(CompletedRound.dataset_id == dataset)
-    )
-    assert registered == 1
+    assert await _count(session, CompletedRound, dataset) == 1
+
+
+async def test_a_cli_registry_pass_that_fails_warns_and_keeps_the_mark(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+    monkeypatch,
+    caplog,
+) -> None:
+    """A failed pass leaves the command's commits standing: the command exits 0, warns,
+    and keeps the mark for the next mark's pass or a process's start pass."""
+    dataset = two_publications["alpha"]
+    await _complete_round(session, dataset, seed="cli-fail", finished_at=FINISHED)
+    _cli_marking_command(session, monkeypatch)
+
+    async def failing(_session) -> int:
+        """The registry pass fails, as when the database drops mid-pass."""
+        raise RuntimeError("the registry pass failed")
+
+    monkeypatch.setattr(completed_rounds, "register_completed_rounds", failing)
+
+    assert await cli._main(["controlled-taxonomy-status"]) == 0
+
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert [m for m in warned if "round registry pass failed" in m]
+    assert await _count(session, RoundRegistryMark, dataset) > 0
+    assert await _count(session, CompletedRound, dataset) == 0
 
 
 async def test_a_commit_asks_once_however_many_marks_it_wrote(
