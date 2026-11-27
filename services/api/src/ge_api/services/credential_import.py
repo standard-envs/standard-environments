@@ -16,8 +16,9 @@ path ever calls into this module, the vault has been reduced to a cache.
 Three sources, each discovered rather than assumed, each skipped with a reason
 when absent:
 
-* **Codex** -- `~/.codex/auth.json`. Imported whole, because that is the unit
-  Harbor's codex agent consumes (codex.py:1301) and the unit the apex tasks'
+* **Codex** -- `~/.codex-platform/auth.json`, the platform's own login
+  (ADR-0008), never the laptop CLI's `~/.codex`. Imported whole, because that
+  is the unit Harbor's codex agent consumes (codex.py:1301) and the unit the apex tasks'
   `[verifier.env]` declares as `CODEX_AUTH_JSON_B64`. Splitting out the access
   token would produce something neither consumer accepts.
 * **Claude Code** -- the login keychain on macOS (`Claude Code-credentials`),
@@ -77,7 +78,9 @@ __all__ = [
 CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
 #: Where the same bundle lives when there is no keychain.
 CLAUDE_CREDENTIALS_FILE = Path.home() / ".claude" / ".credentials.json"
-CODEX_AUTH_FILE = Path.home() / ".codex" / "auth.json"
+#: The platform's own Codex login (ADR-0008); the laptop CLI's next refresh of
+#: `~/.codex` would revoke an imported copy of that one.
+CODEX_AUTH_FILE = Path.home() / ".codex-platform" / "auth.json"
 
 #: Provider key variables worth sweeping up under `--include-env` (R27: users
 #: supply provider keys for LiteLLM alongside their OAuth credentials).
@@ -206,7 +209,7 @@ def _discover_claude() -> list[Discovered]:
 
 
 def _discover_codex() -> list[Discovered]:
-    """The sign-in and key in `~/.codex/auth.json`; none when the file is unreadable,
+    """The sign-in and key in `~/.codex-platform/auth.json`; none when it is unreadable,
     including JSON nested past the parser's limit."""
     if not CODEX_AUTH_FILE.exists():
         return []

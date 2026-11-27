@@ -5231,7 +5231,7 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
         print("no importable credentials found on this machine")
         print(
             "looked in: the login keychain, ~/.claude/.credentials.json, "
-            "~/.codex/auth.json"
+            "~/.codex-platform/auth.json"
         )
         return 1
 

@@ -106,6 +106,9 @@ SHARED_GUARD_INPUTS = {
     # A new revision is named by no test, and the head constant is written by hand.
     # The timeout guard reads every workflow, and no workflow change names it.
     "cli/tests/test_ci_timeout_guard.py": (".github/workflows/*",),
+    # Reads every web test for the seed files it names, so a new or edited reader, which
+    # no Python suite names, still runs it.
+    "cli/tests/test_seed_guide_readers.py": ("web/*.test.*",),
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
     ),
@@ -1401,6 +1404,8 @@ def _touched_surfaces(
     unknown: list[str] = []
     for path in paths:
         if test_kind(path) is not None or _is_okf_note(path):
+            # A guard row may cover tests, as the seed-reader guard's covers web tests.
+            python_roots.extend(_shared_guard_readers(path))
             continue
         if Path(path).name in PYTHON_LINT_CONFIGS:
             continue

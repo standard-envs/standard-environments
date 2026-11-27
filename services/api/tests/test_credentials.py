@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -400,6 +401,25 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
 
     assert found["env:ANTHROPIC_API_KEY"] == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
     assert found["auth.json"] == blob.strip()
+
+
+def test_import_reads_the_codex_home_the_settings_guide_signs_in_to() -> None:
+    """`credentials import` reads the Codex home the Settings guide signs in to, never
+    the laptop CLI's `~/.codex`, whose next refresh revokes the copy (ADR-0008)."""
+    from ge_api.services import credential_import
+
+    seed = Path(__file__).resolve().parents[1] / "src/ge_api/docs_seed"
+    guide = json.loads((seed / "settings-credentials.json").read_text())
+    shown = "\n".join(
+        part["text"]
+        for block in guide["blocks"]
+        if block["type"] == "codeBlock"
+        for part in block["content"]
+    )
+    homes = set(re.findall(r'CODEX_HOME="\$HOME/([^"]+)"', shown))
+
+    assert len(homes) == 1, homes
+    assert Path.home() / homes.pop() / "auth.json" == credential_import.CODEX_AUTH_FILE
 
 
 @pytest.mark.parametrize("nested_in", ["file", "access_token"])

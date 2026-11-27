@@ -1610,40 +1610,18 @@ def test_a_web_test_naming_a_changed_files_folder_reads_it(
     ]
 
 
-def test_a_seed_manifest_edit_selects_every_web_test_that_reads_it(
+def test_a_web_test_edit_selects_the_seed_reader_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every web test git lists that reads the guide manifest names it by its repo path,
-    so a push editing only `docs_seed.json` runs it; both guide tests always count."""
-    root = Path(__file__).resolve().parents[2]
-    monkeypatch.chdir(root)
-    guides = {
-        "web/src/components/docs/docs-code.test.ts",
+    """An edited or new web test runs the seed-reader guard, since a reader that stops
+    naming its guide, or a new one, is named by no Python suite."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    guard = "cli/tests/test_seed_guide_readers.py"
+    for test in (
         "web/src/lib/docs-context.test.tsx",
-    }
-    listed = subprocess.run(
-        [
-            "git",
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "web/*.test.*",
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    readers = guides | {
-        test
-        for test in listed
-        if (root / test).is_file() and "docs_seed.json" in (root / test).read_text()
-    }
-
-    selected = gate.web_readers(["services/api/src/ge_api/docs_seed.json"])
-
-    assert readers <= set(selected), sorted(readers - set(selected))
+        "web/scripts/new-reader.test.mjs",
+    ):
+        assert guard in gate.touched_surfaces([test])[0], test
 
 
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(

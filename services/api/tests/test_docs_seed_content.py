@@ -82,6 +82,9 @@ def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
         named = re.fullmatch(r"(\S+) from a separate (\w+) login", where)
         assert named, (label, where)
         path, cli = named.groups()
+        # A home set any other way would skip the checks below, so each one is quoted.
+        values = re.findall(rf"{cli.upper()}_HOME=(\S*)", shown)
+        assert all(re.fullmatch(r'"\$HOME/[^"]+"', v) for v in values), (label, values)
         for home, runs in set(
             re.findall(
                 rf'{cli.upper()}_HOME="\$HOME/([^"]+)"([ \t]+{cli}(?=[\s|&;()<>]|$))?',

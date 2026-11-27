@@ -760,9 +760,9 @@ it("draws every board section with its id, docs anchor and focus stop", /** The 
 });
 
 it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", /** The SECTORS entries, the registry rows and the guide headings must agree, so none can drift. */ () => {
-  // Vitest always starts in web/ (every test command here cds there); docs-context.test.tsx reads the seed the same way.
-  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
-  const guide = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed/analyze.json"), "utf8")) as {
+  // Vitest always starts in web/; the path is spelled whole so an edit to the guide selects this test.
+  const guidePath = resolve(process.cwd(), "../services/api/src/ge_api/docs_seed/analyze.json");
+  const guide = JSON.parse(readFileSync(guidePath, "utf8")) as {
     blocks: { id: string; type: string; content: { text?: string }[] }[]; targets: { key: string; block_id: string }[];
   };
   for (const s of SECTORS) {

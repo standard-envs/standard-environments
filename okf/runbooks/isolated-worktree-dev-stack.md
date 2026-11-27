@@ -485,11 +485,13 @@ has expired (`_secret_for_read` in `credential_usage.py`). A dedicated login for
 the platform:
 
 ```
-CODEX_HOME=~/.codex-platform codex login
+mkdir -p -m 700 "$HOME/.codex-platform"
+CODEX_HOME="$HOME/.codex-platform" codex -c 'cli_auth_credentials_store="file"' login
 ```
 
-then import `~/.codex-platform/auth.json` on the credentials page. The laptop
-CLI keeps `~/.codex` and never rotates the platform's token.
+then import `~/.codex-platform/auth.json` on the credentials page, or with
+`ge-ingest credentials import`, which reads that file and never `~/.codex`. The
+laptop CLI keeps `~/.codex` and never rotates the platform's token.
 
 An imported Claude Code token has the same failure with no refresh path at
 all: `ge-ingest credentials import` takes `claudeAiOauth.accessToken`, which

@@ -1,0 +1,72 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/architectures/live-events.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:04.823868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli.py changed only the 'looked in' file name printed when credentials import finds nothing. Searched each body for credentials import, credential_import, codex/auth.json and looked in; no hit describes that message. Not read beyond those hits."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:18.613551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: test_credentials.py gained one test holding the Codex import path to the Settings guide's home. Searched the body for credentials import, credential_import, codex/auth.json and codex-platform; no hits. Not read beyond that search."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/codex-signin-guide-followup-2"
+  at: "2026-11-27T18:28:19.567551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: analyze-board.test.tsx now spells the Analyze guide's repo path whole, with the same assertions, so an edit to the guide selects it. Searched the body for analyze.json, docs_seed, guide heading and the test's name; no hits. Not read beyond that search."
