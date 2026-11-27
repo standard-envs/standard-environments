@@ -1259,7 +1259,9 @@ opens the same dialog instead (third slice, below), so a row never shows both, a
 keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. When the save returns the fork's own id, the dialog stays open and says "This version
+after the save. A save sends the kept conflicts the clicked button's render shows, as the mutation's
+arguments, because `useMutation` applies each render's options only in an effect after it commits; a
+click before that effect still sends the reread's pruned set (`fork-update.test.tsx`, 2026-11-26). When the save returns the fork's own id, the dialog stays open and says "This version
 now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan

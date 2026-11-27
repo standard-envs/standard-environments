@@ -58,8 +58,8 @@ def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
 
 
 def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
-    """Each refreshed sign-in comes from its own login (ADR-0008), and where the guide
-    shows that login's home, the row names the auth.json written there."""
+    """Each refreshed sign-in comes from its own login (ADR-0008): every home the guide
+    sets runs that CLI as its command, and the row names the auth.json written there."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
     shown = "\n".join(
         _inline(b["content"])
@@ -82,12 +82,39 @@ def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
         named = re.fullmatch(r"(\S+) from a separate (\w+) login", where)
         assert named, (label, where)
         path, cli = named.groups()
-        for home in set(
-            re.findall(rf'{cli.upper()}_HOME="\$HOME/([^"]+)" {cli} ', shown)
+        for home, runs in set(
+            re.findall(
+                rf'{cli.upper()}_HOME="\$HOME/([^"]+)"([ \t]+{cli}(?=\s|$))?', shown
+            )
         ):
+            assert runs, (label, home)
             homes_checked += 1
             assert path == f"~/{home}/auth.json", (label, path, home)
+    # Review finding shown invalid: homes_checked counts only homes the guide's code
+    # shows, so removing the Codex steps fails here; Grok's row is held to its wording
+    # alone, because the guide shows no Grok login whose home its path could match.
     assert homes_checked
+
+
+def test_credentials_guide_says_how_to_open_a_hidden_sign_in_folder():
+    """The sign-in table names files inside dot folders, which file pickers hide, so the
+    section says how a picker opens one."""
+    table = _block(
+        "settings-credentials", "settings-credentials-add-a-credential-table"
+    )
+    assert re.search(r"~/\.[^/\s]+/", _text(table))
+    section = _section("settings-credentials", "settings-credentials-add-a-credential")
+    for keys in ("Cmd+Shift+G", "Cmd+Shift+.", "Ctrl+H"):
+        assert keys in section, keys
+
+
+def test_credentials_guide_repeats_the_codex_sign_in_from_a_fresh_home():
+    """A repeated Codex sign-in starts by deleting the old home, because
+    `mkdir -p -m 700` leaves an existing folder's auth.json and mode as they were."""
+    text = _text(
+        _block("settings-credentials", "settings-credentials-codex-sign-in-upload")
+    )
+    assert "To sign in again later, delete the folder if it is still there" in text
 
 
 # Review finding shown invalid (tautological): this guards the guide text In-app

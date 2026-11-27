@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/codex-signin-guide-followup"
+  at: "2026-11-26T23:00:41.639516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed; the change adds one sentence on how the fork Update dialog sends kept conflicts. Searched all three for fork-update, Update fork, kept conflict, Keep my copy and useMutation with no match; their bodies were not read."
+  details: "No change: none of the three describes the fork Update dialog."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/codex-signin-guide-followup"
+  at: "2026-11-26T23:00:41.639516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed; the change adds one sentence on how the fork Update dialog sends kept conflicts. Searched all three for fork-update, Update fork, kept conflict, Keep my copy and useMutation with no match; their bodies were not read."
+  details: "No change: none of the three describes the fork Update dialog."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/codex-signin-guide-followup"
+  at: "2026-11-26T23:00:41.639516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed; the change adds one sentence on how the fork Update dialog sends kept conflicts. Searched all three for fork-update, Update fork, kept conflict, Keep my copy and useMutation with no match; their bodies were not read."
+  details: "No change: none of the three describes the fork Update dialog."

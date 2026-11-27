@@ -293,6 +293,10 @@ def web_readers(paths: list[str]) -> list[str]:
             suffix = Path(path).suffix
             stem = path.removesuffix(suffix) if suffix in scripts else path
             names.update({stem, stem.removesuffix("/index")})
+            # Review findings shown invalid: only the file's own folder counts, because
+            # every folder above it would select a test naming `cli/` for any change
+            # under `cli/`. The lookahead below stops `services/api/src/ge_api/`
+            # matching inside `…/docs_seed/`.
             if "/" in path:
                 names.add(f"{Path(path).parent}/")
     if not names:

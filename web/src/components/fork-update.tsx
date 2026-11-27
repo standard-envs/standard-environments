@@ -165,10 +165,12 @@ export function ForkUpdateDialog({
   }, []);
 
   const apply = useMutation({
-    /** Saves the update from the previewed origin version with the kept conflicts. */
-    mutationFn: (plan: ForkUpdatePlan) => updateFork(taskId, plan.toVersion, [...keep]),
+    /** Saves the update from the previewed origin version with the conflicts kept at the click,
+     * passed in because useMutation applies each render's options only after it commits. */
+    mutationFn: ({ plan, kept }: { plan: ForkUpdatePlan; kept: string[] }) =>
+      updateFork(taskId, plan.toVersion, kept),
     /** Refreshes what a save refreshes, then shows a catch-up here or opens the new version. */
-    onSuccess: (updated, plan) => {
+    onSuccess: (updated, { plan }) => {
       // Refresh what a saved version refreshes, since this version is now superseded.
       refreshAfterUpdate(queryClient, identity.userId, [taskId]);
       if (!mounted.current) return;
@@ -275,7 +277,7 @@ export function ForkUpdateDialog({
             <Button
               variant="primary"
               disabled={apply.isPending}
-              onClick={() => void apply.mutateAsync(plan).catch(() => undefined)}
+              onClick={() => void apply.mutateAsync({ plan, kept: [...keep] }).catch(() => undefined)}
             >
               {apply.isPending ? "Updating…" : `Update to v${plan.toVersion}`}
             </Button>
