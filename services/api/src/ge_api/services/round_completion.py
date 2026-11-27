@@ -50,6 +50,7 @@ from ge_api.schemas import (
     DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressJudgeConfigurationRead,
     DatasetLeaderboardProgressRead,
+    DatasetRoundKey,
     HarnessModels,
     JobEnvSelectors,
     ModelTargetRequest,
@@ -327,14 +328,19 @@ async def round_completion(
     storage: ObjectStorage,
     judge: JudgeOverride | None = None,
     agent_credential_id: UUID | None = None,
+    round_key: DatasetRoundKey | None = None,
 ) -> RoundCompletion:
     """Requests that run every missing task with the round's model configuration, under
     `judge` and the agent credential when given; a mismatch is refused with why."""
     progress, missing = await _round_gap(
-        session, principal, dataset_id, incomplete_offset, page_size
+        session,
+        principal,
+        dataset_id,
+        incomplete_offset,
+        page_size,
+        config_digest=config_digest,
+        round_key=round_key,
     )
-    if progress.configuration.digest != config_digest:
-        raise RoundCompletionRefused(ROUNDS_CHANGED)
     gap = RoundGap(
         TaskSource(dataset_id=dataset_id),
         progress,
@@ -701,6 +707,9 @@ async def _round_gap(
     dataset_id: UUID,
     incomplete_offset: int,
     page_size: int,
+    *,
+    config_digest: str,
+    round_key: DatasetRoundKey | None,
 ) -> tuple[DatasetLeaderboardProgressRead, list[UUID]]:
     """The round at this panel position and every task it misses, all pages."""
     missing: list[UUID] = []
@@ -718,13 +727,15 @@ async def _round_gap(
         )
         page = board.nearest_incomplete_round
         if page is None or (
-            progress is not None
-            and (page.configuration.digest, page.round_number)
-            != (progress.configuration.digest, progress.round_number)
+            progress is not None and page.round_key != progress.round_key
         ):
             raise RoundCompletionRefused(
                 "this round is complete or no longer offered; refresh the leaderboard"
             )
+        if page.configuration.digest != config_digest or (
+            round_key is not None and page.round_key != round_key
+        ):
+            raise RoundCompletionRefused(ROUNDS_CHANGED)
         progress = page
         if not page.missing_tasks:
             break
@@ -753,17 +764,20 @@ async def convertible_round(
             source.dataset_id,
             round_ref.incomplete_offset,
             page_size,
+            config_digest=round_ref.config_digest,
+            round_key=round_ref.round_key,
         )
-        if progress.configuration.digest != round_ref.config_digest:
-            raise RoundCompletionRefused(ROUNDS_CHANGED)
-        digest = progress.configuration.stored_digest
+        key = progress.round_key
+        assert key is not None
+        digest = key.stored_config_digest
         eligible = eligible_round_trials(
             community_scope(source.dataset_id), include_run_metrics=False
         )
         covered = await session.execute(
             sa.select(eligible.c.task_id, eligible.c.trial_id).where(
                 eligible.c.config_digest == digest,
-                eligible.c.round_number == progress.round_number,
+                eligible.c.round_pool == key.round_pool,
+                eligible.c.round_number == key.round_number,
             )
         )
         gap = RoundGap(

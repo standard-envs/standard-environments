@@ -167,8 +167,7 @@ async def start_campaign_route(
             refreshed = await read_conversion()
             assert refreshed is not None
             if isinstance(body.round, CampaignDatasetRound) and (
-                refreshed.progress.round_number != converting.progress.round_number
-                or refreshed.digests != converting.digests
+                refreshed.progress.round_key != converting.progress.round_key
             ):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT, detail=ROUNDS_CHANGED

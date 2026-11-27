@@ -110,6 +110,7 @@ async def _score(
     credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
     digest: str = ROUND_DIGEST,
     effort: str | None = "high",
+    finished: datetime = datetime(2026, 9, 30, tzinfo=UTC),
 ) -> None:
     """Score `job` as the production ingest does, under `digest`."""
     job.status = RunStatus.SUCCEEDED
@@ -119,7 +120,6 @@ async def _score(
         )
     )
     await session.flush()
-    finished = datetime(2026, 9, 30, tzinfo=UTC)
     trial = Trial(
         trial_id=uuid4(),
         job_id=job.job_id,

@@ -33,6 +33,7 @@ from ge_api.schemas import (
     DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
     DatasetLeaderboardRow,
+    DatasetRoundKey,
 )
 from ge_api.services.agent_receipts import (
     agent_receipt_lineage,
@@ -1266,6 +1267,7 @@ async def dataset_leaderboard(
             nearest.c.credential_sources.label("progress_credential_sources"),
             progress_judges.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
+            nearest.c.round_pool.label("progress_round_pool"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
             nearest.c.older_version_task_count.label(
                 "progress_older_version_task_count"
@@ -1429,6 +1431,11 @@ def progress_read(
         ),
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],
+        round_key=DatasetRoundKey(
+            stored_config_digest=row["config_digest"],
+            round_pool=row["round_pool"],
+            round_number=row["round_number"],
+        ),
         covered_task_count=row["covered_tasks"],
         older_version_task_count=row["older_version_task_count"],
         task_count=task_count,

@@ -1415,6 +1415,16 @@ class CampaignRangeRequest(BaseModel):
         return nonblank_idempotency_key(value)
 
 
+class DatasetRoundKey(BaseModel):
+    """A Library round's stored configuration, pool and position within that pool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stored_config_digest: str = Field(min_length=1)
+    round_pool: str = Field(min_length=1)
+    round_number: int = Field(ge=1)
+
+
 class CampaignDatasetRound(BaseModel):
     """A Library round to convert, named as its leaderboard panel names it."""
 
@@ -1423,6 +1433,7 @@ class CampaignDatasetRound(BaseModel):
     kind: Literal["dataset"]
     config_digest: str = Field(min_length=1, max_length=128)
     incomplete_offset: int = Field(default=0, ge=0)
+    round_key: DatasetRoundKey | None = None
 
 
 class CampaignStandardRound(BaseModel):
@@ -4789,6 +4800,7 @@ class DatasetLeaderboardProgressRead(BaseModel):
     configuration: DatasetLeaderboardProgressConfigurationRead
     contributors: list[DatasetLeaderboardContributorRead]
     round_number: int = Field(ge=1)
+    round_key: DatasetRoundKey | None = None
     covered_task_count: int = Field(ge=1)
     older_version_task_count: int = Field(
         ge=0,

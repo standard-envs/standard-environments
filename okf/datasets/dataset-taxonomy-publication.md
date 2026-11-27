@@ -636,7 +636,10 @@ model that differ only in those values would otherwise read alike.
 panel position still misses with its exact configuration
 (`services/round_completion.py`). A source trial with a recorded agent failure is rerun,
 not regraded, even if it retained an output. `config_digest` is the digest the panel showed, and a
-mismatch is refused as a moved round. It replays `execution_snapshot` of the newest job that
+mismatch is refused as a moved round. The Library panel also sends the round pool,
+stored configuration digest and round number it received. Completion and campaign conversion
+ask for a refresh if that exact round has moved, including when another round with the same
+displayed configuration takes its place. It replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
 env, gateway, lane); it prefers a job graded by a judge the round shows (when the caller keeps
 its judge) and run on the credential route the round shows (when all its trials used one),

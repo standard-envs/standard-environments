@@ -46,6 +46,7 @@ from ge_api.schemas import (
     DatasetLeaderboardPage,
     DatasetPage,
     DatasetRead,
+    DatasetRoundKey,
     DatasetTaskRead,
     Page,
     RoundCompletionRead,
@@ -459,6 +460,9 @@ async def get_round_completion(
     dataset_id: UUID,
     config_digest: Annotated[str, Query(min_length=1, max_length=128)],
     incomplete_offset: Annotated[int, Query(ge=0)] = 0,
+    stored_config_digest: Annotated[str | None, Query(min_length=1)] = None,
+    round_pool: Annotated[str | None, Query(min_length=1)] = None,
+    round_number: Annotated[int | None, Query(ge=1)] = None,
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
@@ -466,6 +470,20 @@ async def get_round_completion(
     """The round at this panel position replayed on the caller's credentials,
     under another judge or agent credential when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
+    round_key = None
+    if any(
+        value is not None for value in (stored_config_digest, round_pool, round_number)
+    ):
+        if stored_config_digest is None or round_pool is None or round_number is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="all three round-key fields must be supplied together",
+            )
+        round_key = DatasetRoundKey(
+            stored_config_digest=stored_config_digest,
+            round_pool=round_pool,
+            round_number=round_number,
+        )
 
     async def plan() -> RoundCompletion:
         """Plan the completion once the publication is known to exist."""
@@ -485,6 +503,7 @@ async def get_round_completion(
             storage=services.storage,
             judge=override,
             agent_credential_id=agent_credential_id,
+            round_key=round_key,
         )
 
     return completion_read(await admitted_round_read(principal, plan))

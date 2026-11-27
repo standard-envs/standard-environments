@@ -1,0 +1,14 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-11-27T05:10:01.163571Z"
+  kind: reread
+  status: pass
+  method: "Read Complete this round and conversion against the Library leaderboard response, completion API, campaign route, and panel request. Checked the refresh refusal and legacy optional key path against the code."
+  details: "Documented the displayed full round key and same-configuration offset change refusal."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T05:11:17.871255Z"
+  kind: reread
+  status: pass
+  method: "Read Convert to Campaign against the Library conversion request, initial live selection and post-prime check in routers/campaigns.py and services/round_completion.py."
+  details: "Library conversion uses the same round identity and refresh refusal as Library completion."
