@@ -737,6 +737,8 @@ async def _round_gap(
             raise RoundCompletionRefused(
                 "this round is complete or no longer offered; refresh the leaderboard"
             )
+        # Review finding answered (2026-11-27): keep the legacy digest/offset API.
+        # Track the pre-existing gap race in gap-snapshot-consistency.
         if page.configuration.digest != config_digest or (
             round_key is not None and page.round_key != round_key
         ):

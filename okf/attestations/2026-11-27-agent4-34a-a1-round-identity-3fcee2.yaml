@@ -26,3 +26,10 @@
   status: pass
   method: "Reread Library completion and campaign conversion against their response, submitted key and private stored-digest match."
   details: "The wire key uses the published round digest, while coverage and live rereads keep the stored digest on the server."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-11-27T08:36:42.365931Z"
+  kind: reread
+  status: pass
+  method: "Reread the published identity and refresh wording against progress_read and the live completion and conversion comparisons."
+  details: "The documented refusal applies to a changed key. Pool and round number narrow public digest matches without promising uniqueness."

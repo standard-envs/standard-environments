@@ -1432,6 +1432,8 @@ def progress_read(
         configuration=configuration,
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],
+        # Review finding answered (2026-11-27): public digests can coincide.
+        # Pool and number narrow the match; see public-identity-ambiguity.
         round_key=DatasetRoundKey(
             config_digest=configuration.digest,
             round_pool=row["round_pool"],

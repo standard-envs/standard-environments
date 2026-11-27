@@ -639,8 +639,8 @@ not regraded, even if it retained an output. `config_digest` is the digest the p
 mismatch is refused as a moved round. The Library panel sends the public configuration
 digest, pool and round number it received. The server resolves the stored digest without
 publishing it for Studio load settings. Completion and campaign conversion ask for a
-refresh if that round has moved, including when another round with the same displayed
-configuration takes its place. Completion replays `execution_snapshot` of the newest job that
+refresh if the displayed key changed. Pool and number narrow the match when rounds
+share a public configuration digest. Completion replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
 env, gateway, lane); it prefers a job graded by a judge the round shows (when the caller keeps
 its judge) and run on the credential route the round shows (when all its trials used one),
