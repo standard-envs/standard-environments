@@ -25360,7 +25360,14 @@
             ]
           },
           "status": {
-            "$ref": "#/components/schemas/RunStatus"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "task_id": {
             "format": "uuid",
@@ -26370,106 +26377,232 @@
       "RunGroupProgressRead": {
         "properties": {
           "acquiring_capacity_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Acquiring Capacity Count",
-            "type": "integer"
+            "title": "Acquiring Capacity Count"
           },
           "agent_acquiring_capacity_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Agent Acquiring Capacity Count",
-            "type": "integer"
+            "title": "Agent Acquiring Capacity Count"
           },
           "agent_booting_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Agent Booting Count",
-            "type": "integer"
+            "title": "Agent Booting Count"
           },
           "agent_placing_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Agent Placing Count",
-            "type": "integer"
+            "title": "Agent Placing Count"
           },
           "agent_running_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Agent Running Count",
-            "type": "integer"
+            "title": "Agent Running Count"
           },
           "booting_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Booting Count",
-            "type": "integer"
+            "title": "Booting Count"
           },
           "cancelled_count": {
-            "minimum": 0.0,
-            "title": "Cancelled Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Count"
           },
           "failed_count": {
-            "minimum": 0.0,
-            "title": "Failed Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Count"
           },
           "grader_acquiring_capacity_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Grader Acquiring Capacity Count",
-            "type": "integer"
+            "title": "Grader Acquiring Capacity Count"
           },
           "grader_booting_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Grader Booting Count",
-            "type": "integer"
+            "title": "Grader Booting Count"
           },
           "grader_placing_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Grader Placing Count",
-            "type": "integer"
+            "title": "Grader Placing Count"
           },
           "grader_running_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Grader Running Count",
-            "type": "integer"
+            "title": "Grader Running Count"
           },
           "grading_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Grading Count",
-            "type": "integer"
+            "title": "Grading Count"
           },
           "placing_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 0,
-            "minimum": 0.0,
-            "title": "Placing Count",
-            "type": "integer"
+            "title": "Placing Count"
           },
           "queued_count": {
-            "minimum": 0.0,
-            "title": "Queued Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued Count"
           },
           "running_count": {
-            "minimum": 0.0,
-            "title": "Running Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Count"
           },
           "succeeded_count": {
-            "minimum": 0.0,
-            "title": "Succeeded Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Succeeded Count"
           },
           "terminal_count": {
-            "minimum": 0.0,
-            "title": "Terminal Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Count"
           }
         },
         "required": [

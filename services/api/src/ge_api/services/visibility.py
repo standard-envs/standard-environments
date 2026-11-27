@@ -128,7 +128,7 @@ def trial_readable_to(
     if principal is not None and principal.is_admin:
         return allowed
     if principal is None and benchmark_id is None:
-        return allowed
+        return sa.and_(allowed, public_task_trial_clause())
     shared = shared_job(principal, Trial.job_id, benchmark_id=benchmark_id)
     if principal is None:
         return sa.and_(allowed, sa.or_(public_task_trial_clause(), shared))

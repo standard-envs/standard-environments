@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from httpx import Response
 from run_groups_api_support import USER, _benchmark, _request
 from test_run_group_summaries import _group_with_external_private_regrade
-from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER, _run, _task
+from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
 
 from ge_api.db.tables import JobSubmission, TrialMetricProjection
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare

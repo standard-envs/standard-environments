@@ -119,6 +119,7 @@ from ge_api.services.run_group_settlement import (
     _retained_retryable_clause,
     awaiting_automatic_retry,
 )
+from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
 from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupNotFound,
@@ -127,7 +128,6 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     selection_runnable,
 )
-from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.score_projection import project_before_locks

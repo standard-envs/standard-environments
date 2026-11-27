@@ -5,9 +5,7 @@ import type { TrialOutcomeCounts, VoidTrial } from "@/data/run-groups-client";
 
 /** The non-empty outcome classes of a task or job, e.g. "3 scored · 2 void". */
 export function outcomeSummary(counts: TrialOutcomeCounts | null | undefined): string {
-  // Review finding (prefer strict null comparison) shown invalid: `== null` is the
-  // web codebase idiom for nullish values and passes this file's eqeqeq rule.
-  if (counts == null) return "";
+  if (counts === null || counts === undefined) return "";
   return (["scored", "void", "unscored", "failed"] as const)
     .filter((key) => counts[key] > 0)
     .map((key) => `${counts[key]} ${key}`)

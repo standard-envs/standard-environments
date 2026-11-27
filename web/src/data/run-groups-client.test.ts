@@ -1125,7 +1125,7 @@ it("offers a group for analysis unless every slot was cancelled and no attempt e
   const attempts = (complete: number): RunGroup["attempts"] => ({ completeCount: complete, scoredCount: complete, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, refusalCount: 0, totalCount: 4 });
   /** A child as the API writes it: `currentJobId` is null when a task has several current executions. */
   const child = (jobId: string, currentJobId: string | null): RunGroupChild => ({ taskId: "t", jobId, currentJobId, status: "cancelled" });
-  const group = (p: RunGroupProgress, a: RunGroup["attempts"], children: RunGroupChild[]) => ({ progress: p, attempts: a, children });
+  const group = (p: RunGroupProgress, a: RunGroup["attempts"], children: RunGroupChild[]) => ({ progress: p, attempts: a, children, trialDataVisible: true });
   expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", "a"), child("b", "b")]))).toBe(false);
   // Several targets per task, all cancelled before they ran: the null current job is not a retry.
   expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", null), child("b", null)]))).toBe(false);
@@ -1213,6 +1213,7 @@ it("withholds trial values from an explicitly unsafe Zero row", () => {
   const stored = fromStoredSummary({
     ...storedSummary(),
     trial_data_visible: false,
+    has_nonterminal_child: true,
     attempts: {
       complete_count: 1,
       scored_count: 1,
@@ -1227,10 +1228,79 @@ it("withholds trial values from an explicitly unsafe Zero row", () => {
   expect(stored?.trialDataVisible).toBe(false);
   expect(stored?.attempts.scoredCount).toBeNull();
   expect(stored?.costUsd).toBeNull();
+  expect(stored?.summaryFacts?.hasNonterminalChild).toBe(false);
   expect(storedNewerVersions({
     trial_data_visible: false,
     newer_version_task_ids: [TASK_ID],
   })).toEqual([]);
+});
+
+it("withholds child status, progress and elapsed time with trial data", () => {
+  const group = fromWire(groupWireSchema.parse(groupWire({
+    trial_data_visible: false,
+    children: [{
+      task_id: TASK_ID,
+      job_id: JOB_ID,
+      current_job_id: JOB_ID,
+      status: "running",
+      stage: "running",
+      phase: "agent",
+    }],
+    progress: {
+      queued_count: 2,
+      running_count: 1,
+      terminal_count: 1,
+      succeeded_count: 1,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+    elapsed_seconds: 3600,
+  })));
+
+  expect(group.children[0]).toMatchObject({ status: null, stage: null, phase: null });
+  expect(Object.values(group.progress).every((count) => count === null)).toBe(true);
+  expect(group.elapsedSeconds).toBeNull();
+});
+
+it("does not offer Analyze from a withheld REST group", () => {
+  const group = fromWire(groupWireSchema.parse(groupWire({
+    trial_data_visible: false,
+    children: [{
+      task_id: TASK_ID,
+      job_id: JOB_ID,
+      current_job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: "succeeded",
+    }],
+    attempts: {
+      complete_count: 1,
+      scored_count: 1,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+  })));
+
+  expect(hasAnalyzableSlots(group)).toBe(false);
+});
+
+it("does not offer Analyze when a withheld stored row carries stale facts", () => {
+  const group = fromWire(groupWireSchema.parse(groupWire({
+    trial_data_visible: false,
+    children: [],
+    progress: {
+      queued_count: 0,
+      running_count: 0,
+      terminal_count: 0,
+      succeeded_count: 0,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+  })));
+
+  expect(hasAnalyzableSlots({
+    ...group,
+    summaryFacts: { hasNonterminalChild: true, hasAnalyzableSlots: true },
+  })).toBe(false);
 });
 
 it("reads the failed execution's trial id only as the UUID the API declares", () => {

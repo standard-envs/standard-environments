@@ -27,18 +27,18 @@ from ge_api.services.run_group_retries import (
     settled_failed_or_void_tasks,
 )
 from ge_api.services.run_group_settlement import unsettled
+from ge_api.services.run_group_visibility import (
+    group_list_filters,
+    group_trial_data_readable_to,
+    trial_data_visible_to_group_list,
+    withhold_trial_derived_data,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     _run_group_reads,
     canonical_run_group_digest,
     evidence_readable_group_ids,
     stockout_read,
-)
-from ge_api.services.run_group_visibility import (
-    group_list_filters,
-    group_trial_data_readable_to,
-    trial_data_visible_to_group_list,
-    withhold_trial_derived_data,
 )
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.ports.identity import Principal
@@ -100,16 +100,17 @@ def _collapsed_facts(read: RunGroupRead) -> dict[str, bool]:
         "has_nonterminal_child": any(
             child.status in (RunStatus.PENDING, RunStatus.RUNNING)
             for child in read.children
-        ),
+        )
+        and read.trial_data_visible,
         "has_analyzable_slots": read.trial_data_visible
         and (
             retried
             or (read.attempts.complete_count or 0) > 0
-            or progress.cancelled_count == 0
-            or progress.succeeded_count
-            + progress.failed_count
-            + progress.queued_count
-            + progress.running_count
+            or (progress.cancelled_count or 0) == 0
+            or (progress.succeeded_count or 0)
+            + (progress.failed_count or 0)
+            + (progress.queued_count or 0)
+            + (progress.running_count or 0)
             > 0
         ),
     }
@@ -362,6 +363,9 @@ async def _reads(
         can_read_trials = principal is not None and row[3]
         if read is None or (owner and not read.trial_data_visible):
             (owner_missing if owner else missing).append(group)
+        # Review finding (partial per-reader sums leak) shown invalid: this recomputes
+        # the whole group, and `_run_group_reads` masks every field if one contributor
+        # is unreadable; per-viewer Zero projections remain a T83 follow-up.
         elif not shared_projection and can_read_trials and not read.trial_data_visible:
             missing.append(group)
         else:
@@ -381,7 +385,9 @@ async def _reads(
     for read in await _run_group_reads(
         session, tuple(missing), principal=missing_principal
     ):
-        reads[read.group_id] = read
+        reads[read.group_id] = (
+            read if read.trial_data_visible else withhold_trial_derived_data(read)
+        )
     return [reads[row[0].group_id] for row in rows]
 
 

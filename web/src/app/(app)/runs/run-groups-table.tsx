@@ -309,18 +309,20 @@ function GroupRow({
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
   const group = listed.summaryFacts && detail.data ? detail.data : listed;
+  // Review finding (authorized viewers should see lineage) shown invalid: the shared row
+  // carries one least-privileged verdict for everyone; per-viewer Zero detail is T83.
   const lineageVisible = listed.summaryFacts
     ? detail.data?.trialDataVisible === true
     : listed.trialDataVisible === true;
   const hasNonterminalChild = group.summaryFacts?.hasNonterminalChild ?? group.children.some((child) =>
-    isActiveRunStatus(child.status),
+    child.status !== null && isActiveRunStatus(child.status),
   );
   /** Each child's org/name by task id; metrics and lineage rows name tasks of this group. */
   const taskNames = new Map(group.children.map((child) => [child.taskId, child.taskName]));
   /** The task's org/name as the group ran it, else its short id. */
   const taskLabel = (taskId: string) => taskNames.get(taskId) ?? `task ${taskId.slice(0, 8)}`;
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
-  const showCohort = !hasNonterminalChild && group.comparisonFingerprint != null;
+  const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
   const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
   const lineage = useRunGroupLineage(
     devUserId,
@@ -486,7 +488,7 @@ function GroupRow({
           ) : null}
         </td>
         <td className="px-3.5 py-2.5">
-          <Chip tone={summary.tone}>{summary.label}</Chip>
+          <Chip tone={summary.tone} aria-label={!group.trialDataVisible ? "Run group details withheld" : undefined}>{summary.label}</Chip>
           {group.stockout ? (
             <div className="mt-1">
               <span className="font-mono text-[10.5px] text-warn">
@@ -514,9 +516,11 @@ function GroupRow({
           ) : null}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-          <span>
-            {group.progress.terminalCount} of {group.selectedTaskCount} tasks terminal
-          </span>
+          {group.trialDataVisible ? (
+            <span>
+              {group.progress.terminalCount ?? 0} of {group.selectedTaskCount} tasks terminal
+            </span>
+          ) : <span>—</span>}
           <details
             open={expanded}
             className="mt-1 text-faint"
@@ -575,42 +579,46 @@ function GroupRow({
           </span>
         </td>
         <td className="px-3.5 py-2.5">
-          <div className="flex flex-wrap gap-1">
-            <Chip>{group.progress.queuedCount} queued</Chip>
-            {group.progress.placingCount > 0 ? (
-              <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
-            ) : null}
-            {group.progress.acquiringCapacityCount > 0 ? (
-              <Chip tone={STAGE_TONE.acquiring_capacity}>
-                {group.progress.acquiringCapacityCount} acquiring capacity
-              </Chip>
-            ) : null}
-            {group.progress.bootingCount > 0 ? (
-              <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
-            ) : null}
-            <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
-            {group.progress.gradingCount > 0 ? (
-              <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
-            ) : null}
-            <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
-            {group.progress.failedCount > 0 ? (
-              <Chip tone="err">{group.progress.failedCount} failed</Chip>
-            ) : null}
-            {group.progress.cancelledCount > 0 ? (
-              <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
-            ) : null}
-          </div>
-          {phaseProgressLine(group.progress) ? (
-            <span className="mt-1 block font-mono text-[10.5px] text-faint">
-              {phaseProgressLine(group.progress)}
-            </span>
-          ) : null}
-          {group.maxConcurrency ? (
-            <span className="block pt-1 text-[10.5px] text-faint">
-              {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
-                `at most ${group.maxConcurrency} trials at once`}
-            </span>
-          ) : null}
+          {group.trialDataVisible ? (
+            <>
+              <div className="flex flex-wrap gap-1">
+                <Chip>{group.progress.queuedCount ?? 0} queued</Chip>
+                {(group.progress.placingCount ?? 0) > 0 ? (
+                  <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
+                ) : null}
+                {(group.progress.acquiringCapacityCount ?? 0) > 0 ? (
+                  <Chip tone={STAGE_TONE.acquiring_capacity}>
+                    {group.progress.acquiringCapacityCount} acquiring capacity
+                  </Chip>
+                ) : null}
+                {(group.progress.bootingCount ?? 0) > 0 ? (
+                  <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
+                ) : null}
+                <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
+                {(group.progress.gradingCount ?? 0) > 0 ? (
+                  <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
+                ) : null}
+                <Chip tone="ok">{group.progress.succeededCount ?? 0} succeeded</Chip>
+                {(group.progress.failedCount ?? 0) > 0 ? (
+                  <Chip tone="err">{group.progress.failedCount} failed</Chip>
+                ) : null}
+                {(group.progress.cancelledCount ?? 0) > 0 ? (
+                  <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
+                ) : null}
+              </div>
+              {phaseProgressLine(group.progress) ? (
+                <span className="mt-1 block font-mono text-[10.5px] text-faint">
+                  {phaseProgressLine(group.progress)}
+                </span>
+              ) : null}
+              {group.maxConcurrency ? (
+                <span className="block pt-1 text-[10.5px] text-faint">
+                  {`${group.progress.runningCount ?? 0} of ${group.selectedTaskCount} tasks running · ` +
+                    `at most ${group.maxConcurrency} trials at once`}
+                </span>
+              ) : null}
+            </>
+          ) : <span>—</span>}
         </td>
         <td className="px-3.5 py-2.5 text-[11.5px] text-muted">
           <PersonName person={owner} settled={ownersSettled} />
@@ -798,7 +806,7 @@ function GroupRow({
                   )}
                 </section>
               )}
-              {group.cancelRequestedAt ? (
+              {group.trialDataVisible && group.cancelRequestedAt ? (
                 <span role="status" aria-label="Cancellation" className="text-warn">
                   {hasNonterminalChild
                     ? `cancelling — queued trials stopped; ${group.progress.runningCount} running ${
@@ -808,7 +816,7 @@ function GroupRow({
                 </span>
               ) : (
                 <>
-                  {paused ? (
+                  {group.trialDataVisible && paused ? (
                     <span role="status" aria-label="Pause" className="text-warn">
                       {`paused — ${group.progress.queuedCount} queued ${
                         group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
@@ -1087,8 +1095,8 @@ function GroupRow({
                       job {child.currentJobId.slice(0, 8)}
                     </RowLink>
                   )}
-                  <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
-                    {child.stage ?? child.status}
+                  <Chip tone={child.status === null ? "neutral" : stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
+                    {child.stage ?? child.status ?? "—"}
                   </Chip>
                   {outcomeSummary(child.outcomes) === "" ? null : (
                     <Chip tone={(child.voidTrials?.length ?? 0) > 0 ? "warn" : undefined}>
@@ -1305,10 +1313,13 @@ function roundUpToCents(usd: string): string {
 /** Running children whose agent is actually executing (not placing, acquiring
  * capacity, booting, or grading). */
 function activeAgentCount(group: RunGroup): number {
-  const { runningCount, placingCount, acquiringCapacityCount, bootingCount, gradingCount } =
-    group.progress;
+  const runningCount = group.progress.runningCount ?? 0;
+  const placingCount = group.progress.placingCount ?? 0;
+  const acquiringCapacityCount = group.progress.acquiringCapacityCount ?? 0;
+  const bootingCount = group.progress.bootingCount ?? 0;
+  const gradingCount = group.progress.gradingCount ?? 0;
   // Per-execution agent count when the API sends phase counts (428).
-  if (phaseProgressLine(group.progress) !== null) return group.progress.agentRunningCount;
+  if (phaseProgressLine(group.progress) !== null) return group.progress.agentRunningCount ?? 0;
   return Math.max(
     0,
     runningCount - placingCount - acquiringCapacityCount - bootingCount - gradingCount,
@@ -1319,20 +1330,20 @@ function activeAgentCount(group: RunGroup): number {
  *  grader VM's own placement never reads as the group looping backward. */
 function phaseProgressLine(progress: RunGroupProgress): string | null {
   const agentParts = [
-    progress.agentPlacingCount > 0 ? `${progress.agentPlacingCount} placing` : null,
-    progress.agentBootingCount > 0 ? `${progress.agentBootingCount} booting` : null,
-    progress.agentAcquiringCapacityCount > 0
+    (progress.agentPlacingCount ?? 0) > 0 ? `${progress.agentPlacingCount} placing` : null,
+    (progress.agentBootingCount ?? 0) > 0 ? `${progress.agentBootingCount} booting` : null,
+    (progress.agentAcquiringCapacityCount ?? 0) > 0
       ? `${progress.agentAcquiringCapacityCount} acquiring capacity`
       : null,
-    progress.agentRunningCount > 0 ? `${progress.agentRunningCount} running` : null,
+    (progress.agentRunningCount ?? 0) > 0 ? `${progress.agentRunningCount} running` : null,
   ].filter((part): part is string => part !== null);
   const graderParts = [
-    progress.graderPlacingCount > 0 ? `${progress.graderPlacingCount} placing` : null,
-    progress.graderBootingCount > 0 ? `${progress.graderBootingCount} booting` : null,
-    progress.graderAcquiringCapacityCount > 0
+    (progress.graderPlacingCount ?? 0) > 0 ? `${progress.graderPlacingCount} placing` : null,
+    (progress.graderBootingCount ?? 0) > 0 ? `${progress.graderBootingCount} booting` : null,
+    (progress.graderAcquiringCapacityCount ?? 0) > 0
       ? `${progress.graderAcquiringCapacityCount} acquiring capacity`
       : null,
-    progress.graderRunningCount > 0 ? `${progress.graderRunningCount} grading` : null,
+    (progress.graderRunningCount ?? 0) > 0 ? `${progress.graderRunningCount} grading` : null,
   ].filter((part): part is string => part !== null);
   const segments = [
     agentParts.length > 0 ? `agents: ${agentParts.join(", ")}` : null,
@@ -1354,19 +1365,20 @@ function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
+  if (!group.trialDataVisible) return { label: "—", tone: "neutral" };
   // A pause also holds retries the list cannot count, so it shows until resumed.
   if (group.pausedAt && !group.cancelRequestedAt) return { label: "paused", tone: "warn" };
-  if (group.progress.runningCount > 0) {
+  if ((group.progress.runningCount ?? 0) > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
-    if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };
-    if (group.progress.bootingCount > 0) return { label: "booting", tone: STAGE_TONE.booting };
-    if (group.progress.acquiringCapacityCount > 0)
+    if ((group.progress.gradingCount ?? 0) > 0) return { label: "grading", tone: STAGE_TONE.grading };
+    if ((group.progress.bootingCount ?? 0) > 0) return { label: "booting", tone: STAGE_TONE.booting };
+    if ((group.progress.acquiringCapacityCount ?? 0) > 0)
       return { label: "acquiring capacity", tone: STAGE_TONE.acquiring_capacity };
     return { label: "placing", tone: STAGE_TONE.placing };
   }
-  if (group.progress.queuedCount > 0) return { label: "queued", tone: "neutral" };
-  if (group.progress.failedCount > 0) return { label: "failed", tone: "err" };
-  if (group.progress.cancelledCount > 0) return { label: "cancelled", tone: "warn" };
+  if ((group.progress.queuedCount ?? 0) > 0) return { label: "queued", tone: "neutral" };
+  if ((group.progress.failedCount ?? 0) > 0) return { label: "failed", tone: "err" };
+  if ((group.progress.cancelledCount ?? 0) > 0) return { label: "cancelled", tone: "warn" };
   return { label: "complete", tone: "ok" };
 }
 

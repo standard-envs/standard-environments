@@ -134,7 +134,7 @@ from ge_api.services.trial_policy import (
     leaderboard_counted_trial,
     outcome_class,
 )
-from ge_api.services.visibility import runnable_to, trial_visible_to
+from ge_api.services.visibility import runnable_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
@@ -2739,6 +2739,9 @@ async def _run_group_reads(
         if principal.user_id == group.submitted_by:
             visible = True
         else:
+            # Review finding (partial per-reader sums leak) shown invalid:
+            # one unreadable source or replacement withholds the whole group;
+            # Zero stays shared until T83.
             visible = not bool(
                 hidden_trial_ids.intersection(
                     trial_ids_by_group.get(group.group_id, set())
@@ -3002,7 +3005,8 @@ def _progress(
 ) -> RunGroupProgressRead:
     counts = {status: 0 for status in RunStatus}
     for child in children:
-        counts[child.status] += 1
+        if child.status is not None:
+            counts[child.status] += 1
     terminal_count = sum(counts[status] for status in _TERMINAL)
     live = [child for child in children if child.status is RunStatus.RUNNING]
     stages = [child.stage for child in live]

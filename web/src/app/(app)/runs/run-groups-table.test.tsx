@@ -118,6 +118,42 @@ it("does not fetch or render lineage for a withheld list row", async () => {
   ).toBe(false);
 });
 
+it("does not show child status, progress or elapsed time for a withheld group", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
+    trial_data_visible: false,
+    children: [{
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      task_name: "private task",
+      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: "running",
+      stage: "running",
+      phase: "agent",
+      error: null,
+    }],
+    progress: {
+      queued_count: 2,
+      running_count: 1,
+      terminal_count: 1,
+      succeeded_count: 1,
+      failed_count: 0,
+      cancelled_count: 0,
+      agent_running_count: 1,
+    },
+    elapsed_seconds: 3600,
+  }))));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByLabelText("Run group details withheld")).toHaveTextContent("—");
+  expect(screen.queryByText("1 of 1 tasks terminal")).toBeNull();
+  expect(screen.queryByText("2 queued")).toBeNull();
+  expect(screen.queryByText("1 running", { exact: true })).toBeNull();
+  expect(screen.queryByText("1 succeeded")).toBeNull();
+  expect(screen.queryByText(/elapsed/)).toBeNull();
+});
+
 it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
   const summary: Record<string, unknown> = {
     ...groupWire({ trial_data_visible: false }),
@@ -176,6 +212,14 @@ it("does not render or fetch lineage when the fresh group read is withheld", asy
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(new Response(JSON.stringify(groupWire({
         trial_data_visible: false,
+        children: [{
+          task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          task_name: "fresh REST detail task",
+          job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          status: "succeeded",
+          error: null,
+        }],
       })), { status: 200, headers: { "content-type": "application/json" } }));
     }
     return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
@@ -186,7 +230,7 @@ it("does not render or fetch lineage when the fresh group read is withheld", asy
   renderTable();
 
   fireEvent.click(await screen.findByText("63e9790c"));
-  await waitFor(() => expect(screen.queryByText("execution lineage")).toBeNull());
+  expect(await screen.findByText("fresh REST detail task")).toBeVisible();
 
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(false);
 });

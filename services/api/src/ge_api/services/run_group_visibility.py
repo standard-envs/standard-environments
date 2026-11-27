@@ -57,7 +57,11 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
 def _contributing_trials(
     *, group: Any = RunGroup, group_ids: Sequence[UUID] | None = None
 ) -> sa.CompoundSelect[Any]:
-    """One inventory of a group's authoritative source and replacement trials."""
+    """One inventory of a group's source and authoritative replacement trials.
+
+    A replaced source still contributes its job's cost and retained usage, so it stays
+    in the access inventory even after its outcome is superseded.
+    """
     source_query = (
         sa.select(
             RunGroupAttemptExecution.group_id.label("group_id"),
@@ -74,11 +78,7 @@ def _contributing_trials(
         ).correlate(group)
     )
     sources = source_query.subquery()
-    authoritative_sources = (
-        sa.select(sources.c.group_id, sources.c.trial_id)
-        .join(Trial, Trial.trial_id == sources.c.trial_id)
-        .where(authoritative_trial(Trial))
-    )
+    source_trials = sa.select(sources.c.group_id, sources.c.trial_id)
     replacement = sa.orm.aliased(JobSubmission)
     replacement_trial = sa.orm.aliased(Trial)
     regrades = (
@@ -99,7 +99,7 @@ def _contributing_trials(
         )
         .correlate(group)
     )
-    return sa.union(authoritative_sources, regrades)
+    return sa.union(source_trials, regrades)
 
 
 async def _contributing_trial_ids(
@@ -130,7 +130,7 @@ async def _has_hidden_trial(
             sa.select(
                 sa.exists().where(
                     Trial.trial_id.in_(trial_ids),
-                    ~trial_visible_to(principal, benchmark_id=benchmark_id),
+                    trial_visible_to(principal, benchmark_id=benchmark_id).is_not(True),
                 )
             )
         )
@@ -148,7 +148,7 @@ async def _hidden_trial_ids(
     rows = await session.scalars(
         sa.select(Trial.trial_id).where(
             Trial.trial_id.in_(trial_ids),
-            ~trial_visible_to(principal),
+            trial_visible_to(principal).is_not(True),
         )
     )
     return set(rows)
@@ -176,7 +176,7 @@ async def trial_data_visible_to_group_list(
         sa.select(1)
         .select_from(contributing)
         .join(Trial, Trial.trial_id == contributing.c.trial_id)
-        .where(~trial_visible_to(audience, benchmark_id=benchmark_id))
+        .where(trial_visible_to(audience, benchmark_id=benchmark_id).is_not(True))
         .exists()
     )
     return not bool(await session.scalar(sa.select(hidden)))
@@ -191,7 +191,7 @@ def group_trial_data_readable_to(
         sa.select(1)
         .select_from(Trial)
         .join(contributing, contributing.c.trial_id == Trial.trial_id)
-        .where(~trial_visible_to(principal))
+        .where(trial_visible_to(principal).is_not(True))
         .correlate(group)
         .exists()
     )
@@ -199,7 +199,9 @@ def group_trial_data_readable_to(
 
 
 def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
-    """Remove every outcome, error, usage and aggregate value derived from trials."""
+    """Remove every trial-derived value, including execution state
+    and group progress.
+    """
     counts = {
         name: None
         for name in (
@@ -212,6 +214,29 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
             "refusal_count",
         )
     }
+    progress_counts = {
+        name: None
+        for name in (
+            "queued_count",
+            "running_count",
+            "placing_count",
+            "acquiring_capacity_count",
+            "booting_count",
+            "grading_count",
+            "agent_placing_count",
+            "agent_acquiring_capacity_count",
+            "agent_booting_count",
+            "agent_running_count",
+            "grader_placing_count",
+            "grader_acquiring_capacity_count",
+            "grader_booting_count",
+            "grader_running_count",
+            "terminal_count",
+            "succeeded_count",
+            "failed_count",
+            "cancelled_count",
+        )
+    }
     return read.model_copy(
         update={
             "trial_data_visible": False,
@@ -219,11 +244,20 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
             "root_error_trial_id": None,
             "children": [
                 child.model_copy(
-                    update={"error": None, "outcomes": None, "void_trials": []}
+                    update={
+                        "status": None,
+                        "stage": None,
+                        "phase": None,
+                        "error": None,
+                        "outcomes": None,
+                        "void_trials": [],
+                    }
                 )
                 for child in read.children
             ],
             "attempts": read.attempts.model_copy(update=counts),
+            "progress": read.progress.model_copy(update=progress_counts),
+            "elapsed_seconds": None,
             "leaderboard_unrecorded": [],
             "retained_metrics": None,
             "cost_usd": None,
@@ -255,7 +289,7 @@ async def _hidden_shared_group_ids(
     hidden = await session.scalars(
         sa.select(contributing.c.group_id)
         .join(Trial, Trial.trial_id == contributing.c.trial_id)
-        .where(~audience_access)
+        .where(audience_access.is_not(True))
         .distinct()
     )
     return set(hidden)

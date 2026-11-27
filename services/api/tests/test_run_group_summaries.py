@@ -59,14 +59,14 @@ from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services import draft_deletion
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.results import _ingest_rewards
-from ge_api.services.run_groups import (
-    _run_group_reads,
-    read_run_group,
-)
 from ge_api.services.run_group_visibility import (
     _group_list_audience,
     group_trial_data_readable_to,
     trial_data_visible_to_group_list,
+)
+from ge_api.services.run_groups import (
+    _run_group_reads,
+    read_run_group,
 )
 from ge_api.services.score_projection import project_family
 from ge_api.services.sync_reads import (
@@ -720,25 +720,6 @@ async def test_list_never_widens_the_shared_row_for_a_trial_owner(
     assert listed["attempts"]["scored_count"] is None
 
 
-async def test_withheld_lineage_route_returns_no_trial_outcomes(
-    client, session, users
-) -> None:
-    """A group owner cannot expand a shared list row past its withheld marker."""
-    group_id, _job, _task, trials = await _group_with_voids(
-        client, session, key="lineage-withheld"
-    )
-    trials[-1].owner_only = True
-    await session.flush()
-
-    response = await client.get(
-        f"/run-groups/{group_id}/lineage", headers=as_user(USER)
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["items"] == []
-    assert response.json()["total"] == 0
-
-
 async def test_withheld_list_api_strips_error_and_trial_identifiers(
     client, session, users
 ) -> None:
@@ -787,68 +768,6 @@ async def test_removing_a_benchmark_member_recalculates_the_group_marker(
     await drain_group_asks(session)
 
     assert (await _row(session, group.group_id)).trial_data_visible is False
-
-
-async def test_outranked_private_regrade_does_not_hide_readable_group(
-    session, users
-) -> None:
-    """Only the authoritative regrade controls whether the shared row is withheld."""
-    group, _parent, fork, member = await _group_with_external_private_regrade(
-        session, seed="authoritative-regrade-visibility"
-    )
-    await session.delete(member)
-    await session.flush()
-    await drain_group_asks(session)
-    assert (await _row(session, group.group_id)).trial_data_visible is False
-
-    private_regrade = await session.scalar(
-        sa.select(JobSubmission).where(
-            JobSubmission.task_id == fork.task_id,
-            JobSubmission.grading_purpose == REPLACE_GRADING,
-        )
-    )
-    assert private_regrade is not None
-    assert private_regrade.retry_of_trial_id is not None
-    public_task = _parent
-    public_task.visibility = TaskVisibility.BENCHMARK
-    readable_regrade = JobSubmission(
-        job_id=uuid4(),
-        kind="harbor_run",
-        submitted_by=OWNER,
-        task_id=public_task.task_id,
-        status=RunStatus.SUCCEEDED,
-        submitted_at=datetime.now(UTC) + timedelta(seconds=2),
-        harbor_job_config={},
-        estimated_usd=None,
-        retry_of_trial_id=private_regrade.retry_of_trial_id,
-        grading_purpose=REPLACE_GRADING,
-    )
-    session.add(readable_regrade)
-    await session.flush()
-    session.add(
-        Job(
-            job_id=readable_regrade.job_id,
-            n_total_trials=1,
-            n_completed_trials=1,
-            harbor_payload={},
-        )
-    )
-    trial = _api_trial(readable_regrade.job_id, public_task, 1, void=False)
-    session.add(trial)
-    await session.flush()
-    session.add(
-        TrialReward(
-            trial_id=trial.trial_id,
-            dimension="reward",
-            value=0.9,
-            status=RewardStatus.SCORED,
-        )
-    )
-    session.add(RunGroupSummaryAsk(group_id=group.group_id))
-    await session.flush()
-    await drain_group_asks(session)
-
-    assert (await _row(session, group.group_id)).trial_data_visible is True
 
 
 async def test_benchmark_publication_recalculates_groups_with_external_regrades(

@@ -18,9 +18,9 @@ from test_campaigns_custom_api import (
     _start,
     _use_latest,
 )
+from test_group_void_rerun import _api_trial
 from test_round_completion_api import OTHER
 from test_run_group_summaries import _asked, _launched, _set_state
-from test_group_void_rerun import _api_trial
 
 from ge_api.db.tables import (
     CampaignTask,
@@ -36,7 +36,6 @@ from ge_api.db.tables import (
     RunGroupSummaryAsk,
     RunGroupTask,
     Task,
-    Trial,
 )
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.custom_benchmarks import set_member_order

@@ -122,7 +122,7 @@ const childWireSchema = z.object({
   draft_revision_sequence: z.number().int().positive().nullable().optional().default(null),
   job_id: z.string().uuid(),
   current_job_id: z.string().uuid().nullable().optional().default(null),
-  status: runStatusSchema,
+  status: runStatusSchema.nullable(),
   error: z.string().nullable().default(null),
   stage: sandboxStageSchema.nullable().optional().default(null),
   phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
@@ -132,26 +132,26 @@ const childWireSchema = z.object({
 });
 
 const progressWireSchema = z.object({
-  queued_count: z.number().int().nonnegative(),
-  running_count: z.number().int().nonnegative(),
-  terminal_count: z.number().int().nonnegative(),
-  succeeded_count: z.number().int().nonnegative(),
-  failed_count: z.number().int().nonnegative(),
-  cancelled_count: z.number().int().nonnegative(),
-  placing_count: z.number().int().nonnegative().default(0),
-  acquiring_capacity_count: z.number().int().nonnegative().default(0),
-  booting_count: z.number().int().nonnegative().default(0),
-  grading_count: z.number().int().nonnegative().default(0),
+  queued_count: z.number().int().nonnegative().nullable(),
+  running_count: z.number().int().nonnegative().nullable(),
+  terminal_count: z.number().int().nonnegative().nullable(),
+  succeeded_count: z.number().int().nonnegative().nullable(),
+  failed_count: z.number().int().nonnegative().nullable(),
+  cancelled_count: z.number().int().nonnegative().nullable(),
+  placing_count: z.number().int().nonnegative().nullable().default(0),
+  acquiring_capacity_count: z.number().int().nonnegative().nullable().default(0),
+  booting_count: z.number().int().nonnegative().nullable().default(0),
+  grading_count: z.number().int().nonnegative().nullable().default(0),
   // 428: the same partition, split by which VM (agent or grader) is in that
   // stage, counted per current execution; a running grader is grader_running_count.
-  agent_placing_count: z.number().int().nonnegative().default(0),
-  agent_acquiring_capacity_count: z.number().int().nonnegative().default(0),
-  agent_booting_count: z.number().int().nonnegative().default(0),
-  agent_running_count: z.number().int().nonnegative().default(0),
-  grader_placing_count: z.number().int().nonnegative().default(0),
-  grader_acquiring_capacity_count: z.number().int().nonnegative().default(0),
-  grader_booting_count: z.number().int().nonnegative().default(0),
-  grader_running_count: z.number().int().nonnegative().default(0),
+  agent_placing_count: z.number().int().nonnegative().nullable().default(0),
+  agent_acquiring_capacity_count: z.number().int().nonnegative().nullable().default(0),
+  agent_booting_count: z.number().int().nonnegative().nullable().default(0),
+  agent_running_count: z.number().int().nonnegative().nullable().default(0),
+  grader_placing_count: z.number().int().nonnegative().nullable().default(0),
+  grader_acquiring_capacity_count: z.number().int().nonnegative().nullable().default(0),
+  grader_booting_count: z.number().int().nonnegative().nullable().default(0),
+  grader_running_count: z.number().int().nonnegative().nullable().default(0),
 });
 
 export const groupWireSchema = z.object({
@@ -360,7 +360,7 @@ export interface RunGroupChild {
   readonly jobId: string;
   /** The one current execution behind `status`; null when several are current. */
   readonly currentJobId: string | null;
-  readonly status: RunStatus;
+  readonly status: RunStatus | null;
   /** What a running child is doing right now; null when not running. */
   readonly stage?: SandboxStage | null;
   /** Which VM `stage` describes; null when `stage` is null. */
@@ -373,27 +373,27 @@ export interface RunGroupChild {
 }
 
 export interface RunGroupProgress {
-  readonly queuedCount: number;
-  readonly runningCount: number;
+  readonly queuedCount: number | null;
+  readonly runningCount: number | null;
   /** Partition of runningCount by sandbox stage; the rest are running agents. */
-  readonly placingCount: number;
-  readonly acquiringCapacityCount: number;
-  readonly bootingCount: number;
-  readonly gradingCount: number;
+  readonly placingCount: number | null;
+  readonly acquiringCapacityCount: number | null;
+  readonly bootingCount: number | null;
+  readonly gradingCount: number | null;
   /** 428: stage counts per current execution, split by which VM is in that
    *  stage; one task can report both its agent and its grader. */
-  readonly agentPlacingCount: number;
-  readonly agentAcquiringCapacityCount: number;
-  readonly agentBootingCount: number;
-  readonly agentRunningCount: number;
-  readonly graderPlacingCount: number;
-  readonly graderAcquiringCapacityCount: number;
-  readonly graderBootingCount: number;
-  readonly graderRunningCount: number;
-  readonly terminalCount: number;
-  readonly succeededCount: number;
-  readonly failedCount: number;
-  readonly cancelledCount: number;
+  readonly agentPlacingCount: number | null;
+  readonly agentAcquiringCapacityCount: number | null;
+  readonly agentBootingCount: number | null;
+  readonly agentRunningCount: number | null;
+  readonly graderPlacingCount: number | null;
+  readonly graderAcquiringCapacityCount: number | null;
+  readonly graderBootingCount: number | null;
+  readonly graderRunningCount: number | null;
+  readonly terminalCount: number | null;
+  readonly succeededCount: number | null;
+  readonly failedCount: number | null;
+  readonly cancelledCount: number | null;
 }
 
 /** Where a run group's tasks come from: a canonical publication or a custom benchmark. */
@@ -545,14 +545,15 @@ export interface RunGroup {
 }
 
 /** False only when every slot was cancelled, no retained trial completed and no slot was retried. */
-export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children" | "summaryFacts">): boolean {
+export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children" | "summaryFacts" | "trialDataVisible">): boolean {
+  if (!group.trialDataVisible) return false;
   if (group.summaryFacts) return group.summaryFacts.hasAnalyzableSlots;
   const p = group.progress;
   // `progress` folds each task's current executions into one status (cancelled outranks succeeded),
   // so completed trials and retried slots, whose earlier attempts stay in the lineage, are read separately.
   const retried = group.children.some((child) => child.currentJobId !== null && child.currentJobId !== child.jobId);
-  return retried || (group.attempts.completeCount ?? 0) > 0 || p.cancelledCount === 0
-    || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
+  return retried || (group.attempts.completeCount ?? 0) > 0 || (p.cancelledCount ?? 0) === 0
+    || (p.succeededCount ?? 0) + (p.failedCount ?? 0) + (p.queuedCount ?? 0) + (p.runningCount ?? 0) > 0;
 }
 
 export interface RunGroupPage {
@@ -742,6 +743,9 @@ function withholdTrialData(group: RunGroup): RunGroup {
     rootErrorTrialId: null,
     children: group.children.map((child) => ({
       ...child,
+      status: null,
+      stage: null,
+      phase: null,
       error: null,
       outcomes: null,
       voidTrials: [],
@@ -756,12 +760,34 @@ function withholdTrialData(group: RunGroup): RunGroup {
       noAnswerCount: null,
       refusalCount: null,
     },
+    progress: {
+      ...group.progress,
+      queuedCount: null,
+      runningCount: null,
+      placingCount: null,
+      acquiringCapacityCount: null,
+      bootingCount: null,
+      gradingCount: null,
+      agentPlacingCount: null,
+      agentAcquiringCapacityCount: null,
+      agentBootingCount: null,
+      agentRunningCount: null,
+      graderPlacingCount: null,
+      graderAcquiringCapacityCount: null,
+      graderBootingCount: null,
+      graderRunningCount: null,
+      terminalCount: null,
+      succeededCount: null,
+      failedCount: null,
+      cancelledCount: null,
+    },
+    elapsedSeconds: null,
     leaderboardUnrecorded: [],
     retainedMetrics: null,
     costUsd: null,
     harborAggregates: [],
     ...(group.summaryFacts
-      ? { summaryFacts: { ...group.summaryFacts, hasAnalyzableSlots: false } }
+      ? { summaryFacts: { hasNonterminalChild: false, hasAnalyzableSlots: false } }
       : {}),
   };
 }
@@ -946,7 +972,7 @@ export function fromStoredSummary(summary: unknown, now: number): RunGroup | nul
   return {
     ...group,
     summaryFacts: {
-      hasNonterminalChild: has_nonterminal_child,
+      hasNonterminalChild: group.trialDataVisible && has_nonterminal_child,
       hasAnalyzableSlots: group.trialDataVisible && has_analyzable_slots,
     },
   };

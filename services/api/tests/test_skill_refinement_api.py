@@ -924,6 +924,7 @@ def evaluation_group(*, scored=1):
             "submitted_by": ADMIN,
             "created_at": datetime.now(UTC),
             "environment": "docker",
+            "trial_data_visible": True,
             "targets": [],
             "children": [],
             "elapsed_seconds": None,
