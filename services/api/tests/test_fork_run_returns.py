@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
+    Dataset,
     JobSubmission,
     ScoreRefreshQueue,
     Task,
@@ -466,7 +467,7 @@ async def _library_origin(session, storage, root, files=None) -> Task:
 
 async def _ingested_member(session, dataset: UUID, storage, root, ordinal: int) -> Task:
     """A Library task ingested from a real bundle and pinned to *dataset* at *ordinal*,
-    so POST /forks can open its stored bundle."""
+    so POST /forks can open its stored bundle; task_count follows the pins."""
     task = await _library_origin(session, storage, root)
     session.add(
         CanonicalDatasetTask(
@@ -486,6 +487,14 @@ async def _ingested_member(session, dataset: UUID, storage, root, ordinal: int) 
             app_identities=["app-ingested"],
         )
     )
+    await session.flush()
+    pins = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset)
+    )
+    declared = await session.get(Dataset, dataset)
+    declared.task_count = pins
     await session.flush()
     return task
 
@@ -1157,6 +1166,40 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
     assert logged == [
         f"dropped forks of benchmark {UUID(benchmark_id)} kept their runs"
     ]
+
+
+async def test_a_failed_check_whose_rollback_also_fails_still_saves_the_admin_edit(
+    client, session, library, monkeypatch
+) -> None:
+    """When the publication check and its rollback both raise, the admin's save still
+    answers 200, because the member edit committed before either ran."""
+    fork_id = library.fork.task_id
+    benchmark_id = await _published_with(client, library.fork)
+
+    def broken_check():
+        """The publication query failing before any return."""
+        raise RuntimeError("database read timed out")
+
+    async def broken_rollback(self):
+        """The rollback after the failed check, failing too."""
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(fork_run_returns, "public_benchmark", broken_check)
+    monkeypatch.setattr(AsyncSession, "rollback", broken_rollback)
+
+    saved = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        headers=as_user(CURATOR),
+    )
+
+    assert saved.status_code == 200, saved.text
+    left = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+        )
+    )
+    assert list(left) == []
 
 
 async def test_a_refused_drop_of_a_returned_fork_is_logged_as_still_returned(

@@ -120,10 +120,10 @@ async def return_runs(
     # Commit, then revalidate: whichever of this and an image re-import commits second
     # removes the other's stale return, so a row gone by the read below is refused.
     await session.commit()
-    # Review finding (a row kept after a failed recheck) shown invalid: differing
-    # images are refused before the insert, so a row survives with them only if an
-    # image re-import commits in between and this recheck then fails. The except path
-    # logs that state, and the fork's next return or image link rechecks it.
+    # Review finding (a row kept after a failed recheck) shown invalid: the row stays
+    # only if an image re-import commits between this return's image check and its
+    # commit, and then this recheck fails. The failure is logged with the row's state,
+    # and the fork's next image repair rechecks it; a refused return never gets here.
     await revalidate_returns(session, [fork_task_id])
     await session.commit()
     row = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
@@ -191,7 +191,14 @@ async def return_removed_forks(
         )
     except Exception:
         # The member edit has already committed, so a failed check must not fail it.
-        await session.rollback()
+        try:
+            await session.rollback()
+        except Exception:
+            logger.exception(
+                "dropped forks of benchmark %s: the rollback after its failed check "
+                "also failed",
+                benchmark_id,
+            )
         logger.exception("dropped forks of benchmark %s kept their runs", benchmark_id)
         return
     for fork_task_id in forks:
