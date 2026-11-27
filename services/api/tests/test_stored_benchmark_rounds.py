@@ -58,6 +58,7 @@ from ge_api.services.custom_benchmark_run_scores import (
 )
 from ge_api.services.dataset_leaderboard import eligible_round_trials
 from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.testing import (
     as_user,
@@ -451,23 +452,15 @@ async def test_a_task_filtered_comparison_with_no_run_list_skips_a_disjoint_run(
     await _trial(session, overlap, tasks[0], reward=1.0)
     await _trial(session, disjoint, tasks[1], reward=0.5)
     await drain_score_queue(session, rebuild=False)
-    narrow_id, legacy_id = uuid4(), uuid4()
+    narrow_id = uuid4()
     narrow = _comparison_on(tasks[0])
     narrow["group_id"] = str(narrow_id)
     narrow["name"] = "Narrow"
-    legacy = {
-        "group_id": str(legacy_id),
-        "name": "Legacy",
-        "legacy": True,
-        "task_version_from": 1,
-        "task_version_to": 1,
-        "harness_versions": {},
-        "task_versions": "combine",
-        "harnesses": "combine",
-        "harness_version_mode": "combine",
-    }
-    await _save_through_route(client, benchmark, [narrow])
-    session.add(benchmark_owner(benchmark).row(legacy_id, 1, legacy))
+    legacy = saved_groups([])[0]
+    legacy_id = legacy.group_id
+    await _save_through_route(
+        client, benchmark, [legacy.model_dump(mode="json"), narrow]
+    )
     await session.flush()
     await mark_saved_groups(session, benchmark, {narrow_id, legacy_id})
     await session.flush()
