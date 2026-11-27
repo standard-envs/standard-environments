@@ -179,8 +179,9 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         const queued = pendingInvalidation;
         pendingInvalidation = null;
         if (!queued) return;
-        // Review finding (object key parts compared by identity) shown invalid: every cacheable key a
-        // caller invalidates as a prefix holds only strings, so comparing parts by identity is exact.
+        // Review finding (object key parts compared by identity) shown invalid: only the dataset
+        // leaderboard read queues a key with an object part, no queued key extends it, and every
+        // broader key above it holds only strings.
         /** True when a narrower entry's reads are already inside a broader queued scope. */
         const covers = (broad: typeof queued.scopes[number], narrow: typeof queued.scopes[number]) =>
           broad !== narrow && broad.scope.exact !== true && narrow.scope.queryKey !== undefined &&
