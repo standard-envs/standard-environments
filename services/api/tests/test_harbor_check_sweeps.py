@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -248,3 +249,91 @@ async def test_one_benchmark_cannot_have_two_running_sweeps(
 
     with pytest.raises(IntegrityError):
         await session.flush()
+
+
+async def test_a_non_owner_cannot_check_someone_elses_published_task(
+    client, session, users
+) -> None:
+    """A published benchmark still refuses a task the presser may not run."""
+    task = Task(
+        org="ticket-154",
+        name=f"public-{uuid4().hex[:8]}",
+        version=1,
+        digest=_digest(f"public-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=users["admin"],
+        title="Published task",
+        domain="testing",
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    benchmark = CustomBenchmark(
+        owner_id=users["admin"],
+        name="Published benchmark",
+        visibility="public",
+        published_at=datetime.now(UTC),
+        published_by=users["admin"],
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add_all([task, benchmark])
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.commit()
+
+    response = await client.post(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"selection": {"mode": "all"}},
+    )
+
+    assert response.status_code == 409, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckSweep))
+        == 0
+    )
+
+
+async def test_a_task_that_already_passed_keeps_its_card(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A second press lists the passing card instead of skipping the task."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _tasks = await _benchmark(session, count=1)
+    await _admin_pick(session, users["admin"])
+    first = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+    assert first.status_code == 202, first.text
+    job = (await _jobs(session))[0]
+    job.status = RunStatus.SUCCEEDED
+    run = await session.get(HarborCheckRun, job.job_id)
+    assert run is not None
+    run.passed = True
+    run.recorded_at = datetime.now(UTC)
+    await session.commit()
+    assert (
+        await advance_harbor_check_sweep(session, api_app.state.services, job.job_id)
+        == 0
+    )
+    await session.commit()
+
+    again = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=as_user(users["admin"]),
+        json={"selection": {"mode": "all"}},
+    )
+
+    assert again.status_code == 202, again.text
+    assert again.json()["tasks"][0]["state"] == "passed"
+    assert len(await _jobs(session)) == 1

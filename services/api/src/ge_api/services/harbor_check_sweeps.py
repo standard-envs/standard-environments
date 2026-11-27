@@ -62,6 +62,8 @@ from ge_core.task_judge import task_forwards_judge
 
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _OSS_FORBIDDEN = "only an admin can run Harbor checks on a library benchmark"
+_ALREADY_PASSED = "every line already passed for this version"
+_MAY_NOT_RUN = "only the task's author or an admin may run Harbor checks"
 
 
 class HarborSweepRefused(HarborChecksRefused):
@@ -170,6 +172,10 @@ async def _custom_tasks(
     selected: set[UUID] | None,
 ) -> list[Task]:
     """The custom benchmark's member tasks in saved order."""
+    # Review finding shown invalid: this read takes no share lock. The sweep
+    # checks tasks the presser may run, and the advance is one conditional
+    # update, so an unpublish after this read cannot grant a task they cannot
+    # run (the plan's for_share=False).
     try:
         await load_launchable(
             session, principal, benchmark_id, campaign=False, for_share=False
@@ -254,9 +260,7 @@ async def _enqueue(
         return kwargs, {}
 
     if not may_run_task(_presser(sweep), task):
-        raise HarborChecksRefused(
-            "only the task's author or an admin may run Harbor checks"
-        )
+        raise HarborChecksRefused(_MAY_NOT_RUN)
     result = await enqueue_harbor_checks(
         session,
         _subject(task),
@@ -296,6 +300,22 @@ def _presser(sweep: HarborCheckSweep) -> Principal:
     """The account that pressed; publish_images stores that they were an admin."""
     role = Role.ADMIN if sweep.publish_images else Role.CONTRIBUTOR
     return Principal(user_id=sweep.pressed_by, role=role)
+
+
+async def _keep_passed(
+    session: AsyncSession, sweep: HarborCheckSweep, task_id: UUID
+) -> None:
+    """Remember a task's existing passing card so the page lists it."""
+    job_id = await session.scalar(
+        sa.select(HarborCheckRun.job_id)
+        .join(ValidityGateRun, ValidityGateRun.job_id == HarborCheckRun.job_id)
+        .where(ValidityGateRun.task_id == task_id, HarborCheckRun.passed.is_(True))
+        .limit(1)
+    )
+    if job_id is None or job_id in (sweep.job_ids or []):
+        return
+    sweep.job_ids = [*(sweep.job_ids or []), job_id]
+    await session.flush()
 
 
 def _subject(task: Task):
@@ -424,7 +444,9 @@ async def advance_harbor_check_sweep(
         except SpendRefused as exc:
             await _stop(session, sweep_id, job_id, str(exc))
             return enqueued
-        except HarborChecksRefused:
+        except HarborChecksRefused as exc:
+            if task is not None and str(exc) == _ALREADY_PASSED:
+                await _keep_passed(session, sweep, task.task_id)
             ended = job_id
             continue
         return enqueued + 1
@@ -487,6 +509,8 @@ async def start_harbor_check_sweep(
     image_liveness: Any = None,
 ) -> HarborCheckSweep:
     """Queue the first task of a new sweep, or return the one already running."""
+    if any(not may_run_task(principal, task) for task in tasks):
+        raise HarborSweepRefused(_MAY_NOT_RUN)
     running = await session.scalar(
         sa.select(HarborCheckSweep).where(
             HarborCheckSweep.source_kind == source_kind,

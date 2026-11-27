@@ -66,7 +66,7 @@ export function HarborCheckSweepControl({
     onSuccess: (next) => queryClient.setQueryData(queryKey, next),
   });
   const error = press.error ?? cancel.error;
-  const current = press.data ?? sweep.data;
+  const current = sweep.data ?? press.data;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
