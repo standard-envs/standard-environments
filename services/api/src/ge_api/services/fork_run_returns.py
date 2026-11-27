@@ -169,6 +169,7 @@ async def return_removed_forks(
     # an admin's save may return runs.
     if not principal.is_admin:
         return
+    removed = sorted(task_ids)
     # A return publishes the fork's runs, so an edit to an unpublished, archived or
     # deleting benchmark leaves them for POST /forks/{id}/return-runs.
     try:
@@ -183,7 +184,7 @@ async def return_removed_forks(
             await session.scalars(
                 sa.select(Task.task_id)
                 .where(
-                    Task.task_id == sa.any_(uuid_array(task_ids)),
+                    Task.task_id == sa.any_(uuid_array(removed)),
                     Task.forked_from_digest.is_not(None),
                 )
                 .order_by(Task.task_id)
@@ -199,7 +200,15 @@ async def return_removed_forks(
                 "also failed",
                 benchmark_id,
             )
-        logger.exception("dropped forks of benchmark %s kept their runs", benchmark_id)
+        # Review finding (drop log exceeds the entry size) shown invalid: a drop names
+        # at most one benchmark's members, which production keeps far below the logging
+        # entry limit. No cap (Code rule 12).
+        logger.exception(
+            "dropped tasks of benchmark %s kept their runs (the publication check or "
+            "fork lookup failed, so forks among them are unknown): %s",
+            benchmark_id,
+            ", ".join(str(task_id) for task_id in removed),
+        )
         return
     for fork_task_id in forks:
         try:

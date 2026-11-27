@@ -49,6 +49,7 @@ from ge_api.db.tables import (
 from ge_api.deps import get_session
 from ge_api.services import analyze_stats, fork_run_returns
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
+from ge_api.services.custom_benchmarks import archive_custom_benchmark
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.private_versions import save_private_version
@@ -98,6 +99,30 @@ async def _fork(
     session.add(fork)
     await session.flush()
     return fork
+
+
+async def _owned_task(
+    session: AsyncSession, parent: Task, *, task_id: UUID, name: str
+) -> Task:
+    """A private task the admin owns that no fork came from, with the id asked for,
+    so a test can control the order its ids take in a set."""
+    task = Task(
+        org=CURATOR,
+        name=name,
+        version=1,
+        digest=_digest(name),
+        archive_digest=_digest(f"{name}-archive"),
+        contributor_id=CURATOR,
+        title=parent.title,
+        domain=parent.domain,
+        state=ReviewState.DRAFT,
+        provenance=parent.provenance,
+    )
+    task.visibility = TaskVisibility.PRIVATE
+    task.task_id = task_id
+    session.add(task)
+    await session.flush()
+    return task
 
 
 async def _scored(session: AsyncSession, task: Task, *, seed: str) -> Trial:
@@ -902,6 +927,59 @@ async def test_a_private_benchmarks_dropped_fork_keeps_its_runs(
     assert await _counted(session, library.dataset) == []
 
 
+@pytest.mark.parametrize("closing", ["archive", "deletion"])
+async def test_a_benchmark_closed_after_the_save_keeps_the_dropped_fork_unreturned(
+    client, committed, monkeypatch, closing
+) -> None:
+    """A benchmark closed after the save and before the gate reads it keeps the fork's
+    runs unreturned; a save on a closed benchmark answers 409 before the gate runs."""
+    factory, fork = committed.factory, committed.fork
+    benchmark_id = await _published_with(client, fork)
+    real_return_removed_forks = fork_run_returns.return_removed_forks
+
+    async def close_then_return(session, principal, storage, benchmark, task_ids):
+        """Close the benchmark on its own committed session, as production does, then
+        run the real return, whose gate read now finds it closed."""
+        async with factory() as closer:
+            if closing == "archive":
+                await archive_custom_benchmark(closer, principal, benchmark)
+            else:
+                await closer.execute(
+                    sa.update(CustomBenchmark)
+                    .where(CustomBenchmark.benchmark_id == benchmark)
+                    .values(deletion_started_at=datetime.now(UTC))
+                )
+            await closer.commit()
+        await real_return_removed_forks(
+            session, principal, storage, benchmark, task_ids
+        )
+
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.return_removed_forks", close_then_return
+    )
+    saved = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [str(fork.task_id)]},
+        headers=as_user(CURATOR),
+    )
+
+    assert saved.status_code == 200, saved.text
+    async with factory() as fresh:
+        returned = list(await fresh.scalars(sa.select(TaskRunReturn.fork_task_id)))
+        counted = await _counted(fresh, committed.dataset)
+    assert returned == []
+    assert counted == []
+    # The fixture's run counts once the production return admits it, so the empty
+    # count above is not empty by construction.
+    admitted = await client.post(
+        f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert admitted.status_code == 200, admitted.text
+    async with factory() as fresh:
+        counted_after_return = await _counted(fresh, committed.dataset)
+    assert counted_after_return == [(committed.parent.task_id, 1, 0)]
+
+
 async def test_an_edited_fork_dropped_with_an_unedited_one_keeps_its_runs(
     client, session, library
 ) -> None:
@@ -1136,13 +1214,27 @@ async def test_a_partial_save_by_an_admin_returns_only_the_dropped_fork(
     assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
 
 
+# Ascending, these three are FORK_B, OWNED, FORK_A; a set of them iterates FORK_A,
+# OWNED, FORK_B, so a log that skips the sort fails the exact list.
+FORK_A_ID = UUID(int=(1 << 120) + 2)
+OWNED_ID = UUID(int=(1 << 119) + 5)
+FORK_B_ID = UUID(int=(1 << 118) + 7)
+
+
 async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
     client, session, library, monkeypatch, caplog
 ) -> None:
-    """A publication check that raises leaves the admin's saved edit at 200, the fork
-    dropped and its runs unreturned, and the log says the benchmark kept them."""
-    fork_id = library.fork.task_id
-    benchmark_id = await _published_with(client, library.fork)
+    """A publication check that raises leaves the admin's saved edit at 200, the three
+    dropped tasks unreturned, and the log says the benchmark kept their runs."""
+    parent = library.parent
+    fork_a = await _fork(
+        session, parent, seed="fork-a", name="source-fork-a", task_id=FORK_A_ID
+    )
+    owned = await _owned_task(session, parent, task_id=OWNED_ID, name="owned-task")
+    fork_b = await _fork(
+        session, parent, seed="fork-b", name="source-fork-b", task_id=FORK_B_ID
+    )
+    benchmark_id = await _published_with(client, fork_a, owned, fork_b)
 
     def broken_check():
         """The publication query failing before any return."""
@@ -1153,7 +1245,10 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
 
     saved = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
-        json={"task_ids": [], "expected_task_ids": [str(fork_id)]},
+        json={
+            "task_ids": [],
+            "expected_task_ids": [str(FORK_A_ID), str(OWNED_ID), str(FORK_B_ID)],
+        },
         headers=as_user(CURATOR),
     )
 
@@ -1171,7 +1266,10 @@ async def test_a_failing_gate_query_keeps_the_save_and_the_runs_unreturned(
         if r.name == "ge_api.services.fork_run_returns"
     ]
     assert logged == [
-        f"dropped forks of benchmark {UUID(benchmark_id)} kept their runs"
+        f"dropped tasks of benchmark {UUID(benchmark_id)} kept their runs "
+        "(the publication check or fork lookup failed, so forks among them are "
+        "unknown): "
+        f"{FORK_B_ID}, {OWNED_ID}, {FORK_A_ID}"
     ]
 
 
@@ -1238,8 +1336,9 @@ async def committed(isolated_engine, api_app) -> AsyncIterator[SimpleNamespace]:
         )
         await seed.flush()
         fork = await _fork(seed, parent)
+        await _scored(seed, fork, seed="fork-run")
         await seed.commit()
-    yield SimpleNamespace(factory=factory, fork=fork)
+    yield SimpleNamespace(factory=factory, fork=fork, dataset=dataset, parent=parent)
 
 
 async def test_a_dropped_connection_at_the_gate_still_saves_the_admin_edit(
