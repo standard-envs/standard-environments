@@ -40,6 +40,7 @@ from test_leaderboard_versions import (
     _republish,
 )
 
+from ge_api.db import background
 from ge_api.db.tables import (
     CanonicalDatasetTask,
     CompletedRound,
@@ -56,6 +57,7 @@ from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.fork_run_returns import undo_return
 from ge_api.services.harbor_dataset_curate import MANIFEST_NAME, write_manifest
+from ge_api.services.round_registry_ask import set_round_registry_starter
 from ge_api.services.score_projection import (
     QUEUE_COLUMNS,
     project_queued,
@@ -713,6 +715,62 @@ async def test_a_release_over_reused_task_rows_registers_its_round(
         )
     ).all()
     assert len(stored.member_trial_ids) == 1
+
+
+async def test_a_release_over_reused_task_rows_asks_for_the_pass_that_registers_it(
+    session,
+    users,
+    tmp_path: Path,
+) -> None:
+    """With no family queued, only the publish's own mark can ask, and since no row
+    fires, only the pass that ask starts registers the release's round."""
+    admin = users["admin"]
+    first = await validated_import(
+        write_base_fixture(tmp_path / "first"), tmp_path / "keep-first"
+    )
+    await seed_conflicting_task(session, admin, first, "bundle_digest")
+    org, _, name = first.tasks[0].record.harbor_name.partition("/")
+    older = await session.scalar(
+        sa.select(Task).where(Task.org == org, Task.name == name, Task.version == 1)
+    )
+    assert older is not None
+    older.visibility = TaskVisibility.BENCHMARK
+    job = await _run(session, older, status=RunStatus.SUCCEEDED)
+    await _score(
+        session, job, older, seed="older", config_version="1.0.0", finished_at=FINISHED
+    )
+    publisher = publisher_for_session(session, admin, storage=valid_storage())
+    assert (await publisher.publish(first)).status == "accepted"
+    assert await _sweep(session) == 1
+    # With no starter set, this commit clears the first release's ask without a pass.
+    await session.commit()
+    second = await validated_import(
+        _next_release(tmp_path / "second"), tmp_path / "keep-second"
+    )
+    passes: list[int] = []
+
+    async def registry_pass() -> None:
+        """Run the pass the registry workflow runs for an ask."""
+        passes.append(await register_completed_rounds(session))
+
+    set_round_registry_starter(registry_pass)
+    try:
+        report = await publisher.publish(second)
+        assert report.status == "accepted"
+        await session.commit()
+        await background.drain_beside()
+        await background.drain_beside()
+    finally:
+        set_round_registry_starter(None)
+    release = await dataset_id_for(session, report.dataset_identity)
+
+    registered = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CompletedRound)
+        .where(CompletedRound.dataset_id == release)
+    )
+    assert registered == 1
+    assert passes == [1]
 
 
 async def test_a_sweep_deletes_more_marks_than_one_statement_can_bind(

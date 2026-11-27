@@ -244,6 +244,7 @@ from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
     backfill_reasoning_efforts,
 )
+from ge_api.services.round_registry_ask import set_round_registry_starter
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.se_key_access import grant_se_key
@@ -5632,10 +5633,45 @@ async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None
     _asked_passes.add((kind, owner))
 
 
+#: Whether this command's commits marked a dataset for the round registry.
+_registry_asked = False
+
+
+async def _ask_registry_after_command() -> None:
+    """Hold the registry pass a marking commit asked for until the command ends."""
+    global _registry_asked
+    _registry_asked = True
+
+
+async def _run_asked_registry() -> None:
+    """Register every marked dataset once, as the workflow's pass does; a failure keeps
+    the marks for the next mark's pass or a process's start pass."""
+    global _registry_asked
+    if not _registry_asked:
+        return
+    _registry_asked = False
+    from ge_api.services.completed_rounds import register_completed_rounds
+
+    try:
+        async with get_sessionmaker()() as session:
+            await register_completed_rounds(session)
+    except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
+        # Review (pre-push, a failed CLI pass is only logged) does not hold: the rebuild
+        # passes below fail the same way, and the kept marks reach the next mark's pass
+        # or a process's start pass (`ask_marked_beside`); the warning says how.
+        # A retry here would end with the command, and a CLI has no workflow to wake.
+        logging.getLogger(__name__).warning(
+            "round registry pass failed (kept marks wait for the next mark or process"
+            " start): %s",
+            exc,
+        )
+
+
 async def _run_asked_passes() -> None:
     """Run each pass this command's commits asked for, as the worker's does; a listing's
     refresh runs last, so it reads the boards the other passes stored."""
     await drain_beside()
+    await _run_asked_registry()
     # Review (PR 07, a stamp's listing ask during these passes is dropped) does not
     # hold: a stamp asks only a listed benchmark's listing, and the commit that asked
     # its pass already put that listing here (`ask_listings_on_commit`).
@@ -5668,6 +5704,7 @@ async def _main(argv: list[str] | None = None) -> int:
         datefmt="%H:%M:%S",
     )
     set_rebuild_starter(_ask_after_command)
+    set_round_registry_starter(_ask_registry_after_command)
     try:
         if args.command == "dataset-curate":
             return _run_dataset_curate(args)
@@ -5768,6 +5805,7 @@ async def _main(argv: list[str] | None = None) -> int:
     finally:
         await _run_asked_passes()
         set_rebuild_starter(None)
+        set_round_registry_starter(None)
         await dispose_engine()
 
 

@@ -601,7 +601,6 @@ OWN_EVENT_ROWS = frozenset(
         "campaign-reconcile",
         "gateway-sync-asks",
         "image-build-progress",
-        "round-registry",
         "usage-close",
     }
 )
@@ -1144,3 +1143,12 @@ def test_no_row_re_asks_the_score_drain_on_a_timer() -> None:
 
     assert "score-drain-ask" not in rows
     assert "ask_for_score_drain" not in {row.method for row in rows.values()}
+
+
+def test_no_row_registers_completed_rounds_on_a_timer() -> None:
+    """A commit that marks a dataset asks the one registry workflow, and a lost ask's
+    marks wait for the next mark or score-worker start, so no clock registers them."""
+    rows = {row.schedule_id: row for row in _every_row()}
+
+    assert "round-registry" not in rows
+    assert "register_completed_rounds" not in {row.method for row in rows.values()}

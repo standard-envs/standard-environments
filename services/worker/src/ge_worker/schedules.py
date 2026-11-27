@@ -93,13 +93,6 @@ def housekeeping(
             Kind.OUTSIDE_SYSTEM,
             "Files landing in storage send no message; this prepares waiting reviews.",
         ),
-        Sweep(
-            "round-registry",
-            timedelta(minutes=5),
-            "register_completed_rounds",
-            Kind.OWN_EVENT,
-            "A change that can alter a round marks its datasets; this registers them.",
-        ),
         # Review: "keep parity with the removed ask rows" was shown invalid: no ask
         # notice ends this consumer's failure wait, only the one this row sends.
         Sweep(

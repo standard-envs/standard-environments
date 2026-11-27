@@ -448,3 +448,27 @@ async def test_the_catalog_search_build_is_one_workflow_per_deployment() -> None
     await control.start_catalog_search_build()
     assert calls[0]["id"] == "catalog-search-index.prod"
     assert calls[0]["task_queue"] == settings.control_task_queue
+
+
+# Review finding (round 3, routing does not isolate marks) shown invalid: marks carry no
+# deployment by design, any deployment's pass registers them under the dataset's
+# advisory lock, and main's row read every mark on every deployment too.
+async def test_the_round_registry_is_one_workflow_per_deployment() -> None:
+    """Each deployment asks its own registry workflow, on its own control queue."""
+    calls: list[dict] = []
+
+    class Recording:
+        """A Temporal client that records starts."""
+
+        async def start_workflow(self, *_args, **kwargs):  # type: ignore[no-untyped-def]
+            """Record the start."""
+            calls.append(kwargs)
+
+    for deployment in ("prod", "mine"):
+        settings = TemporalSettings().for_deployment(deployment)
+        control = TemporalDatasetWorkflowClient(settings, client=Recording())  # type: ignore[arg-type]
+        await control.start_round_registry()
+    assert [(c["id"], c["task_queue"], c["start_signal"]) for c in calls] == [
+        ("round-registry.prod", "ge-runs-control.prod", "ask"),
+        ("round-registry.mine", "ge-runs-control.mine", "ask"),
+    ]

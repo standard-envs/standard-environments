@@ -554,3 +554,53 @@ async def test_the_score_worker_runs_its_start_pass_after_its_projection(
     await asyncio.wait_for(served, 5)
 
     assert seen == [("projected", sessions), ("start pass", sessions)]
+
+
+async def test_the_score_workers_marking_commits_ask_for_a_registry_pass(
+    monkeypatch,
+) -> None:
+    """The drain and its start-up projection mark datasets, and with no reconcile row
+    their commits' asks are the only thing that registers those rounds."""
+    from ge_api.services import analyze_rebuild, round_registry_ask, score_projection
+
+    stops: list[Callable[[], None]] = []
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(
+        loop, "add_signal_handler", lambda _sig, stop: stops.append(stop)
+    )
+    client = AsyncMock()
+    # The ask reaching Temporal stops the worker, so the run ends on the ask itself.
+    client.start_workflow.side_effect = lambda *_args, **_kwargs: stops[0]()
+
+    async def project(_sessions) -> None:
+        """Commit marks as the start-up projection does; their ask stops the worker."""
+        round_registry_ask.start_round_registry()
+
+    @asynccontextmanager
+    async def worker(*_args) -> AsyncIterator[None]:
+        """No Temporal worker polls here."""
+        yield
+
+    async def nothing(*_args) -> None:
+        """No schema to check and no engine to dispose."""
+
+    async def no_owed(_sessions) -> int:
+        """No rebuild start a dead process lost."""
+        return 0
+
+    monkeypatch.setattr(score_projection, "project_queued", project)
+    monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", no_owed)
+    monkeypatch.setattr(worker_main, "get_sessionmaker", lambda _database: object())
+    monkeypatch.setattr(worker_main, "database_settings", lambda *_args: None)
+    monkeypatch.setattr(worker_main, "get_api_settings", lambda: None)
+    monkeypatch.setattr(worker_main, "assert_database_schema_current", nothing)
+    monkeypatch.setattr(worker_main, "connect_temporal", AsyncMock(return_value=client))
+    monkeypatch.setattr(worker_main, "_score_worker", worker)
+    monkeypatch.setattr(worker_main, "dispose_engine", nothing)
+
+    await asyncio.wait_for(
+        worker_main.serve_scores(WorkerSettings(), SETTINGS, "scores"), 5
+    )
+
+    asked = [call.args[0] for call in client.start_workflow.await_args_list]
+    assert asked == ["RoundRegistryWorkflow"]

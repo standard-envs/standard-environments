@@ -330,6 +330,27 @@ def _forget_gateway_cleanup(session: Session) -> None:
 
 
 @event.listens_for(Session, "after_commit")
+def _start_round_registry_after_commit(session: Session) -> None:
+    """Ask for the registry pass this transaction's marks need, once committed."""
+    from ge_api.services.round_registry_ask import REGISTRY_KEY, start_round_registry
+
+    # A released savepoint also fires after_commit: the ask waits for the outermost.
+    if session.get_nested_transaction() is None and session.info.pop(
+        REGISTRY_KEY, None
+    ):
+        start_round_registry()
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _forget_round_registry(session: Session, previous: SessionTransaction) -> None:
+    """A rolled-back savepoint drops its asks and those of savepoints inside it; the
+    outermost rollback drops all."""
+    from ge_api.services.round_registry_ask import forget_rolled_back
+
+    forget_rolled_back(session, previous)
+
+
+@event.listens_for(Session, "after_commit")
 def _start_rechecks_after_commit(session: Session) -> None:
     """Start the replacement rechecks this transaction asked for, once committed."""
     from ge_api.services.replacement_recheck import RECHECK_KEY, start_rechecks

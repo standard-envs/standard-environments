@@ -259,6 +259,7 @@ def test_each_deployment_gets_its_own_queues_and_dispatcher() -> None:
     assert prod.dispatcher_workflow_id != mine.dispatcher_workflow_id
     assert prod.catalog_search_workflow_id != mine.catalog_search_workflow_id
     assert prod.gateway_cleanup_workflow_id != mine.gateway_cleanup_workflow_id
+    assert prod.round_registry_workflow_id != mine.round_registry_workflow_id
     assert mine.control_task_queue == f"ge-runs-control.{LOCAL}"
 
 
