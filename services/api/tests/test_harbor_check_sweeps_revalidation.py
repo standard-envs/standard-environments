@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,6 +20,8 @@ from ge_api.db.tables import (
     CustomBenchmark,
     HarborCheckRun,
     HarborCheckSweep,
+    Identity,
+    IdentityDeletion,
     JobSubmission,
     Task,
     User,
@@ -301,3 +304,115 @@ async def test_deleting_queued_custom_task_stops_sweep_before_next_task(
         == "a task was removed from this custom benchmark or is no longer accessible"
     )
     assert len(await _jobs(session)) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_reason"),
+    [
+        (
+            "demote_presser",
+            "only an admin can publish benchmark images for Harbor checks",
+        ),
+        ("tombstone_payer", "the payer's account is no longer active"),
+    ],
+)
+async def test_raced_account_revocation_inside_admit_stops_sweep_without_job(
+    isolated_engine,
+    api_app,
+    monkeypatch,
+    change: str,
+    expected_reason: str,
+) -> None:
+    """Demoting the presser or tombstoning the payer inside admit inserts no job."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.harbor_check_sweeps import SweepSource
+
+    allow_only_lanes(api_app, "gcpbatch")
+    services = api_app.state.services
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    presser_id = f"admit-presser-{uuid4().hex[:8]}"
+    payer_id = f"admit-payer-{uuid4().hex[:8]}"
+    payer_sub = f"sub-{payer_id}"
+    async with factory() as seed, seed.begin():
+        seed.add_all(
+            [
+                User(user_id="dev-admin", role=Role.ADMIN, display_name="SeedAdmin"),
+                User(user_id=presser_id, role=Role.ADMIN, display_name="Presser"),
+                User(user_id=payer_id, role=Role.ADMIN, display_name="Payer"),
+            ]
+        )
+        await seed.flush()
+        seed.add(Identity(provider="workos", subject=payer_sub, user_id=payer_id))
+        await seed.flush()
+        await _admin_pick(seed, payer_id)
+        dataset_id, tasks = await _benchmark(seed, count=2)
+        await seed.flush()
+
+    async def fake_resolve_sandbox(selection, *, task, gateway=None, **_kwargs):
+        """Stub first task sandbox and commit revocation mid-admit on task two."""
+        if task.task_id == tasks[1].task_id:
+            async with factory() as writer, writer.begin():
+                if change == "demote_presser":
+                    await writer.execute(
+                        sa.update(User)
+                        .where(User.user_id == presser_id)
+                        .values(role=Role.CONTRIBUTOR)
+                    )
+                else:
+                    writer.add(
+                        IdentityDeletion(
+                            provider="workos",
+                            subject=payer_sub,
+                            event_id=f"del-{uuid4().hex}",
+                            deleted_at=datetime.now(UTC),
+                        )
+                    )
+        return selection.provider, {"project_id": "p", "region": "r"}
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox", fake_resolve_sandbox
+    )
+    principal = Principal(user_id=presser_id, role=Role.ADMIN)
+    async with factory() as s, s.begin():
+        sweep = await start_harbor_check_sweep(
+            s,
+            services,
+            principal,
+            source=SweepSource("dataset", dataset_id),
+            tasks=tasks,
+            estimated_usd=0.10,
+        )
+        sweep_id = sweep.sweep_id
+        first_job_id = sweep.current_job_id
+    assert first_job_id is not None
+
+    async with factory() as s, s.begin():
+        await record_harbor_checks(
+            s, first_job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+        )
+        moved = await advance_harbor_check_sweep(s, services, first_job_id)
+    assert moved == 0
+
+    async with factory() as verify:
+        saved = await verify.get(HarborCheckSweep, sweep_id)
+        assert saved is not None and saved.status == "stopped"
+        assert saved.stop_reason == expected_reason
+        jobs = list(await verify.scalars(sa.select(JobSubmission.job_id)))
+        assert jobs == [first_job_id]
+        second_runs = list(
+            await verify.scalars(
+                sa.select(HarborCheckRun.job_id).where(
+                    HarborCheckRun.task_id == tasks[1].task_id
+                )
+            )
+        )
+        second_gates = list(
+            await verify.scalars(
+                sa.select(ValidityGateRun.job_id).where(
+                    ValidityGateRun.task_id == tasks[1].task_id
+                )
+            )
+        )
+        assert second_runs == []
+        assert second_gates == []

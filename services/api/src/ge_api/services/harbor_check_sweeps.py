@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     HarborCheckSweep,
     JobSubmission,
     Task,
+    User,
     UserCredential,
     ValidityGateRun,
 )
@@ -60,7 +61,7 @@ from ge_api.services.harbor_checks import (
     enqueue_harbor_checks,
     own_checker_pick,
 )
-from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity import DatabasePrincipalRepository, tombstoned
 from ge_api.services.jobs import image_publish_hold
 from ge_api.services.plugin_runs import (
     PluginPick,
@@ -82,7 +83,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.models.task import TaskProvenance
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.task_judge import task_forwards_judge
@@ -297,14 +298,36 @@ async def _judged(session: AsyncSession, services: Services, task: Task) -> bool
         return False
 
 
-def _can_run_task(principal: Principal) -> sa.ColumnElement[bool]:
-    """SQL predicate matching :func:`may_run_task` for conditional admission."""
-    if principal.is_admin:
-        return sa.true()
-    return sa.or_(
-        Task.contributor_id == principal.user_id,
-        Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+def _can_run_task(sweep: HarborCheckSweep) -> sa.ColumnElement[bool]:
+    """Recheck live presser, payer, and task run rights in the admission write."""
+    presser_row = sa.orm.aliased(User)
+    payer_row = sa.orm.aliased(User)
+    requires_admin = (
+        sweep.publish_images
+        or sweep.source_kind == "dataset"
+        or sweep.submitted_by != sweep.pressed_by
     )
+    presser_conditions: list[sa.ColumnElement[bool]] = [
+        presser_row.user_id == sweep.pressed_by,
+        presser_row.is_active.is_(True),
+        ~tombstoned(presser_row.user_id),
+    ]
+    if requires_admin:
+        presser_conditions.append(presser_row.role == Role.ADMIN)
+    else:
+        presser_conditions.append(
+            sa.or_(
+                presser_row.role == Role.ADMIN,
+                Task.contributor_id == sweep.pressed_by,
+                Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+            )
+        )
+    payer_ok = sa.exists().where(
+        payer_row.user_id == sweep.submitted_by,
+        payer_row.is_active.is_(True),
+        ~tombstoned(payer_row.user_id),
+    )
+    return sa.and_(sa.exists().where(*presser_conditions), payer_ok)
 
 
 async def _enqueue(
@@ -403,9 +426,15 @@ async def _enqueue(
             catalogs=runtime.catalogs,
             judged=await _judged(session, services, task),
             job_id=job_id,
-            task_guard=_can_run_task(presser),
+            task_guard=_can_run_task(sweep),
         )
     except HarborChecksNotAllowed as exc:
+        await session.execute(
+            sa.select(User)
+            .where(User.user_id.in_((sweep.pressed_by, sweep.submitted_by)))
+            .execution_options(populate_existing=True)
+        )
+        await _active_presser(session, sweep)
         raise _SweepStop(_MAY_NOT_RUN) from exc
     if not result.created and result.job.job_id != job_id:
         raise _HarborChecksRunningElsewhere(
