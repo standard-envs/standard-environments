@@ -50,7 +50,7 @@ import json
 import logging
 import math
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -102,6 +102,7 @@ from ge_api.services.evaluation_config_lineage import (
     source_agent_quantization,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
 from ge_api.services.regrade import (
     has_provenance_decision,
@@ -1174,8 +1175,11 @@ async def _backfill_replayed_usage(
     # Review finding shown invalid: the replay runs inside `ingest_job_result`, which
     # locks the job's submission row first, so two ingests of one job never interleave
     # these trial, digest and job writes.
+    labelled: set[str] = set()
     for config, digest, efforts in digests:
-        await record_default_efforts(session, config, digest, efforts)
+        if await record_default_efforts(session, config, digest, efforts) and digest:
+            labelled.add(digest)
+    await notify_leaderboard_pages(session, configs=labelled)
     if not changed:
         return
     await session.flush()
@@ -1552,6 +1556,7 @@ async def ingest_job_result(
         trial_id = (
             _uuid(trial_result.get("id")) if isinstance(trial_result, dict) else None
         )
+        kept = set(ingestion_context.labelled)
         try:
             async with session.begin_nested():
                 if not isinstance(trial_result, dict):
@@ -1591,6 +1596,8 @@ async def ingest_job_result(
                     _judge_model_exposed=judge_model_exposed,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
+            # A refused trial's observed level rolled back with its savepoint.
+            ingestion_context.labelled = kept
             # Structural refusal is a property of this one untrusted document,
             # not a reason to roll back thousands of valid siblings.  Keep the
             # report deliberately value-free: an exception can mention a raw
@@ -1625,6 +1632,7 @@ async def ingest_job_result(
     await session.flush()
     # Store the per-provider calls direct-lane trials counted, beside gateway rows.
     await record_trial_serving_providers(session, job_id)
+    await notify_leaderboard_pages(session, configs=ingestion_context.labelled)
     return IngestSummary(
         job_id=job_id,
         n_trials=n_trials,
@@ -1669,6 +1677,8 @@ class _TrialIngestionContext:
     catalogs: ModelCatalogService | None = None
     catalog_cache: dict[str, Any] | None = None
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
+    #: Digests that gained an observed level; their pages are woken after the trials.
+    labelled: set[str] = field(default_factory=set)
 
 
 async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
@@ -2907,10 +2917,12 @@ async def ingest_trial_result(
         logger.warning(
             "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
         )
-    else:
-        await record_default_efforts(
-            session, evaluated[0], evaluated[1], evidence.reasoning_efforts
-        )
+    elif await record_default_efforts(
+        session, evaluated[0], evaluated[1], evidence.reasoning_efforts
+    ):
+        context.labelled.add(evaluated[1])
+    if _context is None:
+        await notify_leaderboard_pages(session, configs=context.labelled)
 
     # Reward dimensions need their raw identity until collision detection has
     # compared it with the scrubbed key. Passing the already-walked document

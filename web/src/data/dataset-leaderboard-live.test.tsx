@@ -11,6 +11,7 @@ import { useDatasetLeaderboard } from "./hooks";
 
 vi.mock("@/lib/benchmark-cache/client", () => ({
   setBenchmarkCache: vi.fn(),
+  /** Stand in for the saved-result cache, holding nothing between reads. */
   BenchmarkCache: class {
     epoch = 1;
     /** Bind the fake cache to its verified identity scope. */

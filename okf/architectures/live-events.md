@@ -210,17 +210,29 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   on `scores`. The two sections share one subscription on the `leaderboard` key prefix,
   because one per section made the benchmark cache wrapper invalidate twice per event and
   read each section three times. They no longer re-read on window focus (2026-11-27). The
-  page ranks the community pool only, so a viewer's own private run is never in it. A
-  contributor's display name, the completed section's analysis link and efforts recorded by
-  a backfill mark no header, so they show at the dataset's next event or on a reload.
+  page ranks the community pool only, so a viewer's own private run is never in it. Four
+  things the page reads on each request mark no header, so their writers send
+  `leaderboard:<dataset id>` themselves (`notify_leaderboard_pages` in
+  `services/live_changes.py`). The four are a contributor's display name (a profile save,
+  or a WorkOS profile that fills a missing name), the completed section's analysis link (a
+  ready report uploaded, filed or deleted on a round, even where a newer analysis stays
+  the one linked), an observed reasoning effort (job ingest, receipt replay, the backfill
+  command and the worker-start re-key) and a round id the registry inserts. A transaction
+  sends each dataset's subject once, and a repeat that changes nothing sends none. The
+  name and effort writers find their datasets in the stored rounds, by contributor or
+  configuration digest, with one lookup per write call. No index leads with either filtered
+  column and the cost is not measured (2026-11-27). A dataset whose stored rounds do not yet
+  hold that account or configuration gets no wake. A backfill run that fails part way sends
+  none either, so the levels it committed show at the dataset's next event or on a reload.
   A public job scored while its run is still going writes a held score mark on the header
   and asks no build. Its `score_refresh_queue` row is inserted and deleted in the scoring
   transaction, so an ordinary score never shows the family as updating and the page does not
-  listen on `scores` for it. No event reaches the page until the run's last job builds the
-  header, so the closest incomplete round lags mid-run. Each event goes through the cache
-  wrapper, which clears the persistent benchmark cache, refetches every active cached read
-  and tells the account's other tabs to do the same; the API recomputes the leaderboard for
-  each open viewer on every re-read.
+  listen on `scores` for it. That score alone sends the page no event, so the closest
+  incomplete round can lag until the run's end builds the header or another event for the
+  dataset makes the page re-read. Each event goes through the cache wrapper, which clears
+  the persistent benchmark cache, refetches every active cached read and tells the account's
+  other tabs to do the same; the API recomputes the leaderboard for each open viewer on
+  every re-read.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
   focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
   focus or change, because heartbeats update `last_seen_at`, which no trigger watches.
@@ -423,7 +435,7 @@ open vault, agent roster and judge catalog re-read, and other users cannot subsc
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
-| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, or a dataset's rounds header was built or deleted; `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build

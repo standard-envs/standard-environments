@@ -49,9 +49,10 @@ $$;
 def upgrade() -> None:
     """Look the header up too, and wake the owner when its header row is deleted."""
     op.execute(_built_function((*PAGE_TABLES, HEADER_TABLE)))
-    # Review finding shown invalid: `live_leaderboard_dataset_id()` comes from ancestor
-    # `20261107_live_leaderboard_pages`, so CREATE TRIGGER fails naming it on every
-    # migrated database if it is ever missing.
+    # Review findings shown invalid: `live_leaderboard_dataset_id()` comes from ancestor
+    # `20261107_live_leaderboard_pages` and the header table from ancestor
+    # `20261123_stored_dataset_rounds` (86641f090fe7), so Alembic applies both first,
+    # and CREATE TRIGGER would fail by name on every migrated database without either.
     op.execute(
         f"""CREATE TRIGGER live_leaderboard_gone AFTER DELETE ON {HEADER_TABLE[0]}
             FOR EACH ROW EXECUTE FUNCTION live_leaderboard_{HEADER_TABLE[1]}()"""

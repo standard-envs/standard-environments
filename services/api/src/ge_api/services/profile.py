@@ -9,6 +9,7 @@ from ge_api.db.tables import CustomBenchmark
 from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import PersonNameRead, ProfileWrite
 from ge_api.services.custom_benchmarks import refresh_listings
+from ge_api.services.live_changes import notify_leaderboard_pages
 
 #: A person who saved no name, as the web's `UNNAMED` reads; never their account id.
 UNNAMED = "Unnamed"
@@ -48,6 +49,7 @@ async def save_profile(
     )
     if before != name:
         await refresh_listings(session, CustomBenchmark.owner_id == user_id)
+        await notify_leaderboard_pages(session, users=[user_id])
     return await read_profile(session, user_id)
 
 

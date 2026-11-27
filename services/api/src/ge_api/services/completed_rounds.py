@@ -33,6 +33,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     round_identity_digest,
 )
+from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.round_registry_ask import request_round_registry
 from ge_api.services.run_group_membership import group_job_membership
@@ -217,6 +218,7 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
     # Review: "a re-key marks no dataset" was shown invalid: score_refresh_update
     # watches evaluation_config_digest (20261022_in_transaction_scores.py), so the
     # UPDATE below queues the family and the drain marks its datasets.
+    labelled: set[str] = set()
     for trial_id, document, digest, levels in rows.tuples():
         read += 1
         current = round_identity_digest(document)
@@ -242,8 +244,11 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
                 .values(config_digest=current)
             )
             # So did the levels its log named, which label a default-effort row.
-            if isinstance(levels, list):
-                await record_observed_efforts(session, current, levels)
+            if isinstance(levels, list) and await record_observed_efforts(
+                session, current, levels
+            ):
+                labelled.add(current)
+    await notify_leaderboard_pages(session, configs=labelled)
     await session.commit()
     return read, moved
 
@@ -292,6 +297,7 @@ async def _register_dataset(
         }
     now = await database_now(session)
     changed = 0
+    numbered = False
     seen: set[tuple[str, str, int]] = set()
     with pass_lap("apply"):
         for digest, pool, number, trial_ids, completed_at in complete.all():
@@ -299,9 +305,12 @@ async def _register_dataset(
             key = (digest, pool, number)
             seen.add(key)
             members = sorted(trial_ids)
-            changed += await _apply(
-                session, stored.get(key), dataset_id, key, members, completed_at, now
+            held = stored.get(key)
+            wrote = await _apply(
+                session, held, dataset_id, key, members, completed_at, now
             )
+            changed += wrote
+            numbered |= held is None and wrote > 0
         for key, row in stored.items():
             if key not in seen and row.incomplete_since is None:
                 row.incomplete_since = now
@@ -309,6 +318,9 @@ async def _register_dataset(
                 changed += 1
     with pass_lap("flush"):
         await session.flush()
+    if numbered:
+        # A page shows a round's Analyze button only once its id exists.
+        await notify_leaderboard_pages(session, datasets=[dataset_id])
     return changed
 
 

@@ -20,6 +20,7 @@ from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
 )
+from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
 from ge_api.services.retained_agent_metadata import _effort_scan
 from ge_api.services.trial_artifacts import (
@@ -175,6 +176,7 @@ async def backfill_reasoning_efforts(
     failed: list[UUID] = []
     done = 0
     cursor = after
+    labelled: set[str] = set()
     while limit is None or done < limit:
         take = PAGE_SIZE if limit is None else min(PAGE_SIZE, limit - done)
         query = sa.select(
@@ -204,9 +206,10 @@ async def backfill_reasoning_efforts(
             if row.retained:
                 found.append(row.trial_id)
                 if not dry_run:
-                    await record_observed_efforts(
+                    if await record_observed_efforts(
                         session, row.evaluation_config_digest, row.retained
-                    )
+                    ):
+                        labelled.add(row.evaluation_config_digest)
                     await session.commit()
                 continue
             levels = read[row.trial_id]
@@ -220,10 +223,15 @@ async def backfill_reasoning_efforts(
             else:
                 (found if levels else none_stated).append(row.trial_id)
                 if not dry_run:
-                    await _store(session, row, sorted(levels))
+                    if await _store(session, row, sorted(levels)):
+                        labelled.add(row.evaluation_config_digest)
                     await session.commit()
         done += len(rows)
         cursor = rows[-1].trial_id
+    # One wake for the whole call, after the rows' own commits; a call that fails
+    # part way sends none, so its committed levels show at a page's next read.
+    await notify_leaderboard_pages(session, configs=labelled)
+    await session.commit()
     more = await session.scalar(
         sa.select(sa.exists().where(*where, Trial.trial_id > (cursor or UUID(int=0))))
     )
@@ -238,12 +246,16 @@ async def backfill_reasoning_efforts(
     )
 
 
-async def _store(session: AsyncSession, row: Any, levels: list[str]) -> None:
-    """Put the levels under the trial's digest, when it has any, and on the trial."""
+async def _store(session: AsyncSession, row: Any, levels: list[str]) -> bool:
+    """Put the levels under the trial's digest, when it has any, and on the trial;
+    True when the digest gained a level."""
     trial = await session.get(Trial, row.trial_id)
     if trial is None:
-        return
+        return False
     # Trial row first, as ingest and receipt replay write them, so none lock oppositely.
     await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})
     if levels and row.evaluation_config_digest:
-        await record_observed_efforts(session, row.evaluation_config_digest, levels)
+        return await record_observed_efforts(
+            session, row.evaluation_config_digest, levels
+        )
+    return False

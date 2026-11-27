@@ -209,7 +209,10 @@ async def apply_workos_profile(
         User.display_name,
         sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
     )
-    result = await session.execute(
+    unnamed = await session.scalar(
+        sa.select(User.display_name.is_(None)).where(User.user_id == user_id)
+    )
+    written = await session.execute(
         sa.update(User)
         .where(
             User.user_id == user_id,
@@ -220,8 +223,15 @@ async def apply_workos_profile(
             ),
         )
         .values(first_name=first, last_name=last, display_name=display)
+        .returning(User.display_name)
     )
-    return bool(changed + cast(CursorResult[Any], result).rowcount)
+    names = written.scalars().all()
+    if unnamed and any(names):
+        # Function-local: `live_changes` imports this module through `sync_reads`.
+        from ge_api.services.live_changes import notify_leaderboard_pages
+
+        await notify_leaderboard_pages(session, users=[user_id])
+    return bool(changed + len(names))
 
 
 class DatabasePrincipalRepository:
