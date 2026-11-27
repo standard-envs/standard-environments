@@ -37,6 +37,7 @@ from ge_api.services.benchmark_builder_tools import (
     BuilderTools,
     lock_built_benchmark,
 )
+from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
@@ -609,22 +610,22 @@ async def _turn(session, storage, chat) -> BuilderTools:
     return BuilderTools(session, storage, OWNER, chat, turn)
 
 
+def _list_body(picks, **fields) -> dict:
+    """The arguments of a `show_picks` call for *picks*."""
+    return {
+        "request_id": str(uuid4()),
+        "name": "Ledger work",
+        "description": "Ledger tasks.",
+        "domain_keys": [DOMAIN],
+        "capability_keys": [CAPABILITY],
+        "picks": [{"task_id": str(task.task_id), "reason": "fits"} for task in picks],
+        **fields,
+    }
+
+
 async def _show(tools: BuilderTools, picks, **fields) -> str:
     """Store a list of *picks* and return its id."""
-    shown = await tools.call(
-        "show_picks",
-        {
-            "request_id": str(uuid4()),
-            "name": "Ledger work",
-            "description": "Ledger tasks.",
-            "domain_keys": [DOMAIN],
-            "capability_keys": [CAPABILITY],
-            "picks": [
-                {"task_id": str(task.task_id), "reason": "fits"} for task in picks
-            ],
-            **fields,
-        },
-    )
+    shown = await tools.call("show_picks", _list_body(picks, **fields))
     return shown["list_id"]
 
 
@@ -1892,12 +1893,38 @@ async def test_an_archived_benchmark_is_a_typed_refusal(
     parents = await _parents(session, bundle_storage, tmp_path, 2)
     chat = await _chat(session)
     await _built(session, bundle_storage, chat, parents[:1])
+    later = await _show(await _turn(session, bundle_storage, chat), parents)
     await archive_custom_benchmark(session, OWNER, chat.built_benchmark_id)
 
-    tools, later = await _replied(session, bundle_storage, chat, parents)
+    tools = await _turn(session, bundle_storage, chat)
     built = await tools.call("build_benchmark", {"list_id": later})
 
     assert built == {"status": "refused", "reason": "archived"}
+
+
+@pytest.mark.parametrize("reason", ["published", "archived"])
+async def test_a_list_for_a_published_or_archived_benchmark_is_refused_and_not_stored(
+    session, users, bundle_storage, tmp_path, reason
+) -> None:
+    """The refusal comes with the list, before the user is asked to confirm it."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    list_id, _ = await _built(session, bundle_storage, chat, parents[:1])
+    if reason == "published":
+        await set_published(session, CURATOR, chat.built_benchmark_id, published=True)
+    else:
+        await archive_custom_benchmark(session, OWNER, chat.built_benchmark_id)
+
+    tools = await _turn(session, bundle_storage, chat)
+    shown = await tools.call("show_picks", _list_body(parents))
+
+    assert (shown["status"], shown.get("reason")) == ("refused", reason)
+    stored = await session.execute(
+        sa.select(TaskQaProposal.proposal_id, TaskQaProposal.status).where(
+            TaskQaProposal.session_id == chat.session_id
+        )
+    )
+    assert stored.all() == [(UUID(list_id), "built")]
 
 
 def test_building_needs_the_contributor_role() -> None:
