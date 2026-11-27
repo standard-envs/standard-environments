@@ -626,6 +626,7 @@ it("uses an owner-only definition subject for public dataset groups", /** Public
 it("evicts a revoked recipient's rendered and cached model-group page", /** A private read refused after revocation removes the last rendered page. */ async () => {
   const harness = mountReaders({ viewer: VIEWER });
   await screen.findByRole("table", { name: "Ranked configurations" });
+  /** Find the Model group page queries in this reader's cache. */
   const pageQueries = () => harness.client.getQueryCache().findAll({ predicate: (query) => query.queryKey.includes("model-groups") && query.queryKey.includes("page") });
   expect(pageQueries().some((query) => query.state.data !== undefined)).toBe(true);
   const summaries = modelReads(harness, "summary");

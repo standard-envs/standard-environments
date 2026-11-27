@@ -2265,7 +2265,10 @@ it("refreshes the Model summary and page on focus for a published non-owner", /*
   vi.spyOn(BenchmarkCache.prototype, "put").mockResolvedValue(undefined);
   vi.spyOn(BenchmarkCache.prototype, "fetch").mockImplementation(/** Leave unrelated HTTP reads at their usual boundary. */ (url, signal) => fetch(url, { signal }));
   installFakeEventSource();
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  // Production providers.tsx leaves focus refetch to the cache wrapper.
+  const client = new QueryClient({
+    defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false, gcTime: 0 } },
+  });
   render(<LiveQueryProvider client={client}><BenchmarkCacheProvider>
     <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="leaderboard" />
   </BenchmarkCacheProvider></LiveQueryProvider>);
