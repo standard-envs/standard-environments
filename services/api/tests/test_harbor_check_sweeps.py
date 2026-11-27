@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -838,3 +839,96 @@ async def test_unprivileged_reader_does_not_see_payer_balance_in_stop_reason(
     assert "$0.50" not in (public_view.json()["stop_reason"] or "")
     assert "$2.00" not in (public_view.json()["stop_reason"] or "")
     assert "$0.50" in (admin_view.json()["stop_reason"] or "")
+
+
+async def test_concurrent_sweeps_over_shared_task_enqueue_one_active_check(
+    isolated_engine, api_app, monkeypatch
+) -> None:
+    """Two concurrent sweeps sharing an idle task enqueue one job and adopt it."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.services.harbor_check_sweeps import start_harbor_check_sweep
+    from ge_core.ports.identity import Principal
+
+    allow_only_lanes(api_app, "gcpbatch")
+    services = api_app.state.services
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"race-owner-{uuid4().hex[:8]}"
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Race"))
+        await seed.flush()
+        cred = await _claude(seed, owner)
+        task = Task(
+            task_id=uuid4(),
+            org="race-org",
+            name=f"shared-{uuid4().hex[:8]}",
+            version=1,
+            digest=_digest(f"race-task-{uuid4()}"),
+            archive_digest=_digest(f"race-bundle-{uuid4()}"),
+            contributor_id=owner,
+            title="Shared race task",
+            domain="testing",
+            provenance=TaskProvenance.CONTRIBUTED,
+            difficulty="medium",
+            category="coding",
+        )
+        bm1 = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Race BM 1",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        bm2 = CustomBenchmark(
+            benchmark_id=uuid4(),
+            owner_id=owner,
+            name="Race BM 2",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add_all([task, bm1, bm2])
+        await seed.flush()
+        assert cred.credential_id is not None
+
+    barrier = asyncio.Barrier(2)
+
+    async def synchronized_admit(selection, *, task, gateway=None, **_kwargs):
+        """Hold both concurrent enqueues past `_latest` so both attempt insert."""
+        await asyncio.wait_for(barrier.wait(), timeout=15.0)
+        return selection.provider, {"project_id": "p", "region": "r"}
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.resolve_sandbox", synchronized_admit
+    )
+    principal = Principal(user_id=owner, role=Role.CONTRIBUTOR)
+
+    async def press(source_id: UUID) -> UUID:
+        """Start one sweep on its own independent session."""
+        async with factory() as s:
+            sweep = await start_harbor_check_sweep(
+                s,
+                services,
+                principal,
+                source_kind="custom",
+                source_id=source_id,
+                tasks=[task],
+                estimated_usd=0.10,
+            )
+            await s.commit()
+            assert sweep.current_job_id is not None
+            return sweep.current_job_id
+
+    first_job, second_job = await asyncio.gather(
+        press(bm1.benchmark_id), press(bm2.benchmark_id)
+    )
+    assert first_job == second_job
+    async with factory() as verify:
+        jobs = list(
+            await verify.scalars(
+                sa.select(JobSubmission).where(JobSubmission.kind == GATE_KIND)
+            )
+        )
+        assert len(jobs) == 1

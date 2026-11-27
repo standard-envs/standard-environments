@@ -731,11 +731,36 @@ class HarborCheckRun(Base):
     and lint on the same machine; the card is `report` read by `line_items`."""
 
     __tablename__ = "harbor_check_runs"
+    __table_args__ = (
+        sa.Index(
+            "uq_harbor_check_runs_active_task",
+            "task_id",
+            unique=True,
+            postgresql_where=sa.text("active AND task_id IS NOT NULL"),
+        ),
+        sa.Index(
+            "uq_harbor_check_runs_active_draft",
+            "draft_revision_id",
+            unique=True,
+            postgresql_where=sa.text("active AND draft_revision_id IS NOT NULL"),
+        ),
+    )
 
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("validity_gate_runs.job_id", ondelete="CASCADE"),
         primary_key=True,
+    )
+    task_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=True
+    )
+    draft_revision_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("draft_revisions.revision_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    active: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
     )
     agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)

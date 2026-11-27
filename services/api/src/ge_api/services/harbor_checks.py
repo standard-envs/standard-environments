@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import PluginLaunch
@@ -612,63 +613,93 @@ async def enqueue_harbor_checks(
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
     # Admit last: the lane's admission may start an image publish, so every refusal
-    # (pick, key, options, judge, env, spend) comes before it.
+    # (pick, key, options, judge, env, spend) comes before it, and inside the
+    # savepoint so a concurrent conflict rollback leaves no lane hold behind.
     try:
-        environment_kwargs, hold = await admit("litellm" if through_gateway else None)
-    except JobSubmissionRefused as exc:
-        raise HarborChecksRefused(str(exc)) from exc
+        async with session.begin_nested():
+            try:
+                environment_kwargs, hold = await admit(
+                    "litellm" if through_gateway else None
+                )
+            except JobSubmissionRefused as exc:
+                raise HarborChecksRefused(str(exc)) from exc
 
-    config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
-    config[CHECKS_CONFIG_KEY]["judge_needed"] = judged
-    # The pick's owner submits and pays (the worker scopes credentials to the
-    # submitter); under Admins only another admin may press, recorded here.
-    config[CHECKS_CONFIG_KEY]["pressed_by"] = pressed_by
-    if (
-        source := source_build_environment(environment, environment_kwargs)
-    ) is not None:
-        config["environment"] = source
-    if channel is not None:
-        config["gateway_channel"] = channel.as_mapping()
-    job = JobSubmission(
-        job_id=job_id,
-        gateway_route=route,
-        credentials=[
-            JobCredential(role=role, credential_id=bound)
-            for role, bound in bindings.items()
-        ],
-        env=env_rows,
-        kind=GATE_KIND,
-        submitted_by=submitted_by,
-        status=RunStatus.PENDING,
-        environment=environment,
-        **{**sandbox_columns(environment_kwargs), "sandbox_graded_in_place": True},
-        harbor_job_config=config,
-        estimated_usd=estimated_usd,
-        **hold,
-    )
-    session.add(job)
-    await session.flush()
-    session.add(
-        ValidityGateRun(
-            job_id=job.job_id,
-            task_id=subject.task_id,
-            draft_revision_id=subject.draft_revision_id,
-            digest=subject.digest,
-            quality_credential_id=credential.credential_id,
-            rung=None,
-            oracle_authorized=True,
-        )
-    )
-    await session.flush()
-    session.add(
-        HarborCheckRun(
-            job_id=job.job_id,
-            agent=agent,
-            model=model,
-            harbor_version=HARBOR_PINNED_VERSION,
-        )
-    )
-    await session.flush()
+            config = harbor_checks_job_config(
+                subject.archive_digest, agent, model, kwargs
+            )
+            config[CHECKS_CONFIG_KEY]["judge_needed"] = judged
+            # The pick's owner submits and pays (the worker scopes credentials to the
+            # submitter); under Admins only another admin may press, recorded here.
+            config[CHECKS_CONFIG_KEY]["pressed_by"] = pressed_by
+            if (
+                source := source_build_environment(environment, environment_kwargs)
+            ) is not None:
+                config["environment"] = source
+            if channel is not None:
+                config["gateway_channel"] = channel.as_mapping()
+            job = JobSubmission(
+                job_id=job_id,
+                gateway_route=route,
+                credentials=[
+                    JobCredential(role=role, credential_id=bound)
+                    for role, bound in bindings.items()
+                ],
+                env=env_rows,
+                kind=GATE_KIND,
+                submitted_by=submitted_by,
+                status=RunStatus.PENDING,
+                environment=environment,
+                **{
+                    **sandbox_columns(environment_kwargs),
+                    "sandbox_graded_in_place": True,
+                },
+                harbor_job_config=config,
+                estimated_usd=estimated_usd,
+                **hold,
+            )
+            session.add(job)
+            await session.flush()
+            session.add(
+                ValidityGateRun(
+                    job_id=job.job_id,
+                    task_id=subject.task_id,
+                    draft_revision_id=subject.draft_revision_id,
+                    digest=subject.digest,
+                    quality_credential_id=credential.credential_id,
+                    rung=None,
+                    oracle_authorized=True,
+                )
+            )
+            await session.flush()
+            session.add(
+                HarborCheckRun(
+                    job_id=job.job_id,
+                    task_id=subject.task_id,
+                    draft_revision_id=subject.draft_revision_id,
+                    active=True,
+                    agent=agent,
+                    model=model,
+                    harbor_version=HARBOR_PINNED_VERSION,
+                )
+            )
+            await session.flush()
+    except IntegrityError as exc:
+        constraint = str(exc.orig)
+        if (
+            "uq_harbor_check_runs_active_task" not in constraint
+            and "uq_harbor_check_runs_active_draft" not in constraint
+        ):
+            raise
+        latest = await _latest(session, subject.task_id, subject.draft_revision_id)
+        if latest is not None:
+            existing_run, _, existing_job = latest
+            if existing_job.status in _ACTIVE:
+                return GateEnqueueResult(job=existing_job, created=False)
+            if existing_run.passed:
+                raise HarborChecksAlreadyPassed(
+                    "every line already passed for this version"
+                ) from exc
+        raise
     return GateEnqueueResult(job=job, created=True)
 
 
@@ -865,6 +896,7 @@ async def record_harbor_checks(
     run.report = report
     run.passed = all_passed(lines)
     run.recorded_at = datetime.now(UTC)
+    run.active = False
     if run_status is not RunStatus.CANCELLED:
         subject = await _locked_run_subject(session, gate_run)
         gate = await _gate_projection(session, subject)
