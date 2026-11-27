@@ -225,6 +225,12 @@ function needsExactRelease(row: AgentRosterEntry): boolean {
     row.modelCatalog.userListed === true && row.modelCatalog.reason === "listing_unsupported";
 }
 
+/** The version rules a picker applies to a harness: pick a release, or require one. */
+interface HarnessVersionRules {
+  readonly pickHarnessVersions?: boolean;
+  readonly requireHarnessVersion?: boolean;
+}
+
 /** An option's refusal from its verdict; the model checks need its full row,
  *  so an unpicked option defers them to the pick. */
 function harnessReason(
@@ -233,8 +239,7 @@ function harnessReason(
   targets: readonly RunTargetSelection[],
   targetRows: readonly AgentRosterEntry[],
   credentials?: readonly Credential[],
-  pickHarnessVersions = false,
-  requireHarnessVersion = false,
+  { pickHarnessVersions = false, requireHarnessVersion = false }: HarnessVersionRules = {},
 ): string | undefined {
   if (agent.name === "nop" || agent.name === "oracle") {
     // Gate probes run through the task's gate button, never as a chosen
@@ -927,8 +932,7 @@ export function AgentSelector({
           peers,
           targetRows,
           credentials,
-          pickHarnessVersions,
-          requireHarnessVersion,
+          { pickHarnessVersions, requireHarnessVersion },
         ),
       })),
     [agents, rows, peers, targetRows, credentials, pickHarnessVersions, requireHarnessVersion],
@@ -1130,8 +1134,7 @@ export function AgentSelector({
       others,
       roster,
       credentials,
-      pickHarnessVersions,
-      requireHarnessVersion,
+      { pickHarnessVersions, requireHarnessVersion },
     );
     if (reason) {
       setPendingHarness("");
