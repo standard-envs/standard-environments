@@ -619,6 +619,8 @@ async def _two_pinned_families_queued(
         [task, *_] = await _first_alpha_tasks(session, dataset_id)
         task.org, task.name = org, name
         # The publisher writes a member's harbor_name as its task's org/name.
+        # Review finding shown invalid (2026-11-27): the membership trigger requires
+        # ordinals 0..n-1, so the first task by ordinal is the member at ordinal 0.
         member = await session.get(CanonicalDatasetTask, (dataset_id, 0))
         assert member is not None
         member.harbor_name = f"{org}/{name}"
