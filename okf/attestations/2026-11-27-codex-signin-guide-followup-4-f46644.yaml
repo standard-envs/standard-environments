@@ -5,3 +5,10 @@
   status: pass
   method: "reread against code"
   details: "Reread the seed-media paragraph against test_published_guides_serve_every_checked_in_media_file: it now expects mimetypes.MimeTypes().guess_type(name) for each SEED_MEDIA file, not SEED_MEDIA_TYPES, and picks the video or image route from that; checked the built-in table matches all six SEED_MEDIA_TYPES suffixes on Python 3.13.12."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/codex-signin-guide-followup-4"
+  at: "2026-11-27T23:38:47.454944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread against code"
+  details: "scripts/run_touched_tests.py gained only a review-finding comment above the test_docs_seed.py guard row; searched the note for guard rows and 'no test surface' (lines 328-329), which already state a guard row selects its test but leaves the path on that line; the rest of the note was not reread."
