@@ -29,6 +29,8 @@ from test_fork_update_catchup import _push
 from test_fork_updates_edge_cases import _image
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     JobSubmission,
     ScoreRefreshQueue,
     Task,
@@ -36,7 +38,7 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
 )
-from ge_api.services import analyze_stats
+from ge_api.services import analyze_stats, fork_run_returns
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.fork_run_returns import revalidate_returns
@@ -63,6 +65,7 @@ async def _fork(
     version: int = 1,
     digest: str | None = None,
     name: str | None = None,
+    task_id: UUID | None = None,
 ) -> Task:
     """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
     with the parent's digest as lineage and the parent's provenance."""
@@ -80,6 +83,8 @@ async def _fork(
         forked_from_digest=parent.digest,
     )
     fork.visibility = TaskVisibility.PRIVATE
+    if task_id is not None:
+        fork.task_id = task_id
     session.add(fork)
     await session.flush()
     return fork
@@ -762,3 +767,134 @@ async def test_a_submitter_keeps_seeing_their_own_run_once_returned(
         headers=as_user(READER),
     )
     assert [row["job_id"] for row in page.json()["items"]] == [str(job.job_id)]
+
+
+async def _drop_members(
+    client, session, owner: str, *members: Task, published: bool = True
+) -> list[UUID]:
+    """Save an empty member list over *owner*'s benchmark of *members* through the
+    members route; the forks returned afterwards. Only a published one can return."""
+    benchmark = CustomBenchmark(
+        owner_id=owner,
+        name="Holds forks",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+        visibility="public" if published else "private",
+        published_at=datetime.now(UTC) if published else None,
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=ordinal,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+        for ordinal, task in enumerate(members)
+    )
+    await session.commit()
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        json={
+            "task_ids": [],
+            "expected_task_ids": [str(task.task_id) for task in members],
+        },
+        headers=as_user(owner),
+    )
+    assert dropped.status_code == 200, dropped.text
+    left = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    assert list(left) == []
+    return list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
+
+
+async def test_an_admin_dropping_an_unedited_fork_returns_its_runs(
+    client, session, library
+) -> None:
+    """An admin's removal of an unedited fork counts its runs on its Library parent,
+    as the return button does."""
+    returned = await _drop_members(client, session, CURATOR, library.fork)
+
+    assert returned == [library.fork.task_id]
+    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+
+
+async def test_a_private_benchmarks_dropped_fork_keeps_its_runs(
+    client, session, library
+) -> None:
+    """A return publishes the fork and its runs, so an admin's edit on a private
+    benchmark returns nothing; that admin asks on the fork's own return route."""
+    returned = await _drop_members(
+        client, session, CURATOR, library.fork, published=False
+    )
+
+    assert returned == []
+    assert await _counted(session, library.dataset) == []
+
+
+async def test_an_edited_fork_dropped_with_an_unedited_one_keeps_its_runs(
+    client, session, library
+) -> None:
+    """The edited fork keeps its runs, the unedited one beside it returns, and the
+    saved edit still answers 200."""
+    edited = await _fork(session, library.parent, seed="edited", version=2)
+
+    returned = await _drop_members(client, session, CURATOR, library.fork, edited)
+
+    assert returned == [library.fork.task_id]
+    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+
+
+async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
+    client, session, library, monkeypatch
+) -> None:
+    """A return that errors keeps that fork's runs, the saved edit still answers 200,
+    and the other dropped fork returns."""
+    # Forks return in task id order: the broken one, with the lowest id, goes first.
+    broken = await _fork(
+        session, library.parent, seed="broken", version=2, task_id=UUID(int=1)
+    )
+    assert broken.task_id < library.fork.task_id
+    real = fork_run_returns.unedited_forks
+
+    async def flaky(session, principal, storage, task_ids):
+        """The storage read timing out for the broken fork alone."""
+        if broken.task_id in task_ids:
+            raise TimeoutError("storage read timed out")
+        return await real(session, principal, storage, task_ids)
+
+    monkeypatch.setattr(fork_run_returns, "unedited_forks", flaky)
+
+    returned = await _drop_members(client, session, CURATOR, library.fork, broken)
+
+    assert returned == [library.fork.task_id]
+
+
+async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
+    client, session, library, monkeypatch, caplog
+) -> None:
+    """A failure after the return row commits leaves the fork returned, and the log
+    says so; the saved edit still answers 200."""
+
+    async def failing(session, task_ids):
+        """The image recheck's database read timing out."""
+        raise TimeoutError("database read timed out")
+
+    monkeypatch.setattr(fork_run_returns, "revalidate_returns", failing)
+    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+
+    returned = await _drop_members(client, session, CURATOR, library.fork)
+
+    assert returned == [library.fork.task_id]
+    logged = [
+        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+    ]
+    assert logged == [
+        f"dropped fork {library.fork.task_id} stays returned after an error; "
+        "its next return or re-import rechecks its images"
+    ]
