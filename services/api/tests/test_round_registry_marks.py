@@ -41,6 +41,7 @@ from test_leaderboard_versions import (
 )
 
 from ge_api.db.tables import (
+    CanonicalDatasetTask,
     CompletedRound,
     JobSubmission,
     RoundRegistryMark,
@@ -617,6 +618,10 @@ async def _two_pinned_families_queued(
     for dataset_id, org, name in pins:
         [task, *_] = await _first_alpha_tasks(session, dataset_id)
         task.org, task.name = org, name
+        # The publisher writes a member's harbor_name as its task's org/name.
+        member = await session.get(CanonicalDatasetTask, (dataset_id, 0))
+        assert member is not None
+        member.harbor_name = f"{org}/{name}"
     await session.flush()
     await _membership_checked(session)
     await _sweep(session)
