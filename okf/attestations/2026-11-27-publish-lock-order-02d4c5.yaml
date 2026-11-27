@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/publish-lock-order"
+  at: "2026-11-27T17:38:04.380007Z"
+  kind: reread
+  status: pass
+  method: "Read the publish bullet of the board-mark sources against settle_publication, project_before_locks(defer=True), the drain's deferred campaign step and lock_order's stage list, and the new lock-order publish test. The scope of this reread is that bullet."
+  details: "A publish marks the dataset's boards before it follows projected jobs onto campaigns."
