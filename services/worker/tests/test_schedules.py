@@ -252,7 +252,7 @@ async def test_poll_interval_does_not_change_the_reconcile_tick(
         )
 
     configs = await _configs(temporal.client, "reconcile.prod")
-    assert [c["tick_seconds"] for c in configs] == [30]
+    assert [c["tick_seconds"] for c in configs] == [30, 30, 30]
     handle = temporal.client.get_workflow_handle("reconcile.prod")
     assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 

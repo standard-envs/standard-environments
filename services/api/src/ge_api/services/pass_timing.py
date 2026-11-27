@@ -65,7 +65,7 @@ RoundCount = Literal["datasets", "rounds"]
 RoundStep = Literal["datasets", "lock", "rounds", "stored", "apply", "flush", "commit"]
 #: The remote-lane reconcile's counts and steps, in its line's order.
 LaneCount = Literal[
-    "lanes", "active", "known", "live", "listed", "due", "held", "woken"
+    "lanes", "active", "known", "live", "listed", "due", "deleted", "held", "woken"
 ]
 LaneStep = Literal[
     "publish",
@@ -76,6 +76,7 @@ LaneStep = Literal[
     "batch_marks",
     "cloud_run",
     "refinements",
+    "deleted",
     "held",
     "wake",
 ]

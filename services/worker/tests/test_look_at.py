@@ -873,7 +873,10 @@ async def test_deleted_row_notice_ends_exact_workflow(sessions, monkeypatch) -> 
             held_heads=AsyncMock(return_value=[]),
         )
         await JobActivities(
-            service, env.client, TemporalSettings(), host_queue=None
+            service,
+            env.client,
+            TemporalSettings(control_task_queue=CONTROL_QUEUE),
+            host_queue=None,
         ).housekeeping("reconcile_remote_lanes")
         await asyncio.wait_for(handle.result(), 5)
 
