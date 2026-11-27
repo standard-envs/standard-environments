@@ -979,12 +979,67 @@ async def store_runs(
         ),
         written,
     )
-    rewritten = _bound(row["job_id"] for row in written)
-    for table, added in ((RunListKey, keys), (RunListPart, parts)):
-        await session.execute(sa.delete(table).where(table.job_id == rewritten))
-        if added:
-            await session.execute(sa.insert(table), added)
+    await _store_changed(session, [row["job_id"] for row in written], keys, parts)
     return len(written)
+
+
+async def _store_changed(
+    session: AsyncSession,
+    job_ids: list[UUID],
+    keys: list[dict[str, Any]],
+    parts: list[dict[str, Any]],
+) -> None:
+    """Store *keys* and *parts* as the rows of *job_ids*, writing only the rows that
+    differ, so a row that does not change keeps its version and Zero sees no write."""
+    rewritten = _bound(job_ids)
+    held = set(
+        (
+            await session.execute(
+                sa.select(RunListKey.job_id, RunListKey.key).where(
+                    RunListKey.job_id == rewritten
+                )
+            )
+        ).tuples()
+    )
+    want = {(key["job_id"], key["key"]) for key in keys}
+    if held - want:
+        await session.execute(
+            sa.delete(RunListKey).where(
+                sa.tuple_(RunListKey.job_id, RunListKey.key).in_(sorted(held - want))
+            )
+        )
+    if want - held:
+        await session.execute(
+            sa.insert(RunListKey),
+            [{"job_id": job_id, "key": key} for job_id, key in sorted(want - held)],
+        )
+    named = (RunListPart.job_id, RunListPart.part, RunListPart.key)
+    stored = {
+        (job_id, part, key): body
+        for job_id, part, key, body in await session.execute(
+            sa.select(*named, RunListPart.body).where(RunListPart.job_id == rewritten)
+        )
+    }
+    bodies = {(part["job_id"], part["part"], part["key"]): part for part in parts}
+    if gone := set(stored) - set(bodies):
+        await session.execute(
+            sa.delete(RunListPart).where(sa.tuple_(*named).in_(sorted(gone)))
+        )
+    # Bodies are `model_dump(mode="json")` values, so an unchanged body read back from
+    # JSONB compares equal to the new one.
+    moved = [
+        part
+        for name, part in bodies.items()
+        if name not in stored or stored[name] != part["body"]
+    ]
+    if moved:
+        statement = insert(RunListPart)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=list(named), set_={"body": statement.excluded.body}
+            ),
+            moved,
+        )
 
 
 async def _answer(

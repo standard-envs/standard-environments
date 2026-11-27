@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T00:27:59.778186Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored run rows section (run_list_rows, run_list_keys, run_list_parts and the consumer paragraph) against store_runs and _store_changed in services/run_list_rows.py and the three new witness tests. The rest of the note was not reread."
+  details: "A rewrite now writes only the key and part rows that differ instead of deleting and reinserting all of them."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T00:28:00.739416Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for run_list_keys, run_list_parts, store_runs, Stored run rows and reinsert; its one mention (the consumer paragraph) describes the loop, start ask and backoff, which this change leaves alone. The rest was not reread."
+  details: "Named because run-submission.md's Stored run rows now says a rewrite writes only rows that differ."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T00:28:01.709930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for run_list_keys, run_list_parts, store_runs, Stored run rows, reinsert, run_list and stored run; none describes how the stored run consumer writes keys or parts. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now says a rewrite writes only rows that differ."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T00:28:01.709930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for run_list_keys, run_list_parts, store_runs, Stored run rows, reinsert, run_list and stored run; none describes how the stored run consumer writes keys or parts. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now says a rewrite writes only rows that differ."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T00:28:01.709930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for run_list_keys, run_list_parts, store_runs, Stored run rows, reinsert, run_list and stored run; none describes how the stored run consumer writes keys or parts. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now says a rewrite writes only rows that differ."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-run-keys-diff-write"
+  at: "2026-11-27T00:28:01.709930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for run_list_keys, run_list_parts, store_runs, Stored run rows, reinsert, run_list and stored run; none describes how the stored run consumer writes keys or parts. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now says a rewrite writes only rows that differ."
