@@ -33,10 +33,15 @@ vi.mock("./client", () => ({
       this.epoch = fake.epoch;
       return false;
     }
+    /** Wait when a witness holds this pass; the hold is consumed once. */
+    async hold() {
+      const held = fake.waiter;
+      fake.waiter = null;
+      if (held) await held;
+    }
     /** Adopt the other tab's generation, waiting when a witness holds the pass. */
     async synchronize() {
-      const held = fake.waiter;
-      if (held) await held;
+      await this.hold();
       this.epoch = fake.epoch;
     }
     /** Read a persisted fixture. */
@@ -49,6 +54,7 @@ vi.mock("./client", () => ({
     }
     /** Drop stored fixtures and advance the generation. */
     async clear() {
+      await this.hold();
       fake.entries.clear();
       this.epoch = ++fake.epoch;
     }
@@ -58,22 +64,26 @@ vi.mock("./client", () => ({
 }));
 
 const calls = new Map<string, number>();
+/** Per tab, so a witness can count the tab that sent an event. */
+const byTab = new Map<string, number>();
+let mounts = 0;
 
-/** One counted cacheable read. */
-function Read({ queryKey, name }: { queryKey: readonly unknown[]; name: string }) {
+/** One counted cacheable read, counted for its tab as well as in total. */
+function Read({ queryKey, name, tab }: { queryKey: readonly unknown[]; name: string; tab: string }) {
   const result = useBenchmarkQuery({
     queryKey,
     queryFn: async () => {
       calls.set(name, (calls.get(name) ?? 0) + 1);
+      byTab.set(`${tab}:${name}`, (byTab.get(`${tab}:${name}`) ?? 0) + 1);
       return `data-${name}`;
     },
   });
-  return <p>{`${name}:${result.data ?? "loading"}`}</p>;
+  return <p>{`${tab}:${name}:${result.data ?? "loading"}`}</p>;
 }
 
 /** The page: every read above. */
-function Page() {
-  return <>{READS.map((read) => <Read key={read.name} queryKey={read.key} name={read.name} />)}</>;
+function Page({ tab }: { tab: string }) {
+  return <>{READS.map((read) => <Read key={read.name} queryKey={read.key} name={read.name} tab={tab} />)}</>;
 }
 
 /** Two tabs sharing one BroadcastChannel, as the browser pairs them. */
@@ -109,26 +119,33 @@ function mountEmpty() {
 
 /** Mount the provider over a client of its own. */
 function mount() {
+  const tab = `tab${++mounts}`;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rendered = render(
     <QueryClientProvider client={client}>
       <IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}>
-        <BenchmarkCacheProvider><Page /></BenchmarkCacheProvider>
+        <BenchmarkCacheProvider><Page tab={tab} /></BenchmarkCacheProvider>
       </IdentityProvider>
     </QueryClientProvider>,
   );
-  return { client, ...rendered };
+  return { client, tab, ...rendered };
 }
 
-/** Wait for every read to land once, then forget those calls. */
-async function settled(): Promise<void> {
-  await screen.findByText("dataset:data-dataset");
+/** Wait for one tab's page to show every read — restored or fetched — then forget the counts. */
+async function settled(tab: string): Promise<void> {
+  for (const read of READS) await screen.findByText(`${tab}:${read.name}:data-${read.name}`);
   calls.clear();
+  byTab.clear();
 }
 
-/** How many times one read ran. */
+/** How many times one read ran, in every tab. */
 function ran(name: string): number {
   return calls.get(name) ?? 0;
+}
+
+/** How many times one read ran in one tab. */
+function ranIn(tab: string, name: string): number {
+  return byTab.get(`${tab}:${name}`) ?? 0;
 }
 
 beforeEach(() => {
@@ -136,6 +153,8 @@ beforeEach(() => {
   fake.epoch = 1;
   fake.waiter = null;
   calls.clear();
+  byTab.clear();
+  mounts = 0;
   Tabs.open = [];
   vi.stubGlobal("Worker", class {});
   vi.stubGlobal("BroadcastChannel", Tabs);
@@ -149,8 +168,9 @@ afterEach(() => {
 });
 
 it("a live event naming one read refetches only that read", async () => {
-  const { client } = mount();
-  await settled();
+  const tab = mount();
+  const { client } = tab;
+  await settled(tab.tab);
 
   await act(async () => { await client.invalidateQueries({ queryKey: LEADERBOARD, exact: true }); });
 
@@ -160,8 +180,9 @@ it("a live event naming one read refetches only that read", async () => {
 });
 
 it("two scoped events during one pass refetch both reads and nothing else", async () => {
-  const { client } = mount();
-  await settled();
+  const tab = mount();
+  const { client } = tab;
+  await settled(tab.tab);
   let release = () => {};
   fake.waiter = new Promise<void>((done) => { release = done; });
 
@@ -177,9 +198,9 @@ it("two scoped events during one pass refetch both reads and nothing else", asyn
 it("a scoped local invalidation makes the other tab refetch only that read", async () => {
   // Tab A holds every read; tab B mounts the same page, and a keyed local pass reaches it.
   const tabA = mount();
-  await settled();
-  mount();
-  await settled();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
   calls.clear();
 
   await act(async () => { await tabA.client.invalidateQueries({ queryKey: DATASET, exact: true }); });
@@ -193,8 +214,8 @@ it("a tab holding no matching read still broadcasts the key the other tab holds"
   // Tab A is another page: it holds none of the three reads this test counts.
   const tabA = mountEmpty();
   await screen.findByText("empty");
-  mount();
-  await settled();
+  const tabB = mount();
+  await settled(tabB.tab);
   calls.clear();
 
   await act(async () => { await tabA.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true }); });
@@ -205,8 +226,9 @@ it("a tab holding no matching read still broadcasts the key the other tab holds"
 });
 
 it("a predicate invalidation still refetches every cacheable read", async () => {
-  const { client } = mount();
-  await settled();
+  const tab = mount();
+  const { client } = tab;
+  await settled(tab.tab);
 
   await act(async () => {
     await client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
@@ -215,4 +237,47 @@ it("a predicate invalidation still refetches every cacheable read", async () => 
   expect(ran("detail")).toBe(1);
   expect(ran("leaderboard")).toBe(1);
   expect(ran("dataset")).toBe(1);
+});
+
+it("a remote key queued behind a local one leaves the sender at one refetch", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+  // Tab A holds a pass and queues its own local scope behind it; tab B's local key then reaches
+  // tab A as a remote entry, so the queue holds a local and a remote one.
+  const held = tabA.client.invalidateQueries({ queryKey: DETAIL, exact: true });
+  const localScope = tabA.client.invalidateQueries({ queryKey: DATASET, exact: true });
+  const sender = tabB.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
+  await act(async () => { release(); await Promise.allSettled([held, localScope, sender]); });
+  await waitFor(() => expect(ranIn(tabB.tab, "leaderboard")).toBeGreaterThanOrEqual(1));
+
+  // Tab B ran its own pass once; the queued remote entry must stay remote, so no second refetch.
+  expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS queued remote key: the sender ran its read once").toBe(1);
+});
+
+it("a remote whole request after a local key still broadcasts that key", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let release = () => {};
+  fake.waiter = new Promise<void>((done) => { release = done; });
+  // Tab A holds a pass, so its own local LEADERBOARD request queues behind it.
+  const held = tabA.client.invalidateQueries({ queryKey: DETAIL, exact: true });
+  const localKey = tabA.client.invalidateQueries({ queryKey: LEADERBOARD, exact: true });
+  // Tab B's whole pass reaches tab A as a remote whole request, which lands last.
+  const whole = tabB.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  await act(async () => { release(); await Promise.allSettled([held, localKey, whole]); });
+  await waitFor(() => expect(ranIn(tabB.tab, "leaderboard")).toBeGreaterThanOrEqual(1));
+
+  // Tab B ran its own whole pass once; the queued local key in tab A must broadcast, so tab B
+  // refetches that key a second time. Without the broadcast it stays at one and keeps a stale read.
+  expect(ranIn(tabB.tab, "leaderboard"), "RED-WITNESS queued local key behind whole: the keyed read refetched again").toBe(2);
 });

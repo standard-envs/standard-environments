@@ -77,8 +77,9 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
     let restoreInvalidation = () => {};
     let channel: BroadcastChannel | undefined;
     let invalidating = false;
-    /** A pass that arrived mid-pass: whole requests and the scopes they named, never a lost key. */
-    let pendingInvalidation: { local: boolean; whole: boolean; scopes: InvalidationScope[] } | null = null;
+    /** A pass that arrived mid-pass: the whole request, and each named scope with its own
+     *  direction, so a remote one is never replayed as a local rebroadcast. */
+    let pendingInvalidation: { whole: { local: boolean } | null; scopes: { scope: InvalidationScope; local: boolean }[] } | null = null;
     const generations = new Map<string, number>();
     /** Disable a failed persistence client while leaving authenticated in-memory queries usable. */
     const disableCache = () => {
@@ -121,13 +122,18 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         if (!alive || identityBlocked) return;
         const keyed = keyedScope(filters);
         if (invalidating) {
-          const held = pendingInvalidation ?? { local: false, whole: false, scopes: [] };
-          const same = keyed !== undefined && held.scopes.some((scope) =>
-            JSON.stringify(scope) === JSON.stringify(keyed));
+          const held = pendingInvalidation ?? { whole: null, scopes: [] };
+          if (keyed === undefined) {
+            // One whole pass covers every scope; a local request still has to broadcast.
+            pendingInvalidation = { whole: { local: !remote || (held.whole?.local ?? false) }, scopes: held.scopes };
+            return;
+          }
+          const at = held.scopes.findIndex((entry) => JSON.stringify(entry.scope) === JSON.stringify(keyed));
           pendingInvalidation = {
-            local: held.local || !remote,
-            whole: held.whole || keyed === undefined,
-            scopes: keyed === undefined || same ? held.scopes : [...held.scopes, keyed],
+            whole: held.whole,
+            scopes: at < 0
+              ? [...held.scopes, { scope: keyed, local: !remote }]
+              : held.scopes.map((entry, index) => (index === at ? { ...entry, local: entry.local || !remote } : entry)),
           };
           return;
         }
@@ -154,23 +160,30 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         } finally {
           invalidating = false;
         }
+        // Review finding (thrown refetch drops the queue) shown invalid: cancelQueries and
+        // invalidateQueries without throwOnError swallow refetch errors, so nothing here rejects.
         const queued = pendingInvalidation;
         pendingInvalidation = null;
         if (!queued) return;
         // A queued whole pass already refetches every cacheable read, so replaying a
         // scope it covers would refetch that read twice.
         if (queued.whole) {
-          await invalidate(!queued.local);
+          // A local scope can queue behind a whole request, or the whole can arrive last; the
+          // whole pass broadcasts when either is local, since it covers that scope anyway.
+          const local = queued.whole.local || queued.scopes.some((entry) => entry.local);
+          await invalidate(!local);
           return;
         }
-        for (const queuedScope of queued.scopes) {
+        for (const entry of queued.scopes) {
           // A broader queued scope already refetches this one's reads, so replaying both
           // would refetch an overlapping read twice.
           const covered = queued.scopes.some((other) =>
-            other !== queuedScope && other.exact !== true && queuedScope.queryKey !== undefined &&
-            other.queryKey !== undefined && other.queryKey.length < queuedScope.queryKey.length &&
-            other.queryKey.every((part, index) => queuedScope.queryKey![index] === part));
-          if (!covered) await invalidate(!queued.local, queuedScope);
+            other !== entry && other.scope.exact !== true && entry.scope.queryKey !== undefined &&
+            other.scope.queryKey !== undefined &&
+            other.scope.queryKey.length < entry.scope.queryKey.length &&
+            other.scope.queryKey.every((part, index) => entry.scope.queryKey![index] === part));
+          // Each entry keeps the direction it arrived with: a remote one never rebroadcasts.
+          if (!covered) await invalidate(!entry.local, entry.scope);
         }
       };
       /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
