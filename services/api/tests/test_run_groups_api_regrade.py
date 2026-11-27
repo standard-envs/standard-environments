@@ -19,6 +19,7 @@ from run_groups_api_support import (
     _request_with_retry,
     _retry_policy,
     create_run_group_attempt_replacement,
+    schedule_automatic_run_group_retries,
 )
 
 import ge_api.services.jobs as job_service
@@ -41,6 +42,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import (
     _operator_retry_request_digest,
+    automatic_retry_due,
 )
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
@@ -68,15 +70,28 @@ async def stored_bundle(session, users, bundle_storage, tmp_path) -> str:
 
 
 async def _group(
-    client, session, *, count: int, key: str, n_attempts: int = 1, archive: str = ""
+    client,
+    session,
+    *,
+    count: int,
+    key: str,
+    n_attempts: int = 1,
+    archive: str = "",
+    retries: int = 0,
 ):
-    """Launch a Docker run group and return its id, its tasks and its jobs in order.
-    With *archive*, each task's stored bundle is that real one."""
+    """Launch a Docker run group and return its id, its tasks and its jobs in order;
+    *archive* is each task's real stored bundle, *retries* its retry policy's count."""
     dataset_id, tasks = await _benchmark(session, count=count)
     for task in tasks:
         task.archive_digest = archive or task.archive_digest
     await session.flush()
-    request = _request(dataset_id, tasks, key=key)
+    request = (
+        _request_with_retry(
+            dataset_id, tasks, key=key, max_retries=retries, spend_ceiling="10"
+        )
+        if retries
+        else _request(dataset_id, tasks, key=key)
+    )
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = n_attempts
@@ -2480,6 +2495,92 @@ async def test_regrade_grades_a_fixed_version_on_its_slot_without_a_new_run(
     assert on_fix.cancel_requested_at is not None
 
 
+def _on_batch(job: JobSubmission, monkeypatch) -> None:
+    """Move *job* to the gcpbatch lane as its terminal ingest leaves it, and admit
+    any version there on the source's machine."""
+    job.environment = "gcpbatch"
+    job.output_dir = None
+    job.retained_output_ref = f"cas:sha256:{'a' * 64}:{job.job_id}"
+    job.sandbox_project_id = "ge-sandbox"
+    job.sandbox_region = "us-central1"
+    job.sandbox_machine_type = "e2-standard-4"
+    job.sandbox_disk_gib = 50
+
+    async def resolve(selection, *, task, **_kwargs):
+        """The gcpbatch admission of *task* on the machine the selection names."""
+        return "gcpbatch", {
+            "project_id": selection.project_id,
+            "region": selection.region,
+            "machine_type": selection.machine_type,
+            "disk_gb": selection.disk_gb,
+        }
+
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
+
+
+@pytest.mark.parametrize("lane", ["docker", "gcpbatch"])
+async def test_an_automatic_retry_of_a_fixed_version_regrade_grades_that_version(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch, lane
+) -> None:
+    """A slot's regrade on a fixed version that fails at grading retries that regrade,
+    on that version, trial and lane, never the slot's old version or its agent run."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key=f"regrade-retry-fix-{lane}",
+        archive=stored_bundle,
+        retries=2,
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    if lane == "gcpbatch":
+        _on_batch(jobs[0], monkeypatch)
+    fixed = _next_version(session, tasks[0], f"regrade-retry-fix-{lane}")
+    await session.flush()
+    pressed = await _regrade(client, group_id, f"regrade-retry-fix-{lane}-1")
+    assert pressed.status_code == 202, pressed.text
+    regrade = await session.get(
+        JobSubmission, UUID(pressed.json()["replacement_job_ids"][0])
+    )
+    assert regrade is not None and regrade.task_id == fixed.task_id
+    assert regrade.environment == lane
+    _fail(regrade, stage="grader", reason="grader_capacity_unavailable")
+    regrade.failure_retryable = True  # a registry reason the scheduler retries
+
+    await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=10,
+        source_job_ids=[regrade.job_id],
+        storage=bundle_storage,
+    )
+
+    retry = await session.scalar(
+        sa.select(JobSubmission)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        )
+        .where(RunGroupAttemptExecution.predecessor_job_id == regrade.job_id)
+    )
+    assert retry is not None
+    assert (retry.task_id, retry.retry_of_trial_id) == (fixed.task_id, trial.trial_id)
+    assert (retry.environment, retry.grading_purpose) == (
+        regrade.environment,
+        regrade.grading_purpose,
+    )
+    assert retry.source_evidence_digest == regrade.source_evidence_digest
+    assert retry.source_agent_job_id == jobs[0].job_id
+    assert retry.retained_output_ref == regrade.retained_output_ref
+    assert (retry.sandbox_machine_type, retry.sandbox_disk_gib) == (
+        regrade.sandbox_machine_type,
+        regrade.sandbox_disk_gib,
+    )
+    for key in ("tasks", "source_jobs", "agents", "n_attempts"):
+        assert retry.harbor_job_config.get(key) == regrade.harbor_job_config.get(key)
+
+
 async def test_a_slot_whose_trial_a_regrade_graded_is_no_longer_failed(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
@@ -3006,3 +3107,54 @@ async def test_a_source_only_regrade_ingest_reads_its_source_count_once(
             sa.select(TrialReward.status).where(TrialReward.trial_id == graded.trial_id)
         )
     ) == {"scored"}
+
+
+async def test_a_failed_task_page_regrade_hands_its_slot_to_the_retry_decision(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A slot a task-page regrade held when its run failed is decided when that regrade
+    fails, since the regrade's finish names it, not at the next reconcile."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="held-slot", archive=stored_bundle, retries=2
+    )
+    _fail(jobs[0], stage="grader", reason="grader_capacity_unavailable")
+    jobs[0].failure_retryable = True
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+
+    async def due() -> bool | None:
+        """Whether the slot's failed run awaits its automatic decision now."""
+        return await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    JobSubmission.job_id == jobs[0].job_id, automatic_retry_due()
+                )
+            )
+        )
+
+    assert await due()
+    queued = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert queued.status_code == 202, queued.text
+    regrade = await session.get_one(JobSubmission, UUID(queued.json()["job_id"]))
+    assert not await due(), "the queued regrade does not hold the slot"
+    _fail(regrade, stage="grader", reason="grader_capacity_unavailable")
+    await session.flush()
+    assert await due()
+
+    released = await schedule_automatic_run_group_retries(
+        session,
+        now=datetime.now(UTC),
+        limit=10,
+        source_job_ids=[regrade.job_id],
+        storage=bundle_storage,
+    )
+
+    decision = await session.scalar(
+        sa.select(RunGroupAttemptExecution.automatic_retry_decision)
+        .where(RunGroupAttemptExecution.job_id == jobs[0].job_id)
+        .execution_options(populate_existing=True)
+    )
+    assert released.evaluated == 1, "the released slot waited for the reconcile"
+    assert decision is not None

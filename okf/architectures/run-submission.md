@@ -1470,7 +1470,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   trial's grade, so `authoritative_trial` fails). It leaves the operator candidates, so
   Regrade and Retry failed skip it. It also leaves the retry state's failed and pending
   counts, so the runs table's "not retried" count leaves it out. A trial-page regrade of a slot's trial holds it the same
-  way. The version's own regrade reasons, Harbor's task.toml rule and recorded
+  way. The automatic scheduler leaves a held slot undecided (`automatic_retry_due`). A
+  regrade's worker `finish` names the regrade to the scheduler however it ended, and the
+  scheduler adds the current job of each slot whose trial it graded
+  (`_slots_regrades_held`), so a regrade that ended unscored hands its slot to the retry
+  decision at once instead of leaving it to the reconcile. The version's own regrade reasons, Harbor's task.toml rule and recorded
   verdicts, are read on the lineage root's record, as the press reads them. The press
   reads the task.toml of every version the owner can see (`regrade_task_choices`). The
   preview reads only the version the slot would grade, and only when the slot's own run

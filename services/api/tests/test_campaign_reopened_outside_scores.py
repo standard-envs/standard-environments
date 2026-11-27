@@ -3,6 +3,7 @@
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_campaign_carried_follow import _members
 from test_campaign_cells import _cells, _finish, _grading, _land
@@ -15,7 +16,13 @@ from test_campaigns_custom_api import _community, _push_fix, _start
 from test_private_round_completion_api import _standard_url
 from test_round_completion_api import OTHER, _own_api_key, _score
 
-from ge_api.db.tables import CustomBenchmark, JobSubmission, Trial
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    Trial,
+)
 from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
@@ -154,3 +161,76 @@ async def test_a_moved_carried_tile_still_refuses_its_wrong_round_regrade(
         reopened.job_id,
         reopened.reward,
     ) == ("open", None, None, None), "the moved tile adopted the refused regrade"
+
+
+async def _slot_regrade(
+    session, job: JobSubmission, trial: Trial, task_id: UUID
+) -> JobSubmission:
+    """The group Regrade of *trial* on *task_id* as the press records it: a grading
+    job on that version, made the slot's current execution under the slot's task."""
+    regrade = await _grading(session, job, trial)
+    regrade.task_id = task_id
+    slot, attempt, group_id, slot_task = (
+        await session.execute(
+            sa.select(
+                RunGroupAttemptExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number,
+                RunGroupAttemptExecution.group_id,
+                RunGroupAttemptExecution.task_id,
+            ).where(RunGroupAttemptExecution.job_id == job.job_id)
+        )
+    ).one()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot,
+            group_id=group_id,
+            task_id=slot_task,
+            attempt_number=attempt + 1,
+            job_id=regrade.job_id,
+            predecessor_attempt_number=attempt,
+            predecessor_job_id=job.job_id,
+        )
+    )
+    await session.flush()
+    await session.execute(
+        sa.update(RunGroupAttemptCurrentExecution)
+        .where(RunGroupAttemptCurrentExecution.slot_id == slot)
+        .values(attempt_number=attempt + 1, job_id=regrade.job_id)
+    )
+    await session.commit()
+    return regrade
+
+
+async def test_a_slot_regrade_on_a_moved_tiles_fix_fills_it_at_its_score(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A returned tile moved onto a pushed fix takes the joiner's Regrade of its kept
+    output on that fix in the regrade's own score commit, before anyone claims it."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=2)
+    started = await _start(client, benchmark_id, run, last=0)
+    held, _ = await _cells(session, started["campaign_id"])
+    job = await session.get_one(JobSubmission, held.job_id)
+    failed = await _land(
+        session,
+        job,
+        RunStatus.FAILED,
+        reward=None,
+        exception="GraderTransportError",
+    )
+    returned, _ = await _cells(session, started["campaign_id"])
+    assert (returned.task_id, returned.state) == (tasks[0], "open")
+    fixed = await _push_fix(client, session, tmp_path, tasks[0])
+    moved, _ = await _cells(session, started["campaign_id"])
+    assert (moved.task_id, moved.state) == (fixed, "open")
+
+    regrade = await _slot_regrade(session, job, failed, fixed)
+    graded = await _land(session, regrade, reward=0.75)
+    await _score_kept(session, graded.trial_id)
+
+    filled, _ = await _cells(session, started["campaign_id"])
+    assert (filled.task_id, filled.state, filled.trial_id, filled.reward) == (
+        fixed,
+        "finished",
+        graded.trial_id,
+        0.75,
+    ), "the regrade's score commit left the moved tile open"

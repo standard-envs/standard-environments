@@ -2106,8 +2106,8 @@ async def _calculated_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
-    # Execution FKs pin each job to its slot's task version, including migrated rows.
-    # External cross-version regrades are not registered here or in slot history.
+    # An execution keeps its slot's task_id though its regrade may grade a newer
+    # version, so these reads join trials by job_id; trial-page regrades are not here.
     lineage_jobs = (
         sa.select(
             RunGroupAttemptExecution.group_id,

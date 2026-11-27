@@ -56,6 +56,7 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
         root_id=root.trial_id,
         source_id=None,
         provenance=None,
+        slot_id=uuid4(),
     )
     many = 32_768
     regrades = [
@@ -67,6 +68,7 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
             root_id=uuid4(),
             source_id=None,
             provenance=None,
+            slot_id=uuid4(),
         )
         for _ in range(many)
     ]
@@ -80,6 +82,7 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
             root_id=None,
             source_id=uuid4(),
             provenance=provenance,
+            slot_id=uuid4(),
         )
         for provenance in proven
     ]
@@ -89,9 +92,8 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
     assert set(evidence.root_trials) == {root.trial_id}
     assert set(evidence.sources) == {jobs[0].job_id}
     assert evidence.active == {root.trial_id}
-    # Only the stored version is one its owner can see.
-    assert len(evidence.hidden) == 2 * many
-    assert (USER, tasks[0].task_id) not in evidence.hidden
+    # Only the stored version is one its owner may run.
+    assert set(evidence.chosen) == {(USER, tasks[0].task_id)}
 
 
 async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
@@ -269,8 +271,8 @@ async def test_regrade_evidence_counts_each_records_job_once(
         source_id=None,
         provenance=None,
     )
-    slot = failed(trial=root, task=tasks[0], root_id=root.trial_id)
-    plain = failed(trial=own, task=tasks[1], root_id=None)
+    slot = failed(trial=root, task=tasks[0], root_id=root.trial_id, slot_id=uuid4())
+    plain = failed(trial=own, task=tasks[1], root_id=None, slot_id=uuid4())
     statements: list[str] = []
     connection = (await session.connection()).sync_connection
 

@@ -471,6 +471,9 @@ def version_admission(
         """*task*'s sandbox kwargs on *selection*, and any publish hold it starts."""
         # Any user's regrade may start a publish, as any retry may: a publish only
         # records an org's images or builds them from its catalog.
+        # Review (a gke source fails this validation) stands: run groups launch only on
+        # registered lanes, and production holds no gke job (read-only, 2026-11-27), so
+        # no slot or trial a regrade admits names a lane `SandboxSelection` refuses.
         try:
             _, kwargs = await resolve_sandbox(
                 SandboxSelection.model_validate(selection),

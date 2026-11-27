@@ -462,6 +462,9 @@ async def settled_failed_or_void_tasks(
         sa.not_(sa.func.coalesce(_cancel_stopped_clause(group), sa.false())),
         ~_regrade_holds_slot(),
         # Regrade grades a slot it takes on the newest version, so no agent reruns it.
+        # Review (a campaign's moved tile goes unclaimed) stands: the regrade's score
+        # commit fills the open tile (test_campaign_reopened_outside_scores.py), and the
+        # tile was open to any joiner from the failure that returned it, before a press.
         sa.not_(
             RunGroupAttemptCurrentExecution.slot_id
             == sa.any_(uuid_array(await _slots_regrade_takes(session, group)))
@@ -1013,6 +1016,10 @@ async def _regrade_candidates(
 async def _slots_regrade_takes(session: AsyncSession, group: RunGroup) -> list[UUID]:
     """The failed slots whose kept trial a Regrade press grades on the newest version,
     read without task.toml; Use latest version leaves these to it."""
+    # Review (an unscored newer-version regrade never reaches Use latest version)
+    # stands: Regrade's count still offers the slot, `regradable_trial` (issue 1870)
+    # regrades a not-scored trial as the trial page does, since a new agent run on the
+    # same grader would not score either; Retry failed still reruns it.
     found = await _regrade_candidates(
         session, group, group.submitted_by, _slot_trial(regradable_trial)
     )
@@ -2505,6 +2512,58 @@ def _build_frozen_grading_replacement(
     )
 
 
+def _build_version_regrade_retry(
+    source: JobSubmission,
+    credentials: Sequence[tuple[CredentialRole, UUID]],
+    sandbox_images: Sequence[JobSandboxImage] | None = None,
+    publish_hold: Mapping[str, Any] | None = None,
+    provenance: dict[str, Any] | None = None,
+) -> JobSubmission:
+    """*source*, a regrade of another version than its slot's, again: the same version,
+    trial, evidence and admitted machine, on any lane; the agent never runs."""
+    judge_credential_id = next(
+        (cid for role, cid in credentials if role is CredentialRole.JUDGE), None
+    )
+    images = _images_or_copy(source, sandbox_images)
+    return JobSubmission(
+        job_id=uuid4(),
+        kind=source.kind,
+        submitted_by=source.submitted_by,
+        task_id=source.task_id,
+        deployment=source.deployment,
+        status=RunStatus.PENDING,
+        retry_of_trial_id=source.retry_of_trial_id,
+        grading_purpose=source.grading_purpose,
+        source_agent_job_id=source.source_agent_job_id,
+        source_agent_provenance=provenance,
+        source_evidence_digest=source.source_evidence_digest,
+        environment=source.environment,
+        sandbox_project_id=source.sandbox_project_id,
+        sandbox_region=source.sandbox_region,
+        sandbox_machine_type=source.sandbox_machine_type,
+        sandbox_provisioning_model=source.sandbox_provisioning_model,
+        sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
+        harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
+        retained_output_ref=source.retained_output_ref,
+        estimated_usd=source.estimated_usd,
+        max_attempts=source.max_attempts,
+        credential_source=source.credential_source,
+        env=[JobEnv(name=row.name, value=row.value) for row in source.env],
+        credentials=(
+            [
+                JobCredential(
+                    role=CredentialRole.JUDGE, credential_id=judge_credential_id
+                )
+            ]
+            if judge_credential_id is not None
+            else []
+        ),
+        sandbox_images=images,
+        **replacement_hold(images, publish_hold),
+    )
+
+
 _REPLACEMENT_SOURCE_LOADS = (
     selectinload(JobSubmission.env),
     selectinload(JobSubmission.credentials),
@@ -2939,8 +2998,18 @@ async def _create_run_group_attempt_replacement(
     cas_regrade = _is_grading_replacement(source.harbor_job_config)
     # A Docker regrade keeps its agents and names a trial, so no rerun may clone it.
     local_regrade = source.retry_of_trial_id is not None and not cas_regrade
-    if regrade is None and (
-        local_regrade or (operator_request_id is not None and cas_regrade)
+    # The scheduler retries a regrade of a newer version than the slot's as that same
+    # regrade, since the slot's version and agent run would grade the old one (review).
+    version_regrade = (
+        regrade is None
+        and operator_request_id is None
+        and source.retry_of_trial_id is not None
+        and source.task_id != slot.task_id
+    )
+    if (
+        regrade is None
+        and not version_regrade
+        and (local_regrade or (operator_request_id is not None and cas_regrade))
     ):
         # An operator's retry reruns the agent; a grading-only job has none to clone.
         source, source_attempt_number = await _agent_run_source(session, slot, source)
@@ -2989,8 +3058,9 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current logical attempt already has a retry request")
     # The automatic scheduler regrades a grader-stage failure and an operator's Retry
     # reruns it; an operator's Regrade grades the run's trial, or its retained output.
-    grader_regrade = _is_grader_regrade(source) and (
-        operator_request_id is None or regrade is not None
+    grader_regrade = version_regrade or (
+        _is_grader_regrade(source)
+        and (operator_request_id is None or regrade is not None)
     )
     if grader_regrade and regrade is None and source.retry_of_trial_id is not None:
         root_trial = await session.get(Trial, source.retry_of_trial_id)
@@ -3100,7 +3170,11 @@ async def _create_run_group_attempt_replacement(
             assert refusal is not None
             raise RunGroupRefused(refusal)
         replacement = (
-            _build_frozen_grading_replacement(
+            _build_version_regrade_retry(
+                source, credentials, images, publish_hold=hold, provenance=provenance
+            )
+            if version_regrade
+            else _build_frozen_grading_replacement(
                 source,
                 slot,
                 credentials,
@@ -3810,6 +3884,37 @@ async def _set_lock_timeout(session: AsyncSession, value: str) -> str:
     return str(replaced)
 
 
+async def _slots_regrades_held(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> list[UUID]:
+    """The current jobs of slots whose trial a regrade in *job_ids* grades, so the
+    regrade's finish decides the slot its hold no longer covers."""
+    regrade = aliased(JobSubmission)
+    kept = aliased(Trial)
+    return list(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .distinct()
+            .join(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+            )
+            .join(
+                kept,
+                sa.or_(
+                    kept.job_id == JobSubmission.job_id,
+                    kept.trial_id == JobSubmission.retry_of_trial_id,
+                ),
+            )
+            .join(regrade, regrade.retry_of_trial_id == kept.trial_id)
+            .where(
+                regrade.job_id == sa.any_(uuid_array(job_ids)),
+                regrade.replaces_grade,
+            )
+        )
+    )
+
+
 async def schedule_automatic_run_group_retries(
     session: AsyncSession,
     *,
@@ -3825,6 +3930,11 @@ async def schedule_automatic_run_group_retries(
     Named `source_job_ids` wait for locks that a batch over all due sources skips."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
+    if source_job_ids is not None:
+        source_job_ids = [
+            *source_job_ids,
+            *await _slots_regrades_held(session, source_job_ids),
+        ]
     named = source_job_ids is not None
     scope: list[sa.ColumnElement[bool]] = (
         [JobSubmission.job_id == sa.any_(uuid_array(source_job_ids))]

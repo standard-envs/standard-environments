@@ -1,5 +1,5 @@
 """A slot's regrade may grade a newer version of its task, so an execution's job need
-not run the slot's own version. Revision ID: b4d81f3c6e27. Revises: 9d947f4c332d."""
+not run the slot's own version. Revision ID: b4d81f3c6e27. Revises: e63b5d8c41a9."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "b4d81f3c6e27"
-down_revision: str | None = "9d947f4c332d"
+down_revision: str | None = "e63b5d8c41a9"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
