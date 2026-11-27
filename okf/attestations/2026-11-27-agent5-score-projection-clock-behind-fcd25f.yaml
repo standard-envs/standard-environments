@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent5-score-projection-clock-behind"
+  at: "2026-11-27T22:13:08.805669Z"
+  kind: reread
+  status: pass
+  method: "Read the public listing fingerprint and source-only drain section against public_benchmarks._fingerprints, refresh_listing and the new clock-behind listing witness; the rest of the note was not re-read."
+  details: "Document the public run witness for tied outcomes after a backward database-clock step."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent5-score-projection-clock-behind"
+  at: "2026-11-27T22:13:17.214025Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named dependent note for clock, projected_at, fingerprint, and source-only; did not read the notes in full. The change only adds evidence for the existing public listing rule."
+  details: "Dependency-only review of the clock-behind public listing witness."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent5-score-projection-clock-behind"
+  at: "2026-11-27T22:13:17.214025Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named dependent note for clock, projected_at, fingerprint, and source-only; did not read the notes in full. The change only adds evidence for the existing public listing rule."
+  details: "Dependency-only review of the clock-behind public listing witness."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent5-score-projection-clock-behind"
+  at: "2026-11-27T22:13:17.214025Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named dependent note for clock, projected_at, fingerprint, and source-only; did not read the notes in full. The change only adds evidence for the existing public listing rule."
+  details: "Dependency-only review of the clock-behind public listing witness."

@@ -41,6 +41,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
+    Job,
     JobSubmission,
     PublicBenchmark,
     PublicBenchmarkPart,
@@ -983,6 +984,29 @@ async def _dispatch_listing_after_drain(session, listing, monkeypatch, *, requir
     return benchmark_asked, listing_asked
 
 
+def _spy_dispatched_listing(session, monkeypatch):
+    """Record the dispatched listing pass and chunks while running the real rebuild."""
+    sessions = worker_sessions(session)
+    built = []
+    started = []
+    build = public_benchmarks._run_chunk
+
+    async def record_chunk(current, members):
+        """Record which run chunks the listing pass rebuilds."""
+        built.append([member.task.task_id for member in members])
+        return await build(current, members)
+
+    async def start(kind, owner, run_finished):
+        """Execute the listing pass the commit dispatches."""
+        started.append((kind, owner))
+        if kind == LISTING:
+            await refresh_listed(sessions, owner)
+
+    monkeypatch.setattr(public_benchmarks, "_run_chunk", record_chunk)
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    return sessions, built, started
+
+
 async def test_zero_cost_authority_backfill_reaches_the_public_run(
     session, users, tmp_path, monkeypatch
 ):
@@ -1184,24 +1208,7 @@ async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
     before = await _parts(session, listing)
     trial_id = trial.trial_id
     expected = await compute_family(session, tasks[0].org, tasks[0].name)
-    sessions = worker_sessions(session)
-    built = []
-    started = []
-    build = public_benchmarks._run_chunk
-
-    async def record_chunk(current, members):
-        """Record the chunks the actual listing pass builds."""
-        built.append([member.task.task_id for member in members])
-        return await build(current, members)
-
-    async def start(kind, owner, run_finished):
-        """Execute the listing pass the commit dispatches."""
-        started.append((kind, owner))
-        if kind == LISTING:
-            await refresh_listed(sessions, owner)
-
-    monkeypatch.setattr(public_benchmarks, "_run_chunk", record_chunk)
-    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    sessions, built, started = _spy_dispatched_listing(session, monkeypatch)
     async with sessions() as writer, writer.begin():
         changed = await writer.get(Trial, trial_id)
         assert changed is not None
@@ -1216,6 +1223,104 @@ async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
     after = await _parts(session, listing)
     assert (LISTING, listing.benchmark_id) in started
     assert before["runs:0"]["runs"][0]["reasoning"] == "high"
+    assert after["runs:0"]["runs"][0]["reasoning"] == "medium"
+    assert after["runs:1"] == before["runs:1"]
+    assert built == [[tasks[0].task_id]]
+
+
+# Review finding (test-file size) shown invalid: no repository rule caps file length;
+# these adjacent listing tests share their fixtures and dispatch helper.
+async def test_source_only_evidence_reaches_listing_after_database_clock_moves_back(
+    session, users, monkeypatch
+):
+    """A clock-behind score drain still refreshes the public run's evidence."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, _, tasks, _ = await _listed(session)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
+    )
+    assert trial is not None
+    await patch_payload(
+        session,
+        trial,
+        {"agent_info": {"name": "codex"}, RETAINED_REASONING_EFFORTS_KEY: ["high"]},
+    )
+    sibling = Trial(
+        trial_id=uuid4(),
+        job_id=trial.job_id,
+        trial_name=f"trial-{uuid4().hex[:8]}",
+        started_at=trial.started_at,
+        finished_at=trial.finished_at,
+        task_id=trial.task_id,
+        task_name=trial.task_name,
+        task_digest=trial.task_digest,
+        agent_name=trial.agent_name,
+        model_name=trial.model_name,
+        model_provider=trial.model_provider,
+        evaluation_config=trial.evaluation_config,
+        evaluation_config_digest=trial.evaluation_config_digest,
+        submitted_by=trial.submitted_by,
+        credential_source=trial.credential_source,
+        harbor_payload=dict(trial.harbor_payload),
+    )
+    reward = await session.get(TrialReward, (trial.trial_id, "reward"))
+    job = await session.get(Job, trial.job_id)
+    assert reward is not None and job is not None
+    session.add(sibling)
+    session.add(
+        TrialReward(
+            trial_id=sibling.trial_id,
+            dimension="reward",
+            value=reward.value,
+            status=reward.status,
+        )
+    )
+    job.n_total_trials = 2
+    job.n_completed_trials = 2
+    await session.flush()
+    await _refresh(session, listing)
+    trial_ids = [trial.trial_id, sibling.trial_id]
+    # A backward database clock step leaves the tied transaction timestamps ahead.
+    future = await session.scalar(
+        sa.select(sa.func.clock_timestamp() + sa.text("interval '1 day'"))
+    )
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id.in_(trial_ids))
+        .values(projected_at=future)
+    )
+    stored_times = list(
+        await session.scalars(
+            sa.select(TrialOutcome.projected_at).where(
+                TrialOutcome.trial_id.in_(trial_ids)
+            )
+        )
+    )
+    assert len(stored_times) == 2 and set(stored_times) == {future}
+    assert future is not None and future > await session.scalar(
+        sa.select(sa.func.clock_timestamp())
+    )
+    await refresh_listing(session, listing)
+    discard_rebuild_frame(session.sync_session)
+    await drain_beside()
+    before = await _parts(session, listing)
+    assert before["runs:0"]["runs"][0]["reasoning"] == "high"
+    expected = await compute_family(session, tasks[0].org, tasks[0].name)
+    sessions, built, started = _spy_dispatched_listing(session, monkeypatch)
+    async with sessions() as writer, writer.begin():
+        for trial_id in trial_ids:
+            changed = await writer.get(Trial, trial_id)
+            assert changed is not None
+            await patch_payload(
+                writer, changed, {RETAINED_REASONING_EFFORTS_KEY: ["medium"]}
+            )
+        await writer.flush()
+        assert (
+            await compute_family(writer, tasks[0].org, tasks[0].name)
+        ).outcomes == expected.outcomes
+    await drain_beside()
+    after = await _parts(session, listing)
+    assert (LISTING, listing.benchmark_id) in started
     assert after["runs:0"]["runs"][0]["reasoning"] == "medium"
     assert after["runs:1"] == before["runs:1"]
     assert built == [[tasks[0].task_id]]
