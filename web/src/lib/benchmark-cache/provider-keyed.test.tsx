@@ -525,3 +525,36 @@ it("a remote whole pass with no local key queued keeps stored reads", async () =
   expect(ranIn(tabA.tab, "dataset"), "RED-WITNESS adopt path: the queued whole pass re-read this tab").toBe(1);
   expect((await fresh.get(key))?.value, "RED-WITNESS adopt path: a stored read the drain did not name survived it").toBe("kept");
 });
+
+it("a whole local invalidation queued during a held pass clears and announces", async () => {
+  const tabA = mount();
+  await settled(tabA.tab);
+  const tabB = mount();
+  await settled(tabB.tab);
+  calls.clear();
+
+  let releaseAdopt = () => {};
+  fake.waiter = new Promise<void>((done) => { releaseAdopt = done; });
+  // Tab B's keyed pass lets its clear through, then reaches tab A as a remote adopt that clears
+  // nothing — a held local pass would wipe the fixture and hide whether the drain cleared.
+  fake.letThrough = 1;
+  const opening = tabB.client.invalidateQueries({ queryKey: DETAIL, exact: true });
+  await waitFor(() => expect(fake.waiter, "tab A adopted tab B's pass and is suspended in it").toBeNull());
+  // Predicate-only, so the held pass parks a whole request that the drain then runs.
+  const queued = tabA.client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "custom-benchmarks" });
+  // A read this tab never mounts, stored in the generation the suspended pass adopted.
+  const key = hashKey(UNMOUNTED);
+  fake.entries.set(key, { key, value: "kept", updatedAt: Date.now(), epoch: fake.epoch });
+
+  await act(async () => { releaseAdopt(); await Promise.allSettled([opening, queued]); });
+
+  // `queued` resolves as soon as the request is parked, so the drain needs its own wait: the peer's
+  // read is what shows the drain ran at all, and only then does the store say whether it cleared.
+  await waitFor(() => expect(ranIn(tabB.tab, "dataset"), "RED-WITNESS whole local: the queued pass announced the whole invalidation").toBe(1));
+  const fresh = new (fake.Cache as new (scope: string) => {
+    open(): Promise<boolean>;
+    get(key: string): Promise<CacheEntry | undefined>;
+  })(JSON.stringify(["owner", "contributor", false]));
+  await fresh.open();
+  expect(await fresh.get(key), "RED-WITNESS whole local: the queued pass cleared the stored generation").toBeUndefined();
+});
