@@ -252,6 +252,8 @@ function harnessReason(
     }
     return agent.reason;
   }
+  // A card already picked is refused at Start by the launcher's campaignVersionRefusal
+  // (benchmark-run-launcher.tsx), so only the option list needs this check.
   if (requireHarnessVersion && agent.releasePinnable === false) {
     return "no pinnable CLI release";
   }
