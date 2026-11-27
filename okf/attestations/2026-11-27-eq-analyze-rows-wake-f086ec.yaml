@@ -10,3 +10,39 @@
   kind: reread
   status: pass
   method: "Read the definition and stored-page completion producers against the active Analyze Model rows query, its existing audience helper, and the serial reread gate. Updated the Building and Model rows sections for both events."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:27.266355Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides and seed guide test notes against the added Analyze guidance, manifest-loaded JSON, and existing loader tests."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:28.584822Z"
+  kind: reread
+  status: pass
+  method: "Read the Model setup selection and stored page routing against useModelGroupSummary and the shared audience helper. The Analyze change re-reads its separate Model page key over existing live events."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:29.843318Z"
+  kind: reread
+  status: pass
+  method: "Read the custom setup and public or personal dataset Model sections against the exported subject helper and its new Analyze caller. The setup selection and access checks still apply to the same Model page endpoint."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:29.843318Z"
+  kind: reread
+  status: pass
+  method: "Read the custom setup and public or personal dataset Model sections against the exported subject helper and its new Analyze caller. The setup selection and access checks still apply to the same Model page endpoint."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:31.061187Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the analyze-board dependency and Model round conversion references. This patch changes the client rows wake, and the campaign build and conversion sections were not reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:32.188647Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the live-events dependency and seed guide references. The Analyze rows subscription is outside guide publication, whose sections were not reread."
