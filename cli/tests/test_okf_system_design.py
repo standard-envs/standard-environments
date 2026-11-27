@@ -296,6 +296,8 @@ def _label_collisions(
         box = (left, base - size, left + width, base + size / 4)
         halo = number(classes, "stroke-width") / 2 if classes[0] == "lbl" else 0.0
         # A label is exempt only from the arrow it names; source order does not say.
+        # Review finding shown invalid: a label moved onto or tagged for another arrow
+        # still touches the arrow it does not name, so `_label_collisions` flags it.
         own = attrs.get("data-arrow", "") if classes[0] == "lbl" else None
         marks.append((text, halo, box, own))
     assert edges and marks
@@ -322,10 +324,11 @@ def test_okf_system_design_map_keeps_labels_clear_of_other_arrows() -> None:
 
 
 def test_okf_label_exemption_follows_the_named_arrow_not_the_source_order() -> None:
-    """An unrelated arrow drawn between a label and its own arrow still collides with
-    the label, and a label that names no drawn arrow is refused."""
+    """An unrelated arrow drawn after a label's own arrow and before the label still
+    collides with the label, and a label that names no drawn arrow is refused."""
     css = {".edge": "stroke-width: 2", ".lbl": "font-size: 12px; stroke-width: 0"}
-    # Arrow `a` is clear of the label; arrow `b` crosses it and is drawn just before it.
+    # Arrow `a` is clear of the label; arrow `b` crosses the label and is drawn after
+    # `a` and before the label.
     arrows = (
         '<path class="edge" data-arrow="a" d="M0 0 H100"/>'
         '<path class="edge" data-arrow="b" d="M0 60 H200"/>'
