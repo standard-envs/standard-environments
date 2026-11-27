@@ -60,6 +60,7 @@ from ge_api.services.dataset_leaderboard import eligible_round_trials
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.testing import (
+    as_user,
     drain_score_queue,
     statement_log,
     worker_sessions,
@@ -278,12 +279,13 @@ async def _legacy_board(session, benchmark) -> UUID:
     return board_id
 
 
-def _covers(comparison_id: UUID, name: str, run_id: UUID) -> dict:
-    """A saved comparison whose definition covers one run and no other."""
+def _covers(comparison_id: UUID, name: str, run_id: UUID, task_id: UUID) -> dict:
+    """A saved comparison over one task, covering one run and no other."""
     return {
         "group_id": str(comparison_id),
         "name": name,
         "legacy": False,
+        "task_ids": [str(task_id)],
         "run_group_ids": [str(run_id)],
         "task_version_from": 1,
         "task_version_to": 1,
@@ -303,6 +305,35 @@ async def _save_comparisons(session, benchmark, definitions: list[dict]) -> None
         for index, item in enumerate(definitions)
     )
     await session.flush()
+
+
+async def _save_through_route(client, benchmark, definitions: list[dict]) -> None:
+    """Replace the benchmark's saved groups through the editor's save route, so each
+    row is stored the way the save writes it."""
+    url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups"
+    settings = await client.get(url, headers=as_user(OWNER))
+    assert settings.status_code == 200, settings.text
+    response = await client.put(
+        url,
+        headers=as_user(OWNER),
+        json={"version": settings.json()["version"], "groups": definitions},
+    )
+    assert response.status_code == 200, response.text
+
+
+async def _remove_member(client, benchmark, members: list[Task], removed: Task) -> None:
+    """Drop one member through the owner's member-order route, as an owner does."""
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        headers=as_user(OWNER),
+        json={
+            "task_ids": [
+                str(task.task_id) for task in members if task.task_id != removed.task_id
+            ],
+            "expected_task_ids": [str(task.task_id) for task in members],
+        },
+    )
+    assert response.status_code == 200, response.text
 
 
 async def test_a_held_mark_keeps_stored_rounds_updating(client, session, users) -> None:
@@ -335,25 +366,28 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     await _trial(session, second, tasks[1], reward=0.5)
     await drain_score_queue(session, rebuild=False)
     loud_id, quiet_id = uuid4(), uuid4()
-    await _save_comparisons(
-        session,
+    await _save_through_route(
+        client,
         benchmark,
         [
-            _covers(loud_id, "Loud", first.group_id),
-            _covers(quiet_id, "Quiet", second.group_id),
+            _covers(loud_id, "Loud", first.group_id, tasks[0].task_id),
+            _covers(quiet_id, "Quiet", second.group_id, tasks[1].task_id),
         ],
     )
     await mark_saved_groups(session, benchmark, {loud_id, quiet_id})
     await session.flush()
+    # The loud group's only task leaves membership after the save, as an owner's
+    # removal does; the pass then drops that task and blanks the group's partition row.
+    await _remove_member(client, benchmark, tasks, tasks[0])
     benchmark_id = benchmark.benchmark_id
     first_id, second_id = first.group_id, second.group_id
     queued_org, queued_name = tasks[0].org, tasks[0].name
     page = SimpleNamespace(benchmark_id=benchmark_id)
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
     session.expire_all()
-    # Review finding (the blank-partition lookup fails) shown invalid: neither
-    # comparison lists a task, so the pass finds both unavailable (`group_unavailable`)
-    # and each keeps its blank partition row.
+    # Review finding (the blank-partition lookup fails) shown invalid: the loud group's
+    # task left membership, so `without_removed_members` leaves it empty and
+    # `_blank_board` keeps its row blank rather than listing the run.
     found = (
         await session.execute(
             sa.select(
@@ -421,24 +455,20 @@ async def test_a_task_filtered_comparison_with_no_run_list_skips_a_disjoint_run(
     narrow = _comparison_on(tasks[0])
     narrow["group_id"] = str(narrow_id)
     narrow["name"] = "Narrow"
-    await _save_comparisons(
-        session,
-        benchmark,
-        [
-            narrow,
-            {
-                "group_id": str(legacy_id),
-                "name": "Legacy",
-                "legacy": True,
-                "task_version_from": 1,
-                "task_version_to": 1,
-                "harness_versions": {},
-                "task_versions": "combine",
-                "harnesses": "combine",
-                "harness_version_mode": "combine",
-            },
-        ],
-    )
+    legacy = {
+        "group_id": str(legacy_id),
+        "name": "Legacy",
+        "legacy": True,
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {},
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+    }
+    await _save_through_route(client, benchmark, [narrow])
+    session.add(benchmark_owner(benchmark).row(legacy_id, 1, legacy))
+    await session.flush()
     await mark_saved_groups(session, benchmark, {narrow_id, legacy_id})
     await session.flush()
     benchmark_id = benchmark.benchmark_id
