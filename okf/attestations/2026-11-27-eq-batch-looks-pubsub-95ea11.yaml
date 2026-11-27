@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: searched for missed_events, event missed, EVENT_DELIVERY, state change, status event, mark_batch_looks, batch_look and reconcile; the one hit (line 276) is the compute-usage-asks reconcile row, unrelated to the missed-event log. The rest of the note was not read."
   details: "Named because gcp-control-plane.md's ge/missed_events sentence now says one line per state change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:37:58.153740Z"
+  kind: reread
+  status: pass
+  method: "Reread the ge/missed_events paragraph against mark_batch_looks in service.py:7484-7498 (logs only a moved look, timed by BatchLook.changed_at), batch_look in gcp_batch_runner.py:4352-4363 (changed_at is the view's latest status event; a missing job keeps moved=False) and the cloud run event missed branch in service.py:7618-7626 (an ended execution, timed by completion_time)."
+  details: "Round 2 (Devin D3): one line per Batch job whose state differs from its handle's, or ended Cloud Run execution, with no event marked and its last event over EVENT_DELIVERY_SECONDS old; several missed Batch transitions log as one line."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-looks-pubsub"
+  at: "2026-11-27T03:37:59.057156Z"
+  kind: reread
+  status: pass
+  method: "Reread the remote-lane reconcile row of the Schedules list against mark_batch_looks and _event_lost in service.py:7484-7517 and batch_look's changed_at in gcp_batch_runner.py:4360: the miss logs when BatchLook.moved is set, no look was pending, and the latest status event is past delivery."
+  details: "Round 2 (Devin D3): the row now says a miss logs when a job's state moved and its latest status event is over EVENT_DELIVERY_SECONDS old."
