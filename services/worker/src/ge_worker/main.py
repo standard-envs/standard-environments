@@ -754,8 +754,8 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
-            # One pass per start in every worker. The last worker a release starts runs
-            # it after every older process stopped, so it moves what they keyed.
+            # One pass per start in every job worker, since only job workers key trials.
+            # The last one a release starts runs it after every older one stopped.
             rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
             # One pass per start: a version bump re-reads what is behind it.
             refreshes = [
@@ -888,15 +888,15 @@ async def serve_scores(
         )
         logger.info("score worker starting queue=%s", queue)
         async with _score_worker(client, queue, settings, sessionmaker):
+            # No re-key here: this worker keys no trial, and with no drain starter its
+            # commit would project every moved family under the re-key's lock.
             leftovers = asyncio.create_task(project_queued(sessionmaker))
-            rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
             # Once the projection above ends, start each owner whose rebuild
             # start a dead process lost.
             ask_owed_beside(sessionmaker, leftovers)
             await stop.wait()
             leftovers.cancel()
-            rekey.cancel()
-            finished = await asyncio.gather(leftovers, rekey, return_exceptions=True)
+            finished = await asyncio.gather(leftovers, return_exceptions=True)
             if isinstance(finished[0], Exception):
                 logger.warning(
                     "score projection of queued changes failed type=%s",

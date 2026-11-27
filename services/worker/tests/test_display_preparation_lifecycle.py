@@ -709,24 +709,40 @@ async def test_unsourced_listings_are_asked_once_by_the_process_serving_control(
 
 
 @pytest.mark.parametrize(
-    "serves", [["control"], ["shared"], ["host"], ["imports"], ["finish"], ["scores"]]
+    ("serves", "rekeys"),
+    [
+        (["control"], True),
+        (["shared"], True),
+        (["host"], True),
+        (["imports"], True),
+        (["finish"], True),
+        (["shared", "scores"], True),
+        (["scores"], False),
+    ],
 )
-async def test_every_worker_re_keys_recent_trials_once_as_it_starts(lifecycle, serves):
-    """Each worker re-keys as it starts, so the last process a release recreates
-    moves what every older one keyed under its rule while it drained."""
+async def test_each_job_worker_re_keys_recent_trials_once_as_it_starts(
+    lifecycle, serves, rekeys
+):
+    """Each job worker re-keys as it starts, so the last one a release recreates moves
+    what every older one keyed. The score worker, which keys no trial, does not."""
     lifecycle.settings.serves = serves
     ran = asyncio.Event()
 
-    def mark(*_args: object) -> tuple[int, int]:
-        """Note that the re-key ran."""
+    def mark(*_args: object) -> tuple[int, int] | int:
+        """Note that the start-up step this case waits on ran."""
         ran.set()
-        return (0, 0)
+        return (0, 0) if rekeys else 0
 
-    lifecycle.rekey.side_effect = mark
+    # The score worker's queued pass is scheduled first in its start step, so once it
+    # ran, a re-key scheduled in that step has run too.
+    (lifecycle.rekey if rekeys else lifecycle.project_queued).side_effect = mark
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(ran.wait(), 2)
-        lifecycle.rekey.assert_awaited_once_with(lifecycle.sessionmaker)
+        if rekeys:
+            lifecycle.rekey.assert_awaited_once_with(lifecycle.sessionmaker)
+        else:
+            lifecycle.rekey.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

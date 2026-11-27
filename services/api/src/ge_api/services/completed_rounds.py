@@ -161,8 +161,8 @@ async def register_completed_rounds(session: AsyncSession) -> int:
 
 # Review finding shown invalid (2026-11-27): a trial an old worker keys after another
 # worker's re-key is still moved. Compose stops each old container before its
-# replacement starts, so the last worker a release starts runs this pass after every
-# old process stopped.
+# replacement starts, so the last job worker a release starts runs this pass after
+# every old one stopped.
 async def rekey_recent_trials(
     sessions: async_sessionmaker[AsyncSession],
 ) -> tuple[int, int]:
