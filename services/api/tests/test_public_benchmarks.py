@@ -54,7 +54,13 @@ from ge_api.db.tables import (
 from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
-from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY, rebuild_causes
+from ge_api.services.analyze_rebuild import (
+    LISTING,
+    REBUILD_KEY,
+    discard_rebuild_frame,
+    rebuild_causes,
+    root_rebuild_frame,
+)
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
@@ -825,7 +831,7 @@ async def test_one_new_run_rewrites_only_its_own_chunk(session, users, monkeypat
 
 
 async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
-    session, users, tmp_path
+    session, users, tmp_path, monkeypatch
 ):
     """A cost backfill reaches the public run with unchanged cost authority."""
     listing, _, tasks, _ = await _listed(session)
@@ -851,7 +857,7 @@ async def test_a_cost_backfill_reaches_the_public_run_through_score_drain(
         )
     )
     assert report.updated == 1 and waiting > 0
-    await drain_score_queue(session)
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
     assert trial.cost_measurement_source == CostMeasurementSource.ATIF_FINAL_METRICS
     assert before == "$0.00"
@@ -867,10 +873,33 @@ async def _age_public_projection(session, listing, task):
         .values(projected_at=sa.func.now() - sa.text("interval '1 day'"))
     )
     await refresh_listing(session, listing)
+    # The test never commits its setup; start recording the writer's asks afresh.
+    discard_rebuild_frame(session.sync_session)
+
+
+async def _dispatch_listing_after_drain(session, listing, monkeypatch):
+    """Run the commit listener and the listing pass it asks after a score drain."""
+    await drain_score_queue(session, rebuild=False)
+    frame = root_rebuild_frame(session.sync_session)
+    assert ("benchmark", listing.benchmark_id) in frame.owners
+    asked = set()
+    real = public_benchmarks.request_rebuilds
+
+    def record(target, owners, **kwargs):
+        """Record the listener's asks and preserve their normal effects."""
+        owners = list(owners)
+        asked.update(owners)
+        real(target, owners, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(public_benchmarks, "request_rebuilds", record)
+        await session.run_sync(public_benchmarks.ask_listings_on_commit)
+    assert (LISTING, listing.benchmark_id) in asked
+    await refresh_listed(worker_sessions(session), listing.benchmark_id)
 
 
 async def test_a_token_backfill_reaches_the_public_run_through_score_drain(
-    session, users, tmp_path
+    session, users, tmp_path, monkeypatch
 ):
     """A real ATIF backfill queues scores and the resulting pass shows its tokens."""
     listing, _, tasks, _ = await _listed(session)
@@ -897,14 +926,14 @@ async def test_a_token_backfill_reaches_the_public_run_through_score_drain(
         )
     )
     assert report.updated == 1 and waiting > 0
-    await drain_score_queue(session)
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["tokens"]
     assert before == "Total not recorded"
     assert after == "1,400 total"
 
 
 async def test_a_pricing_summary_reaches_the_public_run_through_score_drain(
-    session, users
+    session, users, monkeypatch
 ):
     """A real pricing-summary repair queues scores and updates the public cost."""
     listing, _, tasks, _ = await _listed(session)
@@ -941,7 +970,7 @@ async def test_a_pricing_summary_reaches_the_public_run_through_score_drain(
         )
     )
     assert report.summaries_repaired == 1 and waiting > 0
-    await drain_score_queue(session)
+    await _dispatch_listing_after_drain(session, listing, monkeypatch)
     after = (await _parts(session, listing))["runs:0"]["runs"][0]["cost"]
     assert before == "Not recorded · pricing unavailable"
     assert after == "$0.25"
