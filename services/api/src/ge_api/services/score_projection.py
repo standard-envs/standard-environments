@@ -878,7 +878,8 @@ async def _projection_maxima(
     ).where(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
     if scope is not None:
         query = query.where(TrialOutcome.job_id == sa.any_(uuid_array(scope)))
-    return dict((await session.execute(query.group_by(TrialOutcome.job_id))).all())
+    rows = await session.execute(query.group_by(TrialOutcome.job_id))
+    return {job: maximum for job, maximum in rows}
 
 
 async def _advance_projection_maxima(

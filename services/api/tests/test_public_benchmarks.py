@@ -1171,7 +1171,14 @@ async def test_source_only_evidence_dispatch_rebuilds_its_public_chunk(
         sa.select(Trial).where(Trial.task_id == tasks[0].task_id)
     )
     assert trial is not None
-    await patch_payload(session, trial, {"agent_info": {"name": "codex"}})
+    await patch_payload(
+        session,
+        trial,
+        {
+            "agent_info": {"name": "codex"},
+            RETAINED_REASONING_EFFORTS_KEY: ["high"],
+        },
+    )
     await _age_public_projection(session, listing, tasks[0])
     await drain_beside()
     before = await _parts(session, listing)
