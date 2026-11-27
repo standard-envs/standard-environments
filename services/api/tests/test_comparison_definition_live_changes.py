@@ -15,12 +15,17 @@ from fastapi import FastAPI, HTTPException, Request
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _digest
+from test_dataset_groups import _create, _definition, _groups, _pool
+from test_dataset_reads_api import CURATOR, READER
 from test_fork_origin import NEW_BENCHMARK, _origin_version
+from test_leaderboard_model_groups import _body as _model_body
+from test_leaderboard_model_groups import _group as _model_group
 
 from ge_api.db.tables import CustomBenchmarkTask, Task, User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.deps import get_current_user, get_object_storage, get_session
-from ge_api.routers import custom_benchmarks, forks, leaderboard_model_groups
+from ge_api.routers import custom_benchmarks, datasets, forks, leaderboard_model_groups
+from ge_api.services.dataset_groups import publish_campaign_group
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, readable_subjects
 from ge_api.testing import as_user, seed_dev_users
@@ -88,6 +93,7 @@ def _app(
     """Mount the real comparison routes with database-backed principals and sessions."""
     app = FastAPI()
     app.include_router(custom_benchmarks.router)
+    app.include_router(datasets.router)
     app.include_router(leaderboard_model_groups.router)
     app.state.sessionmaker = factory
     identity = DatabasePrincipalRepository(factory)
@@ -172,6 +178,17 @@ async def _sent(
 def _private_subject(owner_id: UUID, user_id: str) -> str:
     """One account's private subscription to a comparison owner."""
     return f"comparison_definition:{owner_id}:{user_id}"
+
+
+async def _definitions_sent(
+    factory: async_sessionmaker[AsyncSession], heard: asyncio.Queue[str]
+) -> list[str]:
+    """Read committed definition wakes without counting unrelated live subjects."""
+    return sorted(
+        subject
+        for subject in await _sent(factory, heard)
+        if subject.startswith("comparison_definition:")
+    )
 
 
 def _model_write(settings: dict) -> dict:
@@ -342,6 +359,157 @@ async def test_first_empty_model_setup_notifies_and_its_noop_does_not(isolated_e
             subject.startswith("comparison_definition:")
             for subject in await _sent(factory, heard)
         )
+
+
+@pytest.mark.parametrize("kind,writer", [("public", CURATOR), ("custom", READER)])
+async def test_dataset_group_definition_crud_wakes_its_audience(
+    isolated_engine, kind, writer
+):
+    """Create, rename and delete through dataset routes with the matching audience."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as seed:
+        await seed_dev_users(seed)
+        dataset_id, members, _ = await _pool(seed)
+        await seed.commit()
+
+    subject = (
+        f"comparison_definition:{dataset_id}"
+        if kind == "public"
+        else _private_subject(dataset_id, writer)
+    )
+    async with _client(_app(factory)) as client, _heard(isolated_engine) as heard:
+        definition = _definition(members)
+        created = await _create(client, dataset_id, writer, definition, kind)
+        assert created.status_code == 201, created.text
+        assert await _definitions_sent(factory, heard) == [subject], (
+            "DATASET_GROUP_CREATE_WAKE"
+        )
+
+        path = f"{_groups(dataset_id)}/{definition['group_id']}"
+        renamed = await client.put(
+            path,
+            headers=as_user(writer),
+            json={
+                "version": created.json()["version"],
+                "group": {**definition, "name": "Changed dataset comparison"},
+            },
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["name"] == "Changed dataset comparison"
+        assert await _definitions_sent(factory, heard) == [subject], (
+            "DATASET_GROUP_RENAME_WAKE"
+        )
+
+        deleted = await client.delete(path, headers=as_user(writer))
+        assert deleted.status_code == 204, deleted.text
+        assert await _definitions_sent(factory, heard) == [subject], (
+            "DATASET_GROUP_DELETE_WAKE"
+        )
+
+
+async def test_community_group_publication_wakes_dataset_readers(isolated_engine):
+    """The campaign writer wakes the public definition reader after commit."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as seed:
+        await seed_dev_users(seed)
+        dataset_id, _, _ = await _pool(seed)
+        await seed.commit()
+
+    async with _heard(isolated_engine) as heard, factory() as write:
+        group_id = await publish_campaign_group(
+            write, dataset_id, ("codex", "1.0.0", "openai", "model-a")
+        )
+        assert group_id is not None
+        await write.commit()
+        assert await _definitions_sent(factory, heard) == [
+            f"comparison_definition:{dataset_id}"
+        ], "COMMUNITY_GROUP_PUBLISH_WAKE"
+
+
+async def test_existing_standard_group_edits_wake_owner_and_grantee(isolated_engine):
+    """Rename, reorder and remove saved comparison groups with committed wakes."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    benchmark_id = await _seed_benchmark(factory, evidence=True, share_edit=False)
+    path = f"/custom-benchmarks/{benchmark_id}/leaderboard/groups"
+    expected = sorted(
+        [_private_subject(benchmark_id, user) for user in (OWNER, GRANTEE)]
+    )
+    async with _client(_app(factory)) as client:
+        before = await client.get(path, headers=as_user(OWNER))
+        assert before.status_code == 200, before.text
+        current = before.json()
+        groups = [
+            comparison_document(current, name="First comparison"),
+            comparison_document(current, name="Second comparison"),
+        ]
+        seeded = await client.put(
+            path,
+            headers=as_user(OWNER),
+            json={"version": current["version"], "groups": groups},
+        )
+        assert seeded.status_code == 200, seeded.text
+
+        async with _heard(isolated_engine) as heard:
+            current = seeded.json()
+            first, second = groups
+            renamed = {**first, "name": "Renamed comparison"}
+            for requested in ([renamed, second], [second, renamed], [renamed]):
+                saved = await client.put(
+                    path,
+                    headers=as_user(OWNER),
+                    json={"version": current["version"], "groups": requested},
+                )
+                assert saved.status_code == 200, saved.text
+                current = saved.json()
+                assert [
+                    group["name"] for group in current["groups"] if not group["legacy"]
+                ] == [group["name"] for group in requested]
+                assert await _definitions_sent(factory, heard) == expected, (
+                    "STANDARD_GROUP_EDIT_WAKE"
+                )
+
+
+async def test_existing_model_group_rename_wakes_owner_and_grantee(isolated_engine):
+    """Changing only the group's name still wakes both recipient readers."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    benchmark_id = await _seed_benchmark(factory, evidence=True, share_edit=False)
+    path = f"/custom-benchmarks/{benchmark_id}/leaderboard/model-groups/settings"
+    expected = sorted(
+        [_private_subject(benchmark_id, user) for user in (OWNER, GRANTEE)]
+    )
+    async with _client(_app(factory)) as client:
+        before = await client.get(path, headers=as_user(OWNER))
+        assert before.status_code == 200, before.text
+        group = _model_group()
+        seeded = await client.put(
+            path, headers=as_user(OWNER), json=_model_body(before.json(), [group])
+        )
+        assert seeded.status_code == 200, seeded.text
+
+        async with _heard(isolated_engine) as heard:
+            current = seeded.json()
+            renamed = await client.put(
+                path,
+                headers=as_user(OWNER),
+                json={
+                    **_model_write(current),
+                    "groups": [{**group, "name": "Renamed model"}],
+                },
+            )
+            assert renamed.status_code == 200, renamed.text
+            assert renamed.json()["task_ids"] == current["task_ids"]
+            assert renamed.json()["groups"][0]["name"] == "Renamed model"
+            assert await _definitions_sent(factory, heard) == expected, (
+                "MODEL_GROUP_EDIT_WAKE"
+            )
 
 
 async def _create_membership_benchmark(

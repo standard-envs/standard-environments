@@ -384,7 +384,10 @@ it("shows fresh Standard metadata after a page wake crosses an older read", /** 
     await act(async () => { release.resolve(); await olderRead; });
   }
 
-  await waitFor(() => expect(screen.queryByRole("option", { name: freshName }), "IN_FLIGHT_STANDARD_SUMMARY").toBeInTheDocument());
+  await waitFor(() => {
+    const selector = screen.getByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
+    expect(selector.selectedOptions[0]?.textContent, "IN_FLIGHT_STANDARD_SUMMARY").toBe(freshName);
+  });
 });
 
 it("shows fresh Model metadata after a page wake crosses older reads", /** A completed page refreshes the group list and the open editor's live choices. */ async () => {

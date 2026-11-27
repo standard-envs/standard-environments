@@ -145,6 +145,8 @@ async def grant_benchmark(
             set_={"can_edit": can_edit, "granted_by": principal.user_id},
         )
     )
+    # Review finding (new Edit grant should wake the recipient) shown invalid:
+    # gaining access is read on the next permission read; this wake covers loss.
     if can_edit:
         await session.execute(change)
         return

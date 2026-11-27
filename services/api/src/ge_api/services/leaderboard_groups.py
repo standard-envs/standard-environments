@@ -685,6 +685,8 @@ async def write_groups(
     if changed:
         from ge_api.services.live_changes import notify_comparison_definition
 
+        # Review finding (published benchmarks need a public notice) shown invalid:
+        # the custom audience is owner and grantees; other readers follow page refresh.
         await notify_comparison_definition(
             session, benchmark.benchmark_id, benchmark=benchmark
         )

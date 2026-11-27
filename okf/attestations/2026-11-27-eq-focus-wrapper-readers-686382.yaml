@@ -136,3 +136,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read the prepared read and browser A/B scope after the live metadata change. Historical measurements and unverified boundaries stay as written. Other sections not reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T19:22:17.578106Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison definition and completed page sections against the shared pending-query wait, the exact Standard and Model summary reads, and the open editor settings refresh. Verified the wait starts only on a page event and the existing definition subject still uses the same keyed invalidation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-27T19:22:17.578106Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison definition and completed page sections against the shared pending-query wait, the exact Standard and Model summary reads, and the open editor settings refresh. Verified the wait starts only on a page event and the existing definition subject still uses the same keyed invalidation."

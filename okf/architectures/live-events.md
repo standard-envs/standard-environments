@@ -485,6 +485,8 @@ none. Share deletion and Edit-to-View downgrade name the old recipient in the tr
 that changes the grant. The stream delivers no definition or access data. The REST read
 applies the current grant and refuses a removed reader. Private definition saves send
 no open `comparison_definition` or `leaderboard` notice from the save itself.
+When a completed page changes, its Standard or Model reader lets earlier metadata requests
+settle before reading that page's summary and any open Model editor's choices again.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in

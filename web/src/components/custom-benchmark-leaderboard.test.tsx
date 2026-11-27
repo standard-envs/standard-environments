@@ -93,7 +93,7 @@ function LibraryComparison() {
   return <output>{comparison.effectiveGroupId ?? "No saved comparison"}</output>;
 }
 
-it("reads the Standard group list when the first and last Library comparisons change", async () => {
+it("reads the Standard group list when the first and last Library comparisons change", /** Definition events cover both edges where no page can supply a wake. */ async () => {
   installFakeEventSource();
   let groups = groupSettings().groups.slice(0, 0);
   const list = vi.fn(() => ({ ...groupSettings(), groups }));
@@ -119,7 +119,7 @@ it("reads the Standard group list when the first and last Library comparisons ch
   expect(await screen.findByText("No saved comparison")).toBeInTheDocument();
 });
 
-it("reads an already shown Standard REST page when its stored page changes", async () => {
+it("reads an already shown Standard REST page when its stored page changes", /** The page wake updates the visible score without a focus event. */ async () => {
   installFakeEventSource();
   let answer = page();
   const scores = vi.fn(() => answer);

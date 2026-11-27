@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -83,14 +83,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryWake = enabled && revision === null;
   // Review finding (dataset guard hides the custom wake) shown invalid: the guard scopes
   // the public subject only; both current custom readers subscribe to the recipient subject.
+  // Review finding (public viewer cannot subscribe to its key) shown invalid: admission
+  // checks the recipient's identity; only delivery depends on the writer's grant audience.
   useLiveSubjects([
     summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
     summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),
   ], summaryKey);
   const summaryRefusal = accessFailure(groupsQuery.error) ? groupsQuery.error : null;
-  const refetchSummary = groupsQuery.refetch;
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
-  useEffect(/** Read the groups summary again when the shown page changes. */ () => { if (enabled && changedAt) void refetchSummary({ cancelRefetch: false }); }, [changedAt, enabled, refetchSummary]);
+  useRefreshComparisonMetadata(enabled ? changedAt : 0, summaryKey);
   useEffect(/** Ignore editor requests after leaving this view. */ () => {
     return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
   }, []);
@@ -210,6 +211,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
+    // Review finding (public selector lost focus refresh) shown invalid: the summary already
+    // opted out. Changed pages still refresh it; this branch keeps the public REST focus read.
     ...(revision === null && !keepComparisonFocus ? { refetchOnWindowFocus: false } : {}),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it

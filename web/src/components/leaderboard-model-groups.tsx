@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
-import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -56,6 +56,8 @@ export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: str
   return useBenchmarkQuery({
     queryKey, enabled,
     queryFn: /** Read the saved groups and their current optimistic token. */ ({ signal }) => fetchModelGroupSummary(ownerKind, benchmarkId, audience, signal),
+    // Review finding (public Model readers lost refresh) shown invalid: the public and
+    // operator fallback preserves their focus read without broadening the private audience.
     ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
   });
 }
@@ -141,6 +143,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     enabled: !!editing, staleTime: 0,
     ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
   });
+  // Review finding (editor should adopt the latest save token) shown invalid: this
+  // refreshes choices; advancing the draft's token would let it overwrite newer work.
   useLiveSubjects([!!editing && modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience)], settingsKey);
   const choices = editing && settingsQuery.dataUpdatedAt >= editing.since ? settingsQuery.data : undefined;
   // As Standard's editor does, a draft takes a saved group from the read carrying the save token, so saving cannot undo a newer save.
@@ -194,11 +198,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     setShown({ owner: shownOwner, seen: shownAt, stored, changedAt: changed ? shownAt : 0 });
   }
   const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSummary = summaryQuery.refetch;
-  useEffect(/** Read the saved setup again when the shown page changes; an open editor re-reads its choices, a closed one on opening. */ () => {
-    if (!changedAt) return;
-    void refetchSummary({ cancelRefetch: false });
-    void queryClient.invalidateQueries({ queryKey: settingsKey, exact: true }, { cancelRefetch: false });
-  }, [changedAt, refetchSummary, queryClient, settingsKey]);
+  useRefreshComparisonMetadata(changedAt, [...ownerKey, "summary"], settingsKey);
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
   const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);

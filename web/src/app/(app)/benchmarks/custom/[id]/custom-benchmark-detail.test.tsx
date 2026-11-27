@@ -3,7 +3,7 @@ import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
-import { QueryClient } from "@tanstack/react-query";
+import { focusManager, QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -2172,6 +2172,33 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
   renderDetail("leaderboard");
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("refreshes the Standard page on focus for a published non-owner", /** Public viewers outside the explicit grant audience keep a focus read. */ async () => {
+  serve([member(1)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
+    customBenchmark({ ownerId: "another-account", visibility: "public", canEdit: false, canShare: false }),
+  );
+  const answer = {
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+  };
+  const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue(answer);
+  onTestFinished(/** Reset the focus state shared by the file's query clients. */ () => { focusManager.setFocused(undefined); });
+  const { client } = renderDetail("leaderboard");
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = leaderboard.mock.calls.length;
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + 60_000);
+  leaderboard.mockResolvedValue({ ...answer, building: true });
+
+  await act(async () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+
+  await waitFor(() => expect(leaderboard.mock.calls.length, "PUBLIC_FOCUS_PAGE_WAKE").toBe(before + 1));
+  expect(await screen.findByText(leaderboardApi.BUILDING_PAGE)).toBeVisible();
 });
 
 it("refreshes an open leaderboard when its watched run settles", async () => {

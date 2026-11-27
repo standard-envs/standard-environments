@@ -9,6 +9,7 @@ import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-b
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
+import { afterCurrentQueryReads } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
 import { useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
@@ -308,6 +309,28 @@ function computedSince(page: unknown, rowComputedAt: number, marked: boolean): b
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */
 export function groupChangedAt(zeroUpdatedAt: number | undefined, restUpdatedAt: number): number {
   return zeroUpdatedAt ?? restUpdatedAt;
+}
+
+/** Read the exact comparison metadata keys after a completed page changes. */
+export function useRefreshComparisonMetadata(changedAt: number, summaryKey: QueryKey, settingsKey?: QueryKey): void {
+  const client = useQueryClient();
+  const keys = JSON.stringify([summaryKey, settingsKey]);
+  useEffect(/** Refresh only while this effect still owns the displayed scope. */ () => {
+    if (!changedAt) return;
+    const [summary, settings] = JSON.parse(keys) as [QueryKey, QueryKey | null];
+    let active = true;
+    const summaryFilter = { queryKey: summary, exact: true, type: "active" } as const;
+    void afterCurrentQueryReads(client, summaryFilter, /** Update the active summary without invalidating the browser cache. */ async () => {
+      if (active) await client.refetchQueries(summaryFilter, { cancelRefetch: false });
+    });
+    if (settings) {
+      const settingsFilter = { queryKey: settings, exact: true };
+      void afterCurrentQueryReads(client, settingsFilter, /** Refetch an open editor and mark closed choices stale. */ async () => {
+        if (active) await client.invalidateQueries(settingsFilter, { cancelRefetch: false });
+      });
+    }
+    return /** Leave later page events or scopes responsible for their reads. */ () => { active = false; };
+  }, [changedAt, client, keys]);
 }
 
 /** Overlay a ready stored page without persisting it or exposing a pre-revocation REST result. */
