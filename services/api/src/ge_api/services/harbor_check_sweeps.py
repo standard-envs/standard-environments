@@ -64,6 +64,7 @@ _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _OSS_FORBIDDEN = "only an admin can run Harbor checks on a library benchmark"
 _ALREADY_PASSED = "every line already passed for this version"
 _MAY_NOT_RUN = "only the task's author or an admin may run Harbor checks"
+_ALREADY_RUNNING = "a Harbor checks sweep is already running for this benchmark"
 
 
 class HarborSweepRefused(HarborChecksRefused):
@@ -302,6 +303,13 @@ def _presser(sweep: HarborCheckSweep) -> Principal:
     return Principal(user_id=sweep.pressed_by, role=role)
 
 
+def _same_press(
+    sweep: HarborCheckSweep, principal: Principal, task_ids: list[UUID]
+) -> bool:
+    """True when this press is the same person and the same tasks as *sweep*."""
+    return sweep.pressed_by == principal.user_id and list(sweep.task_ids) == task_ids
+
+
 async def _keep_passed(
     session: AsyncSession, sweep: HarborCheckSweep, task_id: UUID
 ) -> None:
@@ -445,6 +453,9 @@ async def advance_harbor_check_sweep(
             await _stop(session, sweep_id, job_id, str(exc))
             return enqueued
         except HarborChecksRefused as exc:
+            # Review: stopping a task refusal, or storing its text, was shown
+            # invalid. The 21:48Z ruling continues other refusals, and the card
+            # is skipped once the claim moves past that task.
             if task is not None and str(exc) == _ALREADY_PASSED:
                 await _keep_passed(session, sweep, task.task_id)
             ended = job_id
@@ -509,6 +520,7 @@ async def start_harbor_check_sweep(
     image_liveness: Any = None,
 ) -> HarborCheckSweep:
     """Queue the first task of a new sweep, or return the one already running."""
+    task_ids = [task.task_id for task in tasks]
     if any(not may_run_task(principal, task) for task in tasks):
         raise HarborSweepRefused(_MAY_NOT_RUN)
     running = await session.scalar(
@@ -519,6 +531,8 @@ async def start_harbor_check_sweep(
         )
     )
     if running is not None:
+        if not _same_press(running, principal, task_ids):
+            raise HarborSweepRefused(_ALREADY_RUNNING)
         return running
     pick, payer = await _pick(session, principal, oss=source_kind == "dataset")
     credential_id = pick.credential_id
@@ -540,7 +554,7 @@ async def start_harbor_check_sweep(
         environment=lane,
         estimated_usd=estimated_usd,
         publish_images=principal.is_admin,
-        task_ids=[task.task_id for task in tasks],
+        task_ids=task_ids,
         job_ids=[],
     )
     session.add(sweep)
@@ -559,6 +573,8 @@ async def start_harbor_check_sweep(
         )
         if running is None:
             raise
+        if not _same_press(running, principal, task_ids):
+            raise HarborSweepRefused(_ALREADY_RUNNING) from None
         return running
     await advance_harbor_check_sweep(
         session,
@@ -626,8 +642,10 @@ async def sweep_tasks(
 
 def _state(index: int, sweep: HarborCheckSweep, run: HarborCheckRun | None) -> str:
     """The word the page shows for the task at *index*."""
-    if run is None and sweep.status == "stopped" and index == sweep.next_index:
+    if run is None and index >= sweep.next_index and sweep.status == "stopped":
         return "stopped"
+    if run is None and index >= sweep.next_index and sweep.status == "cancelled":
+        return "cancelled"
     if run is None:
         return (
             "skipped"

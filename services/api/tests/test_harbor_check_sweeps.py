@@ -337,3 +337,115 @@ async def test_a_task_that_already_passed_keeps_its_card(
     assert again.status_code == 202, again.text
     assert again.json()["tasks"][0]["state"] == "passed"
     assert len(await _jobs(session)) == 1
+
+
+async def test_a_different_selection_does_not_join_the_running_sweep(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A second press joins the sweep only when it is the same tasks and presser."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, tasks = await _benchmark(session, count=2)
+    await _admin_pick(session, users["admin"])
+    headers = as_user(users["admin"])
+    first = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    assert first.status_code == 202, first.text
+
+    other = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]}},
+    )
+    retry = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+
+    assert other.status_code == 409, other.text
+    assert "already running" in other.json()["detail"]
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["sweep_id"] == first.json()["sweep_id"]
+    assert len(retry.json()["tasks"]) == 2
+
+
+async def test_a_stopped_sweep_does_not_leave_later_tasks_waiting(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A ceiling stop marks the refused task and every later one, not waiting."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _tasks = await _benchmark(session, count=3)
+    await _admin_pick(session, users["admin"])
+    headers = as_user(users["admin"])
+
+    async def ceiling(meter, *, user_id, estimated_usd):
+        """Allow the first task and refuse every later one."""
+        if ceiling.calls == 0:
+            ceiling.calls += 1
+            return None
+        raise SpendRefused(
+            CeilingDecision(
+                allowed=False,
+                estimated_usd=estimated_usd,
+                reason="over the Harbor checks ceiling",
+            )
+        )
+
+    ceiling.calls = 0
+    monkeypatch.setattr("ge_api.services.harbor_checks.enforce_ceiling", ceiling)
+    started = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    assert started.status_code == 202, started.text
+    first = await _jobs(session)
+    await record_harbor_checks(
+        session, first[0].job_id, run_status=RunStatus.SUCCEEDED, output_dir=None
+    )
+    assert (
+        await advance_harbor_check_sweep(
+            session, api_app.state.services, first[0].job_id
+        )
+        == 0
+    )
+    await session.commit()
+    stopped = await client.get(f"/datasets/{dataset_id}/harbor-checks", headers=headers)
+    assert [task["state"] for task in stopped.json()["tasks"]] == [
+        "failed",
+        "stopped",
+        "stopped",
+    ]
+
+
+async def test_a_cancelled_sweep_does_not_leave_later_tasks_waiting(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """Cancel marks the tasks it will not queue, and the in-flight one stays running."""
+    allow_only_lanes(api_app, "gcpbatch")
+    _patch_lane(monkeypatch)
+    dataset_id, _tasks = await _benchmark(session, count=3)
+    await _admin_pick(session, users["admin"])
+    headers = as_user(users["admin"])
+    running = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks",
+        headers=headers,
+        json={"selection": {"mode": "all"}},
+    )
+    assert running.status_code == 202, running.text
+
+    cancelled = await client.post(
+        f"/datasets/{dataset_id}/harbor-checks/cancel", headers=headers
+    )
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert [task["state"] for task in cancelled.json()["tasks"]] == [
+        "running",
+        "cancelled",
+        "cancelled",
+    ]

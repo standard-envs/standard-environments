@@ -32,7 +32,7 @@ export function harborCheckSweepOffered(
 /** The color of a task's card state on the benchmark list. */
 function stateClass(state: string): string {
   if (state === "passed") return "text-ok";
-  if (state === "failed" || state === "stopped") return "text-err";
+  if (state === "failed" || state === "stopped" || state === "cancelled") return "text-err";
   if (state === "running" || state === "waiting") return "text-warn";
   return "text-muted";
 }

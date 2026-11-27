@@ -8214,6 +8214,9 @@ class JobService:
             job_id,
             catalogs=self._model_catalogs,
             image_publisher=publish,
+            image_liveness=image_liveness_from_settings(
+                get_api_settings(), self._services.settings
+            ),
         )
 
     async def continue_harbor_check_sweeps(self) -> int:
@@ -8231,6 +8234,9 @@ class JobService:
                 self._services,
                 catalogs=self._model_catalogs,
                 image_publisher=publish,
+                image_liveness=image_liveness_from_settings(
+                    get_api_settings(), self._services.settings
+                ),
             )
             await session.commit()
             return moved

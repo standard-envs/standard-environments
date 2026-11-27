@@ -863,3 +863,57 @@ async def test_a_presser_without_a_saved_pick_is_refused(
 
     with pytest.raises(HarborChecksRefused, match="in Settings, Plugins"):
         await _press(session, result.task, service)
+
+
+async def test_worker_continuations_pass_image_liveness(monkeypatch) -> None:
+    """A task the worker queues later gets the same liveness probe as the press."""
+    from contextlib import asynccontextmanager
+
+    from ge_worker.service import JobService
+
+    probe = object()
+    seen: list[object] = []
+
+    async def advance(*_args, **kwargs):
+        """Capture the liveness the job-ended path forwards."""
+        seen.append(kwargs.get("image_liveness"))
+        return 0
+
+    async def reconcile(*_args, **kwargs):
+        """Capture the liveness the reconcile path forwards."""
+        seen.append(kwargs.get("image_liveness"))
+        return 0
+
+    @asynccontextmanager
+    async def open_session():
+        """Yield a session whose commit the continuation calls."""
+
+        class _Rows:
+            """The stand-in session."""
+
+            async def commit(self) -> None:
+                """The continuation commits after it moves the sweep."""
+                return None
+
+        yield _Rows()
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.advance_harbor_check_sweep", advance
+    )
+    monkeypatch.setattr(
+        "ge_api.services.harbor_check_sweeps.reconcile_harbor_check_sweeps",
+        reconcile,
+    )
+    monkeypatch.setattr(
+        "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: probe
+    )
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: object())
+    worker = object.__new__(JobService)
+    worker._services = type("Settings", (), {"settings": object()})()
+    worker._model_catalogs = object()
+    worker._sessionmaker = open_session
+
+    await worker._advance_harbor_check_sweep(None, uuid4())
+    await worker.continue_harbor_check_sweeps()
+
+    assert seen == [probe, probe]
