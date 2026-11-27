@@ -4,6 +4,8 @@ import { Activity, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { TrialStreamError } from "@/data/trial-stream";
 
 import { LiveEvents, LiveEventsProvider, readUntil, useBuildingWake, useLiveSubjects } from "./live-events";
 import * as liveEvents from "./live-events";
@@ -108,14 +110,33 @@ describe("LiveEvents", () => {
     await client.prefetchQuery({ queryKey: ["job", "e"], queryFn: () => Promise.resolve(1) });
     await client.fetchQuery({ queryKey: ["job", "e"], queryFn: fails(new ApiRequestError("down", 502)), retry: false }).catch(() => undefined);
     expect(client.getQueryState(["job", "e"])).toMatchObject({ status: "error", data: 1 });
+    // A refusal is final whichever client class carries its status.
+    await client.prefetchQuery({ queryKey: ["job", "f"], queryFn: fails(new DatasetRequestError("forbidden", 403)), retry: false });
     const live = new LiveEvents(client, "/live");
-    for (const id of ["a", "b", "c", "d", "e"]) {
+    for (const id of ["a", "b", "c", "d", "e", "f"]) {
       mounted(["job", id]);
       live.add([`job:${id}`], ["job", id]);
     }
     await tick();
     FakeSource.instances[0].emit("heartbeat");
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
+    expect(invalidate.mock.calls, "RED-WITNESS a refusal from any client is final")
+      .toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
+  });
+
+  it("re-reads a timeout, a rate limit and a failure with no status, whichever client threw", async () => {
+    const errors = [new ApiRequestError("stalled", 408), new ApiRequestError("slow down", 429),
+      new DatasetRequestError("slow down", 429), new TrialStreamError("offline", null, true)];
+    const live = new LiveEvents(client, "/live");
+    for (const [index, error] of errors.entries()) {
+      const queryKey = ["job", String(index)];
+      await client.prefetchQuery({ queryKey, queryFn: () => Promise.reject(error), retry: false });
+      mounted(queryKey);
+      live.add([`job:${index}`], queryKey);
+    }
+    await tick();
+    FakeSource.instances[0].emit("heartbeat");
+    expect(invalidate.mock.calls, "RED-WITNESS 408 and 429 are asked again")
+      .toEqual(errors.map((_, index) => [{ queryKey: ["job", String(index)] }, reread]));
   });
 
   it("ignores a failed read nobody mounts, which a re-read would not refetch", async () => {

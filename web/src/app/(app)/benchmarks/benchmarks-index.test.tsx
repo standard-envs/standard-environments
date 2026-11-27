@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
 import type { Credential } from "@/contracts";
@@ -17,6 +17,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
@@ -538,6 +539,55 @@ describe("BenchmarksPage", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("476/480 tasks complete · 4 remaining"));
     expect(progress).toHaveBeenCalledTimes(3);
     expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["event", "heartbeat"])("shows the progress notice after one failed refresh and clears it on the next %s", async (wake) => {
+    const user = userEvent.setup();
+    installFakeEventSource();
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const configuration: datasetApi.DatasetLeaderboardProgressConfiguration = {
+      digest: `sha256:${"a".repeat(64)}`, modelProvider: "openai", modelName: "gpt-6.1-sol",
+      modelQuantization: null, harness: "codex", harnessVersion: "0.159.2",
+      reasoningEffort: "high", agentOptions: {}, credentialSource: "byo_oauth", judges: [],
+    };
+    const completed: datasetApi.DatasetLeaderboardPage = {
+      total: 0, limit: 1000, offset: 0, taskCount: 480, items: [],
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+    };
+    /** The progress page of one incomplete round with `covered` of its 480 tasks complete. */
+    const round = (roundNumber: number, covered: number): datasetApi.DatasetLeaderboardPage => ({
+      ...completed, incompleteRoundTotal: 1,
+      nearestIncompleteRound: {
+        configuration, contributors: [], roundNumber, coveredTaskCount: covered,
+        olderVersionTaskCount: 0, taskCount: 480, latestCompletedAt: "2026-10-02T10:00:00Z",
+        missingTaskTotal: 480 - covered, missingTaskLimit: 20, missingTaskOffset: 0, missingTasks: [],
+      },
+    });
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(completed);
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(round(2, 479));
+    // The app's one retry, delayed past the test: a refresh that retried would show no notice here.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 60_000, gcTime: 0 } } });
+    render(<LiveQueryProvider client={client}><BenchmarksPage /></LiveQueryProvider>);
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    const held = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+    expect(held).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    const subject = `leaderboard:${APEX_AGENTS.id}`;
+    await waitFor(() => expect(streamSubjects()).toContain(subject));
+
+    progress.mockRejectedValueOnce(new Error("Progress service unavailable")).mockResolvedValue(round(3, 476));
+    await act(async () => { emitChange([subject]); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry progress" }), "RED-WITNESS one failed refresh shows the notice").not.toBeNull());
+    expect(screen.getByRole("status")).toHaveTextContent("Could not refresh round progress.");
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+
+    await act(async () => {
+      if (wake === "event") emitChange([subject]);
+      else FakeSource.instances.filter((source) => !source.closed).at(-1)!.emit("heartbeat");
+    });
+    await waitFor(() => expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("476/480 tasks complete · 4 remaining"));
+    expect(screen.queryByRole("button", { name: "Retry progress" })).not.toBeInTheDocument();
+    expect(progress).toHaveBeenCalledTimes(3);
   });
 
   it.each([
