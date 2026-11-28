@@ -1,4 +1,4 @@
-"""Install statement statistics where PostgreSQL preloads the module."""
+"""Manage pg_stat_statements only when it belongs to query_stats."""
 
 from alembic import op
 
@@ -13,8 +13,20 @@ def upgrade() -> None:
     op.execute(
         """
         DO $$
+        DECLARE
+            installed_schema name;
         BEGIN
-            IF EXISTS (
+            SELECT n.nspname INTO installed_schema
+            FROM pg_extension e
+            JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname = 'pg_stat_statements';
+
+            IF installed_schema IS NOT NULL THEN
+                IF installed_schema <> 'query_stats' THEN
+                    RAISE NOTICE 'pg_stat_statements already exists in schema %',
+                        installed_schema;
+                END IF;
+            ELSIF EXISTS (
                 SELECT 1
                 FROM pg_settings s,
                      unnest(string_to_array(s.setting, ',')) AS libraries(name)
@@ -33,5 +45,19 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the extension and its isolated schema."""
-    op.execute("DROP EXTENSION IF EXISTS pg_stat_statements")
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace
+                WHERE e.extname = 'pg_stat_statements' AND n.nspname = 'query_stats'
+            ) THEN
+                DROP EXTENSION pg_stat_statements;
+            END IF;
+        END
+        $$
+        """
+    )
     op.execute("DROP SCHEMA IF EXISTS query_stats")

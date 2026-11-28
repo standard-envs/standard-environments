@@ -66,7 +66,7 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    one that stops after it leaves tonight's pair. One run at a time holds the folder
    (`.ge-backup.lock`); a second refuses.
 
-   The migrator-owned `query_stats` schema holds only the `pg_stat_statements` extension.
+   When the migration installs `pg_stat_statements`, its `query_stats` schema holds only that extension.
    The dump carries it as `CREATE SCHEMA` and `CREATE EXTENSION`; the dump user needs no
    privileges on that schema.
 2. **Run data:** CAS objects under `gs://<project>-cas/sha256/` are named by their SHA-256

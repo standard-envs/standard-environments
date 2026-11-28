@@ -276,6 +276,9 @@ def test_statement_statistics_migration_without_visible_preload(
         if setting and "pg_stat_statements" in setting:
             pytest.skip("this test exercises a server without a visible preload")
         assert state() == (False, False, "a42c9d3b761e")
+        with engine.begin() as connection:
+            connection.execute(sa.text("CREATE SCHEMA query_stats"))
+        assert state() == (False, True, "a42c9d3b761e")
         command.downgrade(config, "8a4841b9ac79")
         assert state() == (False, False, "8a4841b9ac79")
         command.upgrade(config, "head")
@@ -283,6 +286,34 @@ def test_statement_statistics_migration_without_visible_preload(
     finally:
         try:
             command.upgrade(config, "head")
+        finally:
+            engine.dispose()
+
+
+def test_statement_statistics_downgrade_preserves_other_schema_objects(
+    database_url: str,
+) -> None:
+    """Downgrade refuses to discard unrelated objects in the extension schema."""
+    with temporary_migrated_database(database_url, purpose="statement-stats") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as connection:
+                connection.execute(sa.text("CREATE SCHEMA IF NOT EXISTS query_stats"))
+                connection.execute(
+                    sa.text("CREATE TABLE query_stats.keep_me (id integer)")
+                )
+            with pytest.raises(
+                sa.exc.DBAPIError, match="cannot drop schema query_stats"
+            ):
+                command.downgrade(config, "8a4841b9ac79")
+            with engine.connect() as connection:
+                assert connection.scalar(
+                    sa.text("SELECT to_regclass('query_stats.keep_me')")
+                )
+                assert connection.scalar(
+                    sa.text("SELECT version_num FROM alembic_version")
+                ) == ("a42c9d3b761e")
         finally:
             engine.dispose()
 
