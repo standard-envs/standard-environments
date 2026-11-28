@@ -331,16 +331,22 @@ async def delete_benchmark(
     if remaining:
         benchmark.archived_at = benchmark.archived_at or datetime.now(UTC)
     else:
+        # Removed and read in one statement, so a dispatcher pass skips these rows.
+        # Review finding shown invalid for creation: a new chat's foreign key waits on
+        # the benchmark's `FOR UPDATE` above and fails once this commits.
         sessions = await session.execute(
-            sa.select(TaskQaSession.session_id, TaskQaSession.generation).where(
-                TaskQaSession.benchmark_id == benchmark_id,
-                TaskQaSession.status.in_(("starting", "running")),
-                TaskQaSession.generation > 0,
+            sa.delete(TaskQaSession)
+            .where(TaskQaSession.benchmark_id == benchmark_id)
+            .returning(
+                TaskQaSession.session_id,
+                TaskQaSession.generation,
+                TaskQaSession.status,
             )
         )
         deleted_task_qa_workflow_ids = [
             task_qa_workflow_id(session_id, generation)
-            for session_id, generation in sessions
+            for session_id, generation, status in sessions
+            if status in ("starting", "running") and generation > 0
         ]
         await session.execute(
             sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)

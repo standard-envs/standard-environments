@@ -515,6 +515,9 @@ async def confirm_delete_benchmark(
         raise http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    # Review finding shown invalid: no incident asks for a fan-out cap (rule 12), as
+    # production held at most 19 chats on a benchmark on 2026-11-28; the wakes run
+    # together, each ending at its own one-shot deadline.
     await asyncio.gather(
         *(
             wake_workflow(workflow_id=workflow_id)

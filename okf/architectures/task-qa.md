@@ -129,6 +129,7 @@ covers:
   - "services/api/src/ge_api/services/task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_expiry.py"
   - "services/worker/tests/test_task_qa_expiry.py"
+  - "services/worker/tests/test_task_qa_benchmark_deletion.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/tests/test_task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"
@@ -895,9 +896,14 @@ under `task-qa-credential-expiry-v1/<waits>`): the execution's Cloud Run audit e
 reconcile's execution listing, a status or generation change on the session row, and a write that
 ends access (a tombstone of the owner or payer, a credential revoke or rejected probe, a save of
 the plugin's settings, a role change of the owner) set `look_at` (`temporal-orchestration.md`).
-A benchmark delete signals the exact active Task QA generation after its session row is
-cascaded away; its next activity sees the missing row and stops. If the signal fails, the
-five-minute `local-recovery` reconcile finds its open workflow with no session row and signals it.
+A benchmark delete removes its chats' rows and reads their generations in one statement
+(`DELETE … RETURNING`, 2026-11-28), so a dispatcher pass skips a row being removed and the
+deletion reads a generation a pass committed first. After commit the API signals each `starting`
+or `running` generation, whose next activity sees the missing row and stops. A signal that
+arrives before its workflow has started finds none and is dropped: that launch finds no row and
+starts nothing, and a launch already past its first read cancels the container it started
+(`test_task_qa_benchmark_deletion.py`). If a signal fails, the five-minute `local-recovery`
+reconcile finds its open workflow with no session row and signals it.
 The 10 s batch status sweep was removed on 2026-11-27. A credential that is never refreshed
 (an API key given an expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`

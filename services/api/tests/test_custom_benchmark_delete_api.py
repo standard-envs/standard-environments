@@ -818,26 +818,47 @@ async def test_saved_comparisons_block_benchmark_deletion_before_purge(
     assert await session.scalar(sa.select(sa.func.count()).select_from(RunPurge)) == 0
 
 
+def _chat(benchmark, status: str, generation: int, **context: str):
+    """A Task QA chat on `benchmark`, as its admission and dispatch leave the row."""
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    execution = f"projects/p/locations/l/jobs/ge-task-qa/executions/e{generation}"
+    return TaskQaSession(
+        owner_id=OWNER,
+        benchmark_id=benchmark.benchmark_id,
+        plugin_version="1",
+        model="fixture",
+        status=status,
+        generation=generation,
+        execution=execution if status == "running" else None,
+        context=context,
+    )
+
+
 async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
     client, session, users, api_app
 ) -> None:
-    """Cascaded active Task QA wakes overlap after their benchmark is deleted."""
+    """Deleted live generations are woken together after commit; the benchmark's other
+    chats go unwoken and another benchmark keeps all of its own."""
     from ge_api.db.tables.task_qa import TaskQaSession
 
-    benchmark, _ = await rounds._benchmark(session, count=1)
-    chats = [
-        TaskQaSession(
-            owner_id=OWNER,
-            benchmark_id=benchmark.benchmark_id,
-            plugin_version="1",
-            model="fixture",
-            status="running",
-            generation=generation,
-            execution=f"projects/p/locations/l/jobs/ge-task-qa/executions/e{generation}",
-        )
-        for generation in range(2, 6)
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    other, _ = await rounds._benchmark(session, count=1)
+    first, second = [
+        str((await rounds._group(session, benchmark, tasks)).group_id) for _ in range(2)
     ]
-    session.add_all(chats)
+    live = [
+        _chat(benchmark, "running", 2, group_id=first),
+        _chat(benchmark, "running", 3, group_id=first),
+        _chat(benchmark, "running", 4, group_id=second),
+        _chat(benchmark, "starting", 5, group_id=second),
+    ]
+    quiet = [
+        _chat(benchmark, "idle", 2, group_id=first),
+        _chat(benchmark, "queued", 0, group_id=second),
+    ]
+    kept = [_chat(other, "running", 6), _chat(other, "idle", 1)]
+    session.add_all([*live, *quiet, *kept])
     await session.commit()
     woken: list[str] = []
     open_at_wake: list[bool] = []
@@ -862,20 +883,51 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["outcome"] == "deleted"
-    assert open_at_wake == [False] * len(chats)
+    assert open_at_wake == [False] * len(live)
     print(f"benchmark_delete_peak_inflight={peak} items=4")
-    assert set(woken) == {
-        f"task-qa/{chat.session_id}/{chat.generation}" for chat in chats
-    }
-    assert peak == len(chats)
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count()).where(
-                TaskQaSession.session_id.in_([chat.session_id for chat in chats])
-            )
-        )
-        == 0
+    assert sorted(woken) == sorted(
+        f"task-qa/{chat.session_id}/{chat.generation}" for chat in live
     )
+    assert peak == len(live)
+    assert set(await session.scalars(sa.select(TaskQaSession.session_id))) == {
+        chat.session_id for chat in kept
+    }
+
+
+async def test_a_rolled_back_benchmark_deletion_keeps_its_chats_and_wakes_none(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """A deletion that fails before its commit keeps every chat and sends no wake."""
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    benchmark, _ = await rounds._benchmark(session, count=1)
+    chats = [_chat(benchmark, "running", 2), _chat(benchmark, "idle", 1)]
+    session.add_all(chats)
+    await session.commit()
+    chat_ids = {chat.session_id for chat in chats}
+    woken: list[str] = []
+
+    async def wake(*, workflow_id: str) -> None:
+        """Record any wake the failed deletion sends."""
+        woken.append(workflow_id)
+
+    api_app.state.workflow_waker = wake
+    token = (await _preview(client, benchmark)).json()["preview_token"]
+    delete = session.delete
+
+    async def refuse_the_benchmark(instance: object) -> None:
+        """Fail the deletion's last statement before its commit."""
+        if isinstance(instance, CustomBenchmark):
+            raise RuntimeError("benchmark delete failed")
+        await delete(instance)
+
+    monkeypatch.setattr(session, "delete", refuse_the_benchmark)
+    with pytest.raises(RuntimeError, match="benchmark delete failed"):
+        await _confirm(client, benchmark, token)
+    await session.rollback()
+
+    assert woken == []
+    assert set(await session.scalars(sa.select(TaskQaSession.session_id))) == chat_ids
 
 
 @pytest.mark.parametrize("stage", ["preview", "confirm", "final"])

@@ -743,8 +743,10 @@ still open at a tick is not started again until it ends, within its activity's 3
 limit and heartbeat timeout. The legacy `sweep_batch_status` activity remains callable for
 already-open histories and calls the same method; no registry row starts it. Analysis
 deletion and benchmark deletion signal exact PluginRun or Task QA workflows after commit,
-concurrently; the benchmark-deletion service returns every cascaded Task QA workflow id to
-its route. The next activity read sees a missing row and ends that workflow. If a signal
+concurrently; the benchmark-deletion service deletes its Task QA rows with `RETURNING` and
+gives its route the workflow id of each `starting` or `running` one, including a generation the
+dispatcher commits during the deletion. The next activity read sees a missing row and ends that
+workflow. If a signal
 fails, `local-recovery`'s open-workflow-versus-row check signals it at its next run. Its
 `held` step wakes one oldest held row per group.
 Until `zombie-fence` provides a post-reap event, its `exited` step marks and wakes local
