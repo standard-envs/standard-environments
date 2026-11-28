@@ -1,0 +1,25 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-zero-group-list-lineage"
+  at: "2026-11-28T21:22:28.000235Z"
+  kind: reread
+  status: pass
+  method: "Reread the run_group_withheld paragraph (lines 284-305) after adding the CASE pre-check sentence; checked it against group_list_trial_data_query."
+  details: "Records the plain-visibility pre-check and the dev measurement."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-zero-group-list-lineage"
+  at: "2026-11-28T21:22:29.006483Z"
+  kind: reread
+  status: pass
+  method: "Searched for _hidden_group_arms, group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage; read lines 3770-3810. They describe the bucketed shared checks and group_holds_private_evidence, which this change leaves as they are; _hidden_group_arms is unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-zero-group-list-lineage"
+  at: "2026-11-28T21:22:29.989695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage: no matches, nothing to update."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix-zero-group-list-lineage"
+  at: "2026-11-28T21:22:29.989695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage: no matches, nothing to update."
