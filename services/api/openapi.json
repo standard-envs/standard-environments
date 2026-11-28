@@ -36294,7 +36294,7 @@
     },
     "/analyses/{analysis_id}/delete": {
       "post": {
-        "description": "Deletes the previewed set; refused (409) once the set has changed.",
+        "description": "Delete the previewed set and wake its workflows after commit; refuse\nstale sets.",
         "operationId": "confirmDeleteAnalysis",
         "parameters": [
           {

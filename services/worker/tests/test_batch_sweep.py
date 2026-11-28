@@ -20,7 +20,7 @@ from temporalio.exceptions import ApplicationError
 from test_look_at import _Client
 from test_run_group_concurrency import _seed_capped_group
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import Analysis, JobSubmission, RunGroupJob
 from ge_api.services import pass_timing
 from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
@@ -60,7 +60,11 @@ def _service(
         batch_events_subscription=subscription,
     )
     service._services = SimpleNamespace(
-        settings=SimpleNamespace(deployment=DEPLOYMENT),
+        settings=SimpleNamespace(
+            deployment=DEPLOYMENT,
+            runner=SimpleNamespace(environment=SimpleNamespace(value="docker")),
+        ),
+        runner=None,
         runners=runners or {},
     )
     return service
@@ -446,6 +450,129 @@ async def _housekeeping_line(
         if record.getMessage().startswith("housekeeping row=")
     ]
     return line
+
+
+async def test_local_recovery_wakes_oldest_held_group_heads(
+    session: AsyncSession,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The deployment's local recovery wakes only one held row per group."""
+    client = _Client()
+    activities = JobActivities(
+        _service(session), client, TemporalSettings(), host_queue=None
+    )
+    _ticking(monkeypatch)
+
+    line = await _housekeeping_line(activities, "recover_local", caplog)
+
+    # The head order follows two random ids, a group's and a job's.
+    assert sorted(client.signals) == sorted(
+        [job_workflow_id(held.first.job_id), job_workflow_id(held.alone.job_id)]
+    )
+    steps = ("revoked", "exited", "deleted", "held", "wake")
+    counts = "held=2 deleted=0 woken=2"
+    assert re.fullmatch(_timed("recover_local", "2", counts, steps), line), line
+
+
+async def test_local_recovery_counts_the_deleted_rows_it_woke(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The recovery's line counts the deleted rows it woke."""
+    activities = JobActivities(
+        _service(session), _Client(), TemporalSettings(), host_queue=None
+    )
+    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=2))
+
+    line = await _housekeeping_line(activities, "recover_local", caplog)
+
+    assert "result=2 " in line and " deleted=2 " in line, line
+
+
+async def test_local_recovery_counts_held_preparation_wakes(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Successful held-preparation wakes add to the recovery's tally."""
+    row = _ungrouped(
+        wait_reason="runner_image",
+        runner_image_workflow_id="preparation-run-1",
+        runner_image_held_at=datetime.now(UTC),
+    )
+    session.add(row)
+    await session.flush()
+    service = _service(session)
+    monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[row.job_id]))
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
+
+    line = await _housekeeping_line(activities, "recover_local", caplog)
+
+    steps = ("revoked", "exited", "deleted", "held", "wake")
+    counts = "held=1 deleted=0 woken=1"
+    assert re.fullmatch(_timed("recover_local", "1", counts, steps), line), line
+
+
+async def test_local_recovery_wakes_a_deleted_workflow_after_signal_failure(
+    session: AsyncSession,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One recovery pass wakes a deleted-row workflow after its delete signal fails."""
+    from temporalio.service import RPCError
+
+    analysis_id = uuid4()
+    workflow_id = f"plugin-run/{analysis_id}"
+    group_id = await session.scalar(
+        sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id == held.first.job_id)
+    )
+    assert group_id is not None
+    session.add(
+        Analysis(
+            analysis_id=analysis_id,
+            target_kind="run_group",
+            group_id=group_id,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="queued",
+            deployment=DEPLOYMENT,
+        )
+    )
+    await session.commit()
+    await session.execute(
+        sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+    )
+    await session.commit()
+    client = _Client()
+    client.listed = [workflow_id]
+    client.failures[workflow_id] = 1
+    with pytest.raises(RPCError):
+        await client.get_workflow_handle(workflow_id).signal("wake")
+
+    service = _service(session)
+    order: list[str] = []
+
+    async def heads() -> list[UUID]:
+        """Record the held-row step after deleted-row recovery."""
+        order.append("held")
+        return []
+
+    async def signaled(_workflow_id: str) -> None:
+        """Record the recovered deleted-row signal."""
+        order.append("deleted")
+
+    monkeypatch.setattr(service, "held_heads", heads)
+    client.during[workflow_id] = lambda: signaled(workflow_id)
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+
+    await activities.housekeeping("recover_local")
+
+    assert order == ["deleted", "held"]
+    assert client.signals == [workflow_id]
 
 
 async def test_a_sweep_run_logs_each_step_and_what_it_read(

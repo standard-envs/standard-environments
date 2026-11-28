@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/pr-2920-round5-deletion-wake"
+  at: "2026-11-28T13:45:39.252363Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion wake paragraph in each note against benchmark_deletion.py (delete_benchmark), ge_worker/task_qa.py (dispatch, launch, finish), workflows/task_qa.py (run), temporal_control.py (wake_workflow) and the tests in test_task_qa_benchmark_deletion.py and test_custom_benchmark_delete_api.py; the rest of each note was not re-read."
+  details: "A benchmark deletion removes its Task QA rows and reads their generations in one DELETE ... RETURNING, so a generation the dispatcher commits during the deletion is woken."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/pr-2920-round5-deletion-wake"
+  at: "2026-11-28T13:45:39.252363Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion wake paragraph in each note against benchmark_deletion.py (delete_benchmark), ge_worker/task_qa.py (dispatch, launch, finish), workflows/task_qa.py (run), temporal_control.py (wake_workflow) and the tests in test_task_qa_benchmark_deletion.py and test_custom_benchmark_delete_api.py; the rest of each note was not re-read."
+  details: "A benchmark deletion removes its Task QA rows and reads their generations in one DELETE ... RETURNING, so a generation the dispatcher commits during the deletion is woken."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/pr-2920-round5-deletion-wake"
+  at: "2026-11-28T13:45:39.252363Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion wake paragraph in each note against benchmark_deletion.py (delete_benchmark), ge_worker/task_qa.py (dispatch, launch, finish), workflows/task_qa.py (run), temporal_control.py (wake_workflow) and the tests in test_task_qa_benchmark_deletion.py and test_custom_benchmark_delete_api.py; the rest of each note was not re-read."
+  details: "A benchmark deletion removes its Task QA rows and reads their generations in one DELETE ... RETURNING, so a generation the dispatcher commits during the deletion is woken."

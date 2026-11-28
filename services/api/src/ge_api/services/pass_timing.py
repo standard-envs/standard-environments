@@ -60,6 +60,8 @@ REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
 #: The batch sweep's counts, then its steps, as its housekeeping line logs them.
 SweepCount = Literal["held", "woken"]
 SweepStep = Literal["revoked", "exited", "deleted", "held", "wake"]
+#: Local recovery's counts: the sweep's, with the deleted rows it woke.
+RecoveryCount = Literal["held", "deleted", "woken"]
 #: The round registry's counts and steps, in its line's order.
 RoundCount = Literal["datasets", "rounds"]
 RoundStep = Literal["datasets", "lock", "rounds", "stored", "apply", "flush", "commit"]
@@ -76,12 +78,13 @@ LaneStep = Literal[
     "refinements",
 ]
 #: Every label a tally counts, and every label it laps.
-Counted = Count | SweepCount | RoundCount | LaneCount
+Counted = Count | SweepCount | RecoveryCount | RoundCount | LaneCount
 Lapped = Phase | Step | SweepStep | RoundStep | LaneStep
 #: The housekeeping methods whose line adds fields after `result=`: counts, then steps.
 # Review finding shown invalid: renaming a timed row fails its test, which calls
 # `housekeeping` by the method name and fullmatches the line's fields.
 ROW_FIELDS: dict[str, tuple[tuple[Counted, ...], tuple[Lapped, ...]]] = {
+    "recover_local": (get_args(RecoveryCount), get_args(SweepStep)),
     "sweep_batch_status": (get_args(SweepCount), get_args(SweepStep)),
     "register_completed_rounds": (get_args(RoundCount), get_args(RoundStep)),
     "reconcile_remote_lanes": (get_args(LaneCount), get_args(LaneStep)),

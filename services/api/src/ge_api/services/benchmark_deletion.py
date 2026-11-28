@@ -3,7 +3,7 @@ the benchmark itself once none of its runs is left."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.custom_benchmarks import (
     PUBLISHED_LOCKED,
     CustomBenchmarkConflict,
@@ -42,6 +43,7 @@ from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import preview_job_ids
 from ge_api.services.task_access import is_published
 from ge_core.ports.identity import ADMIN_ROLES, Principal
+from ge_core.task_qa import task_qa_workflow_id
 
 #: An admin may delete someone else's private benchmark after this long idle (D1).
 ABANDONED_AFTER = timedelta(days=30)
@@ -69,6 +71,7 @@ class BenchmarkDeletionResult:
     failed_job_ids: list[UUID]
     remaining: int
     outcome: Literal["deleted", "archived", "kept"]
+    deleted_task_qa_workflow_ids: list[str] = field(default_factory=list)
 
 
 def _group_ids(benchmark_id: UUID) -> sa.Select[tuple[UUID]]:
@@ -324,16 +327,38 @@ async def delete_benchmark(
     for group in groups:
         await request_group_cancel(session, group)
     remaining = len(await _open_jobs(session, benchmark_id))
+    deleted_task_qa_workflow_ids: list[str] = []
     if remaining:
         benchmark.archived_at = benchmark.archived_at or datetime.now(UTC)
     else:
+        # Removed and read in one statement, so a dispatcher pass skips these rows.
+        # Review finding shown invalid for creation: a new chat's foreign key waits on
+        # the benchmark's `FOR UPDATE` above and fails once this commits.
+        sessions = await session.execute(
+            sa.delete(TaskQaSession)
+            .where(TaskQaSession.benchmark_id == benchmark_id)
+            .returning(
+                TaskQaSession.session_id,
+                TaskQaSession.generation,
+                TaskQaSession.status,
+            )
+        )
+        deleted_task_qa_workflow_ids = [
+            task_qa_workflow_id(session_id, generation)
+            for session_id, generation, status in sessions
+            if status in ("starting", "running") and generation > 0
+        ]
         await session.execute(
             sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)
         )
         await session.delete(benchmark)
     await session.commit()
     return BenchmarkDeletionResult(
-        deleted, failed, remaining, "archived" if remaining else "deleted"
+        deleted,
+        failed,
+        remaining,
+        "archived" if remaining else "deleted",
+        deleted_task_qa_workflow_ids,
     )
 
 

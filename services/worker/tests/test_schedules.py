@@ -179,7 +179,7 @@ async def test_startup_deletes_the_per_row_schedules_and_runs_one_reconcile_loop
     assert second.status == WorkflowExecutionStatus.RUNNING
     assert second.workflow_type == "ReconcileWorkflow"
     started = (await _configs(temporal.client, "reconcile.prod"))[0]
-    assert started["tick_seconds"] == 10 and started["dispatcher_id"] == DISPATCHER
+    assert started["tick_seconds"] == 30 and started["dispatcher_id"] == DISPATCHER
 
 
 async def test_the_tick_schedule_of_the_previous_design_is_deleted_too(
@@ -238,11 +238,10 @@ async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
     assert described.status == WorkflowExecutionStatus.RUNNING
 
 
-async def test_a_changed_poll_interval_reaches_the_running_loop_in_place(
+async def test_poll_interval_does_not_change_the_reconcile_tick(
     temporal,
 ) -> None:
-    """The loop outlives the process: a settings change is signalled to the run that
-    is already going, not a restart of it."""
+    """The poll backoff setting no longer sets a second deployment-wide timer."""
     for seconds in (10, 20):
         await ensure_reconcile(
             temporal.client,
@@ -253,13 +252,13 @@ async def test_a_changed_poll_interval_reaches_the_running_loop_in_place(
         )
 
     configs = await _configs(temporal.client, "reconcile.prod")
-    assert [c["tick_seconds"] for c in configs] == [10, 10, 20]
+    assert [c["tick_seconds"] for c in configs] == [30, 30, 30]
     handle = temporal.client.get_workflow_handle("reconcile.prod")
     assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
 
-def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
-    """A row the settings turn off is not in the tick's input, so it never starts."""
+def test_a_disabled_estate_scan_keeps_local_recovery_scheduled() -> None:
+    """Zero turns the provider scan off and keeps local recovery, five minutes apart."""
     on = reconcile_input(
         housekeeping(WorkerSettings(reconcile_interval_seconds=300)), PROD, 120.0
     )
@@ -267,8 +266,14 @@ def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
         housekeeping(WorkerSettings(reconcile_interval_seconds=0)), PROD, 120.0
     )
 
-    assert "reconcile_remote_lanes" in {row.method for row in on.rows}
-    assert "reconcile_remote_lanes" not in {row.method for row in off.rows}
+    assert {"recover_local", "reconcile_remote_lanes"} <= {
+        row.method for row in on.rows
+    }
+    off_rows = {row.method: row for row in off.rows}
+    assert "reconcile_remote_lanes" not in off_rows
+    assert timedelta(
+        seconds=off_rows["recover_local"].every_ticks * off.tick_seconds
+    ) == timedelta(minutes=5)
 
 
 async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
@@ -439,11 +444,11 @@ def test_a_retry_skipped_under_its_groups_lock_is_left_to_no_sweep() -> None:
     assert "automatic-retry-sweep" not in rows
 
 
-def test_a_sub_second_poll_interval_stays_at_temporals_schedule_floor() -> None:
-    """Temporal refuses a Schedule under a second, which stopped the worker starting."""
+def test_a_sub_second_poll_interval_does_not_add_a_batch_status_schedule() -> None:
+    """Batch state waits for events or the deployment reconcile, not a poll timer."""
     settings = WorkerSettings(poll_interval_seconds=0.1)
     rows = {row.schedule_id: row for row in housekeeping(settings)}
-    assert rows["batch-status-sweep"].every == timedelta(seconds=1)
+    assert "batch-status-sweep" not in rows
 
 
 def test_the_secret_gc_is_scheduled_weekly_unless_disabled() -> None:
@@ -597,10 +602,10 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 #: to the registry fails the test below until someone lists it here on purpose.
 OWN_EVENT_ROWS = frozenset(
     {
-        "batch-status-sweep",
         "campaign-reconcile",
         "gateway-sync-asks",
         "image-build-progress",
+        "local-recovery",
         "usage-close",
     }
 )
@@ -668,6 +673,63 @@ def test_the_human_review_repair_row_waits_on_storage_not_on_our_own_event() -> 
     rows = {row.schedule_id: row for row in _every_row()}
 
     assert rows["human-review-repair"].kind == Kind.OUTSIDE_SYSTEM
+
+
+def test_local_recovery_and_the_provider_scan_are_separate_rows() -> None:
+    """Each row runs on its own at the reconcile interval and names its wait."""
+    rows = {
+        row.schedule_id: row
+        for row in housekeeping(WorkerSettings(reconcile_interval_seconds=420))
+    }
+    local, remote = rows["local-recovery"], rows["remote-lane-reconcile"]
+
+    assert (local.method, local.every) == ("recover_local", timedelta(seconds=420))
+    assert local.kind == Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM
+    assert "delete wakes" in local.reason
+    assert remote.kind == Kind.OUTSIDE_SYSTEM and "end event" in remote.reason
+
+
+def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() -> None:
+    """The architecture note distinguishes own events from cross-deployment repair."""
+    from pathlib import Path
+
+    unconditional = housekeeping(
+        WorkerSettings(
+            secret_gc_interval_seconds=0,
+            usage_close_enabled=False,
+            harness_release_sync_interval_seconds=0,
+            reconcile_interval_seconds=0,
+        )
+    )
+    gated = len(_every_row()) - len(unconditional)
+    note = (
+        Path(__file__).resolve().parents[3] / "okf" / "architectures" / "live-events.md"
+    ).read_text()
+    note = " ".join(note.split())
+
+    assert len(unconditional) == 7 and gated == 7
+    assert "seven unconditional rows and seven settings-gated rows" in note
+    assert "a settings revoke canceled queued plugin rows" in note
+    assert "now it asks after commit even with no chat mark" in note
+    assert (
+        "probe rejection marked only local chats and asked for a pass only when one"
+        in note
+    )
+    assert (
+        "now it cancels queued plugin rows and asks after its independent commit"
+        in note
+    )
+    assert (
+        "It commits the revocation and the chat marks first, then marks and cancels, "
+        "in a second transaction that cannot undo them, the queued runs no other "
+        "transaction holds"
+    ) in note
+    assert "Neither cancel is limited to the writer's deployment" in note
+    assert "that deployment's next dispatcher pass (nudged every 30 s) wakes it" in note
+    assert (
+        "now its `local-recovery` row marks and wakes its own revoked plugin runs "
+        "and Task QA chats, as a child separate from `remote-lane-reconcile`"
+    ) in note
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:

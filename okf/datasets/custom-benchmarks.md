@@ -1004,6 +1004,12 @@ name and its required preview token of 1–100 characters.
 - Order: after those identity locks and the benchmark row's lock (`_deletable`), the confirm spends and checks its preview token, so a stale or spent token, or one naming any run outside this benchmark's lineage, is refused (409) before any run goes. Then the runs go, then each run group is cancelled (`run_groups.request_group_cancel`), which stops unstarted and failed runs; a run already under way finishes first.
 - The outcome: `deleted` when nothing is left (the run groups and the benchmark row go; members, its prompt workspace and its repository link cascade); `archived` while any run remains, naming how many, until a later delete, archived benchmarks included; `kept` when the benchmark, re-read under its lock after the runs went, may no longer be deleted by the caller (it went public, say), with the deleted runs still reported.
 
+When deletion removes the benchmark, its Task QA sessions go too, deleted and read in one
+statement so that a generation the dispatcher commits during the deletion is read; the API
+signals each `starting` or `running` generation after commit so its next activity sees the
+missing row and stops. If the signal fails, the five-minute `local-recovery` reconcile finds
+its open workflow with no session row and signals it.
+
 The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu ("Benchmark actions"; Edit and Archive… only while it is not archived), and each card under My benchmarks on `/tasks` has its own `⋯` holding Delete…, both through `components/benchmark-delete.tsx`, for anyone who can write when the benchmark is private, and for an admin whatever its visibility (`canDeleteBenchmark`, the server's `can_delete` rule for its owner); a card delete that leaves the benchmark archived keeps its note under My benchmarks with a link to the benchmark's page, since the list holds unarchived benchmarks only. The preview names how many runs go now, how many more past the 200 cap a later delete takes, how many are still running and how many are held back; Delete confirms. A refused confirm clears its spent preview, so the next Delete… previews again.
 
 ## Run scores

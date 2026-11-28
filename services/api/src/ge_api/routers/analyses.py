@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -26,6 +27,7 @@ from ge_api.deps import (
     UploadSlot,
     WorkflowCanceller,
     WorkflowCancellerDep,
+    WorkflowWakerDep,
     analysis_delete_slot,
 )
 from ge_api.plugin_run_files import PluginRunFiles
@@ -668,10 +670,12 @@ async def confirm_delete_analysis(
     principal: CurrentUser,
     session: DbSession,
     files: PluginRunFiles,
+    wake_workflow: WorkflowWakerDep,
     analysis_id: UUID,
     body: DeletionConfirm,
 ) -> AnalysisDeletionRead:
-    """Deletes the previewed set; refused (409) once the set has changed."""
+    """Delete the previewed set and wake its workflows after commit; refuse
+    stale sets."""
     row, _ = await _analysis(session, analysis_id, principal)
     try:
         deleted = await delete_analysis(
@@ -679,6 +683,15 @@ async def confirm_delete_analysis(
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
+    # Review finding shown invalid: no incident asks for a fan-out cap (rule 12), as
+    # production had deleted no analysis by 2026-11-28; the wakes run together, each
+    # ending at its own one-shot deadline.
+    await asyncio.gather(
+        *(
+            wake_workflow(workflow_id=plugin_run_workflow_id(deleted_id))
+            for deleted_id in deleted
+        )
+    )
     return AnalysisDeletionRead(deleted_analysis_ids=deleted)
 
 

@@ -22,6 +22,8 @@ from ge_core.config import default_mcp_catalog_root
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
+DEFAULT_RECONCILE_INTERVAL_SECONDS = 300
+
 if TYPE_CHECKING:
     from ge_api.settings import ApiSettings
     from ge_core.config import Settings
@@ -127,10 +129,9 @@ class WorkerSettings(BaseSettings):
     #: against a staged image before the scaffold default moves.
     verifier_image: str = DEFAULT_VERIFIER_IMAGE
 
-    #: How often the remote-lane reconciler sweeps the estate for jobs and
-    #: secrets no live GE job explains (ticket 121). Provider-first, both
-    #: directions; `0` disables it.
-    reconcile_interval_seconds: int = 300
+    #: How often remote lanes scan for jobs and secrets no live GE row explains
+    #: (ticket 121); `0` disables provider scans but keeps shared workflow recovery.
+    reconcile_interval_seconds: int = DEFAULT_RECONCILE_INTERVAL_SECONDS
     #: How often the vault orphan sweep runs (`collect_orphaned_secrets`); 0 disables.
     secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
     #: How often the harness CLI release catalog re-syncs from npm; 0 disables.
@@ -194,6 +195,9 @@ class WorkerSettings(BaseSettings):
     @model_validator(mode="after")
     def _build_recovery_requires_reconcile(self) -> WorkerSettings:
         """An enabled recovery producer must keep the shared estate schedule active."""
+        # Review finding shown invalid: only `reconcile_remote_lanes` publishes the
+        # build recovery hint, and `housekeeping` lists no `remote-lane-reconcile` row
+        # at 0, so without this guard such a stack would start and never publish it.
         if self.build_events_recovery_topic and self.reconcile_interval_seconds <= 0:
             raise ValueError("runner build event recovery requires estate reconcile")
         return self

@@ -88,6 +88,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.access_looks import runs_spending
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -866,6 +867,20 @@ def _held_image_group_of(job: JobSubmission) -> str:
     return (
         f"{job.runner_image_workflow_id or ''}/digest/{job.runner_image_digest or ''}"
     )
+
+
+def _preparation_due(job: JobSubmission) -> datetime | None:
+    """When a running row's runner-image wait expires, or an earlier time it already
+    waits for; None for a VM slot wait or a spent deadline, so no past time wakes it."""
+    if job.wait_reason != "runner_image" or job.runner_image_started_at is None:
+        return None
+    now = datetime.now(UTC)
+    expiry = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
+    if now >= expiry:
+        return None
+    if job.due_at is not None and now < job.due_at:
+        return min(job.due_at, expiry)
+    return expiry
 
 
 class JobService:
@@ -7360,7 +7375,7 @@ class JobService:
                 )
                 await session.commit()
                 return
-            row.due_at = handle.next_look_at
+            row.due_at = handle.next_look_at or _preparation_due(row)
             released = row.placement_held_at is not None and not handle.placement_held
             if handle.placement_held:
                 row.placement_held_at = row.placement_held_at or datetime.now(UTC)
@@ -7428,8 +7443,8 @@ class JobService:
         )
 
     async def held_heads(self) -> list[UUID]:
-        """The oldest held row of each run group: the one row per group the batch
-        sweep retries, since a zone's capacity returning sends no event."""
+        """The oldest held row of each run group: the one row per group local recovery
+        retries, since a zone's capacity returning sends no event."""
         group = self._held_group()
         async with self._sessionmaker() as session:
             return list(
@@ -7517,15 +7532,25 @@ class JobService:
         return at < now - timedelta(seconds=EVENT_DELIVERY_SECONDS)
 
     async def mark_revoked_runs(self) -> tuple[list[UUID], list[UUID]]:
-        """Set `look_at` on launched plugin runs and Task QA sessions whose people or
-        credential lost access, which sends no event; each poll then stops its run."""
+        """Mark access-lost plugin runs and Task QA chats for this deployment."""
         # Review note: one access check per live row, each sweep. Production has held 86
         # plugin runs and 15 Task QA sessions ever, one submitter in 30 days, none live
         # (read 2026-10-30), so batching the checks would save nothing measured.
         async with self._sessionmaker() as session:
+            # Uncorrelated: the outer query joins the payer's own credential row.
+            credential_revoked = runs_spending(
+                sa.select(UserCredential.credential_id)
+                .where(UserCredential.revoked_at.is_not(None))
+                .correlate(None)
+            )
             launched = await session.execute(
                 sa.select(
-                    Analysis.analysis_id, Analysis.submitted_by, UserCredential.user_id
+                    Analysis.analysis_id,
+                    Analysis.submitted_by,
+                    UserCredential.user_id,
+                    Analysis.status,
+                    Analysis.look_at,
+                    credential_revoked.label("credential_revoked"),
                 )
                 .outerjoin(
                     UserCredential,
@@ -7533,21 +7558,37 @@ class JobService:
                 )
                 .where(
                     Analysis.deployment == self.deployment,
-                    Analysis.status == AnalysisStatus.QUEUED,
+                    Analysis.status.in_(
+                        (AnalysisStatus.QUEUED, AnalysisStatus.CANCELLED)
+                    ),
                     Analysis.execution.is_not(None),
-                    Analysis.look_at.is_(None),
+                    sa.or_(
+                        sa.and_(
+                            Analysis.status == AnalysisStatus.QUEUED,
+                            Analysis.look_at.is_(None),
+                        ),
+                        sa.and_(
+                            credential_revoked,
+                            Analysis.look_at.is_not(None),
+                        ),
+                    ),
                 )
+                .order_by(Analysis.analysis_id)
             )
-            runs = [
-                row.analysis_id
-                for row in launched.all()
-                if not await parties_active(
+            runs: list[UUID] = []
+            credential_runs: list[UUID] = []
+            for row in launched.all():
+                if row.credential_revoked:
+                    runs.append(row.analysis_id)
+                    credential_runs.append(row.analysis_id)
+                    continue
+                if row.look_at is None and not await parties_active(
                     session,
                     row.submitted_by,
                     row.user_id,
                     *await extra_role_payers(session, row.analysis_id),
-                )
-            ]
+                ):
+                    runs.append(row.analysis_id)
             live = await session.scalars(
                 sa.select(TaskQaSession).where(
                     TaskQaSession.deployment == self.deployment,
@@ -7561,16 +7602,37 @@ class JobService:
                 for row in live.all()
                 if await session_revoked(session, row)
             ]
-            for model, key, ids in (
-                (Analysis, Analysis.analysis_id, runs),
-                (TaskQaSession, TaskQaSession.session_id, conversations),
-            ):
-                if ids:
-                    await session.execute(
-                        sa.update(model)
-                        .where(key.in_(ids))
-                        .values(look_at=sa.func.now())
+            if runs:
+                await session.execute(
+                    sa.update(Analysis)
+                    .where(
+                        Analysis.analysis_id.in_(runs),
+                        ~Analysis.analysis_id.in_(credential_runs),
                     )
+                    .values(look_at=sa.func.now())
+                )
+            if credential_runs:
+                # The status again: a report filed since the read above stays filed.
+                await session.execute(
+                    sa.update(Analysis)
+                    .where(
+                        Analysis.analysis_id.in_(credential_runs),
+                        Analysis.status.in_(
+                            (AnalysisStatus.QUEUED, AnalysisStatus.CANCELLED)
+                        ),
+                    )
+                    .values(
+                        status=AnalysisStatus.CANCELLED,
+                        ended_at=sa.func.coalesce(Analysis.ended_at, sa.func.now()),
+                        look_at=sa.func.now(),
+                    )
+                )
+            if conversations:
+                await session.execute(
+                    sa.update(TaskQaSession)
+                    .where(TaskQaSession.session_id.in_(conversations))
+                    .values(look_at=sa.func.now())
+                )
             await session.commit()
         return runs, conversations
 

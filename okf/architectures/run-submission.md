@@ -4700,8 +4700,11 @@ or, for an API-key run (every one is gateway-routed), the key it mints for the C
 writing the login's entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
-listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
-tombstone of its launcher or payer, or the batch status sweep finding them suspended or deleted (every `poll_interval_seconds`). It cancels it
+listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row or an
+access-changing write's `look_at` mark. Deleting an analysis signals its exact workflow after
+commit; the next activity read sees the missing row and stops the execution. If the signal fails,
+the five-minute `local-recovery` reconcile finds the open workflow with no analysis row and signals it.
+The 10 s batch status sweep was removed on 2026-11-27. It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before revoking a gateway-routed run's key and deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.

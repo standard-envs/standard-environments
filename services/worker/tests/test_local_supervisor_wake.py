@@ -101,6 +101,36 @@ async def test_the_sweep_wakes_only_rows_whose_supervisor_exited(
     assert await _look_at(session, running.job_id) is None
 
 
+async def test_reconcile_marks_a_reaped_local_runtime_for_the_dispatcher(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shared reconcile keeps the post-reap wake until zombie-fence exists."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    row = _running()
+    session.add(row)
+    await session.flush()
+    runner.job_dir(row.job_id).mkdir(parents=True)
+    (runner.job_dir(row.job_id) / "exit_code").write_text("0\n")
+    service = _service(session, runner)
+    monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[]))
+    activities = JobActivities(
+        service, SimpleNamespace(), TemporalSettings(), host_queue=None
+    )
+    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
+    woken: list[UUID] = []
+
+    async def record_wake(ids: list[UUID]) -> int:
+        """Keep the wake out of Temporal so the committed mark remains inspectable."""
+        woken.extend(ids)
+        return len(ids)
+
+    monkeypatch.setattr(activities, "_wake", record_wake)
+    await activities.recover_local()
+
+    assert await _look_at(session, row.job_id) is not None
+    assert woken == [row.job_id]
+
+
 async def test_the_sweep_wakes_a_row_whose_supervisor_died_with_no_exit_code(
     session: AsyncSession, tmp_path: Path
 ) -> None:
@@ -283,8 +313,7 @@ async def test_wake_exited_beside_marks_and_wakes_at_start_and_retries_a_failed_
 async def test_a_failed_mark_looks_retries_until_committed_and_woken(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With `exited` out of the 10-second sweep, a supervisor exit whose `mark_looks`
-    write fails retries on failure-only backoff instead of losing the exit."""
+    """A failed local exit mark retries on failure-only backoff instead of losing it."""
     monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.01)
     runner = LocalHarborRunner(tmp_path / "runs")
     row = _running()

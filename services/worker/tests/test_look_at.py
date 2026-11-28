@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -22,15 +23,17 @@ from test_plugin_run_workflow import FakeRun
 
 from ge_api.db.background import drain_beside
 from ge_api.db.session import set_dispatcher_waker
-from ge_api.db.tables import JobSubmission, User
+from ge_api.db.tables import Analysis, JobSubmission, RunGroupJob, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.jobs import request_job_cancellation
 from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.config import TemporalSettings
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 from ge_worker import activities as activities_module
+from ge_worker import plugin_runs as plugin_run_activities_module
 from ge_worker.activities import JobActivities
-from ge_worker.plugin_runs import plugin_run_workflow_id
+from ge_worker.plugin_runs import PluginRunActivities, plugin_run_workflow_id
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 
 DEPLOYMENT = "look-test"
@@ -762,6 +765,140 @@ async def test_an_open_workflow_whose_row_was_deleted_is_woken(sessions) -> None
     assert await _activities(sessions, client).wake_deleted_rows() == 2
     assert client.signals == [f"plugin-run/{run}", f"task-qa/{conversation}/2"]
     assert f"TaskQueue = '{CONTROL_QUEUE}'" in client.queries[0]
+
+
+async def test_deleted_row_notice_ends_exact_workflow(sessions, monkeypatch) -> None:
+    """One reconcile pass finishes a deleted workflow after its direct wake fails."""
+    from test_run_group_concurrency import _seed_capped_group
+
+    analysis_id = uuid4()
+    owner = "deleted-row-notice-owner"
+    async with sessions() as session:
+        session.add(User(user_id=owner, role=Role.CONTRIBUTOR))
+        await session.flush()
+        _group_id, (job,) = await _seed_capped_group(
+            session, submitted_by=owner, max_concurrency=None, count=1
+        )
+        group_id = await session.scalar(
+            sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id == job.job_id)
+        )
+        assert group_id is not None
+        session.add(
+            Analysis(
+                analysis_id=analysis_id,
+                target_kind="run_group",
+                group_id=group_id,
+                producer="run-analysis@0.4.0",
+                agent="codex",
+                status="queued",
+                deployment=DEPLOYMENT,
+            )
+        )
+        await session.commit()
+    monkeypatch.setattr(
+        plugin_run_activities_module,
+        "parties_active",
+        AsyncMock(return_value=True),
+    )
+
+    class Jobs:
+        """Keep the execution live until the deleted row tells the workflow to stop."""
+
+        def __init__(self) -> None:
+            """Track activity reads and stops."""
+            self.reads = 0
+            self.first_read = asyncio.Event()
+            self.cancelled: list[str] = []
+
+        async def get(self, execution: str) -> SimpleNamespace:
+            """Report a running execution to the owning activity."""
+            self.reads += 1
+            self.first_read.set()
+            return SimpleNamespace(state=ExecutionState.RUNNING, message=None)
+
+        async def cancel(self, execution: str) -> None:
+            """Record the stop caused by the missing Analysis row."""
+            self.cancelled.append(execution)
+
+    jobs = Jobs()
+    poller = PluginRunActivities(
+        SimpleNamespace(sessions=sessions, jobs=jobs),  # type: ignore[arg-type]
+        deployment=DEPLOYMENT,
+    )
+    fake = FakeRun(states=(ExecutionState.RUNNING, ExecutionState.CANCELLED))
+    workflow_id = plugin_run_workflow_id(analysis_id)
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    env = await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    )
+    async with (
+        env,
+        Worker(
+            env.client,
+            task_queue=CONTROL_QUEUE,
+            workflows=[PluginRunWorkflow],
+            activities=[
+                fake.stage,
+                fake.launch,
+                poller.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            PluginRunWorkflow.run,
+            str(analysis_id),
+            id=workflow_id,
+            task_queue=CONTROL_QUEUE,
+        )
+        await asyncio.wait_for(jobs.first_read.wait(), 30)
+        async with sessions() as session:
+            row = await session.get(Analysis, analysis_id)
+            assert row is not None
+            await session.delete(row)
+            await session.commit()
+
+        failed_wake = _Client()
+        failed_wake.failures[workflow_id] = 1
+        with pytest.raises(RPCError):
+            await failed_wake.get_workflow_handle(workflow_id).signal("wake")
+
+        service = SimpleNamespace(
+            sessionmaker=sessions,
+            deployment=DEPLOYMENT,
+            mark_revoked_runs=AsyncMock(return_value=([], [])),
+            mark_exited_supervisors=AsyncMock(return_value=[]),
+            held_heads=AsyncMock(return_value=[]),
+        )
+        list_calls = 0
+
+        async def visibility_delayed_list(query: str) -> AsyncIterator[Any]:
+            """Temporal's listing, still empty on the first pass, then the open run."""
+            nonlocal list_calls
+            list_calls += 1
+            await env.client.count_workflows(query)  # the server parses the real query
+            if list_calls > 1:
+                yield SimpleNamespace(id=workflow_id)
+
+        activities = JobActivities(
+            service,
+            SimpleNamespace(
+                list_workflows=visibility_delayed_list,
+                get_workflow_handle=env.client.get_workflow_handle,
+            ),  # type: ignore[arg-type]
+            TemporalSettings(control_task_queue=CONTROL_QUEUE),
+            host_queue=None,
+        )
+        assert await activities.recover_local() == 0
+        assert await activities.recover_local() == 1
+        await asyncio.wait_for(handle.result(), 30)
+
+    assert jobs.reads == 2
+    assert jobs.cancelled == [fake.launched.execution]
+    assert [name for name, _ in fake.calls][-1] == "finish"
 
 
 async def test_a_sweep_with_no_open_workflow_reads_no_row(sessions) -> None:

@@ -1,0 +1,42 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:54:32.137566Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed schedule, access-event, exact delete-wake, failed-wake recovery and held-head passages against schedules.py, JobActivities, TemporalDatasetWorkflowClient.wake_workflow and both delete routes; the rest of each note was not reread."
+  details: "Removal of the 10 s sweep; deletion wakes retry transient errors and the five-minute remote-lane reconcile recovers missed signals and held heads."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:54:32.137566Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed schedule, access-event, exact delete-wake, failed-wake recovery and held-head passages against schedules.py, JobActivities, TemporalDatasetWorkflowClient.wake_workflow and both delete routes; the rest of each note was not reread."
+  details: "Removal of the 10 s sweep; deletion wakes retry transient errors and the five-minute remote-lane reconcile recovers missed signals and held heads."
+- note: "okf/architectures/task-qa.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:54:32.137566Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed schedule, access-event, exact delete-wake, failed-wake recovery and held-head passages against schedules.py, JobActivities, TemporalDatasetWorkflowClient.wake_workflow and both delete routes; the rest of each note was not reread."
+  details: "Removal of the 10 s sweep; deletion wakes retry transient errors and the five-minute remote-lane reconcile recovers missed signals and held heads."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:54:32.137566Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed schedule, access-event, exact delete-wake, failed-wake recovery and held-head passages against schedules.py, JobActivities, TemporalDatasetWorkflowClient.wake_workflow and both delete routes; the rest of each note was not reread."
+  details: "Removal of the 10 s sweep; deletion wakes retry transient errors and the five-minute remote-lane reconcile recovers missed signals and held heads."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:54:32.137566Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed schedule, access-event, exact delete-wake, failed-wake recovery and held-head passages against schedules.py, JobActivities, TemporalDatasetWorkflowClient.wake_workflow and both delete routes; the rest of each note was not reread."
+  details: "Removal of the 10 s sweep; deletion wakes retry transient errors and the five-minute remote-lane reconcile recovers missed signals and held heads."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent6/eq-batch-status-sweep-removal"
+  at: "2026-11-27T10:54:32.137566Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed schedule, access-event, exact delete-wake, failed-wake recovery and held-head passages against schedules.py, JobActivities, TemporalDatasetWorkflowClient.wake_workflow and both delete routes; the rest of each note was not reread."
+  details: "Removal of the 10 s sweep; deletion wakes retry transient errors and the five-minute remote-lane reconcile recovers missed signals and held heads."

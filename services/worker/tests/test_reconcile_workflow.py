@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -32,7 +33,7 @@ from ge_worker.activities import _ACTIVITY_SWEEPS, JobActivities, start_dispatch
 from ge_worker.schedules import housekeeping, reconcile_input, tick
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.workflows.housekeeping import HousekeepingInput
+from ge_worker.workflows.housekeeping import HousekeepingInput, HousekeepingWorkflow
 from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, ReconcileRow
 from ge_worker.workflows.reconcile import (
     ADOPT_ITERATION_BOUND,
@@ -195,32 +196,41 @@ def test_a_row_is_due_exactly_once_per_period_and_a_late_tick_loses_none() -> No
 
 
 def test_every_default_row_runs_at_least_as_often_as_before() -> None:
-    """Each row keeps its cadence: ticks times the tick never exceeds its old period."""
+    """The shared 30 s nudge tick still runs every registry row by its cadence."""
     seconds = tick(ALL_ROWS).total_seconds()
-    assert seconds == 10.0
+    assert seconds == 30.0
     cadence = {row.method: row.every.total_seconds() for row in ALL_ROWS}
     request = reconcile_input(ALL_ROWS, "prod", 120.0)
     for row in request.rows:
         assert row.every_ticks >= 1
         assert row.every_ticks * seconds <= cadence[row.method]
     ticks = {row.method: row.every_ticks for row in request.rows}
-    assert ticks["sweep_batch_status"] == 1
+    assert "sweep_batch_status" not in ticks
     assert "sweep_live_previews" not in ticks
-    assert ticks["prepare_human_reviews"] == 6
+    assert ticks["prepare_human_reviews"] == 2
     assert "refresh_credentials" not in ticks
-    assert ticks["sync_harness_releases"] == 360
-    assert ticks["close_usage_attempts"] == 2160
-    assert ticks["collect_orphaned_secrets"] == 60480
-    assert ticks["sync_workos_identities"] == 30
+    assert ticks["sync_harness_releases"] == 120
+    assert ticks["close_usage_attempts"] == 720
+    assert ticks["collect_orphaned_secrets"] == 20160
+    assert ticks["sync_workos_identities"] == 10
 
 
-def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() -> None:
-    """The 30 s nudge no longer starts a child: it is the loop's own signal."""
+def test_batch_status_sweep_schedule_is_removed() -> None:
+    """The 10 s pass reread unchanged candidates; only 5 min reconcile rows remain."""
+    rows = {row.schedule_id: row for row in ALL_ROWS}
+
+    assert "batch-status-sweep" not in rows
+    for row_id in ("local-recovery", "remote-lane-reconcile"):
+        assert rows[row_id].every == timedelta(minutes=5), row_id
+
+
+def test_the_dispatcher_nudge_is_a_signal_every_tick_not_a_registry_row() -> None:
+    """The 30 s reconcile tick sends its own dispatcher nudge without a child row."""
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}
     request = reconcile_input(ALL_ROWS, "prod", 120.0, "job-dispatcher.prod")
     assert (request.dispatcher_id, request.wake_every_ticks) == (
         "job-dispatcher.prod",
-        3,
+        1,
     )
     start = datetime(2026, 11, 7, tzinfo=UTC)
     woken = [
@@ -228,11 +238,11 @@ def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() 
         for slot in range(12)
         if wake_due(
             request,
-            start + timedelta(seconds=10 * slot),
-            start + timedelta(seconds=10 * (slot + 1)),
+            start + timedelta(seconds=30 * slot),
+            start + timedelta(seconds=30 * (slot + 1)),
         )
     ]
-    assert len(woken) == 4 and woken[1] - woken[0] == 3
+    assert len(woken) == 12 and woken[1] - woken[0] == 1
     quiet = reconcile_input(ALL_ROWS, "prod", 120.0)
     assert not wake_due(quiet, start, start + timedelta(hours=1))
 
@@ -270,6 +280,49 @@ async def test_a_slow_row_never_delays_another_row(temporal) -> None:
         await asyncio.sleep(4.5)
     assert STARTED.count("slow") == 1
     assert STARTED.count("fast") >= 3
+
+
+async def test_an_open_remote_lane_scan_does_not_hold_back_local_recovery(
+    temporal,
+) -> None:
+    """A provider scan that never ends leaves recovery running on every due tick."""
+    recovered: asyncio.Queue[None] = asyncio.Queue()
+    service = AsyncMock()
+    service.reconcile_remote_lanes.side_effect = asyncio.Event().wait
+    service.mark_revoked_runs.side_effect = lambda: (
+        recovered.put_nowait(None) or ([], [])
+    )
+    service.mark_exited_supervisors.return_value = []
+    service.held_heads.return_value = []
+    activities = JobActivities(
+        service, temporal.client, TemporalSettings(), host_queue=None
+    )
+    registry = reconcile_input(housekeeping(WorkerSettings()), "prod", 120.0)
+    request = replace(
+        _input(),
+        rows=[
+            replace(row, every_ticks=1)
+            for row in registry.rows
+            if row.row_id in {"remote-lane-reconcile", "local-recovery"}
+        ],
+    )
+    async with Worker(
+        temporal.client,
+        task_queue=QUEUE,
+        workflows=[ReconcileWorkflow, HousekeepingWorkflow],
+        activities=[activities.housekeeping],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ):
+        handle = await temporal.client.start_workflow(
+            ReconcileWorkflow.run, request, id=f"reconcile.{uuid4()}", task_queue=QUEUE
+        )
+        try:
+            async with asyncio.timeout(30):
+                for _tick in range(3):
+                    await recovered.get()
+        finally:
+            await handle.terminate()
+    service.reconcile_remote_lanes.assert_awaited_once()
 
 
 async def test_a_failed_child_is_read_so_no_error_is_logged(temporal, caplog) -> None:
