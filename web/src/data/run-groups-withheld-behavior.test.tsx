@@ -483,7 +483,7 @@ it("controller with withheld detail enables retry-state/lineage, renders refusal
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
   let lineageStatus = 200;
   let retryStatus = 200;
-  const lineageVisible = false;
+  let lineageVisible = false;
   const fetch = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/run-groups?")) {
@@ -513,7 +513,13 @@ it("controller with withheld detail enables retry-state/lineage, renders refusal
       if (lineageStatus !== 200) {
         return Promise.resolve(new Response(JSON.stringify({ detail: "lineage boom" }), { status: lineageStatus, headers: { "content-type": "application/json" } }));
       }
-      return Promise.resolve(json(lineagePage({ items: lineageVisible ? lineagePage().items : [], total: lineageVisible ? 1 : 0, trial_data_visible: lineageVisible })));
+      return Promise.resolve(json(lineagePage({ items: [], total: 0, trial_data_visible: lineageVisible })));
+    }
+    if (url === apiUrl("/analyses/launch-options")) {
+      return Promise.resolve(json({ plugin: "run-analysis", version: "0.1.0", targets: ["run_group"], refusal: null }));
+    }
+    if (url.startsWith(apiUrl("/analyses?"))) {
+      return Promise.resolve(json([]));
     }
     return Promise.resolve(json({}));
   });
@@ -525,10 +531,18 @@ it("controller with withheld detail enables retry-state/lineage, renders refusal
   await waitFor(() => expect(streamSubjects()).toContain(SUBJECT));
   // Retry actions still render from retry-state even though group is withheld.
   expect(await screen.findByRole("button", { name: "Retry failed" })).toBeVisible();
-  // Documented refusal (trial_data_visible: false on /lineage) renders nothing for execution lineage.
+  // Documented refusal (trial_data_visible: false on /lineage) renders nothing for execution lineage and hides SE analyze.
   await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes("/lineage?"))).toBe(true));
   expect(screen.queryByText("execution lineage")).toBeNull();
   expect(screen.queryByText("No retained execution lineage.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
+
+  // When lineage reports trial_data_visible: true on a withheld controller row, SE analyze becomes enabled.
+  lineageVisible = true;
+  cleanup();
+  render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+  expect(await screen.findByText("execution lineage")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "SE analyze" })).toBeEnabled();
 
   // Unexpected HTTP 500 errors on /lineage and /retry-state display rather than being swallowed.
   lineageStatus = 500;
