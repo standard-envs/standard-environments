@@ -1,11 +1,12 @@
 """The operator retry-state endpoint gates its trial-derived counts."""
 
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER
+from run_groups_api_support import USER, _request
+from run_groups_api_support import _benchmark as _dataset_benchmark
 from test_campaign_newer_versions_stored import _failed_with_a_fix
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -20,12 +21,16 @@ from test_run_group_visibility import _add_local_regrade
 
 from ge_api.db.tables import (
     CustomBenchmark,
+    JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import owned_run_deletion
 from ge_api.testing import as_user
+from ge_core.ports.runner import RunStatus
 
 
 @pytest.mark.parametrize("purged", [False, True], ids=["retained", "purged"])
@@ -202,3 +207,77 @@ async def test_benchmark_recipient_gets_empty_lineage_after_purge(
     assert after.json()["trial_data_visible"] is False
     assert after.json()["items"] == []
     assert after.json()["total"] == 0
+
+
+async def test_trialless_private_job_withholds_retry_state(
+    client, session, users
+) -> None:
+    """A launched group whose trialless job carries owner-only skill evidence
+    still reveals retry state to its submitter and withholds it from operators."""
+    dataset_id, tasks = await _dataset_benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="trialless-retry-state"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    body = created.json()
+    group_id = UUID(body["group_id"])
+    job_id = UUID(body["children"][0]["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        "skill_overlay": {"owner_only": True},
+    }
+    await session.flush()
+
+    path = f"/run-groups/{group_id}/retry-state"
+    owner_res = await client.get(path, headers=as_user(USER))
+    assert owner_res.status_code == 200, owner_res.text
+
+    operator_res = await client.get(path, headers=as_user(ADMIN))
+    assert operator_res.status_code == 404, operator_res.text
+    assert operator_res.json() == {"detail": f"no run group {group_id}"}
+
+    # Replace the current slot execution with a foreign owner-only trialless job.
+    foreign_job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=READ_SHARE,
+        task_id=tasks[0].task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={"owner_only": True},
+        estimated_usd=None,
+    )
+    session.add(foreign_job)
+    await session.flush()
+    slot_id = await session.scalar(
+        sa.select(RunGroupAttemptSlot.slot_id).where(
+            RunGroupAttemptSlot.group_id == group_id
+        )
+    )
+    assert slot_id is not None
+    current = await session.get(RunGroupAttemptCurrentExecution, slot_id)
+    assert current is not None
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot_id,
+            attempt_number=1,
+            group_id=group_id,
+            task_id=tasks[0].task_id,
+            job_id=foreign_job.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=job_id,
+            reason_code=None,
+            next_attempt_at=None,
+        )
+    )
+    await session.flush()
+    current.attempt_number = 1
+    current.job_id = foreign_job.job_id
+    await session.flush()
+
+    withheld_owner = await client.get(path, headers=as_user(USER))
+    assert withheld_owner.status_code == 404, withheld_owner.text
+    assert withheld_owner.json() == {"detail": f"no run group {group_id}"}

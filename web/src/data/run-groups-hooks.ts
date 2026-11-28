@@ -33,8 +33,9 @@ export function useRunGroups(
   const { capabilities } = useIdentity();
   const rows = useZeroRunGroupList(source, true);
   const stored = useStoredRunGroupPage(rows, page);
-  const needsControllerRead = stored?.items.some((group) =>
-    !group.trialDataVisible && (group.submittedBy === devUserId || capabilities.isAdmin),
+  const needsControllerRead = stored?.items.some(
+    /** A controller can ask REST to resolve a withheld shared row for this reader. */
+    (group) => !group.trialDataVisible && (group.submittedBy === devUserId || capabilities.isAdmin),
   );
   const viaRest = rows !== ZERO_PENDING && (stored === undefined || needsControllerRead === true);
   const groups = useQuery({ ...query, enabled: viaRest });

@@ -149,9 +149,10 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     const items = groups.data?.items;
     if (!items) return;
     const active = new Set(items.filter(groupActive).map((group) => group.groupId));
-    const inactive = new Set(items.filter((group) =>
-      group.trialDataVisible && !groupActive(group),
-    ).map((group) => group.groupId));
+    const inactive = new Set(items.filter(
+      /** A withheld result cannot tell whether the group settled. */
+      (group) => group.trialDataVisible && !groupActive(group),
+    ).map(/** Keep the listed group ID across refreshes. */ (group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
     // Review note: the first answer is what this page opened on, so its groups restart nothing;

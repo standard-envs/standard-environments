@@ -317,8 +317,13 @@ function GroupRow({
   // Replica rows carry no children; a controller can also open a withheld REST list row.
   const needsDetail = Boolean(listed.summaryFacts) || (mayControl && !listed.trialDataVisible);
   const detail = useRunGroup(devUserId, expanded && needsDetail ? listed.groupId : undefined);
-  /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
-  const freshDetail = detail.isError ? undefined : detail.data;
+  /** The last detail read, dropped immediately for non-controllers during a refetch of a
+   *  withheld list row, or for anyone once a refetch fails before retries exhaust. */
+  const detailWithheldByList = !mayControl && !listed.trialDataVisible && detail.isFetching;
+  const freshDetail =
+    detail.isError || detail.failureCount > 0 || detailWithheldByList
+      ? undefined
+      : detail.data;
   const group = needsDetail && freshDetail ? freshDetail : listed;
   // Review finding (authorized viewers should see lineage) shown invalid: the shared row
   // carries one least-privileged verdict for everyone; per-viewer Zero detail is T83.
@@ -1081,7 +1086,7 @@ function GroupRow({
                 )
               ) : null}
             </div>
-            {listed.summaryFacts && !freshDetail ? (
+            {listed.summaryFacts && (listed.trialDataVisible || mayControl) && !freshDetail ? (
               // A replica row's jobs come from the detail read: say so while it pends or fails.
               !expanded ? null : detail.error ? (
                 <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>

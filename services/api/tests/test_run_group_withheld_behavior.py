@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _slot_revision
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
 from test_group_void_rerun import _shared_job, _slots
+from test_plugin_inputs import RUN_ANALYSIS, _reads
+from test_trial_artifacts_api import _task
 
+from ge_api import plugin_inputs
+from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.tables import (
     DraftRevisionRun,
     JobSubmission,
@@ -19,8 +25,11 @@ from ge_api.db.tables import (
     RunGroupSummary,
     RunGroupSummaryAsk,
     RunGroupTaskRevision,
+    TaskRunReturn,
     Trial,
 )
+from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.run_group_visibility import _hidden_trial_ids
 from ge_api.services.visibility import trial_visible_to
 from ge_api.testing import as_user, drain_group_asks
@@ -29,14 +38,16 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 
-async def _public_benchmark(session):
+async def _public_benchmark(session, *, attempts: int = 1):
     """Create a published benchmark with a visible task and a group by USER."""
     benchmark, (task,) = await _custom_benchmark(session, count=1)
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
     benchmark.published_by = ADMIN
     task.visibility = TaskVisibility.BENCHMARK
-    group = await _custom_group(session, benchmark, [task], submitted_by=USER)
+    group = await _custom_group(
+        session, benchmark, [task], submitted_by=USER, attempts=attempts
+    )
     return benchmark, group, task
 
 
@@ -162,11 +173,29 @@ async def test_a_shared_reader_gets_only_the_withheld_lineage_marker(
     assert allowed.json()["total"] == 1
 
 
+@pytest.mark.parametrize(
+    "returned_fork", [False, True], ids=["direct", "returned-fork"]
+)
 async def test_a_task_change_asks_for_a_group_whose_job_has_no_trial(
-    session, users
+    session, users, returned_fork: bool
 ) -> None:
-    """Task writes reach an already-stored group before its first trial arrives."""
+    """Task and returned-parent writes reach a stored group before its first trial."""
     _, group, task = await _public_benchmark(session)
+    changed_task = task
+    if returned_fork:
+        changed_task = await _task(
+            session, name="returned-parent", visibility=TaskVisibility.BENCHMARK
+        )
+        session.add(
+            TaskRunReturn(
+                fork_task_id=task.task_id,
+                fork_digest=task.digest,
+                parent_task_id=changed_task.task_id,
+                parent_org=changed_task.org,
+                parent_name=changed_task.name,
+                parent_version=changed_task.version,
+            )
+        )
     job = JobSubmission(
         job_id=uuid4(),
         kind="harbor_run",
@@ -191,6 +220,68 @@ async def test_a_task_change_asks_for_a_group_whose_job_has_no_trial(
         .where(RunGroupSummaryAsk.group_id == group.group_id)
     )
     assert await session.scalar(asks) == 0
-    task.visibility = TaskVisibility.PRIVATE
+    changed_task.visibility = TaskVisibility.PRIVATE
     await session.flush()
     assert await session.scalar(asks) == 1
+
+
+@pytest.mark.parametrize(
+    "withhold_on_second_page", [False, True], ids=["detail", "next-page"]
+)
+async def test_analyze_does_not_publish_withheld_group_inputs(
+    session, users, api_app, monkeypatch, withhold_on_second_page: bool
+) -> None:
+    """A withheld detail or later lineage page prevents publication of any inputs."""
+    _, group, task = await _public_benchmark(session, attempts=2)
+    _, (_, trial), _, _ = await _shared_job(
+        session, group, task, rewards=(0.2, 0.8), voids=0
+    )
+    real_lineage = plugin_inputs.list_run_group_lineage
+    pages: list[bool] = []
+
+    async def change_privacy_between_pages(
+        principal, db, settings, group_id, limit, cursor
+    ):
+        """Apply the fixture's visibility change before reading the next page."""
+        if cursor is not None:
+            trial.owner_only = True
+            await db.flush()
+        page = await real_lineage(principal, db, settings, group_id, limit, cursor)
+        pages.append(page.trial_data_visible)
+        return page
+
+    async def no_lane_outputs(job, phase):
+        """The test only stages the routes' recorded responses."""
+        return None
+
+    if not withhold_on_second_page:
+        trial.owner_only = True
+        await session.flush()
+    monkeypatch.setattr(plugin_inputs, "_LINEAGE_PAGE", 1)
+    monkeypatch.setattr(
+        plugin_inputs, "list_run_group_lineage", change_privacy_between_pages
+    )
+    reads = _reads(api_app, no_lane_outputs)
+    publish = AsyncMock(wraps=reads.services.storage.put_bytes)
+    monkeypatch.setattr(reads.services.storage, "put_bytes", publish)
+    viewer = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    target = AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group.group_id)
+    responses: dict = {}
+
+    with pytest.raises(ValueError, match="has withheld trial data"):
+        await plugin_inputs.record_inputs(
+            session, reads, viewer, target, RUN_ANALYSIS, seen=responses
+        )
+
+    assert pages == ([True, False] if withhold_on_second_page else [])
+    assert responses == {}
+    publish.assert_not_awaited()
+
+
+async def test_shared_group_rejects_non_admin_principal_with_benchmark_id() -> None:
+    """A benchmark read-share context cannot be combined with a non-admin caller."""
+    with pytest.raises(ValueError, match="benchmark_id"):
+        shared_group(
+            Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+            benchmark_id=uuid4(),
+        )

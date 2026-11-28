@@ -165,7 +165,10 @@ async def store_run_group(
             session, group
         )
     if shared_trial_data_visible:
-        read = read.model_copy(update={"trial_data_visible": True})
+        if not read.trial_data_visible:
+            # Rebuild via the ask worker's shared query so a withheld actor read never
+            # publishes nulled trial fields under a visible flag.
+            [read] = await _run_group_reads(session, (group,))
     else:
         read = withhold_trial_derived_data(read)
     summary, detail = _parts(read)
