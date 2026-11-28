@@ -3257,18 +3257,30 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
     ("activity_name", "replay"), [("publish", False), ("replay", True)]
 )
 @pytest.mark.parametrize("reuse_enabled", [False, True])
+@pytest.mark.parametrize("with_taxonomy_report", [False, True])
 async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     activity_name: str,
     replay: bool,
     reuse_enabled: bool,
+    with_taxonomy_report: bool,
 ) -> None:
     """Keep run-scoped predecessor checks wired through both activities."""
     from unittest.mock import AsyncMock, Mock
 
+    from ge_core.task_taxonomy import (
+        OPENROUTER_JEV_MODEL,
+        OPENROUTER_TAXONOMY_PROVIDER,
+        TAXONOMY_CLASSIFIER_VERSION,
+        TAXONOMY_REGISTRY,
+        TaxonomyAssignment,
+        TaxonomyAxis,
+    )
+    from ge_core.taxonomy_report import TaskTaxonomyResult, TaxonomyReport
     from ge_orchestrator import dataset_activities as activity_module
     from ge_orchestrator.dataset_predecessor import PredecessorCheckingPublisher
+    from ge_orchestrator.taxonomy_classification import REPORT_NAME, write_report
 
     settings = ApiSettings(dataset_import_snapshot_parent=tmp_path / "snapshots")
     assert settings.dataset_reuse_predecessor is False
@@ -3276,11 +3288,41 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
         settings = settings.model_copy(update={"dataset_reuse_predecessor": True})
     storage = object()
     dataset_id = uuid4()
+    harbor_name = "enterpriseops/incident-1"
+    manifest = {"tasks": [{"harbor_name": harbor_name}]}
+    raw_manifest = _canonical_bytes(manifest)
     run = SimpleNamespace(
-        manifest_digest=_digest(b"manifest"),
+        manifest_digest=_digest(raw_manifest),
         requested_by="admin",
         publication_dataset_id=dataset_id if replay else None,
     )
+    if with_taxonomy_report:
+        taxonomy = TaxonomyReport(
+            taxonomy_version=TAXONOMY_REGISTRY.version,
+            classifier_version=TAXONOMY_CLASSIFIER_VERSION,
+            tasks=(
+                TaskTaxonomyResult(
+                    harbor_name=harbor_name,
+                    source_task_id="incident-1",
+                    evidence_digest=_digest(b"evidence"),
+                    provider=OPENROUTER_TAXONOMY_PROVIDER,
+                    requested_model=OPENROUTER_JEV_MODEL,
+                    resolved_model=OPENROUTER_JEV_MODEL,
+                    fallback_reason=None,
+                    assignments=(
+                        TaxonomyAssignment(
+                            TaxonomyAxis.DOMAIN, "business_operations", 0.98, True
+                        ),
+                        TaxonomyAssignment(
+                            TaxonomyAxis.CAPABILITY, "workflow_execution", 0.97, True
+                        ),
+                    ),
+                ),
+            ),
+        )
+        write_report(tmp_path / REPORT_NAME, taxonomy)
+        (tmp_path / activity_module.MANIFEST_NAME).write_bytes(raw_manifest)
+        run.taxonomy_report_digest = taxonomy.digest
     context = SimpleNamespace(
         envelope_root=tmp_path,
         definition=SimpleNamespace(task_count=1),
@@ -3331,6 +3373,11 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     prepare_reuse = importer.call_args.kwargs["prepare_reuse"]
     if reuse_enabled:
         assert prepare_reuse.func == wrapped.prepare_reuse
+        monkeypatch.setattr(
+            PredecessorCheckingPublisher, "_resolve", AsyncMock(return_value=None)
+        )
+        reuse = await prepare_reuse(manifest, run.manifest_digest)
+        assert reuse.taxonomy_required is with_taxonomy_report
     else:
         assert prepare_reuse is None
     requested_settings.clear()

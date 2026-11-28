@@ -1113,22 +1113,25 @@ class PostgresDatasetPublisher:
     async def _require_declared_objects_present(
         self, validated: ValidatedDatasetImport
     ) -> None:
-        """Fail closed unless the store holds every object V1 declared.
-
-        `upload` only writes the objects M1 snapshotted; a digest the manifest
-        names but no task tree, component tree, or standalone snapshot covers
-        would otherwise be published as a promise the store cannot keep. Asked
-        of the configured storage rather than of our own receipts on purpose --
-        the question is what is retrievable now, not what we believe we sent.
+        """Check the store for every declared object, including objects outside uploads.
+        For sparse imports, also require the stored sizes to match the manifest.
         """
-        digests = [record.digest for record in validated.manifest.objects]
+        objects = validated.manifest.objects
+        digests = [record.digest for record in objects]
         dataset = validated.manifest.dataset
         start_pass(
             "declared_objects_check",
             f"{dataset.name}@{dataset.version}",
             files=len(digests),
         )
-        if not await self._storage.all_exist(digests):
+        if validated.sparse:
+            present = await self._storage.all_exist(
+                digests,
+                expected_sizes={record.digest: record.size_bytes for record in objects},
+            )
+        else:
+            present = await self._storage.all_exist(digests)
+        if not present:
             raise PublicationRefused("publication_conflict", kind="storage")
         end_pass()
 

@@ -32,7 +32,7 @@ import tarfile
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
@@ -650,23 +650,32 @@ class LocalFileStorage:
     async def exists(self, digest: str) -> bool:
         return await asyncio.to_thread(self._path_for(digest).exists)
 
-    def _all_exist_sync(self, digests: Sequence[str]) -> bool:
+    def _all_exist_sync(
+        self, digests: Sequence[str], expected_sizes: Mapping[str, int] | None
+    ) -> bool:
         """Count each confirmed object during the filesystem pass."""
         for digest in digests:
             try:
-                mode = self._path_for(digest).stat().st_mode
+                metadata = self._path_for(digest).stat()
             except OSError as exc:
                 if exc.errno in (errno.ENOENT, errno.ENOTDIR):
                     return False
                 raise
-            if not stat.S_ISREG(mode):
+            if not stat.S_ISREG(metadata.st_mode):
+                return False
+            if (
+                expected_sizes is not None
+                and metadata.st_size != expected_sizes[digest]
+            ):
                 return False
             file_done()
         return True
 
-    async def all_exist(self, digests: Sequence[str]) -> bool:
+    async def all_exist(
+        self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
+    ) -> bool:
         """Check the whole declared set in one filesystem work item."""
-        return await asyncio.to_thread(self._all_exist_sync, digests)
+        return await asyncio.to_thread(self._all_exist_sync, digests, expected_sizes)
 
     def _stat_sync(self, digest: str) -> int:
         path = self._path_for(digest)

@@ -1,0 +1,18 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-28T14:15:00.732300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated task origin, validation receipt and sharing sections against the changed sparse dataset publisher guarantee in the threat model. The generated task workflow and the rest of the note were outside this check."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-11-28T14:15:02.255983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the shared CAS, dataset publication and ObjectStorage passages. The changed size check is called only by the sparse dataset publisher. Run submission code and the rest of the note were outside this check."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent4"
+  at: "2026-11-28T14:16:08.687886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the capacity note for dataset publication, dataset queue and storage metadata limits. The Temporal note update describes a size field in the existing publication check. Trial capacity calculations and the rest of the note were outside this check."

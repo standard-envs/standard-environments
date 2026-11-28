@@ -567,7 +567,7 @@ not evidence that the threat is controlled.
   trial identity.
 - Empty output, connection errors, missing judge evidence, invalid digests, and
   unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
-- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. Reads verify carried CAS bytes and exact size. The publisher checks presence for the complete target before a relational write. Unopened carried objects rely on the store's content-addressed integrity.
+- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. Reads verify carried CAS bytes and exact size. The publisher checks presence and stored size for the complete target before a relational write and on sparse replay. A same-size change to an unopened carried object can escape this check. A full GCS duplicate put compares provider MD5 with the authored bytes or verifies a read when MD5 is unavailable. The checksum follow-up would record a checksum from verified bytes at publication and compare it with current provider metadata. Predecessor reuse stays off in deployments.
 - Agent-produced artifacts cross into a fresh grader only through the declared,
   bounded, digest-verified allowlist.
 - Repository-declared preference artifacts remain untrusted retained evidence. The

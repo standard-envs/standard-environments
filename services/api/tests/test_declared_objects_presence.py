@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import NoReturn
 from unittest.mock import AsyncMock
 
@@ -115,7 +115,12 @@ async def test_failed_presence_leaves_no_publication_rows(
     class BrokenStore(RecordingStorage):
         """Upload normally but fail the subsequent presence gate."""
 
-        async def all_exist(self, digests: Sequence[str]) -> bool:
+        async def all_exist(
+            self,
+            digests: Sequence[str],
+            *,
+            expected_sizes: Mapping[str, int] | None = None,
+        ) -> bool:
             """Raise the simulated provider failure."""
             assert digests
             raise failure
