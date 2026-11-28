@@ -69,3 +69,10 @@
   status: pass
   method: "Resolved the rebase conflict in the same comparison_definition paragraph against _rewrite_members' one ordinal UPDATE and the drop/reorder tests, keeping main's detail-tab, REST-access and private-save sentences beside the branch's wake rule; no other row of the note was read"
   details: "the wake rule keeps both halves, a drop or a written ordinal, and main's recipient-subject detail sentences are unchanged"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T04:41:34.648527Z"
+  kind: reread
+  status: pass
+  method: "Read the member-save paths after the review finding on lines 521-523: _rewrite_members (custom_benchmarks.py 602-643) and the version-move save that ends at notify_comparison_definition (929-987), then scoped the no-wake clause to the rewrite; no other row of the note was read"
+  details: "the no-wake clause now says the rewrite sends nothing when it neither drops a member nor writes an ordinal, so a version repoint's wake no longer contradicts it"
