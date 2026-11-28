@@ -314,6 +314,7 @@ async def publish(
             model=model,
             revision=revision,
             key_prefix=key_prefix,
+            started=target,
         )
     except _UploadTooLarge as exc:
         raise HTTPException(

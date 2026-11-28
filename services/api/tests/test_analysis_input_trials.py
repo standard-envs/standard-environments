@@ -3,6 +3,7 @@ target's members neither reopens nor hides it."""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -11,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_dataset_test_support import insert_reviewed_binding_for
 from run_groups_api_support import USER
+from test_analyses_api import GZIP, _report
 from test_analysis_input_privacy import (
     ADMIN,
     EVERYONE,
@@ -693,3 +695,68 @@ async def test_deleting_a_round_report_closes_its_follow_up_to_its_launcher(
     assert deleted.status_code == 200, deleted.text
 
     assert await _readers(client, follow_up_id) == {USER, ADMIN}
+
+
+async def _recorded(session, analysis_id: UUID) -> set[UUID]:
+    """The trials the report recorded reading."""
+    return set(
+        await session.scalars(
+            sa.select(AnalysisInputTrial.trial_id).where(
+                AnalysisInputTrial.analysis_id == analysis_id
+            )
+        )
+    )
+
+
+async def test_a_jobs_upload_records_every_trial_of_its_job(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A jobs report records its job's trials when it is published, as group and round
+    reports record theirs, so its read check uses them from then on."""
+    _group_id, job_id = await _shared_group(session)
+    trials = set(
+        await session.scalars(sa.select(Trial.trial_id).where(Trial.job_id == job_id))
+    )
+    published = await _publish(client, f"job_id={job_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+
+    recorded = await _recorded(session, UUID(published.json()["analysis_id"]))
+    assert trials
+    assert recorded == trials
+
+
+async def test_a_private_regrade_superseded_while_the_upload_streams_still_counts(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A private regrade in the group as the upload starts stays recorded and keeps the
+    report its writer's alone, though a later regrade supersedes it mid-stream."""
+    group, task, _source_job, source, _voids = await _group_with_local_source(session)
+    regrade, private = await _add_local_regrade(session, task, source, owner_only=True)
+    await session.commit()
+    group_id, private_id = group.group_id, private.trial_id
+    later = regrade.submitted_at + timedelta(seconds=2)
+    body = _report(tmp_path / "report")
+
+    async def streamed() -> AsyncIterator[bytes]:
+        """Half the report, then a public regrade that supersedes the private one."""
+        yield body[: len(body) // 2]
+        await session.refresh(task)
+        await session.refresh(source)
+        await _add_local_regrade(
+            session, task, source, owner_only=False, submitted_at=later
+        )
+        await session.commit()
+        yield body[len(body) // 2 :]
+
+    published = await client.post(
+        f"/analyses?group_id={group_id}&producer=run-analysis",
+        content=streamed(),
+        headers={**as_user(USER), **GZIP},
+    )
+    assert published.status_code == 201, published.text
+
+    analysis_id = UUID(published.json()["analysis_id"])
+    row = await session.get(Analysis, analysis_id)
+    assert row is not None
+    assert private_id in await _recorded(session, analysis_id)
+    assert row.owner_only

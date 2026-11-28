@@ -280,6 +280,8 @@ async def reads_private_evidence(
 
 
 #: The targets whose reports record the trials they read for their read check.
+# Review finding (never referenced) shown invalid: the worker's staging reads it to
+# record a plugin run's inputs (ge_worker/plugin_runs.py:444).
 CHECKED_INPUT_KINDS = frozenset(
     {AnalysisTarget.ROUND, AnalysisTarget.RUN_GROUP, AnalysisTarget.JOBS}
 )
@@ -580,9 +582,13 @@ async def store_analysis(
     model: str | None,
     revision: int | None,
     key_prefix: str,
+    started: CompletedRound | RunGroup | list[JobSubmission] | list[Analysis],
 ) -> Analysis:
-    """Stream a packed report into CAS, then record it against its target; a round
-    analysis's revision defaults to the round's current one."""
+    """Stream a packed report into CAS, then record it against its target, *started*
+    as the route resolved it before the stream; a round's revision is its current."""
+    # A trial superseded while the body streams still counts: both reads are kept.
+    read_before = set(await target_input_trials(session, spec))
+    private_before = await target_owner_only(session, started)
     # The body may take minutes to arrive; hold no pooled connection while it does.
     # Review (Codex, PR 783), shown edge-case: only an admin's run_purge deletes CAS
     # objects, and it would need to purge a blob equal to one this upload writes while
@@ -622,7 +628,7 @@ async def store_analysis(
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
-        owner_only=await target_owner_only(session, target),
+        owner_only=private_before or await target_owner_only(session, target),
         target_kind=spec.kind,
         group_id=spec.group_id,
         manifest_digest=streamed.manifest.digest,
@@ -645,7 +651,9 @@ async def store_analysis(
         for job_id in spec.job_ids
     )
     await record_input_trials(
-        session, row.analysis_id, await target_input_trials(session, spec)
+        session,
+        row.analysis_id,
+        read_before | set(await target_input_trials(session, spec)),
     )
     await session.flush()
     from ge_api.services.live_changes import (
@@ -914,6 +922,8 @@ async def analysis_facts(
     # follow-up names an older report, so a chain has no cycle and grows one launch at a
     # time. Each ancestor adds 6 statements (21, 27, 33, 39 at depths 0-3); production's
     # longest chain is 0 (2026-11-28).
+    # Review finding (the walk recurses per ancestor, so deep chains overflow) shown
+    # invalid: no production report has a predecessor (2026-11-28); no cap (rule 12).
     # A follow-up staged its previous report's recommendations, so it reads as that
     # report does now; a row with no previous report costs no statement here.
     previous_ids = {r.previous_analysis_id for r in rows if r.previous_analysis_id}
