@@ -2396,7 +2396,29 @@ def test_a_judge_is_its_model_and_level_whatever_route_reaches_it() -> None:
     )
 
 
+def test_another_vendor_or_an_unresolved_route_is_another_judge() -> None:
+    """Only the route prefix is dropped: a vendor's namespace stays in the model, and
+    a selector the registry cannot resolve never reads as the task default."""
+    assert not same_judge_selectors(
+        {"REWARDKIT_JUDGE": "openrouter/meta-llama/model-x"},
+        {"REWARDKIT_JUDGE": "openrouter/otherlab/model-x"},
+    )
+    assert not same_judge(
+        {},
+        {
+            "backend": "openai/retired/foo",
+            "model": "task_default",
+            "effort": "provider_default",
+        },
+    )
+    assert not same_judge(
+        {"REWARDKIT_JUDGE": "claude-code"},
+        {"backend": "codex", "model": "task_default", "effort": "provider_default"},
+    )
+
+
 def test_another_model_or_level_is_another_judge() -> None:
+    """A different judge model, or the same one at another level, stays apart."""
     assert not same_judge(
         HAIKU_CLI_MEDIUM,
         {**HAIKU_BY_API_KEY, "backend": "openai/byok/anthropic/claude-opus-5-5"},

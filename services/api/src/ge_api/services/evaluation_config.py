@@ -337,11 +337,31 @@ def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _judge_model(backend: object, model: object) -> object:
-    """The bare model id a judge record names: a routed or saved-key judge with no
-    model of its own names it in its selector, after the route's prefix."""
-    if isinstance(backend, str) and model in (None, "", TASK_DEFAULT):
-        model = api_judge_model_fill(backend, None) or model
-    return model.rsplit("/", 1)[-1] if isinstance(model, str) else model
+    """The model a judge record names as `<provider>/<slug>`, the provider row's own
+    Harbor prefix: a CLI judge's model, or the slug a routed or saved-key selector
+    names after its route prefix. Unresolved, it stays the record's backend and model.
+    """
+    provider = (
+        judge_provider_for_selector(backend) if isinstance(backend, str) else None
+    )
+    named = (
+        model if isinstance(model, str) and model not in ("", TASK_DEFAULT) else None
+    )
+    slug: str | None = named
+    if provider is not None and provider.judge_selector is JudgeSelector.PROVIDER_ROUTE:
+        route = provider.own_key_judge_prefix
+        if not (route and str(backend).startswith(f"{route}/")):
+            route = provider.judge_route_prefix
+        slug = (named or str(backend)).removeprefix(f"{route}/")
+    if provider is None or not slug:
+        # Review 2026-11-28: an unknown route or a CLI naming no model keeps its old
+        # key, so it never reads as the task default or as another known judge.
+        return ("unresolved", backend, model)
+    # Agy (`antigravity`) and OpenRouter keep their own prefix: their slugs spell a
+    # vendor's model differently (a tier suffix, dotted versions), so they never
+    # match that vendor's direct route; a different vendor never matches either.
+    prefix = provider.harbor_model_prefix
+    return f"{prefix}/{slug.removeprefix(f'{prefix}/')}"
 
 
 def _judge_key(judge: Mapping[str, object]) -> tuple[object, object]:

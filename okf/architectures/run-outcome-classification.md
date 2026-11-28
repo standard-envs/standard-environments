@@ -875,7 +875,7 @@ effort is recorded explicitly as `provider_default`, while an absent judge is
 (`judge_effort_env`), so claude-code (`CLAUDE_CODE_MODEL_EFFORT`) and routed judges
 (`REWARDKIT_JUDGE_EFFORT`) record theirs as codex and agy do. Since 2026-11-10 a launch gives
 every judge that takes a level one, so `provider_default` remains only on earlier runs and on
-a judge with no levels (a self-hosted endpoint, an agy Claude slug). A campaign compares judges through `judge_identity` (the same backend, model and level this record holds) and reads a record with no level as the level a judge naming none runs at now (`_judge_key` in `evaluation_config.py`, [campaigns](campaigns.md)). Credential identifiers, worker lane, paths, registry coordinates,
+a judge with no levels (a self-hosted endpoint, an agy Claude slug). A campaign compares judges by model and level only (principal, 2026-11-28): the model reads as `<provider>/<slug>` under the provider row's Harbor prefix, so the claude-code CLI, the Anthropic route and a saved Anthropic key name one judge, while agy, OpenRouter and a selector the registry cannot resolve keep their own; it reads a record with no level as the level a judge naming none runs at now (`_judge_key` in `evaluation_config.py`, [campaigns](campaigns.md)). Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
 
 A run's model identity comes from its route. A gateway-routed run must name the
