@@ -997,6 +997,10 @@ async def _model_gap_page(
         session, context, task_keys, limit=ALL_ROWS, offset=0, sort=()
     )
     key_set = set(task_keys)
+    # Review finding (a concurrent task-list edit can match the old page's task count)
+    # shown invalid: a definition edit marks the setup, `answer_from_store` returns
+    # Building for a definition mark and sets `scores_updating` for any other mark, so
+    # this guard sends marked setups live until the rebuild commits.
     if (
         stored is not None
         and not (stored.building or stored.scores_updating or stored.scores_stale)

@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9 (gemini-4-neon-high)"
+  at: "2026-11-28T18:48:11.082506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf-review"
+  details: "Searched for round_completion and _model_gap_page; remaining sections unread. round_completion.py adds a 4-line review note only, no behavior change."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9 (gemini-4-neon-high)"
+  at: "2026-11-28T18:49:21.486457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf-review"
+  details: "Searched for benchmark_analyses and live-events; remaining sections unread. live-events.md only updates the benchmark_analyses row's function names and zero-count regrade-window note."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9 (gemini-4-neon-high)"
+  at: "2026-11-28T18:49:22.628654Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf-review"
+  details: "Searched for analyze.json and Delete analysis; remaining sections unread. analyze.json adds user-facing delete rules for benchmark history only; authoring pipeline unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9 (gemini-4-neon-high)"
+  at: "2026-11-28T18:49:23.763125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf-review"
+  details: "Searched for _benchmark_analyses_filter and credited_membership; remaining sections unread. analyses.py adds a 3-line review note only, no behavior change."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9 (gemini-4-neon-high)"
+  at: "2026-11-28T18:49:25.019229Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf-review"
+  details: "Searched for _benchmark_analyses_filter and credited_membership; remaining sections unread. analyses.py adds a 3-line review note only, no behavior change."

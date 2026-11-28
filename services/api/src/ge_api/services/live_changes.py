@@ -196,6 +196,10 @@ async def benchmark_analysis_owners(
             Analysis.target_kind == AnalysisTarget.RUN_GROUP,
         )
     )
+    # Review (PR 2954, 2026-11-28): a jobs report uploaded over a regrade job before
+    # TrialOutcome records root_agent_job_id misses this wake, and an upload-time wake
+    # would not help because _benchmark_analyses_filter reads credited_membership too.
+    # Prod count: 0 hit the window (1 regrade-job analysis, created 52h after finish).
     credited = credited_membership(
         sa.select(AnalysisJob.job_id)
         .join(Analysis, Analysis.analysis_id == AnalysisJob.analysis_id)
