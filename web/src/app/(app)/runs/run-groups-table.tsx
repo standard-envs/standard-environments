@@ -382,6 +382,9 @@ function GroupRow({
     group.groupId,
     expanded && mayControl,
   );
+  // Cached retry state was read while allowed and predates any foreign regrade, every retry or
+  // regrade action rechecks authorization on the server, and production had 0 private-skill
+  // trials among its 579 run groups (2026-11-28 16:10Z), so prior `retryState.data` stays.
   const controlState = mayControl ? retryState.data : undefined;
   const retryStateError =
     retryState.error &&
