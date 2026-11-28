@@ -312,13 +312,11 @@ async def submitter_evidence_readable_for_retry(
 
 
 def _group_inputs_readable(
-    principal: Principal,
     group: Any,
     trial_readable: sa.ColumnElement[bool],
     job_readable: sa.ColumnElement[bool],
 ) -> sa.ColumnElement[bool]:
-    """The group's submitter, or a reader both predicates admit for every trial and
-    trial-less job behind the group's stored values."""
+    """Whether both predicates admit every trial and trial-less job behind the group."""
     hidden_trials, hidden_jobs = _hidden_group_arms(
         _contributing_trials(group=group).subquery(),
         _trialless_jobs(group=group),
@@ -336,7 +334,7 @@ def group_trial_data_readable_to(
 ) -> sa.ColumnElement[bool]:
     """Whether *principal* can open each trial behind this group's stored values."""
     return _group_inputs_readable(
-        principal, group, trial_visible_to(principal), _job_visible(principal)
+        group, trial_visible_to(principal), _job_visible(principal)
     )
 
 
@@ -387,7 +385,7 @@ def group_trial_evidence_readable_to(
     """`group_trial_data_readable_to` without its purge filter, for a report published
     over the group: a private input hides it, a later purge does not."""
     return _group_inputs_readable(
-        principal, group, trial_readable_to(principal), job_visible_to(principal)
+        group, trial_readable_to(principal), job_visible_to(principal)
     )
 
 
