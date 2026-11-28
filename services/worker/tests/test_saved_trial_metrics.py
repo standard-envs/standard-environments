@@ -109,6 +109,8 @@ def _terminal_worker(order, outcome_status):
         due_at=None,
         # An agent run regrades no trial.
         retry_of_trial_id=None,
+        # Never held for a VM slot, so finishing it wakes no held row.
+        placement_held_at=None,
     )
     # A poll looks at a row Harbor has not yet reported finished.
     session.get.return_value = SimpleNamespace(
