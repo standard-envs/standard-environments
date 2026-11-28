@@ -1511,19 +1511,58 @@ async def read_run_group(
 ) -> RunGroupRead:
     """Read a group for its owner, an operator or an authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    readable = (
-        {}
-        if group is None
-        else await _evidence_readable_groups(
-            session, (group,), principal, trial_data=True
-        )
-    )
-    if group is None or group_id not in readable:
+    if group is None:
         raise RunGroupNotFound(f"no run group {group_id}")
-    reads = await _run_group_reads(
-        session, (group,), principal=principal, trial_data_visible=readable
+    [read] = await _granted_reads(session, (group,), principal)
+    return read
+
+
+async def _granted_reads(
+    session: AsyncSession, groups: tuple[RunGroup, ...], principal: Principal
+) -> list[RunGroupRead]:
+    """Calculate *groups* between two grant lookups: a group either one leaves out gets
+    the 404, the first lookup before any calculation, and False at either withholds."""
+    unique = {group.group_id: group for group in groups}.values()
+    before = await _evidence_readable_groups(
+        session, unique, principal, trial_data=True
     )
-    return reads[0]
+    _refuse_ungranted(groups, before)
+    reads = await _calculated_reads(session, groups)
+    after = await _evidence_readable_groups(session, unique, principal, trial_data=True)
+    _refuse_ungranted(groups, after)
+    return await _with_trial_access(
+        session,
+        groups,
+        reads,
+        principal=principal,
+        trial_data_visible=_joint_answer(before, after),
+    )
+
+
+def _refuse_ungranted(
+    groups: tuple[RunGroup, ...], readable: Mapping[UUID, bool | None]
+) -> None:
+    """Raise the 404 for the first of *groups* the grant lookup left out."""
+    for group in groups:
+        if group.group_id not in readable:
+            raise RunGroupNotFound(f"no run group {group.group_id}")
+
+
+def _joint_answer(
+    before: Mapping[UUID, bool | None], after: Mapping[UUID, bool | None]
+) -> dict[UUID, bool | None]:
+    """Both lookups' answer per group: False at either, True only at both, else None,
+    which `_with_trial_access` checks against the trials itself."""
+    joint: dict[UUID, bool | None] = {}
+    for group_id in before.keys() & after.keys():
+        answers = (before[group_id], after[group_id])
+        if any(answer is False for answer in answers):
+            joint[group_id] = False
+        elif all(answer is True for answer in answers):
+            joint[group_id] = True
+        else:
+            joint[group_id] = None
+    return joint
 
 
 class RunGroupForbidden(RuntimeError):
@@ -1549,17 +1588,11 @@ async def read_run_groups(
             sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
         )
     }
-    readable = await _evidence_readable_groups(
-        session, found.values(), principal, trial_data=True
-    )
-    groups = []
     for group_id in group_ids:
-        group = found.get(group_id)
-        if group is None or group_id not in readable:
+        if group_id not in found:
             raise RunGroupNotFound(f"no run group {group_id}")
-        groups.append(group)
-    return await _run_group_reads(
-        session, tuple(groups), principal=principal, trial_data_visible=readable
+    return await _granted_reads(
+        session, tuple(found[group_id] for group_id in group_ids), principal
     )
 
 
@@ -1671,6 +1704,8 @@ async def read_run_group_cohort(
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
             readable_member,
+            # A member shows the group finished fully graded, which is trial-derived.
+            group_trial_data_readable_to(principal),
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest
@@ -2041,10 +2076,29 @@ async def _run_group_reads(
     groups: tuple[RunGroup, ...],
     *,
     principal: Principal | None = None,
-    trial_data_visible: Mapping[UUID, bool | None] | None = None,
 ) -> list[RunGroupRead]:
-    """Batch the requested groups' current state and retained metrics; a group missing
-    from *trial_data_visible*, or None there, gets its trial access checked here."""
+    """Batch the requested groups' current state and retained metrics, withheld
+    where *principal* (None: the group's shared audience) cannot open the trials."""
+    if not groups:
+        return []
+    before = await _trial_data_visibility(
+        session, groups, principal=principal, trial_data_visible=None
+    )
+    return await _with_trial_access(
+        session,
+        groups,
+        await _calculated_reads(session, groups),
+        principal=principal,
+        trial_data_visible=None,
+        visible_before=before,
+    )
+
+
+async def _calculated_reads(
+    session: AsyncSession, groups: tuple[RunGroup, ...]
+) -> list[RunGroupRead]:
+    """Each group's current state and retained metrics, before any reader's trial
+    access is applied to them."""
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
@@ -2749,14 +2803,52 @@ async def _run_group_reads(
         )
         for group in groups
     ]
+    return reads
+
+
+async def _with_trial_access(
+    session: AsyncSession,
+    groups: tuple[RunGroup, ...],
+    reads: list[RunGroupRead],
+    *,
+    principal: Principal | None,
+    trial_data_visible: Mapping[UUID, bool | None] | None,
+    visible_before: Mapping[UUID, bool] | None = None,
+) -> list[RunGroupRead]:
+    """Withhold each read's trial-derived values unless its reader can open the trials
+    now and in *visible_before*, the check taken before the values, when given."""
+    visible = await _trial_data_visibility(
+        session, groups, principal=principal, trial_data_visible=trial_data_visible
+    )
+    for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
+        shown = visible[group.group_id] and (visible_before or {}).get(
+            group.group_id, True
+        )
+        reads[index] = read.model_copy(update={"trial_data_visible": shown})
+        if not shown:
+            # Review finding (withheld targets keep effort and judge) shown invalid: a
+            # target's `reasoning_effort` and `judge` are the group's launch request,
+            # set before any trial runs and computed from no trial, the same reason a
+            # withheld read keeps child task and job ids.
+            reads[index] = withhold_trial_derived_data(reads[index])
+    return reads
+
+
+async def _trial_data_visibility(
+    session: AsyncSession,
+    groups: tuple[RunGroup, ...],
+    *,
+    principal: Principal | None,
+    trial_data_visible: Mapping[UUID, bool | None] | None,
+) -> dict[UUID, bool]:
+    """Whether each group's reader (None: its shared audience) can open its trials; a
+    group missing from *trial_data_visible*, or None there, is checked here."""
     if principal is None:
         hidden_group_ids = await _hidden_shared_group_ids(session, groups)
-        for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
-            visible = group.owner_only or group.group_id not in hidden_group_ids
-            reads[index] = read.model_copy(update={"trial_data_visible": visible})
-            if not visible:
-                reads[index] = withhold_trial_derived_data(reads[index])
-        return reads
+        return {
+            group.group_id: group.owner_only or group.group_id not in hidden_group_ids
+            for group in groups
+        }
 
     answered = {
         group_id: visible
@@ -2778,24 +2870,25 @@ async def _run_group_reads(
     hidden_job_group_ids = await _hidden_job_group_ids(
         session, tuple(checked_group_ids), principal
     )
-    for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
+    visible: dict[UUID, bool] = {}
+    for group in groups:
         if principal.user_id == group.submitted_by:
-            visible = True
+            visible[group.group_id] = True
         elif group.group_id in answered:
-            visible = answered[group.group_id]
+            visible[group.group_id] = answered[group.group_id]
         else:
             # Review finding (partial per-reader sums leak) shown invalid:
             # one unreadable source or replacement withholds the whole group;
             # Zero stays shared until T83.
-            visible = group.group_id not in hidden_job_group_ids and not bool(
-                hidden_trial_ids.intersection(
-                    trial_ids_by_group.get(group.group_id, set())
+            visible[group.group_id] = (
+                group.group_id not in hidden_job_group_ids
+                and not bool(
+                    hidden_trial_ids.intersection(
+                        trial_ids_by_group.get(group.group_id, set())
+                    )
                 )
             )
-        reads[index] = read.model_copy(update={"trial_data_visible": visible})
-        if not visible:
-            reads[index] = withhold_trial_derived_data(reads[index])
-    return reads
+    return visible
 
 
 def _task_child_status(statuses: list[RunStatus]) -> RunStatus:

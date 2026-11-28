@@ -3001,13 +3001,14 @@ async def test_a_comparison_reads_its_groups_in_one_batch(
         client, session, fake_catalogs, enabled=True
     )
     batches: list[int] = []
-    real_reads = run_groups_service._run_group_reads
+    real_reads = run_groups_service._calculated_reads
 
-    async def counted(session, groups, **kwargs):
+    async def counted(session, groups):
+        """Record how many groups one calculation batches, then run the real one."""
         batches.append(len(groups))
-        return await real_reads(session, groups, **kwargs)
+        return await real_reads(session, groups)
 
-    monkeypatch.setattr(run_groups_service, "_run_group_reads", counted)
+    monkeypatch.setattr(run_groups_service, "_calculated_reads", counted)
 
     created = await client.post(
         "/run-groups/comparisons",

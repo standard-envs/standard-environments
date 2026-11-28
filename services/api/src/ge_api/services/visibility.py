@@ -101,7 +101,11 @@ def trial_evidence_allowed(
     """Persisted trial privacy survives removal of its job or refinement history."""
     foreign_job = (
         sa.exists()
-        .where(JobSubmission.job_id == Trial.job_id, ~job_evidence_allowed(principal))
+        .where(
+            JobSubmission.job_id == Trial.job_id,
+            # A deleted user nulls `submitted_by`, making this NULL rather than False.
+            job_evidence_allowed(principal).is_not(True),
+        )
         .correlate(Trial)
     )
     return sa.and_(

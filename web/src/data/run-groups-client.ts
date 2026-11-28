@@ -786,6 +786,8 @@ function withholdTrialData(group: RunGroup): RunGroup {
     retainedMetrics: null,
     costUsd: null,
     harborAggregates: [],
+    quotaPaced: null,
+    stockout: null,
     ...(group.summaryFacts
       ? { summaryFacts: { hasNonterminalChild: false, hasAnalyzableSlots: false } }
       : {}),

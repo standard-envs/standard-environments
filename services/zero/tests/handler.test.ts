@@ -487,6 +487,7 @@ test('an own list forwards `own` and syncs only the endpoint\'s own grant, never
   requireAuthorization(ast, 'group_id', 'own_run_group_list', [taskId]);
 });
 
+/** With a run_group_withheld grant, both group lists filter rows through the trial-visibility gate. */
 test('trial-restricted source rows require a scrubbed summary in either list', async () => {
   const datasetId = '00000000-0000-4000-8000-0000000000ac';
   const customBenchmarkId = '00000000-0000-4000-8000-0000000000ad';

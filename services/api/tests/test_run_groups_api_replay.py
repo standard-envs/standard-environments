@@ -2990,5 +2990,8 @@ async def test_run_group_list_batches_target_reads(
     assert len(target_reads) == 1, target_reads
     assert "run_group_targets.harness" in target_reads[0]
     assert "job_submissions.harbor_job_config" in target_reads[0]
-    assert len(statements) <= 10, statements
+    # Review finding (an exact count rejects a read optimization) shown invalid: the
+    # count includes the trial checks before and after the values, so dropping either
+    # takes it to 10 and a ceiling would stay green; a removed read updates this count.
+    assert len(statements) == 11, statements
     assert not any("jobs.harbor_payload," in sql for sql in statements)

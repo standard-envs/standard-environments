@@ -3717,14 +3717,22 @@ unpurged external replacement regrade with one query against the least-privilege
 context. Owner-only groups need no check because only their submitter reads them. Dataset
 groups use an identity-free operator context; public custom benchmarks use a contributor
 with no grants; private custom benchmarks use only that benchmark's read-share context.
-Each context still excludes owner-only trial evidence and private skill-job evidence. A
-private benchmark share reaches only its current members and shared run lineage. If any
+Each context still excludes owner-only trial evidence and private skill-job evidence. In the
+two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a source trial
+whose job was purged is unreadable and withholds its benchmark group's whole shared row, on
+every lane. The dataset operator context is an admin and skips that purge check. A private
+benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
 outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbor aggregates,
-leaderboard-unrecorded reasons and newer task-version ids. The Zero grant stays at the group
+leaderboard-unrecorded reasons, newer task-version ids, and the stockout and quota-pacing
+badges, which exist only once the group's work is placed and would show that the work is
+running and how large its placement wave is. The Zero grant stays at the group
 list level; the row itself is safe for every reader. Non-owner list reads always use this
-shared projection, even when a reader's own grants could open more. The Runs list reads
+shared projection, even when a reader's own grants could open more. A reader who cannot open
+every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
+either way: read from its stored row, or recalculated because that row was missing or of an
+older shape. The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
@@ -3735,11 +3743,18 @@ list readers.
 A group whose job has no trial row yet gets the same check at the job level. The job must be
 unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
-row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns
-only the pairs whose two groups and every contributing trial the reader may open. An expanded replica row
+row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns a
+comparison's rows on one measure only when the reader may open every group in that comparison and
+every contributing trial, since each row's Holm-adjusted p carries its siblings'; one unreadable
+sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)).
+`GET /run-groups/{id}/cohort` lists a member only when the reader can open every contributing
+trial, since membership shows that the group finished and was fully graded; a withheld anchor
+answers 409, as an ungraded one does; the group's own submitter still finds it in the cohort.
+An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
 marker no longer keeps lineage on screen.
-`CALCULATION_VERSION` 5 refills the existing rows; a stored row without the marker fails
+`CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges
+were withheld loses them; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
 and account-role changes do not ask for a new row; task visibility, task state, benchmark
 visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
