@@ -365,7 +365,7 @@ function CompleteRoundAction({
     setReplanning(false);
     setState({ step: "launching" });
     const groupIds: string[] = [];
-    let plan: CompletionPlan;
+    let plan: RoundCompletion;
     try {
       plan = await fetchPlan(judge);
     } catch (error) {
