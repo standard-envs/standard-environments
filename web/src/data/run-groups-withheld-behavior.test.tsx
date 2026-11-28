@@ -42,11 +42,13 @@ it("reads the submitter's authorized page and refreshes benchmark queries once w
   vi.useFakeTimers();
   installFakeEventSource();
   vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
+  const active = groupWire({ dataset_id: null, custom_benchmark_id: SOURCE.id });
   let settled = false;
-  const fetch = vi.fn(() => Promise.resolve(pageOf([groupWire(settled ? {
+  const fetch = vi.fn(() => Promise.resolve(pageOf([settled ? {
+    ...active,
     children: [],
-    progress: { queued_count: 0, running_count: 0 },
-  } : {})])));
+    progress: { ...active.progress, queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3 },
+  } : active])));
   vi.stubGlobal("fetch", fetch);
   const { client, Wrapper } = liveWrapper();
   const keys = [
@@ -84,18 +86,22 @@ it("keeps the shared reader on the withheld Zero page", async () => {
 
 it("offers Pause and Cancel after authorized detail confirms a withheld list row is active", async () => {
   let resolveDetail: (response: Response) => void = () => undefined;
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+  const detail = new Promise<Response>((resolve) => { resolveDetail = resolve; });
+  const fetch = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
-      return new Promise<Response>((resolve) => { resolveDetail = resolve; });
+      return detail;
     }
     if (url.includes("/run-groups?")) {
       return Promise.resolve(pageOf([groupWire({ trial_data_visible: false })]));
     }
     return Promise.resolve(json({}));
-  }));
+  });
+  vi.stubGlobal("fetch", fetch);
   renderTable();
-  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  const details = (await screen.findByText(GROUP_ID.slice(0, 8))).closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
   expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
   await act(async () => { resolveDetail(json(groupWire())); });
   expect(await screen.findByRole("button", { name: "Pause group" })).toBeVisible();
