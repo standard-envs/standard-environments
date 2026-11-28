@@ -30,9 +30,9 @@
   by: "claude/eq-progress-midrun-wake"
   at: "2026-11-27T21:53:57.185227Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read this branch's two added Benchmarks guide sentences of docs-authoring.md against the benchmarks-open-a-benchmark-p block of benchmarks.json (scored-task refresh and held-round sentences), mark_family_boards' held-score wake and CompleteRoundAction's holding steps. The rest of the note was not re-read."
-  details: "The Benchmarks guide now says the closest incomplete round refreshes each time a task in a public run is scored, and that a round whose confirm is open stays on screen until Cancel or Done unless the viewer moves rounds or the launch is refused or fails."
+  details: "The Benchmarks guide now says the closest incomplete round refreshes each time a task in a public run is scored, and that a round whose confirm is open stays on screen until Cancel or Done unless the viewer moves rounds or the launch is refused or fails.\nRetraction: Retracted: this reread predates fix B, which keeps a round held through a refused or failed launch."
 - note: "okf/architectures/campaigns.md"
   by: "claude/eq-progress-midrun-wake"
   at: "2026-11-27T21:53:58.367785Z"
@@ -82,3 +82,10 @@
   status: pass
   method: "Review round 1 (2026-11-27): read the Complete this round row-panel hold sentences against RowRoundProgress, incompleteRowRounds and RoundGapDetails in round-completion.tsx, the RowRoundProgress key in leaderboard-model-groups.tsx (audience) and custom-benchmark-leaderboard.tsx (group_id, partition_id), and CompleteRoundAction's holding and Done. These sentences have not yet been checked by a test run; the red and green runs come after the orchestrator's slot grant. The rest of the note was not re-read."
   details: "A refused or failed launch is held until Done; row rounds and their missing tasks are read by target, so a reorder does not change which round they read; switching the Model groups audience or the Standard group or partition remounts the panel and releases the round."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-progress-midrun-wake"
+  at: "2026-11-28T00:57:44.783672Z"
+  kind: reread
+  status: pass
+  method: "Read the Open a benchmark paragraph's three sentences in docs-authoring.md against the benchmarks-open-a-benchmark-p block of benchmarks.json after the rebase onto 9b0e061f79, and CompleteRoundAction's holding rule (state.step !== idle). The rest of the note was not re-read."
+  details: "The note now says a held round stays until Cancel or Done whatever the launch's result, and that moving rounds or switching the model group audience or comparison group releases it; it keeps main's failed progress refresh sentence."
