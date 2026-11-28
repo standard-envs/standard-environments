@@ -1766,3 +1766,17 @@ async def test_muse_skips_an_entry_whose_metadata_is_not_an_object() -> None:
 
     assert result.reason is None
     assert len(result.models) == 4
+
+
+async def test_muse_lists_a_long_catalog_without_a_size_cap() -> None:
+    """No undated cap (Code rule 12): 4,097 hidden entries still list the four."""
+    body = json.loads(MUSE_MODELS_BODY)
+    body["data"].extend({"id": f"muse-hidden-{n}"} for n in range(4097))
+    result, _ = await _muse_list(
+        _muse_sign_in(),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(200, json=body),
+    )
+
+    assert result.reason is None
+    assert len(result.models) == 4

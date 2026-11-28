@@ -589,8 +589,6 @@ class MuseModelsCatalog(_HttpCatalog):
         data = document.get("data") if isinstance(document, dict) else None
         if not isinstance(data, list):
             raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        if len(data) > _SAFETY_CEILING:
-            raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         models: list[CatalogModel] = []
         for item in data:
             model_id = item.get("id") if isinstance(item, dict) else None
