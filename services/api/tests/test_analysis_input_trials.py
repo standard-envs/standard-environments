@@ -10,7 +10,6 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_analyses_api import _report
 from test_analysis_input_privacy import (
     ADMIN,
     EVERYONE,
@@ -25,6 +24,7 @@ from test_analysis_input_privacy import (
 )
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
+from test_custom_benchmark_rounds_api import _trial
 from test_dataset_reads_api import (
     _run,
     _score,
@@ -308,6 +308,49 @@ async def test_the_board_drops_a_report_that_recorded_nothing_over_a_private_mem
     assert await linked() is None
 
 
+async def test_a_private_trial_the_round_gains_after_the_write_hides_no_report(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """A refill the sweep makes a member after the report was written is one it never
+    read, so the report keeps its readers once that refill turns private."""
+    round_id, _job_id = await _round(session, two_publications["alpha"])
+    row = await session.get(CompletedRound, round_id)
+    assert row is not None
+    member_id = row.member_trial_ids[0]
+    published = await _publish(client, f"round={round_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    before = await _readers(client, analysis_id)
+    assert ADMIN in before
+
+    member = await session.get(Trial, member_id, populate_existing=True)
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    refill_run = await _run(session, task, status=RunStatus.SUCCEEDED)
+    refill = await _score(
+        session,
+        refill_run,
+        task,
+        seed="refill",
+        config_version="1.0.0",
+        finished_at=member.finished_at + timedelta(minutes=1),
+    )
+    round_row = await session.get(CompletedRound, round_id, populate_existing=True)
+    assert round_row is not None
+    round_row.member_trial_ids = [
+        refill.trial_id if trial_id == member_id else trial_id
+        for trial_id in round_row.member_trial_ids
+    ]
+    await session.commit()
+    await _mark_trial_private(session, refill.trial_id)
+    assert await _readers(client, analysis_id) == before
+
+
 async def test_an_upload_at_an_older_round_revision_is_refused_and_records_nothing(
     client,
     session,
@@ -324,9 +367,10 @@ async def test_an_upload_at_an_older_round_revision_is_refused_and_records_nothi
         .values(revision=2, membership_digest="sha256:" + "b" * 64)
     )
     await session.commit()
+    # Not a gzip stream: had the route read the body first, it would answer 422.
     late = await client.post(
         f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1",
-        content=_report(tmp_path / "late"),
+        content=b"not a gzip stream",
         headers={**as_user(USER), "content-type": "application/gzip"},
     )
 
@@ -398,11 +442,12 @@ async def test_a_report_whose_recorded_trial_is_gone_hides_from_every_reader(
     assert await _readers(client, analysis_id) == expected
 
 
+@pytest.mark.parametrize("gains_trial", [False, True], ids=["trialless", "gains-trial"])
 async def test_a_recorded_group_report_hides_once_its_trialless_run_turns_private(
-    client, session, users, tmp_path: Path
+    client, session, users, tmp_path: Path, gains_trial: bool
 ) -> None:
-    """No recorded trial names a group's run that has no trial yet, so that run is
-    checked as it is now, and turning it private hides the report from all but USER."""
+    """No recorded trial names a group's run that had no trial at the write, so it is
+    checked as it is now, even once it holds one, and going private hides the report."""
     benchmark, tasks = await _custom_benchmark(session, count=2)
     benchmark.visibility = "public"
     benchmark.published_at = datetime.now(UTC)
@@ -439,6 +484,20 @@ async def test_a_recorded_group_report_hides_once_its_trialless_run_turns_privat
     assert await session.scalar(recorded) == 1
     assert await _readers(client, analysis_id) == set(EVERYONE)
 
+    if gains_trial:
+        # The run finishes after the write, so the report recorded none of its trials.
+        await session.refresh(group)
+        await session.refresh(tasks[1])
+        session.add(Job(job_id=running_id, harbor_payload={}))
+        await session.flush()
+        _, gained = await _trial(session, group, tasks[1], member=False)
+        gained.job_id = running_id
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == running_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+        await session.commit()
     await _make_private(session, running_id)
     assert await _readers(client, analysis_id) == {USER}
 
@@ -516,3 +575,47 @@ async def test_recording_more_trials_than_one_statement_can_bind_records_them_al
         AnalysisInputTrial.analysis_id == analysis_id
     )
     assert await session.scalar(recorded) == len(named)
+
+
+async def _follow_up(client, session, tmp_path: Path) -> tuple[str, str, UUID]:
+    """USER's report over a group and a follow-up over another naming it as its previous
+    report, as a launch writes it; returns both ids and the first group's job."""
+    first_group, first_job = await _shared_group(session)
+    second_group, _job = await _shared_group(session)
+    source = await _publish(client, f"group_id={first_group}", USER, tmp_path)
+    follow_up = await _publish(client, f"group_id={second_group}", USER, tmp_path)
+    assert source.status_code == follow_up.status_code == 201, follow_up.text
+    source_id, follow_up_id = (
+        source.json()["analysis_id"],
+        follow_up.json()["analysis_id"],
+    )
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == UUID(follow_up_id))
+        .values(previous_analysis_id=UUID(source_id))
+    )
+    await session.commit()
+    return source_id, follow_up_id, first_job
+
+
+async def test_a_follow_up_is_read_by_each_reader_of_its_previous_report(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A reader who can read the previous report keeps its follow-up."""
+    source_id, follow_up_id, _job = await _follow_up(client, session, tmp_path)
+
+    assert await _readers(client, source_id) == set(EVERYONE)
+    assert await _readers(client, follow_up_id) == set(EVERYONE)
+
+
+async def test_a_follow_up_hides_once_its_previous_report_reads_a_private_run(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A follow-up holds its previous report's recommendations, so once that report's
+    run turns private the follow-up is read only by those who still read that report."""
+    source_id, follow_up_id, first_job = await _follow_up(client, session, tmp_path)
+
+    await _make_private(session, first_job)
+
+    assert await _readers(client, source_id) == {USER}
+    assert await _readers(client, follow_up_id) == {USER}

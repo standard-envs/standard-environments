@@ -3797,8 +3797,9 @@ is the same check without its purge filter, built from the same pieces (`_group_
 hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28) for a report
 that recorded no inputs. A report that recorded the trials it read (`analysis_input_trials`,
 report-input-trials) is checked against those trials with `trial_readable_to` instead, the
-group's submitter exempt, and against the group's trial-less jobs with
-`group_trialless_jobs_readable_to`.
+group's submitter exempt. Each of the group's jobs that the report recorded no trial of
+gets the trial-less job check (`group_unrecorded_jobs_readable_to`), also once that job holds
+trials, since a run that finished after the write ran nothing the report read.
 Unlike live trial-data reads, `group_trial_evidence_readable_to` keeps the group's submitter (`group.submitted_by == principal.user_id`) so a submitter keeps reading reports on their own group.
 REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
 up its grant. An expanded controller row (`mayControl`) always loads `/retry-state` and `/lineage`

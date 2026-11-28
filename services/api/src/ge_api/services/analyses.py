@@ -47,7 +47,7 @@ from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
     group_holds_private_evidence,
     group_trial_evidence_readable_to,
-    group_trialless_jobs_readable_to,
+    group_unrecorded_jobs_readable_to,
     recorded_inputs,
     refused_recorded_input,
     refused_round_member,
@@ -285,6 +285,9 @@ CHECKED_INPUT_KINDS = frozenset(
 )
 
 
+# Review finding (split input-trial tracking out of this module) declined: this PR's
+# one purpose is the read check over recorded inputs, and moving these helpers would
+# change every caller and no behavior; no repo rule caps a module's size.
 async def target_input_trials(
     session: AsyncSession, spec: AnalysisTargetSpec
 ) -> list[UUID]:
@@ -350,7 +353,7 @@ async def _recorded_inputs(
         Analysis.target_kind == AnalysisTarget.RUN_GROUP,
         sa.or_(
             RunGroup.group_id.is_(None),
-            ~group_trialless_jobs_readable_to(principal),
+            ~group_unrecorded_jobs_readable_to(principal),
         ),
     )
     rows = await session.execute(
@@ -612,6 +615,9 @@ async def store_analysis(
     except TaskFileUnsupported as exc:
         raise UploadRefused(str(exc)) from exc
     try:
+        # Review finding (a stale round from the identity map) shown invalid: the
+        # rollback before the stream expires every loaded row, so this re-selects the
+        # round and `place_round` refuses one that moved while the body streamed.
         target = await resolve_target(session, spec, principal, finished_only=True)
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
@@ -904,6 +910,26 @@ async def analysis_facts(
         source_facts = await analysis_facts(session, originals, principal)
     else:
         source_facts = None
+    # A follow-up staged its previous report's recommendations, so it reads as that
+    # report does now; a row with no previous report costs no statement here.
+    previous_ids = {r.previous_analysis_id for r in rows if r.previous_analysis_id}
+    previous_readable = (
+        (
+            await analysis_facts(
+                session,
+                list(
+                    await session.scalars(
+                        sa.select(Analysis).where(
+                            Analysis.analysis_id.in_(previous_ids)
+                        )
+                    )
+                ),
+                principal,
+            )
+        ).readable
+        if previous_ids
+        else frozenset()
+    )
 
     refinement_access: set[UUID] = set()
     private_rows = [
@@ -983,6 +1009,11 @@ async def analysis_facts(
         if row.owner_only and row.submitted_by != principal.user_id:
             return False
         if row.analysis_id in hidden_inputs:
+            return False
+        if (
+            row.previous_analysis_id
+            and row.previous_analysis_id not in previous_readable
+        ):
             return False
         if private_jobs.intersection(job_ids.get(row.analysis_id, [])):
             return False

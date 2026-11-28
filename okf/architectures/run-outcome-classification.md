@@ -2107,7 +2107,9 @@ staging is caught. No path clears the stamp, so a later regrade, replacement or 
 reopens it. Each group, round and jobs report records the trials it read in
 `analysis_input_trials` (report-input-trials, 2026-11-28). An upload records the group's
 contributing trials, the round's members or the jobs' trials; staging replaces those rows with
-the `/trials/<id>` routes it recorded. `record_input_trials` adds every trial of each recorded
+the `/trials/<id>` routes it recorded, plus, for a group, the trials its values came from as
+staging read `/run-groups/{id}`, and for a jobs target the jobs' trials read after staging.
+A round records only the members staging read. `record_input_trials` adds every trial of each recorded
 trial's job, because staging copies the job folder's root `result.json`, `job.log` and
 `harbor.log` beside each trial, and Harbor's `result.json` holds every trial of the job. So a
 launch narrowed to one model's trials is checked against the other models' trials of its jobs
@@ -2118,14 +2120,16 @@ Every read checks the inputs again for its reader in `analysis_facts`. A report 
 inputs is checked against those rows in one statement for the whole page: it hides when a
 recorded trial row is gone or `trial_readable_to` refuses it, so a later regrade, replacement or
 member change neither reopens nor hides it. A group report also keeps the group submitter's
-exemption and the check of the group's trial-less jobs, which no trial row names, in that same
-statement, so reading a report with recorded rows costs as many statements as the earlier
+exemption and the trial-less job check for each of the group's jobs the report recorded no
+trial of, trial-less at the write even once it holds trials, in that same statement, so reading a report with recorded rows costs as many statements as the earlier
 check did. A report with
 no recorded rows, as every report written before the table, keeps the earlier check, one
 statement for each target kind: a run group uses `group_trial_evidence_readable_to`, the page
 check without its purge filter; a round's members and every trial of a jobs report's jobs use
 `trial_readable_to`. Both apply on both plugin lanes (`cloud-run`, `gcpbatch`). Admins get no
-exemption. A purge alone hides no report. The check reads trial and job rows, not run files, and runs
+exemption. A follow-up report (`previous_analysis_id` set) staged its previous report's
+recommendations, so it also hides from a reader who cannot read that report now; a page with
+no follow-up costs no extra statement. A purge alone hides no report. The check reads trial and job rows, not run files, and runs
 before dispatch, so it covers uploads and launches on both plugin lanes (`cloud-run`,
 `gcpbatch`) and reports over runs from every trial lane alike. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis

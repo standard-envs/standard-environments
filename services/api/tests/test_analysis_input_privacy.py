@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_analyses_api import GZIP, _job, _report
@@ -336,15 +337,17 @@ async def test_a_private_run_whose_submitter_was_deleted_still_hides_its_report(
     assert ADMIN not in await _readers(client, analysis_id)
 
 
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "unrecorded"])
 async def test_a_purge_after_publish_hides_no_report_from_its_readers(
     client,
     session,
     users,
     two_publications,  # noqa: F811 (the imported fixture)
     tmp_path: Path,
+    recorded: bool,
 ) -> None:
     """A purge deletes a run's files, not what was published over it: a report with
-    no private input keeps every reader it had, on a published benchmark, everyone."""
+    no private input keeps every reader it had, recorded inputs or not."""
     group_id, group_job_id = await _shared_group(session)
     round_id, member_job_id = await _round(session, two_publications["alpha"])
     readers = {}
@@ -356,6 +359,10 @@ async def test_a_purge_after_publish_hides_no_report_from_its_readers(
         response = await _publish(client, target, USER, tmp_path)
         assert response.status_code == 201, (target, response.text)
         readers[response.json()["analysis_id"]] = expected
+    if not recorded:
+        # A report written before inputs were recorded is checked on its target.
+        await session.execute(sa.delete(AnalysisInputTrial))
+        await session.commit()
     for analysis_id, expected in readers.items():
         assert await _readers(client, analysis_id) == expected
 

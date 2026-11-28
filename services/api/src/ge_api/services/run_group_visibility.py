@@ -392,15 +392,44 @@ def group_trial_evidence_readable_to(
     )
 
 
-def group_trialless_jobs_readable_to(
+def _unrecorded_jobs(group: Any = RunGroup) -> sa.Subquery:
+    """Each execution of *group* whose job has no trial the `Analysis` row recorded:
+    trial-less when the report was written, though it may hold trials since."""
+    from ge_api.db.tables import Analysis, AnalysisInputTrial
+
+    recorded = (
+        sa.select(1)
+        .select_from(AnalysisInputTrial)
+        .join(Trial, Trial.trial_id == AnalysisInputTrial.trial_id)
+        .where(
+            AnalysisInputTrial.analysis_id == Analysis.analysis_id,
+            Trial.job_id == RunGroupAttemptExecution.job_id,
+        )
+        .correlate_except(AnalysisInputTrial, Trial)
+        .exists()
+    )
+    return (
+        sa.select(
+            RunGroupAttemptExecution.group_id.label("group_id"),
+            RunGroupAttemptExecution.job_id.label("job_id"),
+        )
+        .where(RunGroupAttemptExecution.group_id == group.group_id, ~recorded)
+        .correlate(group, Analysis)
+        .subquery()
+    )
+
+
+def group_unrecorded_jobs_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
-    """`group_trial_evidence_readable_to` for the group's trial-less jobs alone, which a
-    report's recorded trials cannot name."""
-    hidden_jobs = _hidden_jobs(_trialless_jobs(group=group), job_visible_to(principal))
+    """`group_trial_evidence_readable_to` for each of the group's jobs that the
+    `Analysis` row recorded no trial of, which its recorded trials cannot answer for."""
+    from ge_api.db.tables import Analysis
+
+    hidden_jobs = _hidden_jobs(_unrecorded_jobs(group), job_visible_to(principal))
     return sa.or_(
         group.submitted_by == principal.user_id,
-        ~hidden_jobs.correlate(group).exists(),
+        ~hidden_jobs.correlate(group, Analysis).exists(),
     )
 
 
@@ -424,6 +453,10 @@ async def group_holds_private_evidence(session: AsyncSession, group_id: UUID) ->
     )
 
 
+# Review finding (a report that recorded no trial reads as one written before recording)
+# kept: it gets #2942's group check, which can hide such a report but never opens it to
+# a reader who cannot open its inputs; 1 of 61 group reports recorded none, and 0 met a
+# private trial since (2026-11-28).
 def recorded_inputs() -> sa.Exists:
     """Whether the `Analysis` row recorded the trials its report read."""
     from ge_api.db.tables import Analysis, AnalysisInputTrial
@@ -489,7 +522,7 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
                 sa.and_(
                     recorded,
                     sa.or_(RunGroup.submitted_by == principal.user_id, ~refused),
-                    group_trialless_jobs_readable_to(principal),
+                    group_unrecorded_jobs_readable_to(principal),
                 ),
                 sa.and_(~recorded, group_trial_evidence_readable_to(principal)),
             ),
