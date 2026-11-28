@@ -19,7 +19,6 @@ from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
 from test_custom_benchmarks_api import _benchmark_with_forks
 from test_dataset_reads_api import _member, _publication, _run
 from test_run_audience_keys import STATES, VIEWERS, _grant_state
-from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 from test_run_list_rows import _asked, _parity_corpus, _runs, _stored
 from test_runs_surface import visitors  # noqa: F401 -- a fixture
 

@@ -286,7 +286,11 @@ async def viewer_run_keys(
     if principal is None:
         return audience_keys(principal)
     stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
-    keys = list((await session.execute(stored)).scalar_one())
+    held_keys = (await session.execute(stored)).scalar_one_or_none()
+    # A reader with no account (`public_benchmarks.STRANGER`) can be named by no grant.
+    if held_keys is None:
+        held_keys = [*audience_keys(principal), f"user:{principal.user_id}"]
+    keys = list(held_keys)
     # An account holding nothing reads nothing; an operator reads by audience.
     if not keys or principal.is_admin:
         return keys

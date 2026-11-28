@@ -507,6 +507,10 @@ async def fork_for_user(
             benchmark = await create_custom_benchmark(
                 session, principal, new_benchmark, mark=False
             )
+            # Review finding (STA-70 pre-push: this insert holds the owner's account row
+            # until the batch commits) stands: stored keys change in the writer's own
+            # transaction, and only writes to that one account wait (harness and CLI
+            # model edits, a grant to it, its tombstone); reads and sign-in do not.
 
         # Forked in the new names' order (stem, then id), so any two batches take the
         # identity locks those names need in one order, whichever parents they name.

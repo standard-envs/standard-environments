@@ -60,7 +60,7 @@ LANGUAGE sql STABLE AS $$
             END
         END
     FROM users u WHERE u.user_id = target
-$$"""
+$$"""  # noqa: E501
 
 REFRESH = """CREATE FUNCTION refresh_user_permissions(targets text[]) RETURNS void
 LANGUAGE plpgsql AS $$
@@ -76,6 +76,21 @@ BEGIN
         AND permissions IS DISTINCT FROM user_permission_keys(user_id);
 END;
 $$"""
+
+BENCHMARK_LOCK = (
+    """CREATE FUNCTION user_permissions_benchmark_accounts() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM 1 FROM users WHERE user_id = OLD.owner_id OR user_id IN (
+            SELECT s.user_id FROM custom_benchmark_shares s
+            WHERE s.benchmark_id = OLD.benchmark_id)
+        ORDER BY user_id FOR NO KEY UPDATE;
+    RETURN OLD;
+END;
+$$""",
+    """CREATE TRIGGER user_permissions_accounts BEFORE DELETE ON custom_benchmarks
+    FOR EACH ROW EXECUTE FUNCTION user_permissions_benchmark_accounts()""",
+)
 
 
 def _refresh(rows: str, accounts: str) -> str:
@@ -142,11 +157,15 @@ def upgrade() -> None:
                 f" ON {table}\n    REFERENCING {rows}\n    FOR EACH STATEMENT"
                 f" EXECUTE FUNCTION user_permissions_{table}()"
             )
+    for statement in BENCHMARK_LOCK:
+        op.execute(statement)
     op.execute("SELECT refresh_user_permissions(ARRAY(SELECT user_id FROM users))")
 
 
 def downgrade() -> None:
     """Drop the triggers, the functions and both columns."""
+    op.execute("DROP TRIGGER user_permissions_accounts ON custom_benchmarks")
+    op.execute("DROP FUNCTION user_permissions_benchmark_accounts()")
     for table, _accounts, _columns in SOURCES:
         for event, _rows in EVENTS:
             op.execute(f"DROP TRIGGER user_permissions_{event.lower()} ON {table}")

@@ -13,7 +13,6 @@ from test_run_audience_keys import (
     _grant_state,
     _old_job_visible_to,
 )
-from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 
 from ge_api.db.tables import JobSubmission, RunListKey, RunListRow
 from ge_api.services import run_list_rows as stored
@@ -178,8 +177,7 @@ async def test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benc
     session, users
 ) -> None:
     """Keys are two reads, extras one and withheld runs one; every custom benchmark
-    named adds one read together, and an operator reads its stored keys and its
-    withheld runs."""
+    named adds one read; an operator reads its stored keys and its withheld runs."""
     _, benchmark, _successor = await _corpus(session)
     own = RunListSelection(custom_benchmark_id=benchmark.benchmark_id)
     other = RunListSelection(custom_benchmark_id=UUID(int=1))

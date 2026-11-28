@@ -18,7 +18,6 @@ from test_custom_benchmark_rounds_api import _trial as _graded_trial
 from test_human_review_results import _save
 from test_human_reviews import _cohort, _open
 from test_run_audience_keys import VIEWERS, _corpus
-from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 from test_run_list_rows import _reviewed_regrade
 
 from ge_api.db.tables import (

@@ -21,7 +21,6 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_group_void_rerun import _api_trial, _group_with_voids, _shared_job
 from test_run_audience_keys import VIEWERS
-from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 from test_run_list_rows import _both_reads
 
 from ge_api.db.tables import (

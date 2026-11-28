@@ -96,3 +96,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
   details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T23:35:56.919835Z"
+  kind: reread
+  status: pass
+  method: "Read the run-keys paragraph again against _REFRESH and _BENCHMARK_LOCK in services/user_permissions.py, the no-account branch of viewer_run_keys in services/run_visibility.py, and the STRANGER and crossing-delete tests in tests/test_user_permissions.py. The rest of the note was not re-read."
+  details: "Stored permissions review fixes (STA-70, 2026-11-28): the paragraph now says each rewrite locks its accounts in id order, a benchmark's delete locks its owner and grantees in that order before its cascade (trigger user_permissions_accounts), and a reader with no account holds its audiences and user:<id>."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T23:35:57.912799Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored permissions section again against IdentityLifecycle._page and map_owners in services/identity_lifecycle.py and the tombstone-and-mapping and page-of-tombstones tests in tests/test_user_permissions.py. The rest of the note was not re-read."
+  details: "Stored permissions review fixes (STA-70, 2026-11-28): the section now says the deletion feed takes each mapped account FOR KEY SHARE before its identity locks, the order map_owners holds them in, and stores a page's tombstones in one statement."

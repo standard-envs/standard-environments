@@ -308,4 +308,7 @@ and an identity that joins an already tombstoned subject empties the account it 
 Setting `is_active` false empties the list the same way and setting it true restores it.
 `is_active`, roles, capabilities, owned data and mappings stay as they were. The rewrite
 locks the account row `FOR NO KEY UPDATE`, which does not wait on the key-share lock a
-principal read holds. Downgrade drops the triggers, the functions and both columns.
+principal read holds. The deletion feed therefore takes each mapped account
+`FOR KEY SHARE` before its identity locks, the order `map_owners` holds them in, and
+stores a page's tombstones in one statement, so the page's accounts lock in id order.
+Downgrade drops the triggers, the functions and both columns.

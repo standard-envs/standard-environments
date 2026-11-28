@@ -63,9 +63,8 @@ LANGUAGE sql STABLE AS $$
 $$"""
 
 
-#: Rewrites the named accounts' keys, adding one to the generation of each changed list.
-# The row lock is its own statement: the next one's snapshot then holds every grant
-# committed while this one waited (`test_two_grants_at_once_both_reach_the_account`).
+#: Rewrites the named accounts' keys and adds one to each changed list's generation,
+#: locking the rows first in id order so its snapshot holds grants committed meanwhile.
 _REFRESH = """CREATE FUNCTION refresh_user_permissions(targets text[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -80,6 +79,24 @@ BEGIN
         AND permissions IS DISTINCT FROM user_permission_keys(user_id);
 END;
 $$"""
+
+
+#: A benchmark's delete first locks its owner and grantees in one id order; without it
+#: its own refresh locks the owner and its cascade's refresh then locks the grantees.
+_BENCHMARK_LOCK = (
+    """CREATE FUNCTION user_permissions_benchmark_accounts() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM 1 FROM users WHERE user_id = OLD.owner_id OR user_id IN (
+            SELECT s.user_id FROM custom_benchmark_shares s
+            WHERE s.benchmark_id = OLD.benchmark_id)
+        ORDER BY user_id FOR NO KEY UPDATE;
+    RETURN OLD;
+END;
+$$""",
+    """CREATE TRIGGER user_permissions_accounts BEFORE DELETE ON custom_benchmarks
+    FOR EACH ROW EXECUTE FUNCTION user_permissions_benchmark_accounts()""",
+)
 
 
 def _trigger_sql(
@@ -132,8 +149,8 @@ $$""",
 
 
 def permission_sql() -> tuple[str, ...]:
-    """Every statement that installs the stored keys: the two functions, then each
-    source table's refresh function and triggers."""
+    """Every statement that installs the stored keys: the two functions, each source
+    table's refresh function and triggers, then the benchmark delete's lock."""
     return (
         _keys_sql(),
         _REFRESH,
@@ -142,4 +159,5 @@ def permission_sql() -> tuple[str, ...]:
             for table, accounts, columns in SOURCES
             for statement in _trigger_sql(table, accounts, columns)
         ),
+        *_BENCHMARK_LOCK,
     )
