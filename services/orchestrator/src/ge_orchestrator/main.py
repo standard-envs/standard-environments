@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from datetime import timedelta
 
 from temporalio.worker import Worker
 
@@ -26,6 +27,8 @@ from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow
 from .image_activities import ImageActivities
 from .image_workflow import DatasetImagesWorkflow, ImageLivenessWorkflow
 from .runner_image_workflow import RunnerPublicationWorkflow
+
+SHUTDOWN_GRACE = timedelta(seconds=30)
 
 logger = logging.getLogger("ge_orchestrator")
 
@@ -61,6 +64,11 @@ async def run() -> None:
         ],
         activities=[*activities.all(), *images.all()],
         workflow_runner=WORKFLOW_RUNNER,
+        # On SIGTERM a stage gets this long to finish before its cancel; the SDK reports
+        # that cancel as a retryable WorkerShutdown failure, so the run retries at once
+        # on the next worker and is never marked cancelled. The unit's TimeoutStopSec
+        # stays above it.
+        graceful_shutdown_timeout=SHUTDOWN_GRACE,
     )
     # A publish marks boards and queues a score row per family it adds; like the API
     # and job worker, its commit asks for those workflows instead of doing their work.

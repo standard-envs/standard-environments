@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 
 from ge_api.services.dataset_admission import (
     AdmissionFinding,
@@ -45,6 +47,7 @@ from ge_orchestrator.dataset_activities import (
     _task_total,
 )
 from ge_orchestrator.dataset_workflow import (
+    PULSED_ACTIVITIES,
     DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
@@ -2334,7 +2337,9 @@ async def test_curate_cleans_up_an_interrupted_report_write(
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     final_root = tmp_path / "envelopes" / "run-id"
-    attempt_root = final_root.with_name(".run-id.curating")
+    attempt_root = final_root.with_name(
+        ".run-id.curating.1"
+    )  # attempt 1: outside an activity
     context = SimpleNamespace(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
@@ -2852,3 +2857,105 @@ async def test_context_refuses_a_dev_requester_when_identities_are_real(
 
     assert caught.value.type == "dataset_requester_not_owner"
     assert caught.value.non_retryable is True
+
+
+class _StageEntered(Exception):
+    """Stops a stage once it has shown it runs inside a pulse."""
+
+
+async def test_each_long_stage_pulses_while_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The five stages the workflow gives a heartbeat timeout heartbeat from their
+    first step, and no other stage claims the pulse."""
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path
+        )
+    )
+    pulsed = {
+        f"dataset_{stage.__name__}"
+        for stage in activities.all()
+        if hasattr(stage, "__wrapped__")
+    }
+    assert pulsed == PULSED_ACTIVITIES
+
+    pulse = asyncio.Event()
+    env = ActivityEnvironment()
+    env.on_heartbeat = lambda *details: pulse.set()
+
+    async def first_step(request: DatasetWorkflowInput):
+        await pulse.wait()
+        raise _StageEntered
+
+    monkeypatch.setattr(activities, "_context", first_step)
+    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    for name in sorted(PULSED_ACTIVITIES):
+        pulse.clear()
+        stage = getattr(activities, name.removeprefix("dataset_"))
+        with pytest.raises(_StageEntered):
+            await asyncio.wait_for(env.run(stage, request), timeout=5)
+
+
+async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Attempt 1's worker thread is still writing after its heartbeat timed out while
+    attempt 2 builds and lands the envelope. Each attempt stages in its own
+    directory, so the landed envelope holds attempt 2's files only, attempt 1's
+    staging is removed, and attempt 1 ends in a retryable error whose retry
+    validates the landed envelope."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+    output_roots: list[Path] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        del run_id, values
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        output = Path(out_root)
+        output_roots.append(output)
+        envelope = _curated_fixture(output)
+        (output / "written-by").write_text(f"attempt-{len(output_roots)}")
+        if len(output_roots) == 1:
+            _curate_atomically(context, report, attempt=2)
+            (output / "late-object").write_bytes(b"after the retry landed")
+        return envelope
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert caught.value.type == "curation_envelope_landed"
+    assert not caught.value.non_retryable
+    assert [root.name for root in output_roots] == [
+        ".run-id.curating.1",
+        ".run-id.curating.2",
+    ]
+    assert final_root.joinpath("written-by").read_text() == "attempt-2"
+    assert not final_root.joinpath("late-object").exists()
+    assert not output_roots[0].exists()
+    assert sorted(path.name for path in final_root.parent.iterdir()) == ["run-id"]

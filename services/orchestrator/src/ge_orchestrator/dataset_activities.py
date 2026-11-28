@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import sqlalchemy as sa
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from ge_api.activity_heartbeat import heartbeating
 from ge_api.db.session import session_scope
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -361,9 +363,10 @@ def _expected_manifest_digest(
     context: _Context,
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
+    attempt: int = 1,
 ) -> str:
     attempt_root = context.envelope_root.with_name(
-        f".{context.envelope_root.name}.revalidating"
+        f".{context.envelope_root.name}.revalidating.{attempt}"
     )
     _prepare_attempt_root(attempt_root)
     try:
@@ -380,24 +383,39 @@ def _expected_manifest_digest(
             shutil.rmtree(attempt_root)
 
 
+class _EnvelopeLanded(Exception):
+    """Another attempt of this run renamed its envelope into place first."""
+
+
 def _curate_atomically(
     context: _Context,
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
+    attempt: int = 1,
 ) -> CuratedEnvelope:
-    """Build outside the final path so a retry never adopts partial output."""
+    """Build outside the final path so a retry never adopts partial output.
+
+    The staging directory is the attempt's own: an attempt whose heartbeat timed out
+    can still be writing from its worker thread while the retry runs, and a shared
+    directory let the retry delete it mid-write. The atomic rename picks one winner;
+    the loser's staging is removed and its activity retried, and the retry validates
+    the winner's envelope by digest. A dead attempt's staging is never adopted.
+    """
     final_root = context.envelope_root
-    attempt_root = final_root.with_name(f".{final_root.name}.curating")
+    attempt_root = final_root.with_name(f".{final_root.name}.curating.{attempt}")
     _prepare_attempt_root(attempt_root)
     try:
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
         if final_root.exists() or final_root.is_symlink():
-            raise CurationRefused(
-                "incomplete_envelope_requires_operator", final_root.name
-            )
-        os.rename(attempt_root, final_root)
+            raise _EnvelopeLanded(final_root.name)
+        try:
+            os.rename(attempt_root, final_root)
+        except OSError as exc:
+            if final_root.exists() or final_root.is_symlink():
+                raise _EnvelopeLanded(final_root.name) from exc
+            raise
     except BaseException:
         end_pass("stopped")
         if (
@@ -448,6 +466,20 @@ def _task_total(manifest: Path) -> int:
             non_retryable=True,
         )
     return len(tasks)
+
+
+def _pulsed[**P, R](
+    body: Callable[P, Awaitable[R]],
+) -> Callable[P, Awaitable[R]]:
+    """Run a long stage inside the shared heartbeat, so a dead worker's attempt is
+    retried on the workflow's heartbeat timeout instead of its start-to-close."""
+
+    @functools.wraps(body)
+    async def pulsed(*args: P.args, **kwargs: P.kwargs) -> R:
+        async with heartbeating():
+            return await body(*args, **kwargs)
+
+    return pulsed
 
 
 class DatasetActivities:
@@ -705,6 +737,7 @@ class DatasetActivities:
             raise ApplicationError(code, type=code, non_retryable=True)
 
     @activity.defn(name="dataset_prepare")
+    @_pulsed
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
         # The one full-mode validation for this run (254-F), persisted below;
@@ -746,11 +779,15 @@ class DatasetActivities:
         return context.definition.task_count
 
     @activity.defn(name="dataset_curate")
+    @_pulsed
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
+        attempt = activity.info().attempt if activity.in_activity() else 1
         admission_report = await self._load_admission_report(context, request.run_id)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
-        if manifest_path.is_file():
+        # A stat on the envelope disk can stall under load; off the loop, the pulse
+        # keeps beating.
+        if await asyncio.to_thread(manifest_path.is_file):
             await self._require_retained_report(context, admission_report)
             try:
                 expected_digest = await asyncio.to_thread(
@@ -758,6 +795,7 @@ class DatasetActivities:
                     context,
                     admission_report,
                     ImportLimits.from_settings(self._settings),
+                    attempt,
                 )
             except CurationRefused as exc:
                 raise ApplicationError(
@@ -792,7 +830,7 @@ class DatasetActivities:
                 task_total=len(tasks),
                 failure_total=len(failures),
             )
-        if context.envelope_root.exists():
+        if await asyncio.to_thread(context.envelope_root.exists):
             raise ApplicationError(
                 "incomplete_envelope_requires_operator",
                 type="incomplete_envelope_requires_operator",
@@ -804,7 +842,16 @@ class DatasetActivities:
                 context,
                 admission_report,
                 ImportLimits.from_settings(self._settings),
+                attempt,
             )
+        except _EnvelopeLanded as exc:
+            # The retry takes the branch above and validates the landed envelope
+            # by digest.
+            raise ApplicationError(
+                "curation_envelope_landed",
+                type="curation_envelope_landed",
+                non_retryable=False,
+            ) from exc
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
         metrics = envelope.metrics
@@ -827,6 +874,7 @@ class DatasetActivities:
         )
 
     @activity.defn(name="dataset_classify")
+    @_pulsed
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
         context = await self._context(request)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
@@ -1120,6 +1168,7 @@ class DatasetActivities:
         return PublishResult(status=publication_status, dataset_id=str(dataset_id))
 
     @activity.defn(name="dataset_publish")
+    @_pulsed
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
@@ -1172,6 +1221,7 @@ class DatasetActivities:
         await self._update(request.run_id, stage="verify")
 
     @activity.defn(name="dataset_replay")
+    @_pulsed
     async def replay(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
         replay = await self._publish_once(context, request.run_id)

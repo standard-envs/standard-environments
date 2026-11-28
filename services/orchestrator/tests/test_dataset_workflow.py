@@ -1,19 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from datetime import timedelta
 from pathlib import PurePosixPath
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
 from images_stub import RecordingImagesWorkflow
 from temporalio import activity
-from temporalio.client import WorkflowFailureError
+from temporalio.api.enums.v1 import EventType, TimeoutType
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from ge_api.services.harbor_dataset_import import ImportDiagnostic, ImportReport
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -21,6 +24,7 @@ from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_orchestrator.dataset_activities import _pinned_definition, _publication_failure
 from ge_orchestrator.dataset_workflow import (
+    PULSED_ACTIVITIES,
     ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
@@ -516,3 +520,189 @@ async def test_auto_image_publish_is_off_by_default() -> None:
     )
     assert result.status == "succeeded"
     assert activities.calls[-3:] == ["verify", "replay", "cleanup"]
+
+
+def _activity_events(
+    history: WorkflowHistory, event_type: EventType.ValueType
+) -> list[Any]:
+    return [event for event in history.events if event.event_type == event_type]
+
+
+def _started_attempts(history: WorkflowHistory) -> dict[str, Any]:
+    """The last started event of each activity: its attempt and last failure."""
+    scheduled = EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+    names = {
+        event.event_id: event.activity_task_scheduled_event_attributes.activity_type
+        for event in _activity_events(history, scheduled)
+    }
+    started = EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED
+    return {
+        names[attributes.scheduled_event_id].name: attributes
+        for attributes in (
+            event.activity_task_started_event_attributes
+            for event in _activity_events(history, started)
+        )
+    }
+
+
+async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> None:
+    """A dead worker's long stage retries after ten minutes; start-to-close is 24 h."""
+    activities = SuccessfulActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-options-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=queue,
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+
+    scheduled = {
+        event.activity_task_scheduled_event_attributes.activity_type.name: (
+            event.activity_task_scheduled_event_attributes
+        )
+        for event in _activity_events(
+            history, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+        )
+    }
+    assert set(scheduled) >= PULSED_ACTIVITIES
+    for name, attributes in scheduled.items():
+        heartbeat = attributes.heartbeat_timeout.ToTimedelta()
+        assert heartbeat == (
+            timedelta(minutes=10) if name in PULSED_ACTIVITIES else timedelta(0)
+        ), name
+        assert attributes.start_to_close_timeout.ToTimedelta() == timedelta(hours=24)
+
+
+class DeadCurateWorker(SuccessfulActivities):
+    """Curate's first attempt never pulses nor completes, as on a host that died."""
+
+    @activity.defn(name="dataset_curate")
+    async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+        if activity.info().attempt == 1:
+            self.calls.append("curate:dead")
+            await asyncio.Event().wait()
+        self.calls.append(f"curate:attempt-{activity.info().attempt}")
+        return await super().curate(request)
+
+
+async def test_a_stage_whose_worker_died_retries_on_its_heartbeat_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dead attempt is timed out by its heartbeat, not by start-to-close.
+
+    Real dev server, because the time-skipping server keeps time still while an
+    activity runs and records no last failure; the timeout is shrunk to one second
+    so the server's own heartbeat check retires the attempt.
+    """
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_workflow._HEARTBEAT_TIMEOUT", timedelta(seconds=1)
+    )
+    activities = DeadCurateWorker()
+    async with await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    ) as env:
+        queue = f"dataset-dead-worker-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=queue,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+
+    assert result.status == "succeeded"
+    assert activities.calls[:5] == [
+        "prepare",
+        "convert",
+        "curate:dead",
+        "curate:attempt-2",
+        "curate",
+    ]
+    retry = _started_attempts(history)["dataset_curate"]
+    assert retry.attempt == 2
+    timed_out = retry.last_failure.timeout_failure_info
+    assert timed_out.timeout_type == TimeoutType.TIMEOUT_TYPE_HEARTBEAT
+
+
+async def test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run() -> None:
+    """Core reports the cancel of a stage cut off by shutdown as a retryable
+    WorkerShutdown failure, so the next worker retries it and the run is never
+    marked cancelled (measured on temporalio 1.31.0, server 1.31.2)."""
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    stopping = BlockingActivities()
+    successor = SuccessfulActivities()
+    async with await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    ) as env:
+        queue = f"dataset-shutdown-test-{uuid4()}"
+        async with Worker(
+            env.client, task_queue=queue, workflows=[DatasetPublishWorkflow]
+        ):
+            first = Worker(
+                env.client,
+                task_queue=queue,
+                activities=stopping.all(),
+                graceful_shutdown_timeout=timedelta(0),
+            )
+            first_run = asyncio.create_task(first.run())
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=queue,
+            )
+            await asyncio.wait_for(stopping.started.wait(), timeout=5)
+            await first.shutdown()
+            await first_run
+            async with Worker(env.client, task_queue=queue, activities=successor.all()):
+                result = await handle.result()
+                history = await handle.fetch_history()
+
+    assert result.status == "succeeded"
+    assert stopping.calls == ["prepare"]
+    assert "mark_cancelled" not in successor.calls
+    assert successor.calls[0] == "prepare"
+    retry = _started_attempts(history)["dataset_prepare"]
+    assert retry.attempt == 2
+    shutdown = retry.last_failure.application_failure_info
+    assert shutdown.type == "WorkerShutdown"
+    assert not shutdown.non_retryable
+
+
+async def test_a_history_recorded_before_the_heartbeat_timeout_replays() -> None:
+    """Run 711463c3's history, recorded mid-run without a heartbeat timeout, replays
+    on today's workflow: the option is not part of command matching, so open runs
+    survive the deploy."""
+    from pathlib import Path
+
+    from temporalio.worker import Replayer
+
+    recorded = Path(__file__).parent / "data"
+    recorded /= "dataset_publish_before_heartbeat_history.json"
+    history = WorkflowHistory.from_json(
+        "dataset-publish-711463c3", recorded.read_text()
+    )
+
+    await Replayer(workflows=[DatasetPublishWorkflow]).replay_workflow(history)
