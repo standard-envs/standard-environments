@@ -1034,7 +1034,7 @@ async def _slots_graded_on_newer_versions(
 @pytest.mark.parametrize("size", [1, 3])
 @pytest.mark.parametrize(
     "source, stored, read",
-    [("dataset", 10, 9), ("custom", 11, 10), ("custom, moved", 12, 11)],
+    [("dataset", 11, 9), ("custom", 12, 10), ("custom, moved", 13, 11)],
 )
 async def test_a_group_read_checks_a_moved_slots_version_in_one_more_statement(
     client, session, users, source: str, stored: int, read: int, size: int

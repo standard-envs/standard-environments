@@ -905,10 +905,10 @@ async def test_a_reader_without_a_grant_is_refused_before_any_value_is_calculate
     calculated: list[UUID] = []
     calculate = run_groups._calculated_reads
 
-    async def recorded(session, groups):
+    async def recorded(session, groups, **kwargs):
         """Record each group whose values are calculated, then calculate them."""
         calculated.extend(group.group_id for group in groups)
-        return await calculate(session, groups)
+        return await calculate(session, groups, **kwargs)
 
     monkeypatch.setattr(run_groups, "_calculated_reads", recorded)
     with pytest.raises(RunGroupNotFound):

@@ -1532,7 +1532,7 @@ async def _granted_reads(
     visible_before = await _trial_data_visibility(
         session, groups, principal=principal, trial_data_visible=before
     )
-    reads = await _calculated_reads(session, groups)
+    reads = await _calculated_reads(session, groups, principal=principal)
     after = await _evidence_readable_groups(session, unique, principal, trial_data=True)
     _refuse_ungranted(groups, after)
     return await _with_trial_access(
@@ -2093,7 +2093,7 @@ async def _run_group_reads(
     return await _with_trial_access(
         session,
         groups,
-        await _calculated_reads(session, groups),
+        await _calculated_reads(session, groups, principal=principal),
         principal=principal,
         trial_data_visible=None,
         visible_before=before,
@@ -2101,10 +2101,13 @@ async def _run_group_reads(
 
 
 async def _calculated_reads(
-    session: AsyncSession, groups: tuple[RunGroup, ...]
+    session: AsyncSession,
+    groups: tuple[RunGroup, ...],
+    *,
+    principal: Principal | None,
 ) -> list[RunGroupRead]:
-    """Each group's current state and retained metrics, before any reader's trial
-    access is applied to them."""
+    """Each group's current state and retained metrics before trial access is applied;
+    *principal* (None: the group's list audience) sets which newer versions it names."""
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
