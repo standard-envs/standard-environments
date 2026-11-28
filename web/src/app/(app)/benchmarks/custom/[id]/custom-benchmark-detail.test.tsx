@@ -6,7 +6,7 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "@/components/prompts-workspace.test-support";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { DRAFT, REVISION, TASK } from "@/data/prompt-workspaces.test-support";
-import { focusManager, QueryClient } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -2703,13 +2703,22 @@ it.each(["settled", "pending", "failed"] as const)("shows committed prompts afte
     expect(screen.queryByRole("checkbox", { name: SKILL })).not.toBeInTheDocument();
     const retry = within(alert).queryByRole("button", { name: "Retry" });
     expect(retry, "DOWNGRADE_LISTING_FAILURE_HAS_RETRY").toBeVisible();
-    onTestFinished(/** Restore the focus manager after the test. */ () => { focusManager.setFocused(undefined); });
+    const wasOnline = onlineManager.isOnline();
+    onTestFinished(/** Restore the browser state after the test. */ () => {
+      focusManager.setFocused(undefined);
+      onlineManager.setOnline(wasOnline);
+    });
     rejectViewListing = false;
     await act(/** Focus leaves the failed listing waiting for Retry. */ async () => {
       focusManager.setFocused(false);
       focusManager.setFocused(true);
     });
     expect(viewListings).toBe(1);
+    await act(/** Reconnect leaves the failed listing waiting for Retry. */ async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    expect(viewListings, "RECONNECT_WAITS_FOR_PROMPT_RETRY").toBe(1);
     await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(viewListings).toBe(2);
   }
