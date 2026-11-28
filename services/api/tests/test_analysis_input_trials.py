@@ -411,6 +411,35 @@ async def test_a_report_written_before_inputs_were_recorded_keeps_the_member_che
     assert ADMIN not in await _readers(client, analysis_id)
 
 
+@pytest.mark.parametrize("kind", ["group", "job"])
+async def test_a_group_or_job_report_written_before_inputs_were_recorded_hides(
+    client, session, users, tmp_path: Path, kind: str
+) -> None:
+    """A group or jobs report with no recorded inputs is checked against its target's
+    trials now: it leaves the list, the report and its files once one turns private."""
+    group_id, job_id = await _shared_group(session)
+    query = f"group_id={group_id}" if kind == "group" else f"job_id={job_id}"
+    published = await _publish(client, query, USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    await session.execute(
+        sa.delete(AnalysisInputTrial).where(
+            AnalysisInputTrial.analysis_id == UUID(analysis_id)
+        )
+    )
+    await session.commit()
+    assert await _listers(client, query, analysis_id) == set(EVERYONE)
+    assert await _readers(client, analysis_id) == set(EVERYONE)
+
+    trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+    )
+    assert trial_id is not None
+    await _mark_trial_private(session, trial_id)
+    assert await _listers(client, query, analysis_id) == {USER}
+    assert await _readers(client, analysis_id) == {USER}
+
+
 @pytest.mark.parametrize("kind", ["group", "round", "job"])
 async def test_a_report_whose_recorded_trial_is_gone_hides_from_every_reader(
     client,
