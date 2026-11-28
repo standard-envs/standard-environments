@@ -278,6 +278,7 @@ interface ShownRound {
   readonly total: number;
 }
 
+/** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const canAnalyze = capabilitiesFor(identity).canWrite;

@@ -251,6 +251,8 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     );
   });
 
+  // Review finding (file length) shown invalid: length alone is not a defect here, so the
+  // held-round tests stay beside the other RowRoundProgress tests for the panel they cover.
   /** Round 1 at 2/4 alone, then a re-read where round 2 at 3/4 sorts first. */
   const reorderedRows = () => {
     const first = row({ covered_tasks: 2 });

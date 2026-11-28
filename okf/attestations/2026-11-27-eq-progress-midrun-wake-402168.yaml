@@ -96,3 +96,10 @@
   status: pass
   method: "Read this branch's two changed passages of dataset-taxonomy-publication.md (the held round key read and the card's offset reconcile), as git diff a6865c1383..a89671075c shows them, against _held_round_digests, _nearest_incomplete and the nearest_position read in dataset_leaderboard, _round_key with digest_alone and both routes' config_digest parameters in routers/datasets.py, the ROUNDS_CHANGED refusal in _round_gap, progressPlaceholder in useDatasetLeaderboard and the reconcile condition in benchmarks-index.tsx. The tests that cover these sentences had not yet run on this head when this was recorded. The rest of the note was not re-read."
   details: "A held round key resolves to its stored digests first, and the page statement picks that round and its place in one snapshot; a lone config_digest on the leaderboard is a 422; neither route caps the digest's length; the card's offset reconcile waits while the unheld page is the held page's placeholder."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-progress-midrun-wake"
+  at: "2026-11-28T02:13:39.645458Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete-this-round sentence of dataset-taxonomy-publication.md against ROUNDS_CHANGED in services/round_completion.py, the RoundCompletionRefused to 409 mapping in routers/round_completion_http.py, and the 129-character completion test in test_round_completion_api.py"
+  details: "Completion refuses a mismatched configuration digest, including one that names no round, as a moved round with 409 and 'the incomplete rounds changed since this page loaded; refresh and retry'."

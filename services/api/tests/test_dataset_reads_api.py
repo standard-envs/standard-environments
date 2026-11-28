@@ -1329,6 +1329,18 @@ async def test_a_held_round_is_read_by_its_key_wherever_it_now_sits(
         url, headers=as_user(READER), params={"round_pool": keys[0]["round_pool"]}
     )
     assert partial.status_code == 422, partial.text
+    no_digest = await client.get(
+        url,
+        headers=as_user(READER),
+        params={
+            "round_pool": keys[0]["round_pool"],
+            "round_number": keys[0]["round_number"],
+        },
+    )
+    assert no_digest.status_code == 422, no_digest.text
+    assert no_digest.json()["detail"] == (
+        "config_digest must be supplied with round_pool and round_number"
+    )
 
 
 async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that_round(

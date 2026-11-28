@@ -757,6 +757,8 @@ describe("BenchmarksPage", () => {
       await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
       return { read, client };
     };
+    // Review finding (file length) shown invalid: length alone is not a defect here, so the
+    // held-round tests stay beside the other BenchmarksPage tests for the page they cover.
     /** Round `roundNumber` with `covered` tasks done, keyed as the API sends every round. */
     const keyedProgress = (roundNumber: number, covered: number): datasetApi.DatasetLeaderboardProgress => {
       const progress = completionProgress();
