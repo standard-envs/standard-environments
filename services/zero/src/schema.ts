@@ -107,6 +107,8 @@ const runListKeys = table('runListKeys').from('run_list_keys').columns({
 const runListParts = table('runListParts').from('run_list_parts').columns({
   jobId: string().from('job_id'), part: string(), key: string(), hasPreference: boolean().from('has_preference'), preference: json().optional(),
 }).primaryKey('jobId', 'part', 'key');
+// Each signed-in account's keys (`viewer_run_keys`), written with the fact they come from, so a revoke is a deleted row.
+const viewerKeys = table('viewerKeys').from('viewer_keys').columns({viewer: string(), key: string()}).primaryKey('viewer', 'key');
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
@@ -114,9 +116,12 @@ const runListRelations = relationships(runList, /** A run's keys: the `runListKe
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
 }));
+const runListKeyRelations = relationships(runListKeys, /** The accounts holding a run key: `viewerKeys` rows with that key. */ ({many}) => ({
+  viewers: many({sourceField: ['key'], destField: ['key'], destSchema: viewerKeys}),
+}));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [trialDisplayRelations, runListRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroups, runGroupSummaries, runList, runListKeys, runListParts, viewerKeys, publicBenchmarkParts],
+  relationships: [trialDisplayRelations, runListRelations, runListKeyRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; withheldGroupLists?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
   runKeys?: string[]; runExtras?: string[]; runPreferenceSources?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]; runFloors?: RunFloor[]};

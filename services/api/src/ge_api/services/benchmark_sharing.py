@@ -149,19 +149,22 @@ async def grant_benchmark(
     # gaining access is read on the next permission read; this wake covers loss.
     if can_edit:
         await session.execute(change)
-        return
-    # PostgreSQL 18 returns the row actually replaced,
-    # including after a concurrent grant.
-    downgraded_recipient = await session.scalar(
-        change.returning(
-            sa.literal_column(
-                "CASE WHEN old.can_edit THEN old.user_id END", type_=sa.Text
+    else:
+        # PostgreSQL 18 returns the row actually replaced,
+        # including after a concurrent grant.
+        downgraded_recipient = await session.scalar(
+            change.returning(
+                sa.literal_column(
+                    "CASE WHEN old.can_edit THEN old.user_id END", type_=sa.Text
+                )
             )
         )
-    )
-    if downgraded_recipient is not None:
-        from ge_api.services.live_changes import notify_comparison_definition
+        if downgraded_recipient is not None:
+            from ge_api.services.live_changes import notify_comparison_definition
 
-        await notify_comparison_definition(
-            session, benchmark_id, recipients=(downgraded_recipient,)
-        )
+            await notify_comparison_definition(
+                session, benchmark_id, recipients=(downgraded_recipient,)
+            )
+    from ge_api.services.run_visibility import store_viewer_keys
+
+    await store_viewer_keys(session, [users[0].user_id])

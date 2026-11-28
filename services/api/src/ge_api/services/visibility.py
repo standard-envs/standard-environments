@@ -365,6 +365,10 @@ async def set_visibility(
         await _require_security_approval(session, task.task_id)
     task.visibility = visibility
     await session.flush()
+    from ge_api.services.run_visibility import store_live_pairs, task_live_runs
+
+    # A task's visibility feeds only the `live:` pairs of runs crossing it or its forks.
+    await store_live_pairs(session, task_live_runs([task.task_id]))
     return task
 
 
@@ -402,6 +406,9 @@ async def grant_share(
         share.can_edit = can_edit
         share.granted_by = principal.user_id
     await session.flush()
+    from ge_api.services.run_visibility import store_viewer_keys
+
+    await store_viewer_keys(session, [user_id])
     return share
 
 
@@ -420,7 +427,12 @@ async def revoke_share(
         )
     )
     await session.flush()
-    return bool(cast(CursorResult[Any], result).rowcount)
+    revoked = bool(cast(CursorResult[Any], result).rowcount)
+    if revoked:
+        from ge_api.services.run_visibility import store_viewer_keys
+
+        await store_viewer_keys(session, [user_id])
+    return revoked
 
 
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:

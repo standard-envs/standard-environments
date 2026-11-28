@@ -35,7 +35,13 @@ from ge_api.services.benchmark_access import (
     may_launch,
 )
 from ge_api.services.run_admission import run_readiness
-from ge_api.services.run_visibility import graded_counts
+from ge_api.services.run_visibility import (
+    benchmark_live_runs,
+    graded_counts,
+    store_benchmark_keys,
+    store_live_pairs,
+    task_live_runs,
+)
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
@@ -189,7 +195,19 @@ async def create_custom_benchmark(
         # a caller that forks into it passes `mark=False` and marks after the forks.
         if mark:
             await _mark_member_boards(session, benchmark)
+        # A new private benchmark moves only its own keys and its members' live pairs.
+        await store_benchmark_keys(session, benchmark.benchmark_id)
+        if tasks:
+            await _refresh_member_viewer_keys(session, [task.task_id for task in tasks])
     return benchmark
+
+
+async def _refresh_member_viewer_keys(
+    session: AsyncSession, task_ids: Collection[UUID]
+) -> None:
+    """Rewrite the `live:` pairs of the live runs crossing tasks that joined or left a
+    benchmark; membership feeds no other key family."""
+    await store_live_pairs(session, task_live_runs(task_ids))
 
 
 async def load_owned(
@@ -564,10 +582,14 @@ async def refresh_listings(
         request_rebuilds(session, owners, cause=cause)
 
 
-async def publication_changed(session: AsyncSession) -> None:
+async def publication_changed(session: AsyncSession, benchmark_id: UUID) -> None:
     """Ask every listing for a pass once a benchmark opens or closes to every reader: a
     published benchmark lends its groups' runs to any listing holding the same tasks."""
     await refresh_listings(session, sa.true(), cause="listing_publication")
+    # Only this benchmark's keys and the `live:` pairs of the runs it lends can move.
+    await session.flush()
+    await store_benchmark_keys(session, benchmark_id)
+    await store_live_pairs(session, benchmark_live_runs(benchmark_id))
 
 
 async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:
@@ -593,7 +615,7 @@ async def archive_custom_benchmark(
         from ge_api.services.campaigns import end_benchmark_campaigns
 
         await end_benchmark_campaigns(session, benchmark_id)
-        await publication_changed(session)
+        await publication_changed(session, benchmark_id)
     await close_listing(session, benchmark_id)
     await session.flush()
     return benchmark
@@ -686,6 +708,8 @@ async def set_member_order(
     dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    if dropped:
+        await _refresh_member_viewer_keys(session, dropped)
     await _mark_member_boards(session, benchmark, dropped, follow=True, adding=False)
     return benchmark
 
@@ -743,6 +767,7 @@ async def append_forks(
             )
     await _append_members(session, benchmark, forks)
     if forks:
+        await _refresh_member_viewer_keys(session, [fork.task_id for fork in forks])
         await _mark_member_boards(session, benchmark)
 
 
@@ -974,6 +999,7 @@ async def repoint_members(
     await follow_queued_jobs(
         session, projected, list(await session.scalars(pinned)), changed
     )
+    await _refresh_member_viewer_keys(session, [old.task_id, new.task_id])
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
     # Review finding shown invalid: no cycle with a job's tile-then-recount order. Job,
@@ -1083,6 +1109,7 @@ async def append_owned_tasks(
     boards when any was added."""
     benchmark, added = await _append_owned(session, principal, benchmark_id, references)
     if added:
+        await _refresh_member_viewer_keys(session, added)
         await _mark_member_boards(session, benchmark, added)
     return benchmark
 
@@ -1137,6 +1164,8 @@ async def replace_owned_tasks(
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
+    if added or dropped:
+        await _refresh_member_viewer_keys(session, [*added, *dropped])
     # No follow and no campaign: its one caller imports as a contributor, which
     # `require_unpublished` refuses on a published benchmark, and only those have
     # campaigns. Review finding (a drop-only import locks live campaigns) shown invalid

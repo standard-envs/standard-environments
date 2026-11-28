@@ -171,6 +171,8 @@ class IdentityLifecycle:
                     .on_conflict_do_nothing()
                 )
             if rows:
+                from ge_api.services.run_visibility import store_viewer_keys
+
                 # A tombstone sends no event to the runs and chats its account is on.
                 deleted = sa.select(Identity.user_id).where(
                     Identity.provider == self._provider,
@@ -179,6 +181,7 @@ class IdentityLifecycle:
                 await mark_access_looks(
                     session, runs=run_parties(deleted), chats=chat_parties(deleted)
                 )
+                await store_viewer_keys(session, list(await session.scalars(deleted)))
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)
                 session.add(cursor)

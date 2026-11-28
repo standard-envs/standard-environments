@@ -1,0 +1,126 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:45.555507Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored run rows section's run-access paragraph, the new lock-order and pair-writer paragraphs and the consumer paragraph against store_viewer_keys, _store_pairs, store_live_pairs, store_benchmark_keys, live_pairs and benchmark_pairs in services/run_visibility.py, store_runs and _answer in services/run_list_rows.py, publication_changed and _refresh_member_viewer_keys in services/custom_benchmarks.py, set_visibility in services/visibility.py and the hard delete in services/benchmark_deletion.py, and every store_viewer_keys caller found by rg. The rest of the note was not reread."
+  details: "Every viewer_keys writer takes advisory lock 1526 before any vk: lock; publication, member edits, a task's visibility change and the pass write only the cb:, bench:, bench_owner: and live: pairs they can move instead of rebuilding every account; the held-run answer no longer rebuilds old key holders."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:46.513520Z"
+  kind: reread
+  status: pass
+  method: "Read the viewer_keys paragraph against _refresh_member_viewer_keys and publication_changed in services/custom_benchmarks.py, the hard delete in services/benchmark_deletion.py, the grant in services/benchmark_sharing.py and the revoke in routers/custom_benchmarks.py; checked that benchmark_access.py and task_access.py gain only an optional reader column and benchmark_publishing.py only passes the benchmark id. The rest of the note was not reread."
+  details: "Member edits now write only the live: rows of runs crossing the tasks that changed, and publication and hard delete write only that benchmark's cb:, bench:, bench_owner: rows and its lent runs' live: rows, under the run-list lock."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:55.979548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; the hits are other advisory locks (dataset groups, admission, control, score:, families) and none describes viewer_keys writers or the run-list lock order. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now states the viewer_keys lock order and the pair writers."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:55.979548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; the hits are other advisory locks (dataset groups, admission, control, score:, families) and none describes viewer_keys writers or the run-list lock order. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now states the viewer_keys lock order and the pair writers."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:55.979548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; the hits are other advisory locks (dataset groups, admission, control, score:, families) and none describes viewer_keys writers or the run-list lock order. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now states the viewer_keys lock order and the pair writers."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:55.979548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; the hits are other advisory locks (dataset groups, admission, control, score:, families) and none describes viewer_keys writers or the run-list lock order. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now states the viewer_keys lock order and the pair writers."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:55.979548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; the hits are other advisory locks (dataset groups, admission, control, score:, families) and none describes viewer_keys writers or the run-list lock order. The notes were not reread."
+  details: "Named because run-submission.md's Stored run rows now states the viewer_keys lock order and the pair writers."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:56.937196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; analyze-board's hits are board, group, dataset and setup advisory locks and a leaderboard digest, and none describes viewer_keys or the run-list lock. The notes were not reread."
+  details: "Named because custom-benchmarks.md's viewer_keys paragraph now says which rows member edits, publication and hard delete write."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:56.937196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; analyze-board's hits are board, group, dataset and setup advisory locks and a leaderboard digest, and none describes viewer_keys or the run-list lock. The notes were not reread."
+  details: "Named because custom-benchmarks.md's viewer_keys paragraph now says which rows member edits, publication and hard delete write."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:56.937196Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer; analyze-board's hits are board, group, dataset and setup advisory locks and a leaderboard digest, and none describes viewer_keys or the run-list lock. The notes were not reread."
+  details: "Named because custom-benchmarks.md's viewer_keys paragraph now says which rows member edits, publication and hard delete write."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T05:22:57.885701Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for viewer_keys, viewer key, store_viewer_keys, store_live_pairs, store_benchmark_keys, live:, advisory lock, 1526, RUN_LIST_LOCK, publication_changed and every viewer, set_visibility, create_custom_benchmark, shared_job, benchmark_access and task_access; the changed sources appear only in its resource list and an older attestation, and the body describes no viewer key write. The note was not reread."
+  details: "Named because services/run_visibility.py, services/custom_benchmarks.py and services/visibility.py change their viewer_keys writes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T08:43:39.430565Z"
+  kind: reread
+  status: pass
+  method: "Read the Publishing section's opening paragraph, including the new 2026-11-27 sentence, against set_published in services/benchmark_publishing.py (flush, project_before_locks, publication_changed, flush at lines 64-67) and project_before_locks in services/score_projection.py. The rest of the note was not reread."
+  details: "set_published projects the member families its visibility change queued before publication_changed takes the run-list lock, so a publish no longer holds that lock across the projection."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T08:56:13.278389Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Stored run rows' viewer-key paragraphs (the migration backfill sentence and the writer list) against _backfill_viewer_keys in migrations/versions/20261118_run_access_keys.py (now can_sign_in), create_custom_benchmark in services/custom_benchmarks.py (store_benchmark_keys plus _refresh_member_viewer_keys) and store_benchmark_keys/_store_pairs in services/run_visibility.py. The rest of the note was not reread."
+  details: "The backfill seeds only accounts that can sign in; creating a benchmark writes its own keys and its first members' live: pairs set-based instead of rebuilding its owner's and every operator's rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T08:56:14.241213Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Run-list key holds (2026-11-19)' paragraph's backfill sentence against _backfill_viewer_keys in migrations/versions/20261118_run_access_keys.py and can_sign_in in services/identity.py. The rest of the note was not reread."
+  details: "Migration 5a1c0e15b7d2 backfills only accounts that can sign in."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T08:56:15.198463Z"
+  kind: reread
+  status: pass
+  method: "Read the viewer_keys paragraph (writers and their history) against create_custom_benchmark in services/custom_benchmarks.py and store_benchmark_keys in services/run_visibility.py. The rest of the note was not reread."
+  details: "Creating a benchmark writes its own cb:/bench:/bench_owner: rows and its first members' live: rows set-based; until 2026-11-27 it rebuilt its owner's and every operator's rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T14:50:25.981413Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-list key holds paragraph against run_list_rows.py on ced4e64475: _narrows (509-533), hold_sql (536-583) with _REACH and share_part's keys, and _answer (1212-1262) with run_list_floors.store_with_floors. Not re-read: the note's other sections."
+  details: "The hold fires only on a narrowing write and snapshots and deletes only access keys (audience:, user:, bench:, bench_owner:, live:); filter keys stay; the pass rewrites live: pairs instead of refreshing holders."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T14:50:26.929466Z"
+  kind: reread
+  status: pass
+  method: "Read the membership-narrowing paragraph against run_list_rows.py on ced4e64475: NARROWING's custom_benchmark_tasks row (DELETE and UPDATE of task_id, no INSERT), _narrows' default true rule and hold_sql's access-key delete. Not re-read: the note's other sections."
+  details: "A membership narrowing deletes only the runs' access keys, filter keys stay, and adding a member holds nothing."
+- note: "okf/architectures/live-events.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-27T14:50:27.908146Z"
+  kind: reread
+  status: pass
+  method: "Read the launcher.ts interval bullet's run-list sentence against run_list_rows.py on ced4e64475: _narrows and hold_sql's revoked-key delete. Not re-read: the rest of the note, launcher.ts intervals unchanged by this PR."
+  details: "The writer removes only the affected runs' access keys, and a widening write removes none."

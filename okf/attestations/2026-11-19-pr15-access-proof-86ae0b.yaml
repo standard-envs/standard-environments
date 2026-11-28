@@ -1,0 +1,175 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:41Z"
+  kind: reread
+  status: pass
+  method: "Read Stored run rows against migration 5a1c0e15b7d2, run_visibility.py, run_list_rows.py and the Zero query/schema/publication changes."
+  details: "Added the viewer_keys and run_list_holds schema, transactional key refresh/deletion and worker rebuild behavior."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs section against Zero queries.ts, schema.ts, publication.json, sync_reads.py, run_visibility.py and run_list_rows.py."
+  details: "Documented the viewer-key join and key-deleting holds; marked the old withheld/floor query path as historical."
+- note: "okf/architectures/live-events.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:43Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero interval statement against launcher.ts, the run-list hold triggers and the current Runs query."
+  details: "Recorded run-list key deletion as revocation invalidation while retaining the five-second checks for token expiry."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero replica and authorization paragraph against viewer_keys publication, run-list queries, hold triggers and sync_reads.py."
+  details: "Scoped the stateless endpoint claim and documented run-list revocation separately from token expiry."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:45Z"
+  kind: reread
+  status: pass
+  method: "Read the generated-task approval passage against Skill2EnvTaskOrigin, run_visibility.py and the NARROWING hold trigger."
+  details: "Documented that approval changes hide affected Zero run rows until rebuilt and unapproved generated tasks remain excluded."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:46Z"
+  kind: reread
+  status: pass
+  method: "Read the run-access and membership passages against _refresh_member_viewer_keys, membership writes, viewer_keys and the custom_benchmark_tasks hold trigger."
+  details: "Documented viewer-key refresh and the temporary all-viewer row removal when membership narrows."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:15:47Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero reads passage against sync_reads.py, the selected-resource authorization path and the separate Runs key/hold query."
+  details: "Scoped the no-trigger statement to prepared task/trial reads and linked the Runs authorization path."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, run-list visibility, runs queries and sync/authorize. Read only matching snippets, where present, and found statements of shared policies that remain unchanged; the rest of these notes was not re-read."
+  details: "The impact map reaches these notes through shared code; ticket 15 changes the Runs key-storage and hold path documented in the direct notes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:18:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, Runs queries and custom-benchmark member access. Read only matching snippets; they describe campaign, leaderboard and builder behavior without a claim about the new run-key/hold path. The rest of each note was not read."
+  details: "The changed Zero and custom-benchmark notes depend on these artifacts, but none describes ticket 15 run-key or hold behavior, so no direct text change was needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:18:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, Runs queries and custom-benchmark member access. Read only matching snippets; they describe campaign, leaderboard and builder behavior without a claim about the new run-key/hold path. The rest of each note was not read."
+  details: "The changed Zero and custom-benchmark notes depend on these artifacts, but none describes ticket 15 run-key or hold behavior, so no direct text change was needed."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:18:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, Runs queries and custom-benchmark member access. Read only matching snippets; they describe campaign, leaderboard and builder behavior without a claim about the new run-key/hold path. The rest of each note was not read."
+  details: "The changed Zero and custom-benchmark notes depend on these artifacts, but none describes ticket 15 run-key or hold behavior, so no direct text change was needed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:18:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, Runs queries and custom-benchmark member access. Read only matching snippets; they describe campaign, leaderboard and builder behavior without a claim about the new run-key/hold path. The rest of each note was not read."
+  details: "The changed Zero and custom-benchmark notes depend on these artifacts, but none describes ticket 15 run-key or hold behavior, so no direct text change was needed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:51:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revised REST key-selection text against run_list_reads._viewer, viewer_run_keys(include_filter_keys=False), the REST cb: predicate and Zero visibleRuns/scopedRuns."
+  details: "Clarified that cb: narrows benchmark filters but does not grant REST or Zero run visibility."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T20:37:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Runs held-row and purge contract against run_conditions, graded_run_conditions, withheld_runs, REST pages, by-task reads, and the held-run regressions."
+  details: "Every Runs page omits held runs, including include_purged, until the pass; after the pass the default page omits purged runs and include_purged may list them."

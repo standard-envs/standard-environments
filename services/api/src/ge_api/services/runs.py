@@ -97,6 +97,7 @@ from ge_api.services.reward_rules import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    has_run_hold,
     job_visible_to,
     pinned_version_of,
     returned_fork_ids,
@@ -755,6 +756,7 @@ def run_conditions(
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
+        ~has_run_hold(JobSubmission.job_id),
         # Another judge's grading is no run: it shows in Analyze and on the trial page.
         ~JobSubmission.adds_grade,
     ]
@@ -1050,11 +1052,12 @@ async def retry_access(
 
 
 def graded_run_conditions(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Which runs a task's graded history (`list_graded_runs_by_tasks`) lists for
-    *principal*: completed and graded, not replaced by a retry, not purged."""
+    """Which task-history runs are completed and graded, and not held, retry-replaced,
+    or purged for *principal*."""
     return sa.and_(
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
+        ~has_run_hold(JobSubmission.job_id),
         completed_graded_run(),
         ~replaced_by_retry(),
         JobSubmission.purged_at.is_(None),

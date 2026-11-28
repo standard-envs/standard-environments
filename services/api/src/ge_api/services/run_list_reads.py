@@ -88,10 +88,18 @@ class Viewer(NamedTuple):
 
 
 async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
-    """The reader's row keys, live run grants, and preference-only part grants."""
-    keys = await viewer_run_keys(session, principal)
+    """The access keys *principal* holds, its live-shared runs beyond them, and the
+    live keys of the preference sources it reads."""
     extras, preference_keys = await viewer_run_grants(session, principal)
-    return Viewer(principal, keys, extras, preference_keys)
+    keys = await viewer_run_keys(
+        session, principal, include_filter_keys=False, live=extras
+    )
+    return Viewer(
+        principal,
+        [key for key in keys if not key.startswith("live:")],
+        extras,
+        preference_keys,
+    )
 
 
 def _has_key(keys: Sequence[str]) -> sa.ColumnElement[bool]:

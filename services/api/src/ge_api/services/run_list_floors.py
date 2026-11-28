@@ -3,7 +3,7 @@ the floor a narrowing pass writes so a trailing replica cannot serve the old row
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -73,7 +73,10 @@ async def _shown(
 
 
 async def store_with_floors(
-    session: AsyncSession, job_ids: Collection[UUID], store: Store
+    session: AsyncSession,
+    job_ids: Collection[UUID],
+    store: Store,
+    previous_keys: Mapping[UUID, Iterable[str]] | None = None,
 ) -> None:
     """Store the runs with *store*, flooring each whose rewritten row stopped showing a
     key, reward or preference its old row showed, under every key that old row held."""
@@ -81,6 +84,10 @@ async def store_with_floors(
     # stamp its rows and floors before the rows the lock's last holder committed.
     at = await session.scalar(sa.select(sa.func.clock_timestamp()))
     before = await _shown(session, job_ids)
+    for job_id, keys in (previous_keys or {}).items():
+        before.setdefault(job_id, set()).update(
+            ("key", key) for key in keys if not key.startswith(FILTER_KEYS)
+        )
     await store(session, job_ids, at)
     after = await _shown(session, job_ids)
     floors = [

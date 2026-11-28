@@ -12,9 +12,11 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic_core import to_jsonable_python
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import QueryableAttribute
+from sqlalchemy.sql.util import ClauseAdapter
 
 from ge_api.db.base import in_arrays
 from ge_api.db.tables import (
@@ -23,6 +25,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptExecution,
     RunListAsk,
+    RunListHold,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -41,10 +44,13 @@ from ge_api.services.run_list_floors import job_ids_bound as _bound
 from ge_api.services.run_list_floors import store_with_floors
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    RUN_LIST_LOCK,
+    listed_ids,
     run_audience_keys,
     run_family,
     run_lineage,
     run_live_checks,
+    store_live_pairs,
 )
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
@@ -60,12 +66,18 @@ from ge_api.services.runs import (
     trial_subset_evidence,
     visitor_run_rows,
 )
+from ge_api.services.task_access import unapproved_origin
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
     counted_trial,
 )
-from ge_api.services.visibility import job_evidence_allowed, public_task_trial_clause
+from ge_api.services.visibility import (
+    job_evidence_allowed,
+    public_task_clause,
+    public_task_trial_clause,
+)
+from ge_core.models.task import TaskVisibility
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +85,7 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 2
+CALCULATION_VERSION = 3
 # Review finding (pre-push, the bump sends every run-list read live until the rebuild)
 # shown invalid: the bump fills the new columns on existing rows, and live is what
 # those reads did before; "Member counts" (okf) gives the rebuild cost.
@@ -89,8 +101,8 @@ SHAPE = canonical_run_group_digest(
 # sibling service's helper is this package's idiom (this module imports ten), and a
 # new module for 12 lines adds a file, not a boundary.
 
-#: Advisory lock class: one pass at a time across workers.
-_LOCK_CLASS = 1526
+#: Advisory lock class: one pass at a time across workers (`RUN_LIST_LOCK`).
+_LOCK_CLASS = RUN_LIST_LOCK
 #: Runs one commit of a pass stores: 10,670 runs of a production copy took 38.8 s and
 #: 746 MB on an 8 GB worker VM (2026-11-15), ~70 KB a run, so 500 is ~35 MB and ~2 s.
 RUN_BATCH = 500
@@ -413,19 +425,142 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
-def _walk(seeds: str) -> str:
-    """Ask for every run *seeds* selects and every run its steps reach, at once and once
-    per run in the commit: a share follows a lineage down, a regrade moves it up."""
+def _lineage(seeds: str) -> str:
+    """The `lineage` CTE: every run *seeds* selects and every run its steps reach."""
     return f"""WITH RECURSIVE lineage(job_id) AS (
         SELECT seed.job_id FROM ({seeds}) AS seed(job_id)
         UNION
         SELECT step.job_id FROM lineage walked
         CROSS JOIN LATERAL ({_LINEAGE_STEP}) AS step(job_id)
         WHERE step.job_id IS NOT NULL
-    )
+    )"""
+
+
+def _walk(seeds: str) -> str:
+    """Ask for every run *seeds* selects and every run its steps reach, at once and once
+    per run in the commit: a share follows a lineage down, a regrade moves it up."""
+    return f"""{_lineage(seeds)}
     INSERT INTO run_list_asks (job_id)
     SELECT job_id FROM lineage WHERE job_id IS NOT NULL
     ON CONFLICT (job_id, asked_in) DO NOTHING"""
+
+
+#: Per `ASK_TABLES` table, the events and updated columns that can narrow who reads a
+#: run or what its row shows; a narrowing one holds every run its ask asks for.
+NARROWING: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "custom_benchmark_tasks": (("DELETE", "UPDATE"), ("task_id",)),
+    "tasks": (("UPDATE", "DELETE"), ("visibility", "state")),
+    "task_run_returns": (("DELETE",), ()),
+    "trials": (("UPDATE",), ("owner_only",)),
+    "job_submissions": (
+        ("UPDATE",),
+        ("purged_at", "harbor_job_config", "submitted_by", "task_id"),
+    ),
+    "skill2env_task_origins": (("INSERT", "UPDATE"), ("security_approved_at",)),
+    "run_groups": (("UPDATE",), ("custom_benchmark_id", "owner_only")),
+    "run_group_jobs": (("UPDATE", "DELETE"), ("group_id",)),
+    "run_group_tasks": (("INSERT", "UPDATE"), ("task_id",)),
+    "run_group_task_revisions": (("INSERT",), ()),
+    "run_group_attempt_executions": (("UPDATE", "DELETE"), ("group_id",)),
+}
+
+
+def _sql(clause: sa.ColumnElement[bool]) -> str:
+    """*clause* as Postgres SQL with its values inline, for a trigger function."""
+    dialect = postgresql.dialect()
+    return str(clause.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
+
+
+def _on(clause: sa.ColumnElement[bool], table: Any, side: str) -> str:
+    """*clause*, a reader's clause on *table*, as SQL on the trigger's *side* row."""
+    row = table.alias(sa.sql.quoted_name(side, quote=False))
+    return _sql(ClauseAdapter(row).traverse(clause))
+
+
+def _lost(clause: sa.ColumnElement[bool], table: Any) -> str:
+    """Whether the old row of *table* met *clause* and the new row does not."""
+    old, new = _on(clause, table, "old"), _on(clause, table, "new")
+    return f"(({old}) IS TRUE AND ({new}) IS NOT TRUE)"
+
+
+def _narrows(table: str, event: str) -> str:
+    """The SQL over OLD and NEW under which *event* on *table* narrows who reads a run
+    or what its row shows; a widening or neutral write holds nothing."""
+    tasks, jobs = Task.__table__, JobSubmission.__table__
+    benchmark = Task.visibility == TaskVisibility.BENCHMARK
+    unapproved = _sql(unapproved_origin(sa.literal_column("new.task_id")))
+    rules = {
+        ("tasks", "UPDATE"): f"{_lost(public_task_clause(), tasks)}"
+        f" OR {_lost(benchmark, tasks)}",
+        ("trials", "UPDATE"): "old.owner_only IS FALSE AND new.owner_only IS NOT FALSE",
+        ("job_submissions", "UPDATE"): f"""old.purged_at IS NULL
+        AND new.purged_at IS NOT NULL
+        OR {_lost(job_evidence_allowed(None), jobs)}
+        OR old.submitted_by IS DISTINCT FROM new.submitted_by
+        OR old.task_id IS DISTINCT FROM new.task_id""",
+        ("skill2env_task_origins", "INSERT"): "new.security_approved_at IS NULL",
+        ("skill2env_task_origins", "UPDATE"): """old.security_approved_at IS NOT NULL
+        AND new.security_approved_at IS NULL""",
+        ("run_groups", "UPDATE"): """old.custom_benchmark_id IS NOT NULL
+        AND old.custom_benchmark_id IS DISTINCT FROM new.custom_benchmark_id
+        OR old.owner_only IS NOT TRUE AND new.owner_only IS TRUE""",
+        ("run_group_tasks", "INSERT"): unapproved,
+        ("run_group_tasks", "UPDATE"): unapproved,
+    }
+    return rules.get((table, event), "true")
+
+
+def hold_sql(table: str, seeds: str) -> tuple[str, ...]:
+    """The table's hold function and row triggers: a narrowing write (`_narrows`) holds
+    the runs its ask reaches and deletes the keys a reader reaches them through."""
+    events, columns = NARROWING[table]
+    side = "CASE WHEN TG_OP = 'INSERT' THEN NEW ELSE OLD END"
+    narrows = " ".join(f"WHEN '{e}' THEN ({_narrows(table, e)})" for e in events)
+    share = next(part for part in PARTS if part.name == "share_part")
+    access = ", ".join(f"'{prefix}'" for prefix in _REACH + share.keys)
+    revoked = f"key ^@ ANY (ARRAY[{access}])"
+    # Deleting keys, not a held-runs filter: Zero 1.11.5's client refuses not(exists()).
+    body = f"""PERFORM pg_advisory_xact_lock({_LOCK_CLASS}, 0);
+    {_lineage(seeds.format(r="written"))}, old_keys AS MATERIALIZED (
+        SELECT job_id, array_agg(key ORDER BY key) AS keys
+        FROM run_list_keys
+        WHERE job_id IN (SELECT job_id FROM lineage) AND {revoked}
+        GROUP BY job_id
+    ), held AS (
+        INSERT INTO run_list_holds (job_id, keys)
+        SELECT lineage.job_id, COALESCE(old_keys.keys, ARRAY[]::text[])
+        FROM lineage LEFT JOIN old_keys USING (job_id)
+        WHERE lineage.job_id IS NOT NULL
+        ON CONFLICT (job_id, held_in) DO NOTHING
+    )
+    DELETE FROM run_list_keys
+    WHERE job_id IN (SELECT job_id FROM lineage) AND {revoked}"""
+    triggers = []
+    for event in events:
+        when = ""
+        if event == "UPDATE" and columns:
+            changed = " OR ".join(f"OLD.{c} IS DISTINCT FROM NEW.{c}" for c in columns)
+            event, when = f"UPDATE OF {', '.join(columns)}", f"\n    WHEN ({changed})"
+        name = event.split()[0].lower()
+        triggers.append(
+            f"""CREATE TRIGGER run_list_hold_{name} AFTER {event} ON {table}
+    FOR EACH ROW{when} EXECUTE FUNCTION run_list_hold_{table}()"""
+        )
+    return (
+        f"""CREATE FUNCTION run_list_hold_{table}() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE written {table};
+BEGIN
+    IF NOT (CASE TG_OP {narrows} END) THEN
+        RETURN NULL;
+    END IF;
+    written := {side};
+    {body};
+    RETURN NULL;
+END;
+$$""",
+        *triggers,
+    )
 
 
 #: Tables whose primary key holds a position that one UPDATE may permute, with the key
@@ -703,6 +838,9 @@ async def calculate_runs(
     keys: dict[UUID, set[str]] = {job_id: set() for job_id in [*listed, *graded]}
     for job_id, key in await session.execute(_keys([*listed, *graded])):
         keys[job_id].add(key)
+    for job_id, fact in facts.items():
+        if fact.live_check:
+            keys[job_id].add(f"live:{job_id}")
     trials = (await session.execute(_trial_facts(Trial.job_id == _bound(listed)))).all()
     source_facts = {
         fact.trial_id: fact
@@ -910,17 +1048,28 @@ async def calculate_runs(
 async def store_runs(
     session: AsyncSession, job_ids: Collection[UUID], at: datetime | None = None
 ) -> int:
-    """Write each asked run's row and keys when its digest moved, stamped *at* (else the
-    transaction's `now()`), and drop an unlisted run's row; returns the rows written."""
+    """Write asked rows and keys when their digest or live membership moved, and write
+    `live:` pairs for every asked run live before or after; return the rows written."""
     calculated = await calculate_runs(session, job_ids)
     stored = await session.execute(
-        sa.select(RunListRow.job_id, RunListRow.digest).where(
+        sa.select(RunListRow.job_id, RunListRow.digest, RunListRow.live_check).where(
             RunListRow.job_id == _bound(job_ids)
         )
     )
-    current: dict[UUID, str] = {job_id: digest for job_id, digest in stored}
+    current = {job_id: (digest, live) for job_id, digest, live in stored}
+    old_live = {job_id for job_id, (_digest, live) in current.items() if live}
+    new_live = {
+        job_id
+        for job_id, (values, _held, _bodies) in calculated.items()
+        if values["live_check"]
+    }
+    # Every live run's pairs, not only flips: a share can move while its run stays live.
+    live = old_live | new_live
     gone = set(current) - set(calculated)
     if gone:
+        # Review (2026-11-19), shown invalid: production deletion uses this path;
+        # the ID stays in `old_live`, so this refresh clears its `live:` key.
+        # Zero's direct delete is only a proof fixture.
         await session.execute(
             sa.delete(RunListRow).where(RunListRow.job_id == _bound(gone))
         )
@@ -931,7 +1080,7 @@ async def store_runs(
         digest = canonical_run_group_digest(
             [SHAPE, to_jsonable_python(values), held, bodies]
         )
-        if current.get(job_id) == digest:
+        if current.get(job_id, (None, None))[0] == digest:
             continue
         written.append({"job_id": job_id, **values, "digest": digest, "shape": SHAPE})
         if at is not None:
@@ -942,6 +1091,8 @@ async def store_runs(
             for part, key, body in bodies
         )
     if not written:
+        if live:
+            await store_live_pairs(session, listed_ids(live))
         return 0
     statement = insert(RunListRow)
     await session.execute(
@@ -959,6 +1110,8 @@ async def store_runs(
         written,
     )
     await _store_changed(session, [row["job_id"] for row in written], keys, parts)
+    if live:
+        await store_live_pairs(session, listed_ids(live))
     return len(written)
 
 
@@ -1040,7 +1193,41 @@ async def _answer(
     commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        await store_with_floors(session, {job_id for _ask, job_id in asked}, store_runs)
+        runs = {job_id for _ask, job_id in asked}
+        # Read before the calculation: a hold committed after it stays, with its ask.
+        held = (
+            await session.execute(
+                sa.select(
+                    RunListHold.hold_id, RunListHold.job_id, RunListHold.keys
+                ).where(RunListHold.job_id == _bound(runs))
+            )
+        ).all()
+        previous_keys: dict[UUID, set[str]] = {}
+        for _hold_id, job_id, keys in held:
+            previous_keys.setdefault(job_id, set()).update(keys)
+        if held:
+            # A hold deleted the run's access keys; no digest is "", so the store
+            # rewrites them.
+            await session.execute(
+                sa.update(RunListRow)
+                .where(RunListRow.job_id == _bound(previous_keys))
+                .values(digest="")
+            )
+        # A held run's write moves only `live:` pairs, which `store_runs` rewrites for
+        # every asked run, so no viewer's other keys are recomputed here.
+        await store_with_floors(session, runs, store_runs, previous_keys)
+        if held:
+            await session.execute(
+                sa.delete(RunListHold).where(
+                    RunListHold.hold_id
+                    == sa.any_(
+                        sa.literal(
+                            [hold_id for hold_id, _job_id, _keys in held],
+                            sa.ARRAY(sa.BigInteger),
+                        )
+                    )
+                )
+            )
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id

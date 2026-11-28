@@ -11,6 +11,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunListAsk,
     RunListFloor,
+    RunListHold,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -30,18 +32,20 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
     TrialGrade,
+    User,
+    ViewerKey,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
+    benchmark_access,
     lineage_parent,
     private_group,
     same_task_step,
     shared_job,
     unapproved_group,
 )
-from ge_api.services.task_access import public_benchmark
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -56,9 +60,12 @@ from ge_api.services.visibility import (
 )
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 HARBOR_RUN_KIND = "harbor_run"
+#: The run-list lock class: the pass, the hold triggers and every `viewer_keys` writer
+#: take `(RUN_LIST_LOCK, 0)` before any `vk:` lock, so all of them keep one order.
+RUN_LIST_LOCK = 1526
 
 
 def _on_task(*clauses: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
@@ -267,10 +274,36 @@ def run_live_checks(lineage: sa.CTE | None = None) -> sa.Select:
 
 
 async def viewer_run_keys(
-    session: AsyncSession, principal: Principal | None
+    session: AsyncSession,
+    principal: Principal | None,
+    *,
+    include_filter_keys: bool = True,
+    live: Iterable[UUID] | None = None,
 ) -> list[str]:
     """The keys *principal* holds: its audience and each narrower one, its own runs,
-    and the benchmarks it owns, is granted or finds published (`shared_group`)."""
+    live shares (*live*, when the caller read them), and benchmarks it reads or owns."""
+    keys, readable_query, owned_query, live_query = _viewer_run_key_plan(
+        principal, include_filter_keys=include_filter_keys
+    )
+    readable = (
+        set(await session.scalars(readable_query))
+        if readable_query is not None
+        else set()
+    )
+    owned = (
+        set(await session.scalars(owned_query)) if owned_query is not None else set()
+    )
+    if live is None:
+        live = list(await session.scalars(live_query)) if live_query is not None else []
+    return _assemble_viewer_run_keys(
+        principal, keys, readable, owned, live, include_filter_keys
+    )
+
+
+def _viewer_run_key_plan(
+    principal: Principal | None, *, include_filter_keys: bool
+) -> tuple[list[str], sa.Select | None, sa.Select | None, sa.Select | None]:
+    """The viewer-key inputs shared by async writers and the migration backfill."""
     # Review finding (pre-push, the list grows with published benchmarks) shown invalid:
     # a publication or archive rebuilds no run (runs plan §5.2), so it is a viewer key.
     # The test corpus publishes at most 1 of 4; the plan's M8 found 1 in production on
@@ -279,27 +312,81 @@ async def viewer_run_keys(
     reach = names[: names.index(viewer_audience(principal)) + 1]
     keys = [f"audience:{name}" for name in reach]
     if principal is None:
-        return keys
+        return keys, None, None, None
     keys.append(f"user:{principal.user_id}")
+    if principal.is_admin and not include_filter_keys:
+        return keys, None, None, None
+    readable = sa.select(CustomBenchmark.benchmark_id).where(
+        benchmark_access(principal)
+    )
+    if principal.is_admin:
+        return keys, readable, None, None
+    owned = sa.select(CustomBenchmark.benchmark_id).where(
+        CustomBenchmark.owner_id == principal.user_id
+    )
+    live = sa.select(JobSubmission.job_id).where(
+        live_shared_runs(principal, stored=True)
+    )
+    return keys, readable, owned, live
+
+
+def _assemble_viewer_run_keys(
+    principal: Principal | None,
+    keys: list[str],
+    readable: Iterable[UUID],
+    owned: Iterable[UUID],
+    live: Iterable[UUID],
+    include_filter_keys: bool,
+) -> list[str]:
+    """Assemble one viewer's rows from the shared queries' results."""
+    if principal is None:
+        return keys
+    readable_ids = set(readable)
+    if include_filter_keys:
+        keys += [f"cb:{benchmark}" for benchmark in sorted(readable_ids)]
     if principal.is_admin:
         return keys
-    owned = await session.scalars(
-        sa.select(CustomBenchmark.benchmark_id).where(
-            CustomBenchmark.owner_id == principal.user_id
-        )
-    )
-    read = await session.scalars(
-        sa.union(
-            sa.select(CustomBenchmarkShare.benchmark_id).where(
-                CustomBenchmarkShare.user_id == principal.user_id
-            ),
-            sa.select(CustomBenchmark.benchmark_id).where(public_benchmark()),
-        )
-    )
     owned_ids = set(owned)
     keys += [f"bench_owner:{benchmark}" for benchmark in sorted(owned_ids)]
-    keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | set(read))]
+    keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | readable_ids)]
+    keys += [f"live:{job_id}" for job_id in sorted(live)]
     return keys
+
+
+async def store_viewer_keys(
+    session: AsyncSession, viewers: Iterable[str] | None = None
+) -> None:
+    """Make each viewer's `viewer_keys` rows `viewer_run_keys` (none once disabled),
+    writing only the difference; *viewers* None is every account."""
+    from ge_api.services.identity import DatabasePrincipalRepository
+
+    # A pass or hold already holding it takes it again; a request waits for theirs.
+    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(RUN_LIST_LOCK, 0)))
+    if viewers is None:
+        viewers = await session.scalars(sa.select(User.user_id))
+    # Locked in order, then read: a writer committing first is seen, not overwritten.
+    for viewer in sorted(set(viewers)):
+        await session.execute(
+            sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"vk:{viewer}")))
+        )
+        principal = await DatabasePrincipalRepository.read_principal(session, viewer)
+        want = set(await viewer_run_keys(session, principal)) if principal else set()
+        held = set(
+            await session.scalars(
+                sa.select(ViewerKey.key).where(ViewerKey.viewer == viewer)
+            )
+        )
+        if held - want:
+            await session.execute(
+                sa.delete(ViewerKey).where(
+                    ViewerKey.viewer == viewer, ViewerKey.key.in_(held - want)
+                )
+            )
+        if want - held:
+            rows = [{"viewer": viewer, "key": key} for key in sorted(want - held)]
+            await session.execute(
+                insert(ViewerKey).values(rows).on_conflict_do_nothing()
+            )
 
 
 def keyed_runs_visible(
@@ -330,16 +417,170 @@ def stored_live_checks() -> sa.Select:
 
 
 def live_shared_runs(
-    principal: Principal, lineage: sa.CTE | None = None, *, stored: bool = False
+    principal: Principal,
+    lineage: sa.CTE | None = None,
+    *,
+    stored: bool = False,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Live-checked jobs (`run_live_checks`, or the *stored* flag) that allow evidence
-    and that `shared_job` lends *principal*: the reader-dependent clause, no key."""
+    and that `shared_job` lends *principal* (or *reader*): the clause no key answers."""
     candidates = stored_live_checks() if stored else run_live_checks(lineage)
     return sa.and_(
         JobSubmission.job_id.in_(candidates),
         AUDIENCES["evidence"](),
-        shared_job(principal, JobSubmission.job_id),
+        shared_job(principal, JobSubmission.job_id, reader=reader),
     )
+
+
+#: The role decisions of an account that is no operator, for the bulk `reader` form:
+#: the SQL reads the `users` column, and a stray read of this empty id matches nobody.
+_ANY_READER = Principal(user_id="", role=Role.LAB)
+
+
+def live_pairs(jobs: sa.Select) -> sa.Select:
+    """`(viewer, live:<job>)` for each run *jobs* selects that `live_shared_runs` lends
+    an account that can sign in and is no operator, for every account in one query."""
+    from ge_api.services.identity import can_sign_in
+
+    key = sa.func.concat("live:", sa.cast(JobSubmission.job_id, sa.Text))
+    return (
+        sa.select(User.user_id.label("viewer"), key.label("key"))
+        .select_from(User)
+        .join(JobSubmission, JobSubmission.job_id.in_(jobs))
+        .where(
+            can_sign_in(),
+            User.role.not_in(ADMIN_ROLES),
+            live_shared_runs(_ANY_READER, stored=True, reader=User.user_id.expression),
+        )
+    )
+
+
+def live_runs_reaching(
+    tasks: sa.Select | sa.CompoundSelect | None = None,
+    groups: sa.Select | None = None,
+) -> sa.Select:
+    """The stored live runs whose lineage holds a task *tasks* selects or a job in a run
+    *groups* selects: the runs whose `live:` pairs a change to those can move."""
+    walk = run_lineage()
+    reached = []
+    if tasks is not None:
+        reached.append(walk.c.task_id.in_(tasks))
+    if groups is not None:
+        reached.append(walk.c.job_id.in_(_jobs_of(groups)))
+    return (
+        sa.select(walk.c.root)
+        .where(walk.c.root.in_(stored_live_checks()), sa.or_(sa.false(), *reached))
+        .distinct()
+    )
+
+
+def _jobs_of(groups: sa.Select) -> sa.CompoundSelect:
+    """The jobs the runs *groups* selects launched or hold as replacements."""
+    return sa.union(
+        sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id.in_(groups)),
+        sa.select(RunGroupAttemptExecution.job_id).where(
+            RunGroupAttemptExecution.group_id.in_(groups)
+        ),
+    )
+
+
+def benchmark_live_runs(benchmark_id: UUID) -> sa.Select:
+    """The stored live runs a benchmark can lend: those reaching a job of its runs, and
+    those crossing a member, which `shared_task` and `public_member` read."""
+    return live_runs_reaching(
+        tasks=sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        ),
+        groups=sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == benchmark_id
+        ),
+    )
+
+
+def task_live_runs(task_ids: Iterable[UUID]) -> sa.Select:
+    """The stored live runs crossing these tasks or a fork returned to one, whose read
+    `returned_fork` takes from its parent's visibility."""
+    named = listed_ids(task_ids)
+    returned = sa.select(TaskRunReturn.fork_task_id).where(
+        TaskRunReturn.parent_task_id.in_(named)
+    )
+    return live_runs_reaching(tasks=sa.union(named, returned))
+
+
+def listed_ids(ids: Iterable[UUID]) -> sa.Select:
+    """*ids* as a one-column select, rows since deleted included, so a pair write also
+    drops the `live:` rows of a run that is gone."""
+    return sa.select(sa.func.unnest(uuid_array(sorted(ids))).label("id"))
+
+
+def _benchmark_families(
+    benchmark_id: UUID,
+) -> list[tuple[str, sa.ColumnElement[bool]]]:
+    """Each benchmark key and who holds it, as `_assemble_viewer_run_keys` gives it:
+    operators every `cb:`, others what `benchmark_access` reads, owners their own."""
+    operator = User.role.in_(ADMIN_ROLES)
+    reads = benchmark_access(_ANY_READER, reader=User.user_id.expression)
+    return [
+        (f"cb:{benchmark_id}", sa.or_(operator, reads)),
+        (f"bench:{benchmark_id}", sa.and_(~operator, reads)),
+        (
+            f"bench_owner:{benchmark_id}",
+            sa.and_(~operator, CustomBenchmark.owner_id == User.user_id),
+        ),
+    ]
+
+
+def benchmark_pairs(benchmark_id: UUID) -> sa.CompoundSelect:
+    """`(viewer, key)` for the benchmark's `cb:`, `bench:` and `bench_owner:` keys, for
+    every account that can sign in; none once the benchmark row is gone."""
+    from ge_api.services.identity import can_sign_in
+
+    return sa.union_all(
+        *(
+            sa.select(User.user_id.label("viewer"), sa.literal(key).label("key"))
+            .select_from(User)
+            .join(CustomBenchmark, CustomBenchmark.benchmark_id == benchmark_id)
+            .where(can_sign_in(), holds)
+            for key, holds in _benchmark_families(benchmark_id)
+        )
+    )
+
+
+async def _store_pairs(
+    session: AsyncSession,
+    keys: sa.Select | Sequence[str],
+    want: sa.Select | sa.CompoundSelect,
+) -> None:
+    """Make the `viewer_keys` rows holding one of *keys* equal *want*, in two set-based
+    statements, under the run-list lock."""
+    # Every `viewer_keys` writer takes this first, so none commits between the reads
+    # below and these writes, and no `vk:` lock is needed here.
+    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(RUN_LIST_LOCK, 0)))
+    await session.execute(
+        sa.delete(ViewerKey).where(
+            ViewerKey.key.in_(keys),
+            sa.tuple_(ViewerKey.viewer, ViewerKey.key).not_in(want),
+        )
+    )
+    await session.execute(
+        insert(ViewerKey).from_select(["viewer", "key"], want).on_conflict_do_nothing()
+    )
+
+
+async def store_live_pairs(session: AsyncSession, jobs: sa.Select) -> None:
+    """Make the `live:` rows of the runs *jobs* selects equal `live_pairs`; a run no
+    longer live loses every holder."""
+    listed = jobs.subquery()
+    held = sa.select(sa.func.concat("live:", sa.cast(listed.c[0], sa.Text)))
+    await _store_pairs(session, held, live_pairs(jobs))
+
+
+async def store_benchmark_keys(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Make every account's `cb:`, `bench:` and `bench_owner:` rows for the benchmark
+    equal `benchmark_pairs`, after a publication change or the row's delete."""
+    keys = [key for key, _holds in _benchmark_families(benchmark_id)]
+    await _store_pairs(session, keys, benchmark_pairs(benchmark_id))
 
 
 async def viewer_run_extras(
@@ -543,8 +784,8 @@ def withheld_runs(
     live: Sequence[UUID],
     preference_keys: Sequence[str] = (),
 ) -> sa.Select:
-    """Asked runs withheld until the pass: a refused run, a narrowed reward, or an
-    unlocked preference whose source the reader can no longer read."""
+    """Asked or held runs withheld until the pass: a hold, a refused run, a narrowed
+    reward, or an unlocked preference whose source the reader can no longer read."""
     # Review finding (no production caller) shown invalid: Zero's authorization and
     # stored REST pages both call this rule via readable_run_lists and run_list_reads.
     # Review finding (`keyed` used twice) shown invalid: both uses predate the lateral,
@@ -557,9 +798,21 @@ def withheld_runs(
         )
         .correlate(RunListRow)
     )
-    reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
-    refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
-    asked = sa.select(RunListAsk.job_id).distinct().subquery("asked")
+    held_keyed = (
+        sa.exists()
+        .where(
+            RunListHold.job_id == RunListRow.job_id,
+            RunListHold.keys.op("&&")(text_array(keys)),
+        )
+        .correlate(RunListRow)
+    )
+    keyed_or_held = sa.or_(keyed, held_keyed)
+    reached = sa.or_(keyed_or_held, RunListRow.job_id == sa.any_(uuid_array(live)))
+    held = has_run_hold(RunListRow.job_id)
+    refused = sa.and_(keyed_or_held, job_visible_to(principal).is_not(True))
+    asked = sa.union(
+        sa.select(RunListAsk.job_id), sa.select(RunListHold.job_id)
+    ).subquery("asked")
     # `limit(1)` keeps Postgres from pulling this lateral up into a filter that hashes
     # the rule over every trial. It reads `asked`, so a run's ask joins before it runs.
     rule = (
@@ -567,6 +820,7 @@ def withheld_runs(
             sa.and_(
                 asked.c.job_id == RunListRow.job_id,
                 sa.or_(
+                    held,
                     refused,
                     narrowed_row(),
                     stale_preference(principal, [*keys, *preference_keys], live),
@@ -629,6 +883,11 @@ def stale_preference(
         )
         .correlate(RunListRow)
     )
+
+
+def has_run_hold(job_id: Any) -> sa.ColumnElement[bool]:
+    """Whether a run is held out of every page until its access pass finishes."""
+    return sa.exists().where(RunListHold.job_id == job_id).correlate_except(RunListHold)
 
 
 def run_floors(keys: Sequence[str], live: Sequence[UUID]) -> sa.Select:

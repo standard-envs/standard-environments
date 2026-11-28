@@ -370,7 +370,16 @@ async def _parity_corpus(session, *, include_unapproved_skill2env_cases: bool = 
 
 async def _stored(session) -> tuple[dict[UUID, Any], dict[UUID, list[RunListPart]]]:
     """Every run stored, then each stored row and its parts by run."""
-    every = list(await session.scalars(sa.select(JobSubmission.job_id)))
+    from test_run_withheld import _answer_asks
+
+    # Production stores an asked run in the pass that answers it and drops its hold.
+    asked = set(await session.scalars(sa.select(RunListAsk.job_id)))
+    await _answer_asks(session)
+    every = list(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(JobSubmission.job_id.not_in(asked))
+        )
+    )
     await stored.store_runs(session, every)
     rows = {row.job_id: row.row for row in await session.scalars(sa.select(RunListRow))}
     parts: dict[UUID, list[RunListPart]] = {}
@@ -386,8 +395,12 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
 ) -> None:
     """Row plus the parts a viewer's keys unlock, and the owner part where the viewer
     owns the run, is the whole `RunRead` REST sends, purged runs included."""
+    from test_run_withheld import _answer_asks
+
     jobs, benchmark, successor = await _parity_corpus(session)
     await _grant_state(session, benchmark, successor, state)
+    # Answer the setup's asks first, as production does, so neither read sees a hold.
+    await _answer_asks(session)
     principal = VIEWERS[viewer]
     rest, _total = await list_runs(
         session,
@@ -563,11 +576,15 @@ async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
             offset=0,
         )
         listed = {row.job.job_id for row in rest}
-        keys = set(await viewer_run_keys(session, principal))
+        keys = {
+            key
+            for key in await viewer_run_keys(session, principal)
+            if not key.startswith("cb:")
+        }
         keyed = {job_id for job_id, have in held.items() if have & keys}
         lent: set[UUID] = set()
         if principal is not None:
-            # A live-checked run holds no audience key; the reader asks `shared_job`.
+            # A live-checked run's per-viewer key must equal the `shared_job` rule.
             lent = set(
                 await session.scalars(
                     sa.select(JobSubmission.job_id)
@@ -639,6 +656,10 @@ def test_a_key_no_part_takes_is_an_error_naming_it() -> None:
 async def _both_reads(session, principal, job_id: UUID) -> tuple[dict, dict]:
     """*job_id* as REST reads it for *principal*, and as its stored row and the parts
     that principal's keys unlock assemble."""
+    from test_run_withheld import _answer_asks
+
+    # Answer the setup's asks first, as production does, so neither read sees a hold.
+    await _answer_asks(session)
     listed, _total = await list_runs(
         session,
         principal,

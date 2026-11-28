@@ -85,11 +85,10 @@ async def _live(session, principal, job_id: UUID) -> bool:
     return found is not None
 
 
-async def test_a_task_gone_private_withholds_its_run_from_a_non_owner_not_its_submitter(
+async def test_a_task_gone_private_withholds_its_run_from_every_reader_until_the_pass(
     session, users
 ) -> None:
-    """The run still holds the signed-in key, so a non-owner is withheld it until the
-    pass; its submitter still reads it, and its row holds no reward to withhold."""
+    """The hold withholds the run from every prior reader, even its submitter."""
     job, _trial, task = await _public_run(session, owner_only=True)
     assert await _rewards(session, job.job_id) == {}
     assert await _withheld(session, NON_OWNER) == set()
@@ -99,7 +98,7 @@ async def test_a_task_gone_private_withholds_its_run_from_a_non_owner_not_its_su
 
     assert job.job_id in await _asked(session)
     assert await _withheld(session, NON_OWNER) == {job.job_id}
-    assert await _withheld(session, SUBMITTER) == set()
+    assert await _withheld(session, SUBMITTER) == {job.job_id}
 
 
 @pytest.mark.parametrize("narrowing", ["purged", "task private"])
@@ -300,11 +299,11 @@ async def test_a_runs_selection_answers_each_withheld_run_as_its_own_kind(
     task.visibility = TaskVisibility.PRIVATE
     await session.flush()
 
-    for principal, expected in ((NON_OWNER, [job.job_id]), (SUBMITTER, [])):
+    for principal in (NON_OWNER, SUBMITTER):
         _keys, resources = await readable_run_lists(
             session, principal, [RunListSelection()]
         )
-        assert [r.id for r in resources if r.kind == "run_withheld"] == expected
+        assert [r.id for r in resources if r.kind == "run_withheld"] == [job.job_id]
 
 
 async def test_a_live_share_whose_row_shows_a_hidden_reward_is_withheld_from_its_reader(
@@ -615,7 +614,15 @@ async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_shar
         """The run as *principal*'s one live share, as `live_shared_runs` lends it."""
         return ([job.job_id] if principal.user_id == NON_OWNER.user_id else []), []
 
+    async def shared_keys(_session, principal, *, include_filter_keys):
+        """The same live share as the `live:` key `viewer_run_keys` gives its reader."""
+        keys = ["audience:signed_in"]
+        if principal.user_id == NON_OWNER.user_id:
+            keys.append(f"live:{job.job_id}")
+        return keys
+
     monkeypatch.setattr(sync_reads, "viewer_run_grants", shared)
+    monkeypatch.setattr(sync_reads, "viewer_run_keys", shared_keys)
 
     assert (await _floors(session, NON_OWNER))[str(job.job_id)] == latest
 

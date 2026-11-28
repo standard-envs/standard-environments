@@ -133,22 +133,32 @@ async def _confirm(http, scene: Scene) -> httpx.Response:
 # began to wait on a lock; this mirrors the repo's `_wait_locked` 2 s bounded check
 # (test_benchmark_sharing_authoring_locks.py), and `runtime_source` in
 # `scripts/polling_guard/common.py` excludes `tests/` from the polling rule.
-async def _some_lock_waits(observer, pending: asyncio.Task, holder: int) -> None:
-    """Require a session waiting on a lock the paused backend `holder` holds."""
-    for _ in range(200):
-        waiting = await observer.scalar(
-            sa.text(
-                "SELECT count(*) FROM pg_stat_activity"
-                " WHERE :holder = ANY(pg_blocking_pids(pid))"
-            ).bindparams(holder=holder)
+async def _some_lock_waits(
+    observer, pending: asyncio.Task, holder: int, at_least: int = 1
+) -> None:
+    """Require *at_least* sessions waiting on the paused backend `holder`, directly or
+    queued behind one that does, checking 200 times per session required."""
+    waiting = 0
+    for _ in range(200 * at_least):
+        waiting = int(
+            await observer.scalar(sa.text(_WAITING_ON).bindparams(holder=holder)) or 0
         )
         await observer.rollback()
-        if waiting:
+        if waiting >= at_least:
             return
         if pending.done():
             break
         await asyncio.sleep(0.01)
-    raise SetupStop("the second request never waited on a PostgreSQL lock")
+    raise SetupStop(f"{waiting} of {at_least} requests waited on a PostgreSQL lock")
+
+
+#: The sessions waiting on backend `:holder`, directly or behind one that waits on it.
+_WAITING_ON = """WITH RECURSIVE waiting(pid) AS (
+    SELECT pid FROM pg_stat_activity WHERE :holder = ANY(pg_blocking_pids(pid))
+    UNION
+    SELECT queued.pid FROM pg_stat_activity queued
+    JOIN waiting ON waiting.pid = ANY(pg_blocking_pids(queued.pid))
+) SELECT count(*) FROM waiting"""
 
 
 async def _backend(session) -> int:

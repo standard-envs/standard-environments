@@ -1773,6 +1773,9 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
     if existing is None:
         session.add(User(user_id=user_id, role=Role.ADMIN))
         await session.flush()
+        from ge_api.services.run_visibility import store_viewer_keys
+
+        await store_viewer_keys(session, [user_id])
         return Principal(user_id=user_id, role=Role.ADMIN)
     # An old "<id> (import)" name is read as stored: nobody has used the CLI, and no
     # production account carries one, so no backfill is needed.

@@ -24,6 +24,7 @@ from ge_api.services.custom_benchmarks import (
     publication_changed,
     require_live,
 )
+from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_access import is_published
 from ge_core.ports.identity import Principal
 
@@ -58,7 +59,11 @@ async def set_published(
         benchmark.published_by = None
         await end_benchmark_campaigns(session, benchmark_id)
         await close_listing(session, benchmark_id)
-    await publication_changed(session)
+    # A publish's visibility trigger queues its members' families; project them before
+    # the run-list lock, which the commit would otherwise hold across the projection.
+    await session.flush()
+    await project_before_locks(session)
+    await publication_changed(session, benchmark_id)
     await session.flush()
     return benchmark
 

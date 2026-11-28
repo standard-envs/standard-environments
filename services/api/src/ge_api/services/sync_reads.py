@@ -399,8 +399,10 @@ async def readable_run_lists(
     either path until their pass (`withheld_runs`) and each benchmark REST finds."""
     if not lists:
         return [], []
-    keys = await viewer_run_keys(session, principal)
     extras, preference_keys = await viewer_run_grants(session, principal)
+    keys = await viewer_run_keys(
+        session, principal, include_filter_keys=False, live=extras
+    )
     # Review finding (CWE-200, withheld ids reach a stranger) does not hold:
     # `withheld_runs` names only a run holding one of this caller's keys or its live
     # share, one it read at the last pass; held by the `_answer_ids` tests.

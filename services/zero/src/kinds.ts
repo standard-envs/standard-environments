@@ -16,11 +16,9 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'own_run_group_list', context: 'ownGroups'},
   // A source-list row whose current stored projection still contains unreadable trial data.
   {kind: 'run_group_withheld', context: 'withheldGroupLists'},
-  // The runs a viewer reads beyond its keys, and the custom benchmarks it may filter runs to; no query names them.
-  {kind: 'run_extra', context: 'runExtras'},
+  // The live-share keys of preference sources a viewer reads beyond its run keys; no query names them.
   {kind: 'run_preference_source', context: 'runPreferenceSources'},
-  {kind: 'run_benchmark_filter', context: 'runBenchmarkFilters'},
-  // Runs with a waiting ask whose stored row the reader must not be served yet (`withheld_runs`), dropped on either path.
+  // Runs with a waiting ask or hold whose stored row the reader must not be served yet (`withheld_runs`), dropped on either path.
   {kind: 'run_withheld', context: 'runWithheld'},
   {kind: 'analyze_board', prefix: 'analyzeBoards', ids: ['boardId'], context: 'allowedBoards'},
   {kind: 'campaign', prefix: 'campaigns', ids: ['campaignId', 'campaignIds'], context: 'allowedCampaigns'},

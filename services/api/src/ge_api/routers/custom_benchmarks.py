@@ -138,6 +138,7 @@ from ge_api.services.round_completion import (
     require_launchable,
 )
 from ge_api.services.run_groups import RunGroupRefused
+from ge_api.services.run_visibility import store_viewer_keys
 from ge_api.services.stored_leaderboard import (
     StoredCoverage,
     stored_groups_summary,
@@ -1372,6 +1373,7 @@ async def remove_benchmark_share(
         )
         .returning(CustomBenchmarkShare.user_id)
     )
+    await store_viewer_keys(session, [user_id])
     if removed is not None:
         from ge_api.services.live_changes import notify_comparison_definition
 

@@ -29,8 +29,10 @@ SIGNED_IN = {name: who for name, who in VIEWERS.items() if who is not None}
 
 
 async def _stored_visible(session, keys: list[str], extras: list[UUID]) -> set[UUID]:
-    """The stored runs a reader holding *keys* and *extras* sees, as Zero filters."""
-    held = sa.select(RunListKey.job_id).where(RunListKey.key.in_(keys))
+    """The stored runs opened by *keys* except filters, or by *extras*."""
+    held = sa.select(RunListKey.job_id).where(
+        RunListKey.key.in_([key for key in keys if not key.startswith("cb:")])
+    )
     return set(
         await session.scalars(
             sa.select(RunListRow.job_id).where(

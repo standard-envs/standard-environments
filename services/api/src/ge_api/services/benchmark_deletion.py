@@ -41,6 +41,12 @@ from ge_api.services.owned_run_deletion import (
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import preview_job_ids
+from ge_api.services.run_visibility import (
+    benchmark_live_runs,
+    listed_ids,
+    store_benchmark_keys,
+    store_live_pairs,
+)
 from ge_api.services.task_access import is_published
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 from ge_core.task_qa import task_qa_workflow_id
@@ -285,7 +291,7 @@ async def delete_benchmark(
         from ge_api.services.campaigns import end_benchmark_campaigns
 
         await end_benchmark_campaigns(session, benchmark_id)
-        await publication_changed(session)
+        await publication_changed(session, benchmark_id)
     await close_listing(session, benchmark_id)
     # Keep the row lock until validated purge admission commits this durable fence.
     # Interrupted or partial purges retain it; retrying deletion completes recovery.
@@ -348,10 +354,17 @@ async def delete_benchmark(
             for session_id, generation, status in sessions
             if status in ("starting", "running") and generation > 0
         ]
+        # Read before the cascade: once its groups and members go, nothing names them.
+        lent = set(await session.scalars(benchmark_live_runs(benchmark_id)))
         await session.execute(
             sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)
         )
         await session.delete(benchmark)
+        # A private benchmark never reached `publication_changed`, so its keys go here.
+        await session.flush()
+        await store_benchmark_keys(session, benchmark_id)
+        if lent:
+            await store_live_pairs(session, listed_ids(lent))
     await session.commit()
     return BenchmarkDeletionResult(
         deleted,

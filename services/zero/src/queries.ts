@@ -114,18 +114,16 @@ export const RUN_WINDOW = 51;
 type RunRows = Query<'runList', Schema>;
 /** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
 const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
-/** The rows this viewer's keys open or whose id is a live share, less those withheld; a client has no keys and keeps what the server synced. */
+/** The rows whose keys join through this viewer's `viewerKeys` row, less those withheld; a client keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
-  // The server always sets the keys (the endpoint answer defaults them to [], pinned in handler.test.ts), so only a client lacks them.
-  const keys = ctx.runKeys;
-  // One term per narrowing pass, since a pass floors all its runs at one time; none when the viewer has no floor.
+  // A hold deletes a run's keys; the withheld list and floors carry the stale-preference rule (`withheld_runs`) until its own hold lands.
   const passes = new Map<number, string[]>();
   for (const {id, at} of ctx.runFloors ?? []) passes.set(at, [...passes.get(at) ?? [], id]);
-  return keys ? rows.where(({and, or, exists, cmp}) => and(
-    or(exists('keys', held => held.where('key', 'IN', keys)), cmp('jobId', 'IN', ctx.runExtras ?? [])),
+  return rows.where(({and, or, exists, cmp}) => and(
+    exists('keys', held => held.where('key', 'NOT LIKE', 'cb:%').whereExists('viewers', viewer => viewer.where('viewer', ctx.userId))),
     cmp('jobId', 'NOT IN', ctx.runWithheld ?? []),
     ...(passes.size ? [or(cmp('jobId', 'NOT IN', [...passes.values()].flat()),
-      ...[...passes].map(([at, ids]) => and(cmp('jobId', 'IN', ids), cmp('computedAt', '>=', at))))] : []))) : rows;
+      ...[...passes].map(([at, ids]) => and(cmp('jobId', 'IN', ids), cmp('computedAt', '>=', at))))] : [])));
 }
 /** Attach only the preference parts this reader's ordinary and live-share keys open. */
 function withRunPreferences(rows: RunRows, ctx: SyncContext) {
@@ -139,8 +137,8 @@ function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncCo
   let scoped = rows;
   if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
   if (scope.customBenchmarkId) {
-    const id = scope.customBenchmarkId;
-    scoped = ctx.runBenchmarkFilters && !ctx.runBenchmarkFilters.includes(id) ? scoped.where('jobId', 'IN', []) : keyed(scoped, `cb:${id}`);
+    scoped = scoped.whereExists('keys', held => held.where('key', `cb:${scope.customBenchmarkId}`)
+      .whereExists('viewers', viewer => viewer.where('viewer', ctx.userId)));
   }
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);

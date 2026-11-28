@@ -3882,6 +3882,57 @@ shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:
 `okf/architectures/zero-display-sync.md`). It also publishes the preference-only projection
 of `run_list_parts`, but neither the part bodies nor `run_list_asks`.
 
+The 2026-11-19 run-access migration `5a1c0e15b7d2` adds `viewer_keys` and
+`run_list_holds`. `viewer_keys` stores each account's `viewer_run_keys`; Zero joins
+those rows to a run's `run_list_keys` when it answers `runs.list`, `runs.active` and
+`runs.byIds`, excluding `cb:` filter keys from visibility. The REST reader also omits
+`cb:` from its access keys, so a benchmark filter selects rows without granting run access.
+The migration backfills existing accounts that can sign in (`can_sign_in`, as the runtime
+writer resolves them), and identity, role, task,
+benchmark-share, publication and membership writes refresh affected viewer keys in
+their transaction. Triggers on access-narrowing writes acquire the worker's advisory lock,
+snapshot each reached run's exact old `run_list_keys` in `run_list_holds.keys`, and delete
+those keys in the same transaction. The hold and snapshot stay server-only; Zero publishes
+neither. Once the delete reaches Zero, the query hides the run from every viewer until
+the consumer rewrites its row and keys, floors revoked old keys, writes the `live:` pairs
+of a run live before or after, and clears the hold in one commit. This keeps a replica
+from serving a stale row while a key rebuild waits. Until 2026-11-27 that commit also
+rebuilt every account holding one of the run's old keys.
+
+Every `viewer_keys` writer takes `pg_advisory_xact_lock(1526, 0)` (`RUN_LIST_LOCK` in
+`services/run_visibility.py`, the lock the pass and the hold triggers take) before it reads
+holders or writes a row, and only then any per-account `vk:<viewer>` lock. A transaction
+that already holds it (a pass, or a narrowing write whose trigger took it) takes it again
+without waiting. Until 2026-11-27 `store_viewer_keys` took `vk:` with no run-list lock, so
+two writers took the locks in opposite orders: `POST /forks` with a new benchmark held
+`vk:` when its task-state flush asked for 1526, and a pass held 1526 when it asked for
+`vk:`.
+
+A writer that changes named accounts' facts (sign-in, account deletion, a role, a benchmark
+or task share) rebuilds those accounts' rows
+(`store_viewer_keys`). A writer whose change can reach every account writes only the pairs
+it can move, through `_store_pairs`: one statement deletes the rows of the named keys the
+change no longer wants, and one inserts the missing ones. `store_live_pairs` names
+`live:<job>` keys and wants `live_pairs`: each account that can sign in, is no operator,
+and is lent the run by `live_shared_runs`. `store_benchmark_keys` names one benchmark's
+`cb:`, `bench:` and `bench_owner:` keys and wants `benchmark_pairs`. Their callers:
+
+- member edits and repoints write the `live:` pairs of runs crossing the tasks that joined
+  or left (`task_live_runs`);
+- a task's visibility change writes them for that task and the forks returned to it;
+- creating a benchmark writes its keys and, when it starts with members, the `live:` pairs
+  of runs crossing them; until 2026-11-27 it rebuilt its owner's and every operator's rows;
+- publication and hard delete write the benchmark's keys and the `live:` pairs of the runs
+  it lends (`benchmark_live_runs`), and the delete reads those runs before the cascade;
+- the pass writes the `live:` pairs of every asked run live before or after its
+  calculation.
+
+Until 2026-11-27 publication, a task's visibility change, a public benchmark's member edit
+and a pass whose live set moved each rebuilt every account's rows, about five statements
+per account. A local measurement at 2,070 accounts and 14,886 runs, under varying host
+load, put such a pass's run-list lock hold at a median 63.7 s against 0.49 s for a pass
+that rebuilt none.
+
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
 - key `(job_id, part, key)`, cascading from the run's row, indexed on `(key, job_id)`;
@@ -4002,14 +4053,16 @@ parent, not from the asked runs.
 `GET /runs`, `GET /runs/active` and `POST /runs/by-tasks` answer from these tables through
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
-`run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(none for a visitor, two statements for a signed-in account, none for an operator). One
-`viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
-including sources without a stored run row; candidate ids come from live rows and preference
-parts. A partial index on preference-bearing part keys supports those candidate reads.
-Source keys open parts only, while `keys` open run rows; the page is the
-runs that hold a key or are a live share, filtered and sorted on the stored columns and
-`run_list_keys`, and one statement lays each run's unlocked parts over its row
+`run_filters` builds it. One `viewer_run_grants` statement finds a reader's live-shared
+runs and live preference-source keys, including sources without a stored run row; candidate
+ids come from live rows and preference parts. A partial index on preference-bearing part keys
+supports those candidate reads. Its access keys come from `viewer_run_keys` with
+`include_filter_keys=False`, handed those live-shared runs so it does not read them again
+(none for a visitor, two statements for a signed-in account, none for an operator). Source
+keys open parts only, while access keys open run rows; the page is the runs that hold an
+access key or are a live share, filtered and sorted on the stored columns and
+`run_list_keys`; `cb:` selects a benchmark's rows but never grants visibility. One statement
+lays each run's unlocked parts over its row
 (`assemble_run`). The owner part is laid over the reader's own runs and, for an operator,
 every run. `can_retry_agent` is computed per request for the reader's own runs
 (`retry_access`, one statement), so a grant downgrade needs no rewrite. A signed-out page
@@ -4207,6 +4260,9 @@ answer and the stored REST pages alike
 the visitor rule could be planned as one hashed set of every qualifying trial, built when
 the first asked row reaches the rule (2026-11-27: 1,741-2,741 ms per anonymous authorize call with 2,200
 asks pending).
+
+Every Runs page omits a held run until its ask is consumed, including the `include_purged=true`
+page; after the pass, that page may list a purged run.
 
 The rule applies to every run that has a stored row, so to a run of every lane (`docker`,
 `gke` and `gcpbatch`): neither it nor the rows' run set (`_stale_runs`) reads a lane. The runs

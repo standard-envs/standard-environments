@@ -27,8 +27,10 @@ from ge_api.services.task_access import (
     benchmark_grant as benchmark_grant,
 )
 from ge_api.services.task_access import (
+    check_reader,
     is_published,
     public_benchmark,
+    reader_id,
     visible_to,
 )
 from ge_api.services.task_access import (
@@ -48,7 +50,10 @@ def edit_grant_applies(principal: Principal, benchmark: CustomBenchmark) -> bool
 
 
 def benchmark_access(
-    principal: Principal, *, edit: bool = False
+    principal: Principal,
+    *,
+    edit: bool = False,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Owners and operators retain access; other accounts need an explicit grant, or
     for reads a published benchmark."""
@@ -58,8 +63,10 @@ def benchmark_access(
     # nothing measured shows GitHub quota or load trouble, and no cap is added without
     # that; a View share already reaches the same read, and readers are signed in.
     return sa.or_(
-        CustomBenchmark.owner_id == principal.user_id,
-        benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
+        CustomBenchmark.owner_id == reader_id(principal, reader),
+        benchmark_grant(
+            principal, CustomBenchmark.benchmark_id, edit=edit, reader=reader
+        ),
         sa.false() if edit else public_benchmark(),
     )
 
@@ -153,11 +160,13 @@ def shared_group(
     group: Any = RunGroup,
     *,
     benchmark_id: Any | None = None,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Share committed evaluations; a benchmark context stands for its read share."""
+    check_reader(principal, reader)
     if benchmark_id is None:
         benchmark_read = (
-            benchmark_grant(principal, CustomBenchmark.benchmark_id)
+            benchmark_grant(principal, CustomBenchmark.benchmark_id, reader=reader)
             if principal is not None
             else sa.false()
         )
@@ -172,7 +181,7 @@ def shared_group(
         .where(
             CustomBenchmark.benchmark_id == group.custom_benchmark_id,
             sa.or_(
-                CustomBenchmark.owner_id == principal.user_id
+                CustomBenchmark.owner_id == reader_id(principal, reader)
                 if principal is not None
                 else sa.false(),
                 sa.and_(
@@ -255,11 +264,10 @@ _JOB_VERSION = sa.table(
 ).alias("job_version")
 
 
-def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
-    """Whether a run in `shared` launched this job or holds it as a replacement on
-    its slot's own version."""
+def _in_shared_run(readable: sa.Select, job_id: Any) -> sa.ColumnElement[bool]:
+    """Whether a run *readable* selects launched this job or holds it as a
+    replacement on its slot's own version."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
-    readable = sa.select(shared.c.group_id)
     # Review finding (no benchmark context here) shown invalid: only a slot's own
     # version counts, with no `visible_to`. A regrade onto another version names its
     # source job or trial, and `shared_job`'s walk takes that step only if
@@ -287,6 +295,7 @@ def shared_job(
     job_id: Any,
     *,
     benchmark_id: Any | None = None,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Share pinned retries; a benchmark context supplies its read grant."""
     # Read from the job outward: its own run, then its parents only when it names one.
@@ -295,11 +304,12 @@ def shared_job(
     # production 2026-11-13: only a job naming a parent starts a walk (456 of 14,531),
     # and bulk reads got faster (count over every job 292 to 70 ms, every trial 164 to
     # 98 ms); `test_shared_job_walk_up.py` holds the walk to those jobs.
-    shared = (
-        sa.select(RunGroup.group_id)
-        .where(shared_group(principal, benchmark_id=benchmark_id))
-        .cte()
+    groups = sa.select(RunGroup.group_id).where(
+        shared_group(principal, benchmark_id=benchmark_id, reader=reader)
     )
+    # A top-level CTE cannot see an outer `users` row, so a *reader* column reads the
+    # groups per account; one known account computes them once.
+    shared = groups if reader is not None else sa.select(groups.cte().c.group_id)
     start, first = aliased(JobSubmission), aliased(JobSubmission)
     chain = (
         sa.select(
@@ -327,9 +337,10 @@ def shared_job(
         sa.select(1)
         .where(
             Task.task_id == chain.c.task_id,
-            visible_to(principal, benchmark_id=benchmark_id),
+            visible_to(principal, benchmark_id=benchmark_id, reader=reader),
         )
-        .correlate(chain)
+        # Not `correlate(chain)`: that would give a *reader* column a `users` FROM here.
+        .correlate_except(Task)
         .exists()
     )
     chain = chain.union(

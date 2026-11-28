@@ -19,13 +19,34 @@ from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 
+def reader_id(
+    principal: Principal, reader: sa.ColumnElement[str] | None
+) -> str | sa.ColumnElement[str]:
+    """The account the SQL reads as: *principal*'s id, or *reader*, a `users` column
+    that answers for every account in one statement."""
+    return principal.user_id if reader is None else reader
+
+
+def check_reader(
+    principal: Principal | None, reader: sa.ColumnElement[str] | None
+) -> None:
+    """Refuse a *reader* column with no principal, which would read as the anonymous
+    audience under a reader's name."""
+    if principal is None and reader is not None:
+        raise ValueError("reader is valid only with a principal")
+
+
 def benchmark_grant(
-    principal: Principal, benchmark_id: Any, *, edit: bool = False
+    principal: Principal,
+    benchmark_id: Any,
+    *,
+    edit: bool = False,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Match a live grant for this exact account and benchmark."""
     clauses = [
         CustomBenchmarkShare.benchmark_id == benchmark_id,
-        CustomBenchmarkShare.user_id == principal.user_id,
+        CustomBenchmarkShare.user_id == reader_id(principal, reader),
     ]
     if edit:
         clauses.append(CustomBenchmarkShare.can_edit.is_(True))
@@ -92,7 +113,11 @@ def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
 
 
 def shared_task(
-    principal: Principal, task_id: Any = Task.task_id, *, edit: bool = False
+    principal: Principal,
+    task_id: Any = Task.task_id,
+    *,
+    edit: bool = False,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Grant member reads; edits also require contributor or operator authority."""
     if edit and not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
@@ -113,7 +138,9 @@ def shared_task(
             if edit
             else sa.true(),
             ~unapproved_origin(CustomBenchmarkTask.task_id),
-            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
+            benchmark_grant(
+                principal, CustomBenchmark.benchmark_id, edit=edit, reader=reader
+            ),
         )
         .correlate_except(CustomBenchmarkTask, CustomBenchmark)
         .exists()
@@ -131,10 +158,16 @@ def may_run_task(principal: Principal, task: Task) -> bool:
 
 
 def visible_to(
-    principal: Principal | None, *, benchmark_id: Any | None = None
+    principal: Principal | None,
+    *,
+    benchmark_id: Any | None = None,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
-    """Return task access for *principal*, or an identity-free benchmark audience."""
-    return _task_access(principal, benchmark_edit=False, benchmark_id=benchmark_id)
+    """Return task access for *principal*, or an identity-free benchmark audience;
+    *reader* is a `users` column answering for every account."""
+    return _task_access(
+        principal, benchmark_edit=False, benchmark_id=benchmark_id, reader=reader
+    )
 
 
 def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
@@ -148,12 +181,14 @@ def _task_access(
     *,
     benchmark_edit: bool,
     benchmark_id: Any | None = None,
+    reader: sa.ColumnElement[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Combine existing task access with the required benchmark grant level."""
     # Generated imports commit their private task and origin in one transaction.
     # Other sessions cannot read the intermediate row; triggers guard publication.
     if principal is not None and benchmark_id is not None:
         raise ValueError("benchmark_id is valid only for an identity-free audience")
+    check_reader(principal, reader)
     if principal is None:
         if benchmark_id is None:
             return Task.visibility == TaskVisibility.BENCHMARK
@@ -172,7 +207,8 @@ def _task_access(
         # An admin who cannot see an unreviewed task cannot moderate one.
         return sa.true()
 
-    own = Task.contributor_id == principal.user_id
+    who = reader_id(principal, reader)
+    own = Task.contributor_id == who
     curated = Task.visibility == TaskVisibility.BENCHMARK
     published = sa.and_(
         Task.visibility == TaskVisibility.LISTED,
@@ -180,19 +216,17 @@ def _task_access(
     )
     shared = sa.and_(
         Task.visibility.in_(sorted(SHARE_SCOPED)),
-        sa.exists().where(
-            sa.and_(
-                TaskShare.task_id == Task.task_id,
-                TaskShare.user_id == principal.user_id,
-            )
-        ),
+        # Explicit: a *reader* column binds to an outer `users`, not a FROM of its own.
+        sa.exists()
+        .where(sa.and_(TaskShare.task_id == Task.task_id, TaskShare.user_id == who))
+        .correlate_except(TaskShare),
     )
     readable = [
         own,
         curated,
         published,
         shared,
-        shared_task(principal, edit=benchmark_edit),
+        shared_task(principal, edit=benchmark_edit, reader=reader),
         public_member(),
     ]
     # Reading only: a returned run's page links here, but the fork stays unrunnable.

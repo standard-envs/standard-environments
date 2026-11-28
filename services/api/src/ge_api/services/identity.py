@@ -267,6 +267,9 @@ class DatabasePrincipalRepository:
                 )
                 if user is None:
                     return None
+                from ge_api.services.run_visibility import store_viewer_keys
+
+                await store_viewer_keys(session, [user.user_id])
             else:
                 await lock_user_identities(session, user_id)
                 account = await _account_with_principal(session, user_id)
@@ -394,7 +397,11 @@ class DatabasePrincipalRepository:
 
     @staticmethod
     async def _principal(session: AsyncSession, user_id: str) -> Principal | None:
-        user = await session.get(User, user_id)
+        # Review finding (populate_existing drops an unflushed role) does not hold:
+        # `session.get` autoflushes before its SELECT (SQLAlchemy 2.0, orm/context.py),
+        # so a pending change is flushed and then read; no `no_autoflush` block in src
+        # reads a principal.
+        user = await session.get(User, user_id, populate_existing=True)
         if user is None or not user.is_active:
             return None
         deleted = await session.scalar(sa.select(tombstoned(sa.literal(user_id))))
