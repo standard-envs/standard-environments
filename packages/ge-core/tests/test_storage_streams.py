@@ -501,3 +501,35 @@ def test_every_adapter_shares_one_blocking_pool() -> None:
 
     assert not hasattr(first, "_executor") and not hasattr(second, "_executor")
     assert blocking_pool() is blocking_pool()
+
+
+@pytest.mark.parametrize(
+    "name", ["run_blocking_to_completion", "run_pooled_to_completion"]
+)
+async def test_a_second_cancel_still_waits_for_the_blocking_call(name: str) -> None:
+    """Callers close what the call uses, so no cancel may return before it ends."""
+    from ge_core import storage_stream
+
+    running, release = threading.Event(), threading.Event()
+    finished: list[bool] = []
+
+    def operation() -> None:
+        """Hold the worker thread until the test lets it end."""
+        running.set()
+        assert release.wait(timeout=10)
+        finished.append(True)
+
+    task = asyncio.create_task(getattr(storage_stream, name)(operation))
+    try:
+        assert await asyncio.to_thread(running.wait, 5)
+        for _ in range(2):
+            task.cancel()
+            done, _pending = await asyncio.wait({task}, timeout=0.2)
+            assert not done, "returned while the blocking call was still running"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished == [True]
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)

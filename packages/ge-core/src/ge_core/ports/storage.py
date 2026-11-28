@@ -46,6 +46,47 @@ class StagedObject:
 
 
 @runtime_checkable
+class GenerationVerifiedStorage(Protocol):
+    """A store that can bind verified bytes to an immutable live generation."""
+
+    @property
+    def generation_namespace(self) -> str:
+        """Identity of the CAS bucket and key namespace."""
+        ...
+
+    @property
+    def upload_concurrency(self) -> int:
+        """How many objects a caller may have in flight at once, at least 1."""
+        ...
+
+    async def object_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int] | None:
+        """Return live generations, or None for a missing or wrong-sized object."""
+        ...
+
+    def open_generation_reader(
+        self, digest: str, *, expected_size: int, generation: int
+    ) -> BinaryIO:
+        """Verify one live generation, refusing replacement during the read."""
+        ...
+
+
+type ObjectFileIdentity = tuple[int, int, int, int, int]
+
+
+@runtime_checkable
+class FileIdentityStorage(Protocol):
+    """A file-backed store that can detect changes between inventory reads."""
+
+    async def object_identities(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, ObjectFileIdentity] | None:
+        """Return identities of live files, or None for an invalid object."""
+        ...
+
+
+@runtime_checkable
 class ObjectStorage(Protocol):
     """Content-addressed blob store.
 

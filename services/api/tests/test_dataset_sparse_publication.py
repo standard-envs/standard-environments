@@ -1,10 +1,13 @@
 """Compare sparse and full publication using canonical manifests and Postgres."""
 
+import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from unittest.mock import Mock
+from typing import BinaryIO
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
@@ -16,14 +19,17 @@ from harbor_dataset_test_support import (
     session_scope_for,
     validated_import,
     write_n_task_fixture,
+    write_private_app_fixture,
 )
 from harbor_dataset_test_support import publisher_factory as publisher_factory
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from test_dataset_predecessor import _new_run
 from test_harbor_dataset_publish_statements import _accepted_report
 
 from ge_api.db.tables import CanonicalDatasetPublication
+from ge_api.db.tables.canonical_datasets import DatasetCasGenerationProof
 from ge_api.services.bundles import harbor_content_digest
+from ge_api.services.dataset_cas_generation_proofs import verify_carried_generations
 from ge_api.services.harbor_dataset_curate import write_manifest, write_object
 from ge_api.services.harbor_dataset_import import (
     MANIFEST_NAME,
@@ -125,6 +131,38 @@ class _MeasuredStorage(LocalFileStorage):
         return await super().put_file(
             source, expected_digest=expected_digest, content_type=content_type
         )
+
+
+class _VersionedStorage(_MeasuredStorage):
+    """Use local bytes with the immutable-generation contract of Cloud Storage."""
+
+    generation_namespace = "gcs://isolated-fixture/sha256"
+
+    def __init__(self, root: Path) -> None:
+        """Track media opens and explicit replacements in one CAS directory."""
+        super().__init__(root)
+        self.generations: dict[str, int] = {}
+        self.generation_reads: list[tuple[str, int]] = []
+
+    async def object_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int] | None:
+        """Return the live generation of each existing, correctly sized object."""
+        try:
+            for digest, size in expected_sizes.items():
+                if await self.stat(digest) != size:
+                    return None
+        except FileNotFoundError:
+            return None
+        return {digest: self.generations.get(digest, 1) for digest in expected_sizes}
+
+    def open_generation_reader(
+        self, digest: str, *, expected_size: int, generation: int
+    ) -> BinaryIO:
+        """Record and open the requested generation."""
+        assert generation == self.generations.get(digest, 1)
+        self.generation_reads.append((digest, expected_size))
+        return self.open_reader(digest, expected_size=expected_size)
 
 
 async def _publish(
@@ -264,15 +302,115 @@ async def test_sparse_import_matches_full_and_replay_checks_carried_payloads(
     assert outcomes[0][0] == (target.root / MANIFEST_NAME).read_bytes()
 
 
+async def test_sparse_publication_reuses_only_proven_live_generations(
+    session: AsyncSession,
+    users: dict[str, str],
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+) -> None:
+    """Cold publication verifies a shared body once. Warm replay uses the proof."""
+    base, _ = _version(tmp_path / "base", "1.0.0")
+    target, new = _version(tmp_path / "target", "1.0.1", change_bytes=True)
+    storage = _VersionedStorage(tmp_path / "cas")
+    publisher = publisher_factory(storage)
+    reader = LocalManifestReader()
+    assert (await _publish(base, publisher, reader)).status == "accepted"
+    storage.put_digests.clear()
+    digest = digest_bytes(_CARRIED)
+    _object_path(target.root, digest).unlink()
+    run = await _new_run(session, users["admin"], target.manifest_digest)
+    scope = session_scope_for(session)
+
+    async def publish(*, replay: bool = False) -> ImportReport:
+        """Run the real import with the stored predecessor decision."""
+        if replay:
+            await session.refresh(run)
+        wrapper = PredecessorCheckingPublisher(
+            publisher, scope, storage, ImportLimits(), run, replay=replay
+        )
+        return await _publish(target, wrapper, reader, sparse=True)
+
+    assert (await publish()).status == "accepted"
+    assert storage.generation_reads.count((digest, len(_CARRIED))) == 1
+    assert sorted(storage.put_digests) == sorted(new)
+
+    storage.generation_reads.clear()
+    assert (await publish(replay=True)).status == "duplicate"
+    assert storage.generation_reads == []
+
+    storage.generations[digest] = 2
+    storage._path_for(digest).write_bytes(b"!" + _CARRIED[1:])
+    for _ in range(2):
+        result = await publish(replay=True)
+        assert result.status == "refused"
+        assert [item.code for item in result.diagnostics] == ["publication_conflict"]
+    assert storage.generation_reads == [(digest, len(_CARRIED))] * 2
+
+    storage.generation_reads.clear()
+    storage.generations[digest] = 3
+    storage._path_for(digest).write_bytes(_CARRIED)
+    assert (await publish(replay=True)).status == "duplicate"
+    assert storage.generation_reads == [(digest, len(_CARRIED))]
+
+    storage.generation_reads.clear()
+    storage.generation_namespace = "gcs://different-bucket/sha256"
+    assert (await publish(replay=True)).status == "duplicate"
+    assert storage.generation_reads.count((digest, len(_CARRIED))) == 1
+
+
+async def test_concurrent_generation_proofs_insert_one_empty_object_row(
+    isolated_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Two cold checks can verify the same generation and commit one proof."""
+    barrier = asyncio.Barrier(2)
+
+    class ConcurrentStorage(_VersionedStorage):
+        """Synchronize cold readers just before they can insert proofs."""
+
+        async def object_generations(
+            self, expected_sizes: Mapping[str, int]
+        ) -> dict[str, int] | None:
+            """Wait at the live recheck until both attempts have read the object."""
+            if self.generation_reads:
+                # Neither check can insert until both have observed a cache miss.
+                await barrier.wait()
+            return await super().object_generations(expected_sizes)
+
+    first = ConcurrentStorage(tmp_path / "cas")
+    second = ConcurrentStorage(tmp_path / "cas")
+    stored = await first.put_bytes(b"")
+    sizes = {stored.digest: 0}
+    carried = frozenset(sizes)
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    proof = DatasetCasGenerationProof
+    async with asyncio.timeout(10):
+        results = await asyncio.gather(
+            verify_carried_generations(first, sessions.begin, sizes, carried),
+            verify_carried_generations(second, sessions.begin, sizes, carried),
+        )
+    assert results == [True, True]
+    assert first.generation_reads == second.generation_reads == [(stored.digest, 0)]
+    async with sessions() as session:
+        counts = await session.execute(
+            sa.select(proof.generation, proof.size_bytes).where(
+                proof.namespace == first.generation_namespace,
+                proof.digest == stored.digest,
+            )
+        )
+        assert counts.all() == [(1, 0)]
+
+
 @pytest.mark.parametrize("operation", ["publish", "replay", "license_update"])
-async def test_sparse_publication_refuses_an_unopened_carried_diagnostic_of_wrong_size(
+@pytest.mark.parametrize("same_size", [False, True], ids=["truncated", "same-size"])
+async def test_sparse_publication_refuses_a_corrupt_unopened_carried_diagnostic(
     session: AsyncSession,
     users: dict[str, str],
     publisher_factory: PublisherFactory,
     tmp_path: Path,
     operation: str,
+    same_size: bool,
 ) -> None:
-    """Refuse truncated carried diagnostics before accepting any sparse outcome."""
+    """Refuse carried diagnostics whose bytes disagree with their inventory."""
     payload = b'{"category":"converter_crash"}\n'
     diagnostic = digest_bytes(payload)
     fixtures = []
@@ -332,7 +470,8 @@ async def test_sparse_publication_refuses_an_unopened_carried_diagnostic_of_wron
         wrapper = PredecessorCheckingPublisher(
             publisher, scope, storage, ImportLimits(), run
         )
-    storage._path_for(diagnostic).write_bytes(payload[:-1])
+    damaged = payload[:-1] + b" " if same_size else payload[:-1]
+    storage._path_for(diagnostic).write_bytes(damaged)
 
     result = await _publish(target, wrapper, reader, sparse=True)
 
@@ -484,6 +623,40 @@ async def test_dry_run_does_not_resolve_a_predecessor(tmp_path: Path) -> None:
     )
     assert report.status == "dry_run_valid"
     resolver.assert_not_called()
+
+
+async def test_sparse_import_refuses_apps_even_with_a_predecessor(
+    tmp_path: Path,
+) -> None:
+    """The import boundary refuses apps if an injected resolver permits sparse reuse."""
+    base, _ = _version(tmp_path / "base", "1.0.0")
+    target = write_private_app_fixture(tmp_path / "target")
+    storage = LocalFileStorage(tmp_path / "cas")
+    limits = ImportLimits()
+    predecessor = verify_stored_manifest(
+        (base.root / MANIFEST_NAME).read_bytes(), base.manifest_digest, limits
+    )
+    for record in predecessor.objects:
+        await storage.put_bytes(_object_path(base.root, record.digest).read_bytes())
+    publisher = Mock(spec=DatasetPublisher)
+    publisher.publish = AsyncMock(return_value=Mock(status="accepted"))
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=LocalManifestReader(),
+        publisher=publisher,
+        limits=limits,
+        prepare_reuse=AsyncMock(
+            return_value=DatasetReusePlan(predecessor, storage, publisher)
+        ),
+    )
+
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(target.root), target.manifest_digest
+    )
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["sparse_apps_unsupported"]
+    publisher.publish.assert_not_awaited()
 
 
 async def test_enabled_reuse_without_predecessor_runs_full_object_validation(

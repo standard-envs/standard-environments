@@ -183,6 +183,13 @@ failure and the rest are still restored.
 
 ## Verified streams on every adapter (SN-U1, 2026-10-01)
 
+Sparse dataset publication can use the GCS generation-aware storage port. Its
+exact-key metadata batch checks sizes and returns live generations. A cold
+read checks `if_generation_match` on each raw range and verifies the object's
+SHA-256. A failed precondition refuses publication. A recorded proof lets later
+checks compare the live generation and size without a body read. See the
+[dataset loading pipeline](dataset-loading-pipeline.md).
+
 The port reads a whole object as a verified stream: `open_reader(digest, *,
 expected_size)` returns a blocking `storage_stream.VerifyingReader` that fetches ranges
 and raises `CorruptObject` at end of stream when the size or SHA-256 differ, so a
