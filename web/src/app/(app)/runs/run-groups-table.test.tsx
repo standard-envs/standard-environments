@@ -196,10 +196,10 @@ it("does not link a withheld group's children to their tasks or runs", async () 
   expect(document.querySelector('a[href^="/tasks/138920ac"]')).toBeNull();
 });
 
-/** A fresh visible REST read overrides a Zero row still marked withheld, so lineage loads. */
+/** A fresh visible REST read overrides a Zero row still marked withheld for a controller, so lineage loads. */
 it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ submitted_by: "dev-lab", trial_data_visible: false }),
+    ...groupWire({ submitted_by: "dev-contributor", trial_data_visible: false }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -215,9 +215,12 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(new Response(JSON.stringify(groupWire({
-        submitted_by: "dev-lab",
+        submitted_by: "dev-contributor",
         trial_data_visible: true,
       })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageResponse(groupWire({ submitted_by: "dev-contributor", trial_data_visible: false })));
     }
     if (url.includes("/lineage?")) {
       return Promise.resolve(new Response(JSON.stringify({
@@ -240,7 +243,7 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
 /** Lineage shown after a visible read goes away when a later detail read fails. */
 it("stops showing lineage once the fresh group read fails, whatever it said before", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ submitted_by: "dev-lab", trial_data_visible: false }),
+    ...groupWire({ submitted_by: "dev-contributor", trial_data_visible: false }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -254,7 +257,10 @@ it("stops showing lineage once the fresh group read fails, whatever it said befo
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(detailFails
         ? new Response(JSON.stringify({ detail: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } })
-        : new Response(JSON.stringify(groupWire({ submitted_by: "dev-lab", trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
+        : new Response(JSON.stringify(groupWire({ submitted_by: "dev-contributor", trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageResponse(groupWire({ submitted_by: "dev-contributor", trial_data_visible: false })));
     }
     if (url.includes("/lineage?")) {
       return Promise.resolve(new Response(JSON.stringify({

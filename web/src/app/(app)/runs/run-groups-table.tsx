@@ -317,9 +317,10 @@ function GroupRow({
   // Replica rows carry no children; a controller can also open a withheld REST list row.
   const needsDetail = Boolean(listed.summaryFacts) || (mayControl && !listed.trialDataVisible);
   const detail = useRunGroup(devUserId, expanded && needsDetail ? listed.groupId : undefined);
-  /** The last detail read, dropped immediately for non-controllers during a refetch of a
-   *  withheld list row, or for anyone once a refetch fails before retries exhaust. */
-  const detailWithheldByList = !mayControl && !listed.trialDataVisible && detail.isFetching;
+  /** The last detail read, dropped for non-controllers on a withheld list row unless the
+   *  detail itself is withheld, or for anyone once a refetch fails before retries exhaust. */
+  const detailWithheldByList =
+    !mayControl && !listed.trialDataVisible && detail.data?.trialDataVisible !== false;
   const freshDetail =
     detail.isError || detail.failureCount > 0 || detailWithheldByList
       ? undefined
