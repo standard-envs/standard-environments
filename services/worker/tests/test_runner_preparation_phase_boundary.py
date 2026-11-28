@@ -179,7 +179,7 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
         await asyncio.gather(polling, return_exceptions=True)
 
 
-@pytest.mark.parametrize("waiting", [None, "earlier", "passed"])
+@pytest.mark.parametrize("waiting", [None, "earlier", "passed", "later"])
 async def test_a_held_phase_boundary_is_due_at_its_preparation_deadline(
     isolated_engine, tmp_path, waiting
 ):
@@ -201,11 +201,8 @@ async def test_a_held_phase_boundary_is_due_at_its_preparation_deadline(
 
     with runner_launch_preparation(pending):
         held = await harness.launch(harness.spec(job_id))
-    already = (
-        None
-        if waiting is None
-        else datetime.now(UTC) + timedelta(minutes=1 if waiting == "earlier" else -1)
-    )
+    offset = {"earlier": 1, "passed": -1, "later": 60}.get(waiting)
+    already = None if offset is None else datetime.now(UTC) + timedelta(minutes=offset)
     async with factory() as session:
         row = await persisted_job(session, job_id)
         row.external_ref = held.external_ref
