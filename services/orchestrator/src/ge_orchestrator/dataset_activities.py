@@ -10,7 +10,7 @@ import os
 import shutil
 import stat
 import tomllib
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -32,7 +32,7 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
     User,
 )
-from ge_api.db.tables.dataset_pipelines import DATASET_PIPELINE_STAGES
+from ge_api.db.tables.dataset_pipelines import run_write_rule
 from ge_api.services.dataset_admission import (
     AdmissionReport,
     AdmissionReportCorrupt,
@@ -123,19 +123,6 @@ from .taxonomy_classification import (
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
-
-
-def _run_write_rule(values: Mapping[str, object]) -> sa.ColumnElement[bool] | None:
-    """A run's state machine: its stage moves forward or stays, the first terminal write
-    wins, and only facts land on a finished run (None: facts alone, always written)."""
-    if values.keys().isdisjoint({"stage", "status", "finished_at"}):
-        return None
-    rule: sa.ColumnElement[bool] = DatasetPipelineRun.finished_at.is_(None)
-    if "stage" in values:
-        stage = DATASET_PIPELINE_STAGES.index(str(values["stage"]))
-        reached = DATASET_PIPELINE_STAGES[: stage + 1]
-        rule = sa.and_(rule, DatasetPipelineRun.stage.in_(reached))
-    return rule
 
 
 @dataclass(frozen=True, slots=True)
@@ -639,7 +626,7 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
-        """Write the run's projection under `_run_write_rule`; a refused terminal write
+        """Write the run's projection under `run_write_rule`; a refused terminal write
         is a no-op, and any other refused write fails non-retryably with its reason."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
@@ -652,7 +639,7 @@ class DatasetActivities:
             )
         this_run = DatasetPipelineRun.run_id == UUID(run_id)
         statement = sa.update(DatasetPipelineRun).where(this_run)
-        rule = _run_write_rule(values)
+        rule = run_write_rule(values)
         if rule is not None:
             statement = statement.where(rule)
         async with session_scope(self._settings) as session:

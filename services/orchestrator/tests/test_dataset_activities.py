@@ -2999,7 +2999,11 @@ class _SqliteSession:
 @pytest.fixture
 def run_table(monkeypatch: pytest.MonkeyPatch):
     """Store one run in an in-memory SQLite copy of its table, send the activities'
-    sessions there, and hand back a reader for the stored row."""
+    sessions there, and hand back a reader for the stored row.
+
+    Writes here run one after another. That covers concurrent writers on Postgres too:
+    the rule sits in the UPDATE's WHERE, and under READ COMMITTED an UPDATE that waited
+    on a competing writer re-checks its WHERE against the row that writer committed."""
     table = DatasetPipelineRun.__table__
     names = ("run_id", "stage", "status", "finished_at", "task_total")
     names += ("publication_dataset_id", "error_code", "error_detail")

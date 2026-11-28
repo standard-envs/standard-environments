@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -197,3 +198,16 @@ class DatasetPipelineRun(Base):
 
 
 __all__ = ["DatasetPipelineDefinition", "DatasetPipelineRun"]
+
+
+def run_write_rule(values: Mapping[str, object]) -> sa.ColumnElement[bool] | None:
+    """A run's state machine: its stage moves forward or stays, the first terminal write
+    wins, and only facts land on a finished run (None: facts alone, always written)."""
+    if values.keys().isdisjoint({"stage", "status", "finished_at"}):
+        return None
+    rule: sa.ColumnElement[bool] = DatasetPipelineRun.finished_at.is_(None)
+    if "stage" in values:
+        stage = DATASET_PIPELINE_STAGES.index(str(values["stage"]))
+        reached = DATASET_PIPELINE_STAGES[: stage + 1]
+        rule = sa.and_(rule, DatasetPipelineRun.stage.in_(reached))
+    return rule

@@ -885,8 +885,9 @@ A dataset run's stage only moves forward, and its first terminal write (succeede
 or cancelled) is final. Do not `temporal workflow reset` a `DatasetPublishWorkflow`.
 - On an open run, a replayed stage earlier than the stored one fails with
   `pipeline_run_stage_passed`, and the run is marked failed.
-- On a finished run, every replayed stage fails with `pipeline_run_finished`. The workflow
-  fails, but the run keeps its result.
+- On a finished run, a replayed stage fails with `pipeline_run_finished` and the workflow
+  fails. A replay of only the finishing write (cleanup, or a cancel or failure finaliser) is
+  a no-op, so the workflow can report success. Either way the run keeps its result.
 Start a new run instead.
 
 Two live attempts of `dataset_classify` on one run can both pay Jev for the batch in flight.

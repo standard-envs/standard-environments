@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
 )
+from ge_api.db.tables.dataset_pipelines import run_write_rule
 from ge_api.services.cli_run_artifacts import DatasetPublicationTarget
 from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blocker
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
@@ -326,11 +327,30 @@ async def start_run(
             await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
     except Exception as exc:
-        run.status = "failed"
-        run.error_code = "workflow_dispatch_failed"
-        await session.commit()
+        await _write_run(
+            session, run, status="failed", error_code="workflow_dispatch_failed"
+        )
         raise PipelineWorkflowDispatchFailed(str(exc)) from exc
     return run
+
+
+async def _write_run(
+    session: AsyncSession, run: DatasetPipelineRun, **values: object
+) -> bool:
+    """Write the run in one UPDATE under `run_write_rule`, commit and reload it; False
+    when the rule refused the write because the run finished first."""
+    statement = sa.update(DatasetPipelineRun).where(
+        DatasetPipelineRun.run_id == run.run_id
+    )
+    rule = run_write_rule(values)
+    if rule is not None:
+        statement = statement.where(rule)
+    result = await session.execute(
+        statement.values(**values).execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    await session.refresh(run)
+    return getattr(result, "rowcount", None) == 1
 
 
 async def request_cancel(
@@ -345,12 +365,12 @@ async def request_cancel(
     if run.status in _TERMINAL_RUN_STATUSES:
         raise PipelineRunTerminal(run.status)
 
-    run.status = "cancel_requested"
-    run.error_code = None
-    run.error_detail = None
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
-    await session.commit()
+    if not await _write_run(
+        session, run, status="cancel_requested", error_code=None, error_detail=None
+    ):
+        raise PipelineRunTerminal(run.status)
 
     workflow_id = run.workflow_id or f"dataset-publish-{run.run_id}"
     try:
@@ -358,13 +378,14 @@ async def request_cancel(
     except Exception as exc:
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
-        await session.refresh(run)
-        if run.status in _TERMINAL_RUN_STATUSES:
+        if not await _write_run(
+            session,
+            run,
+            status="cancel_requested",
+            error_code="cancellation_dispatch_failed",
+            error_detail="Temporal cancellation could not be dispatched",
+        ):
             return run
-        run.status = "cancel_requested"
-        run.error_code = "cancellation_dispatch_failed"
-        run.error_detail = "Temporal cancellation could not be dispatched"
-        await session.commit()
         raise PipelineCancellationDispatchFailed from exc
     return run
 

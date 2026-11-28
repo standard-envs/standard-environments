@@ -434,6 +434,38 @@ async def test_cancel_service_refuses_missing_and_terminal_runs(session, users) 
     assert caught.value.status == "succeeded"
 
 
+async def test_a_cancel_racing_a_finishing_run_leaves_its_result(
+    session, users, monkeypatch
+) -> None:
+    """When cleanup lands between the cancel's read and its write, the cancel is refused
+    as for any finished run, and the run keeps its result."""
+    run = await _started_run(session, users["admin"])
+    real_get = session.get
+
+    async def get_then_finish(entity, ident, **kwargs):
+        """Read the run, then write cleanup's result before the cancel writes."""
+        found = await real_get(entity, ident, **kwargs)
+        await session.execute(
+            sa.update(DatasetPipelineRun)
+            .where(DatasetPipelineRun.run_id == ident)
+            .values(status="succeeded", stage="complete", finished_at=sa.func.now())
+            .execution_options(synchronize_session=False)
+        )
+        return found
+
+    monkeypatch.setattr(session, "get", get_then_finish)
+
+    with pytest.raises(PipelineRunTerminal) as caught:
+        await request_cancel(
+            session, CancellingWorkflowClient(session=session), run_id=run.run_id
+        )
+
+    assert caught.value.status == "succeeded"
+    await session.refresh(run)
+    assert (run.status, run.stage) == ("succeeded", "complete")
+    assert run.finished_at is not None
+
+
 async def test_only_admin_can_cancel_an_active_pipeline(
     client, api_app, session, users
 ) -> None:
