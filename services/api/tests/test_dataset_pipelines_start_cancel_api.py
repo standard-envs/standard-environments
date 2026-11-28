@@ -711,17 +711,38 @@ async def test_a_worker_write_after_a_refused_cancel_start_is_refused(
 async def test_a_cancel_whose_start_cannot_reach_temporal_keeps_the_failure(
     session, users
 ) -> None:
-    """When the cancel's start fails as well, the run keeps the dispatch failure."""
+    """When the cancel's start fails and the cancel after it still finds no execution,
+    the run keeps the dispatch failure."""
     run_id = await _orphaned_queued_run(session, users)
-    client = ScriptedClient(starts=[_lost()], cancels=[_missing()])
+    client = ScriptedClient(starts=[_lost()], cancels=[_missing(), _missing()])
 
     with pytest.raises(PipelineCancellationDispatchFailed):
         await request_cancel(session, client, run_id=run_id)
+
+    assert client.calls == ["cancel", "start", "cancel"]
 
     run = await _only_run(session)
     assert (run.status, run.error_code, run.finished_at) == (
         "cancel_requested",
         "cancellation_dispatch_failed",
+        None,
+    )
+
+
+async def test_a_cancel_whose_start_reply_is_lost_still_sends_the_cancel(
+    session, users
+) -> None:
+    """The cancel's start may have landed though its reply was lost, so the cancel is
+    sent anyway and reaches that execution, even on a worker with no row check."""
+    run_id = await _orphaned_queued_run(session, users)
+    client = ScriptedClient(starts=[_lost()], cancels=[_missing(), None])
+
+    returned = await request_cancel(session, client, run_id=run_id)
+
+    assert client.calls == ["cancel", "start", "cancel"]
+    assert (returned.status, returned.error_code, returned.finished_at) == (
+        "cancel_requested",
+        None,
         None,
     )
 

@@ -523,7 +523,9 @@ async def _cancel_missing_workflow(
         )
         return run.status in _TERMINAL_RUN_STATUSES
     except Exception:
-        return False
+        # The start may have landed with its reply lost, so the cancel is still sent:
+        # it reaches that execution even on a worker that predates the row check.
+        pass
     try:
         await workflow.cancel(workflow_id=workflow_id)
     except Exception:

@@ -38,3 +38,10 @@
   status: pass
   method: "Re-read the Beast's dataset worker release-deferral paragraph against infra/beast/release.sh (protected workflow types, ge-release-apply deferral) and the cancel path in services/api/src/ge_api/services/dataset_pipelines.py. The rest of the runbook was not re-read."
   details: "Adds one sentence: during a deferred beast release, an execution a dataset-run cancel starts may begin prepare on the old worker, and the cancel still ends it cancelled."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-temporal-serialise"
+  at: "2026-11-28T15:49:30.302521Z"
+  kind: reread
+  status: pass
+  method: "Re-read _cancel_missing_workflow in services/api/src/ge_api/services/dataset_pipelines.py: a start failing other than refused or closed now falls through to the cancel; checked the cancel bullet against it."
+  details: "A failed cancel-path start still sends the cancel, since the start may have landed with its reply lost; that cancel reaches the execution even on a worker without the row check."
