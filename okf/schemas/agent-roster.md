@@ -569,9 +569,7 @@ The direct OpenRouter gateway (`packages/ge-core/src/ge_core/adapters/direct_ope
 used to sort the eligible provider catalog alphabetically and return only
 `models[:512]`, silently dropping every model past that cutoff while still
 reporting `provider_total` and `truncated`. It now retains every eligible row,
-with no row cap (the 8192-row schema ceiling that followed was removed on
-2026-11-28, Code rule 12: no incident had ever needed it).
-`model_catalog.truncated` at the *adapter* is therefore always `false`.
+with no row cap, so `model_catalog.truncated` at the *adapter* is always `false`.
 
 **One bad row costs that row, never the catalog (2026-09-30).** `_normalize`
 validates the envelope whole and each eligible row alone (`_catalog_model`). A
