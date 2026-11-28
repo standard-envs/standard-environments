@@ -306,6 +306,21 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
+  // Keep the latest live offset on heldCopy when a wake moves the held round so
+  // Next and Cancel after a later completion still land on the offset it vacated.
+  if (
+    page
+    && held
+    && !heldGone
+    && heldCopy
+    && shownRound
+    && !leaderboard.progressPending
+    && !leaderboard.progressPlaceholder
+    && !leaderboard.progressError
+    && shownRound.offset !== heldCopy.offset
+  ) {
+    hold(shownRound);
+  }
   // Skipped while a round is held, and after release until the unheld page's own read answers,
   // since the held page in its place carries the held round's offset.
   if (page && !held && !leaderboard.progressPending && !leaderboard.progressPlaceholder && !leaderboard.progressError) {
@@ -418,7 +433,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           datasetId={datasetId}
           progress={shownRound.progress}
           incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
-          incompleteRoundOffset={heldGone ? incompleteOffset : shownRound.offset}
+          incompleteRoundOffset={heldGone && heldCopy ? heldCopy.offset : shownRound.offset}
           heldGone={heldGone}
           onIncompleteOffsetChange={(nextOffset) => {
             hold(null);
@@ -426,7 +441,20 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
             setMissingOffset(0);
           }}
           onMissingOffsetChange={setMissingOffset}
-          onBusyChange={(busy) => hold(busy ? shownRound : null)}
+          onBusyChange={(busy) => {
+            if (busy) {
+              hold(shownRound);
+              return;
+            }
+            if (heldGone && heldCopy) {
+              const targetOffset = Math.min(heldCopy.offset, Math.max(0, page.incompleteRoundTotal - 1));
+              if (targetOffset !== incompleteOffset) {
+                setIncompleteOffset(targetOffset);
+                setMissingOffset(0);
+              }
+            }
+            hold(null);
+          }}
         />
       ) : null}
     </>
