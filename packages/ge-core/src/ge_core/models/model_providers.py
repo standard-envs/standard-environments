@@ -609,10 +609,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                #: Each sign-in and key lists from `GET /muse-code/models`, the list
-                #: `muse` itself reads (`MuseModelsCatalog`); a sign-in lists with its
-                #: `providers.meta.api_key`, which that endpoint takes and its
-                #: access token does not (2026-11-28).
+                #: Both list from `GET /muse-code/models` (`MuseModelsCatalog`); a
+                #: sign-in sends its `providers.meta.api_key`, not its access token.
                 catalog_credential_kinds=(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
@@ -628,6 +626,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 admits=is_muse_model_id,
                 effort_env="MUSE_CODE_REASONING_EFFORT",
                 effort_values=MUSE_CODE_EFFORT_VALUES,
+                effort_agent_kwarg="reasoning_effort",
+                catalog_option_bindings=(("reasoning_effort", "efforts"),),
             ),
             ModelProvider(
                 id="self-hosted",

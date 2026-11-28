@@ -558,9 +558,8 @@ class GrokModelsCatalog(_HttpCatalog):
 
 
 class MuseModelsCatalog(_HttpCatalog):
-    """`GET /muse-code/models`, the list `muse` reads (recorded 2026-11-28): every Meta
-    model, each with its `metadata["muse-code"]`; the CLI's picker shows the visible,
-    tool-calling text models that are not a `-contributor` twin, and so does this."""
+    """The list `muse` reads, `GET /muse-code/models` (2026-11-28), kept to what its
+    picker shows: visible tool-calling text models, no `-contributor` twin."""
 
     ENDPOINT = "https://api.meta.ai/muse-code/models"
     #: The header `muse exec` sends with the request.
@@ -578,6 +577,8 @@ class MuseModelsCatalog(_HttpCatalog):
             except (TypeError, ValueError, RecursionError):
                 raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from None
             key = entry.get("api_key")
+            # `muse login` mints this key and fails without one ("mint returned an
+            # empty api key"); Save keeps a file lacking it, which lists no models.
             if not isinstance(key, str) or not key:
                 raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             bearer = key
@@ -595,7 +596,8 @@ class MuseModelsCatalog(_HttpCatalog):
             model_id = item.get("id") if isinstance(item, dict) else None
             if not isinstance(model_id, str) or model_id.endswith("-contributor"):
                 continue
-            meta = (item.get("metadata") or {}).get("muse-code")
+            metadata = item.get("metadata")
+            meta = metadata.get("muse-code") if isinstance(metadata, dict) else None
             if not isinstance(meta, dict) or not _muse_picker_shows(meta):
                 continue
             model = self._model(model_id, str(meta.get("name") or model_id))

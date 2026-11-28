@@ -4791,6 +4791,10 @@ async def test_a_meta_key_materializes_for_a_run(
     }
 
 
+#: muse-spark-1.3's efforts in Meta's recorded list, `max` dropped (2026-11-28).
+_MUSE_SPARK_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+
+
 async def _muse_key_listing(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> str:
@@ -4814,7 +4818,7 @@ async def _muse_key_listing(
         credential_id,
         harness="muse-code",
         version="*",
-        slugs=[("muse-spark-1.3", ["minimal", "low", "medium", "high", "xhigh"], "high")],
+        slugs=[("muse-spark-1.3", list(_MUSE_SPARK_EFFORTS), "high")],
     )
     return credential_id
 
@@ -4862,6 +4866,31 @@ async def test_a_muse_code_launch_admits_a_model_its_key_listed(
         )
         assert bad.status_code == 409, bad.text
         assert "models not allowed for credential" in bad.json()["detail"]
+
+
+async def test_a_muse_code_launch_takes_only_an_effort_its_model_listed(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """muse-code's reasoning effort is chosen from the picked model's listed efforts,
+    as codex's and grok's are: `ultra` is a CLI level muse-spark-1.3 does not list."""
+    task = await _stored_task(session, users)
+    await _muse_key_listing(client, session, users)
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-spark-1.3"],
+            "agent_options": {"reasoning_effort": "ultra"},
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "launch option reasoning_effort is not offered for the picked model"
+    )
 
 
 async def test_a_meta_key_admits_only_the_muse_models_it_listed(
@@ -5097,7 +5126,7 @@ async def test_a_muse_code_launch_admits_a_meta_sign_in(
         registered.json()["credential_id"],
         harness="muse-code",
         version="*",
-        slugs=["muse-spark-1.3"],
+        slugs=[("muse-spark-1.3", list(_MUSE_SPARK_EFFORTS), "high")],
     )
     launch = await client.post(
         "/jobs",
@@ -8567,7 +8596,7 @@ async def test_a_google_key_judges_only_the_task_default_judge(
         agent_key.json()["credential_id"],
         harness="muse-code",
         version="*",
-        slugs=["muse-spark-1.3"],
+        slugs=[("muse-spark-1.3", list(_MUSE_SPARK_EFFORTS), "high")],
     )
 
     response = await client.post(

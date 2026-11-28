@@ -940,9 +940,10 @@ sweep stores a list; admission takes only a `meta/<slug>` the launching credenti
 stored list holds (`_listed_for_admission`). Until 2026-11-28 the model was free text
 admitted by shape (`CatalogSource.SHAPE_ADMITTED`, a `prefix` on the roster's catalog and
 a text field on the card); that source, the `prefix` field and the text field are
-removed. The launch options are `reasoning_effort` and `max_model_steps`;
-`reasoning_effort` stays the CLI's own six levels, not bound to a model's listed efforts
-(the row has no `catalog_option_bindings`). The gateway route stays blocked: no retained
+removed. The launch options are `reasoning_effort` and `max_model_steps`; since
+2026-11-28 the row binds `reasoning_effort → efforts` (`effort_agent_kwarg`), as codex's
+and grok-build's do, so a launch takes only an effort the picked model lists (`ultra`,
+a CLI level no listed model has, is refused). The gateway route stays blocked: no retained
 smoke run proves `MUSE_CODE_BASE_URL` (`gateway_blocker` in `provider_support.py`).
 
 Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.sh`

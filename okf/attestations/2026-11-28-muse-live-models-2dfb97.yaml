@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: searched each body for prefix, AgentModelCatalog, model_catalog, free text, shape-admitted and muse; the hits are a meta/muse-glimmer certification example (self-hosted) and a bucket prefix (skill2env), neither about the roster catalog. Not otherwise read."
   details: "Muse Code live list (2026-11-28): named only because web/src/data/client.ts drops prefix from the roster model-catalog wire schema and its mapping; no text changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T17:29:05.195211Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against run-setup.json run-setup-agent-p, settings-credentials.json settings-credentials-add-a-credential-p-2 and the replacement test; searched the body for muse, free-text, text field and the options table, whose generic description still matches test_run_setup_harness_options_table_follows_the_pinned_harnesses. The rest of the note was not re-read."
+  details: "Muse Code guide passages (2026-11-28): Run setup's Agent paragraph and the Credentials guide describe the stored list; the free-text test is replaced by test_guides_describe_muse_code_s_stored_model_list."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T17:29:06.485570Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse section's effort sentence against the muse row in model_providers.py (effort_agent_kwarg, catalog_option_bindings), launch_options_for and the refusal test test_a_muse_code_launch_takes_only_an_effort_its_model_listed. The rest of the note was not re-read."
+  details: "Muse effort binding (2026-11-28): the row binds reasoning_effort to the picked model's listed efforts, as codex and grok-build do."

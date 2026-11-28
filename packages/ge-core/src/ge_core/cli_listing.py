@@ -100,7 +100,8 @@ class ListingCause(StrEnum):
     ACCOUNT_LIST_FAILED = "account_list_failed"
     #: The CLI's stderr contained the row's sign-in or API-key refusal text.
     SIGNIN_REFUSED = "signin_refused"
-    #: The provider's models API refused the sign-in (HTTP 401 or 403).
+    #: The provider's models API refused the sign-in (HTTP 401 or 403), or the sign-in
+    #: lacks the key that API takes and none was sent (a Muse file with no api_key).
     PROVIDER_REFUSED = "provider_refused"
     #: The refresh before the listing was refused by the token endpoint, or found
     #: the sign-in revoked or replaced while it ran.
@@ -904,10 +905,10 @@ async def list_models_api(
     if not catalog.models and catalog.reason is None:
         # An empty 200 would otherwise overwrite the sign-in's last good list
         return ListingResult(reason=CatalogUnavailableReason.INVALID_RESPONSE)
-    # Review (2026-11-18), shown invalid: credential_unusable here is a 401 or 403, or
-    # a grok session `grok_session_entry` cannot parse, which register and replace
-    # have refused since grok sign-ins began (#1080); the secret is passed in, so no
-    # vault read can miss.
+    # Review (2026-11-18), shown invalid: credential_unusable here is a 401 or 403, a
+    # grok session `grok_session_entry` cannot parse, which register and replace have
+    # refused since grok sign-ins began (#1080), or a Muse sign-in with no api_key
+    # (no request sent); the secret is passed in, so no vault read can miss.
     refused = catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     return ListingResult(
         models=catalog.models,

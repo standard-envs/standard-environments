@@ -3042,8 +3042,8 @@ async def test_a_meta_credential_offers_the_muse_models_it_listed(
 async def test_a_meta_sign_in_with_no_stored_list_offers_no_muse_model(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    """Before the sweep lists a sign-in, muse-code has no model to pick, as for grok;
-    there is no free-text box to type one into any more."""
+    """A sign-in makes muse-code available, but until the sweep lists it the catalog
+    reads `listing` with no model to pick, as grok's does."""
     from ge_api.adapters import harbor_roster
 
     by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
@@ -3067,6 +3067,12 @@ async def test_a_meta_sign_in_with_no_stored_list_offers_no_muse_model(
 
     assert response.status_code == 200, response.text
     muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
+    assert muse["state"] == "available"
+    assert muse["model_catalog"]["state"] == "credential_derived"
+    assert muse["model_catalog"]["reason"] == "listing"
+    assert [c["model_catalog"]["reason"] for c in muse["credential_choices"]] == [
+        "listing"
+    ]
     assert muse["model_catalog"]["choices"] == []
     assert "prefix" not in muse["model_catalog"]
 

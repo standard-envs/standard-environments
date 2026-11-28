@@ -254,8 +254,8 @@ async def request_stale_listings(
     baked: dict[str, str] = {}
     unprobed: list[str] = []
     # Review (2026-11-18), shown invalid: no two `USER_LISTED` providers share a harness
-    # (one each for codex, claude-code, antigravity-cli, grok-build and cursor-cli); if
-    # two did, the start pass would only probe that CLI twice at worker start.
+    # (one each for codex, claude-code, antigravity-cli, grok-build, cursor-cli and
+    # muse-code); if two did, the start pass would only probe that CLI twice at start.
     for provider in MODEL_PROVIDERS.values():
         harness = listing_provider_id(provider)
         row = listing_row(harness)

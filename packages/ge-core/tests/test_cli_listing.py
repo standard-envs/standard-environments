@@ -1047,6 +1047,7 @@ async def test_muse_lists_each_sign_in_through_the_muse_code_models_api(
     seen: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Keep the request and answer with the recorded body."""
         seen.append(request)
         return httpx.Response(200, content=body)
 

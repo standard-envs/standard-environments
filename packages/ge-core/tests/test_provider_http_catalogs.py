@@ -1670,9 +1670,11 @@ def _muse_sign_in(api_key: str | None = "muse-listing-key") -> str:
 async def _muse_list(
     secret: str, kind: CredentialKind, handler
 ) -> tuple[object, list[httpx.Request]]:
+    """List *secret* of *kind* against *handler*, with every request it saw."""
     seen: list[httpx.Request] = []
 
     def recording(request: httpx.Request) -> httpx.Response:
+        """Keep the request, then answer it with *handler*."""
         seen.append(request)
         return handler(request)
 
@@ -1714,6 +1716,7 @@ async def test_muse_sign_in_lists_the_cli_s_four_models_with_its_api_key() -> No
 
 
 async def test_muse_api_key_is_sent_as_its_own_bearer() -> None:
+    """A Meta API key lists as it is, with no sign-in file to read it from."""
     result, seen = await _muse_list(
         "meta-api-key",
         CredentialKind.API_KEY,
@@ -1738,6 +1741,7 @@ async def test_muse_sign_in_without_an_api_key_cannot_list() -> None:
 
 
 async def test_muse_refused_key_is_credential_unusable() -> None:
+    """Meta's 401 for the key reads as an unusable credential with no models."""
     result, _ = await _muse_list(
         _muse_sign_in(),
         CredentialKind.OAUTH_SUBSCRIPTION,
@@ -1748,3 +1752,17 @@ async def test_muse_refused_key_is_credential_unusable() -> None:
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     assert result.models == ()
+
+
+async def test_muse_skips_an_entry_whose_metadata_is_not_an_object() -> None:
+    """A malformed entry is skipped, so the rest of Meta's list still lists."""
+    body = json.loads(MUSE_MODELS_BODY)
+    body["data"].insert(0, {"id": "muse-odd-1.0", "metadata": "not-an-object"})
+    result, _ = await _muse_list(
+        _muse_sign_in(),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(200, json=body),
+    )
+
+    assert result.reason is None
+    assert len(result.models) == 4

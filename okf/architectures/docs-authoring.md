@@ -134,6 +134,9 @@ reasoning effort, and that Grok Build's `context window` takes a whole number of
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
+Since 2026-11-28 the Agent paragraph says Muse Code lists the models `muse` offers and runs only a listed one, and the
+Credentials guide says a Muse sign-in lists with its file's `providers.meta.api_key`;
+`test_guides_describe_muse_code_s_stored_model_list` checks both.
 The Agent section also explains choosing or typing Version, the newest-release default, the catalog check, and the campaign join's pinned version.
 When there are no live suggestions, it tells the reader to enter a cataloged release on the first card, select the same harness again after the release loads, and pin each comparison card before launch. `test_run_setup_explains_comparisons_without_live_releases` checks those instructions.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
