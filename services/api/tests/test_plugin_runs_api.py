@@ -2254,3 +2254,92 @@ async def test_plugin_runs_cursor_pages_skips_unreadable_and_keeps_constant_quer
 
     print(f"plugin_runs_statements: 1_run={count_1}, 30_runs={count_30}")
     assert count_30 == count_1, f"1 run={count_1}, 30 runs={count_30}"
+
+
+async def test_plugin_runs_and_conversations_cursor_breaks_tied_timestamps_by_id(
+    client, session, users
+) -> None:
+    """Rows sharing one created_at across a page boundary return in strict descending
+    (created_at, id) order with no gaps or duplicates."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    tied = datetime(2026, 11, 21, 9, 0, tzinfo=UTC)
+    group = await _custom_run_group(session, OWNER)
+    digest = "sha256:" + "b" * 64
+    run_ids = sorted([uuid4(), uuid4(), uuid4()])
+    session.add_all(
+        [
+            Analysis(
+                analysis_id=run_id,
+                target_kind=AnalysisTarget.RUN_GROUP,
+                group_id=group.group_id,
+                producer="alert-triage@0.2.0",
+                agent="codex",
+                model="openai/gpt-6",
+                status=AnalysisStatus.READY,
+                submitted_by=ADMIN,
+                manifest_digest=digest,
+                file_count=1,
+                unpacked_bytes=10,
+                created_at=tied,
+            )
+            for run_id in run_ids
+        ]
+    )
+    conv_ids = sorted([uuid4(), uuid4(), uuid4()])
+    session.add_all(
+        [
+            TaskQaSession(
+                session_id=conv_id,
+                owner_id=OWNER,
+                plugin="benchmark-builder",
+                plugin_version="0.1.0",
+                model="openai/gpt-6",
+                created_at=tied,
+            )
+            for conv_id in conv_ids
+        ]
+    )
+    await session.commit()
+
+    page1 = await client.get(
+        "/settings/plugins/alert-triage/runs?limit=2", headers=as_user(ADMIN)
+    )
+    assert page1.status_code == 200, page1.text
+    rows1 = page1.json()
+    assert [row["analysis_id"] for row in rows1] == [
+        str(run_ids[2]),
+        str(run_ids[1]),
+    ]
+    cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
+    page2 = await client.get(
+        f"/settings/plugins/alert-triage/runs?limit=2&cursor={cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert page2.status_code == 200, page2.text
+    rows2 = page2.json()
+    assert [row["analysis_id"] for row in rows2] == [str(run_ids[0])]
+    combined_runs = [row["analysis_id"] for row in rows1 + rows2]
+    assert combined_runs == [str(run_ids[2]), str(run_ids[1]), str(run_ids[0])]
+
+    c1 = await client.get(
+        "/settings/plugins/benchmark-builder/conversations?limit=2",
+        headers=as_user(ADMIN),
+    )
+    assert c1.status_code == 200, c1.text
+    c_rows1 = c1.json()
+    assert [row["session_id"] for row in c_rows1] == [
+        str(conv_ids[2]),
+        str(conv_ids[1]),
+    ]
+    c_cursor = f"{c_rows1[-1]['created_at']}|{c_rows1[-1]['session_id']}"
+    c2 = await client.get(
+        f"/settings/plugins/benchmark-builder/conversations?limit=2&cursor={c_cursor}",
+        headers=as_user(ADMIN),
+    )
+    assert c2.status_code == 200, c2.text
+    c_rows2 = c2.json()
+    assert [row["session_id"] for row in c_rows2] == [str(conv_ids[0])]
+    combined_convs = [row["session_id"] for row in c_rows1 + c_rows2]
+    assert combined_convs == [str(conv_ids[2]), str(conv_ids[1]), str(conv_ids[0])]
