@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -21,7 +22,8 @@ from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Session
 from test_dataset_pipelines_api import _finish_run, _started_run
 from test_dataset_sparse_publication import _version
 from test_harbor_dataset_license_update import _revise_manifest
@@ -39,14 +41,9 @@ from ge_api.services.dataset_pipelines import (
     PipelineCancellationDispatchFailed,
     request_cancel,
 )
-from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
-from ge_api.services.harbor_dataset_publish import (
-    PostgresDatasetPublisher,
-    ResolvedComponent,
-    UploadedDataset,
-)
+from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
 from ge_core.ports.identity import Role
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 race_database = concurrency.race_database
 
@@ -65,16 +62,18 @@ class ParkingPublisher(PostgresDatasetPublisher):
         super().__init__(**kwargs)  # type: ignore[arg-type]
         self.parked = parked
         self.release = release
+        self.lock_window_ms: float | None = None
 
-    async def _publish_locked(
-        self,
-        session,
-        validated: ValidatedDatasetImport,
-        uploaded: UploadedDataset,
-        resolved: tuple[ResolvedComponent, ...],
-    ) -> None:
-        """Pause publication until the competing run update is observed."""
-        await super()._publish_locked(session, validated, uploaded, resolved)
+    async def _require_run_unfinished(self, session: AsyncSession) -> None:
+        """Pause immediately after the final locking read and measure to commit."""
+        await super()._require_run_unfinished(session)
+        locked_at = time.perf_counter()
+
+        def committed(_session: Session) -> None:
+            """Record the elapsed row-lock window after the transaction commits."""
+            self.lock_window_ms = (time.perf_counter() - locked_at) * 1000
+
+        event.listen(session.sync_session, "after_commit", committed, once=True)
         self.parked.set()
         await self.release.wait()
 
@@ -109,7 +108,7 @@ async def _versions(tmp_path: Path):
 async def test_finished_run_cannot_publish_older_content_or_block_a_later_attempt(
     session, users, tmp_path: Path
 ) -> None:
-    """Reject stale bytes, preserve latest, then admit them on a live run."""
+    """Reject stale bytes and keep the newer version latest."""
     old, new = await _versions(tmp_path)
     old_run = await _started_run(session, users["admin"])
     await _finish_run(session, old_run.run_id, status="cancelled", stage="complete")
@@ -145,12 +144,28 @@ async def test_finished_run_cannot_publish_older_content_or_block_a_later_attemp
     assert latest is not None and latest.digest == new_task.bundle_digest
     assert stale is None
 
-    await _finish_run(session, new_run.run_id, status="succeeded", stage="complete")
+
+async def test_refused_attempt_does_not_block_a_later_live_run_of_the_same_manifest(
+    session, users, tmp_path: Path
+) -> None:
+    """A refusal receipt for a finished run does not prevent a live retry."""
+    old, _ = await _versions(tmp_path)
+    finished_run = await _started_run(session, users["admin"])
+    await _finish_run(
+        session, finished_run.run_id, status="cancelled", stage="complete"
+    )
+
+    refused = await _publisher(
+        session, users["admin"], run_id=finished_run.run_id
+    ).publish(old)
+    assert refused.status == "refused"
+    assert [item.code for item in refused.diagnostics] == ["publication_run_finished"]
+
     retry_run = await _started_run(session, users["admin"])
-    accepted_retry = await _publisher(
+    accepted = await _publisher(
         session, users["admin"], run_id=retry_run.run_id
     ).publish(old)
-    assert accepted_retry.status == "accepted"
+    assert accepted.status == "accepted"
 
 
 async def test_live_run_can_publish(session, users, tmp_path: Path) -> None:
@@ -174,7 +189,7 @@ async def test_missing_run_refuses_publication(session, users, tmp_path: Path) -
 
 
 async def test_finished_run_refuses_a_license_only_update(
-    session, users, canonical_import
+    session, users, canonical_import, monkeypatch
 ) -> None:
     """Keep a finished run from committing a license metadata change."""
     storage = valid_storage()
@@ -190,11 +205,21 @@ async def test_finished_run_refuses_a_license_only_update(
         },
     )
     run = await _started_run(session, users["admin"])
-    await _finish_run(session, run.run_id, status="cancelled", stage="complete")
+    publisher = _publisher(session, users["admin"], run_id=run.run_id, storage=storage)
+    precheck = await publisher.precheck(relicensed)
+    assert precheck.metadata_updated
+    real_put_bytes = storage.put_bytes
 
-    report = await _publisher(
-        session, users["admin"], run_id=run.run_id, storage=storage
-    ).publish(relicensed)
+    async def finish_during_manifest_upload(
+        data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        """Finish the run after precheck but before the license transaction."""
+        await _finish_run(session, run.run_id, status="cancelled", stage="complete")
+        return await real_put_bytes(data, content_type=content_type)
+
+    monkeypatch.setattr(storage, "put_bytes", finish_during_manifest_upload)
+
+    report = await publisher.publish(relicensed)
 
     assert report.status == "refused"
     assert [item.code for item in report.diagnostics] == ["publication_run_finished"]
@@ -314,6 +339,8 @@ async def test_finishing_update_waits_for_the_publication_commit(
                 await publication
                 await finish
                 await finishing.commit()
+            assert publisher.lock_window_ms is not None
+            print(f"publication run-row lock window: {publisher.lock_window_ms:.2f} ms")
     finally:
         release.set()
         if publication is not None:

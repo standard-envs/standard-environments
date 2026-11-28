@@ -943,18 +943,25 @@ class PostgresDatasetPublisher:
         #: like a publication refusal, so the shape cannot answer it.
         self.publish_reached = False
 
+    async def _check_run_unfinished(self, session: AsyncSession) -> None:
+        """Fail fast on an absent or finished run without taking the commit fence."""
+        await self._read_run_unfinished(session, lock=False)
+
     async def _require_run_unfinished(self, session: AsyncSession) -> None:
-        """Lock the run row through commit and refuse when it has finished."""
+        """Take the row lock as the final statement before commit."""
+        await self._read_run_unfinished(session, lock=True)
+
+    async def _read_run_unfinished(self, session: AsyncSession, *, lock: bool) -> None:
+        """Refuse an absent or finished run, optionally taking its read lock."""
         if self._run_id is None:
             return
-        result = await session.execute(
-            sa.select(
-                DatasetPipelineRun.run_id,
-                DatasetPipelineRun.finished_at,
-            )
-            .where(DatasetPipelineRun.run_id == self._run_id)
-            .with_for_update(read=True)
-        )
+        statement = sa.select(
+            DatasetPipelineRun.run_id,
+            DatasetPipelineRun.finished_at,
+        ).where(DatasetPipelineRun.run_id == self._run_id)
+        if lock:
+            statement = statement.with_for_update(read=True)
+        result = await session.execute(statement)
         run = result.one_or_none()
         if run is None or run.finished_at is not None:
             raise PublicationRefused("publication_run_finished", kind="run")
@@ -984,6 +991,7 @@ class PostgresDatasetPublisher:
                 ) from exc
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+            await self._check_run_unfinished(session)
             await _lock_publication_identities(session, validated)
             return await _classify_locked(session, validated, self._storage)
 
@@ -1363,7 +1371,6 @@ class PostgresDatasetPublisher:
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
-            await self._require_run_unfinished(session)
             final = await _classify_locked(session, validated, self._storage)
             if final.duplicate:
                 dataset_id = final.dataset_id
@@ -1395,6 +1402,8 @@ class PostgresDatasetPublisher:
                 private_app_total=final.private_app_total,
             )
             _record_attempt(session, report, dataset_id, self._principal.user_id)
+            await session.flush()
+            await self._require_run_unfinished(session)
         return report
 
     def _report(
@@ -1509,7 +1518,6 @@ class PostgresDatasetPublisher:
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
-                await self._require_run_unfinished(session)
                 final = await _classify_locked(session, validated, self._storage)
                 diagnostic = None
                 if final.duplicate:
@@ -1546,6 +1554,8 @@ class PostgresDatasetPublisher:
                     private_app_total=final.private_app_total,
                 )
                 _record_attempt(session, report, dataset_id, self._principal.user_id)
+                await session.flush()
+                await self._require_run_unfinished(session)
             return report
         except asyncio.CancelledError:
             raise

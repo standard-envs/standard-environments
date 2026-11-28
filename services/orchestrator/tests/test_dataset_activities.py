@@ -882,48 +882,6 @@ async def test_mark_failed_persists_the_error_detail() -> None:
     assert updates[0]["error_detail"] == "d"
 
 
-async def test_mark_failed_is_a_noop_for_a_finished_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A refused publication cannot replace a run's existing terminal result."""
-    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
-    statements: list[object] = []
-
-    class FinishedRunSession:
-        """Return a no-op update and report that the run is finished."""
-
-        async def execute(self, statement: object):
-            """Record the guarded update and report zero affected rows."""
-            statements.append(statement)
-            return SimpleNamespace(rowcount=0)
-
-        async def scalar(self, statement: object) -> bool:
-            """Record the follow-up read and report the finished timestamp."""
-            statements.append(statement)
-            return True
-
-    @asynccontextmanager
-    async def finished_run_scope(settings):
-        """Yield the fake session used by the activity."""
-        del settings
-        yield FinishedRunSession()
-
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.session_scope", finished_run_scope
-    )
-
-    await activities.mark_failed(
-        DatasetFailureInput(
-            run_id=str(uuid4()),
-            definition_id=str(uuid4()),
-            error_code="publication_refused",
-            error_detail="publication_run_finished",
-        )
-    )
-
-    assert len(statements) == 2
-
-
 async def test_catalog_sync_loads_the_catalog_under_the_settings_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

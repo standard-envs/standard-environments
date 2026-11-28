@@ -205,11 +205,16 @@ async def test_a_failure_marked_after_success_leaves_the_run_succeeded(
         DatasetFailureInput(
             run_id=str(run_id),
             definition_id=str(uuid4()),
-            error_code="pipeline_run_finished",
+            error_code="publication_refused",
+            error_detail="publication_run_finished",
         )
     )
 
-    assert (stored()["status"], stored()["error_code"]) == ("succeeded", None)
+    assert (
+        stored()["status"],
+        stored()["error_code"],
+        stored()["error_detail"],
+    ) == ("succeeded", None, None)
 
 
 async def test_a_retried_cleanup_is_a_no_op(run_table) -> None:
