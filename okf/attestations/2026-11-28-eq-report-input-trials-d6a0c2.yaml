@@ -5,3 +5,10 @@
   status: unknown
   method: "Dependency-only: Named only because run-outcome-classification.md changed. Searched the note for analysis_input_trials, record_input_trials, recorded input, shared_analysis, analysis_facts, trial_readable_to, older revision and report private/hidden/reader wording: no matches. The note was not re-read."
   details: "Report read check over the trials each group, round or jobs report recorded reading (report-input-trials)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/report-input-trials"
+  at: "2026-11-28T18:07:12.580637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/strategy/ge-analyze-implementation.md changed (deleting a report now closes its follow-ups to their launcher and admins). Searched the note for follow-up, previous_analysis, public_inputs, analysis_deletion and report/analysis deletion wording: one hit, line 1343, about PR 2149's job ends, unrelated. The note was not re-read."
+  details: "Deleting a report sets public_inputs false on its follow-ups (report-input-trials thread 1)."
