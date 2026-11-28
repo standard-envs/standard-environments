@@ -3802,7 +3802,7 @@ either way: read from its stored row, or recalculated because that row was missi
 older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
 built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`). It decides who
 reads a report published over the group, which a private input hides and a purge alone does
-not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28). The Runs list reads
+not; the group branch of `shared_analysis` uses it (2026-11-28). The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
@@ -4827,9 +4827,6 @@ an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` strea
 folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
 and returns 404 until the run has kept a file. Each is admin-only, returns 404 for an upload
 or a path that leaves the folder, and reads the CAS bucket with the API's own account.
-Each also checks the run's report with `analysis_facts`, for every target kind: a run whose report the admin may not read (another user's owner-only run, or
-one that read a trial the admin cannot open) is left out of the list, and its files and
-archive return 404, because they hold what the report read.
 A conversational plugin has no runs, so the same panel lists its conversations instead
 (`GET /settings/plugins/{name}/conversations`, admin-only, accepting the same optional
 `cursor=<created_at>|<session_id>` pagination with `Load more`), each with the traces its checkpoints kept.

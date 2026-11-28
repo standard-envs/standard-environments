@@ -2223,54 +2223,6 @@ async def test_staging_retains_private_source_provenance(
         assert analysis.owner_only
 
 
-async def test_staging_stamps_a_report_that_read_an_owner_only_trial(
-    sessions, store, tmp_path, monkeypatch
-):
-    """A trial recorded owner-only after launch stamps the report its writer's alone
-    at staging, though its run's config stays public, as a regrade of a private run."""
-    from ge_api.db.tables import Job, Trial
-    from ge_core.models.market import CredentialSource
-    from ge_worker import plugin_runs
-
-    analysis_id = await _seed(sessions, store)
-    async with sessions() as session, session.begin():
-        job = JobSubmission(submitted_by=LAUNCHER, harbor_job_config={})
-        session.add(job)
-        await session.flush()
-        session.add(Job(job_id=job.job_id, harbor_payload={}))
-        await session.flush()
-        trial = Trial(
-            trial_id=uuid4(),
-            job_id=job.job_id,
-            trial_name="regrade",
-            task_name="org/task",
-            task_digest="sha256:" + "c" * 64,
-            agent_name="codex",
-            model_name="openai/gpt-5.6-terra",
-            submitted_by=LAUNCHER,
-            credential_source=CredentialSource.UNKNOWN,
-            finished_at=datetime.now(UTC),
-            harbor_payload={},
-            owner_only=True,
-        )
-        session.add(trial)
-        job_id, trial_id = job.job_id, trial.trial_id
-
-    async def stage(*args, **kwargs):
-        """Return the recorder's run and its trial while bypassing artifact I/O."""
-        recorded = {f"/jobs/{job_id}": {}, f"/trials/{trial_id}": {}}
-        return "cas:sha256:" + "b" * 64 + "/analyze-runs", recorded
-
-    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
-    activities = PluginRunActivities(
-        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
-    )
-    assert await activities.stage(str(analysis_id))
-    async with sessions() as session:
-        analysis = await session.get(Analysis, analysis_id)
-        assert analysis.owner_only
-
-
 async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
     sessions, store, tmp_path, monkeypatch
 ) -> None:

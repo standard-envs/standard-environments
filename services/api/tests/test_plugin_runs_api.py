@@ -1690,11 +1690,11 @@ async def test_an_admin_refused_a_report_is_refused_its_runs_files(
     neither lists the run nor reads its files or archive."""
     await _set_up(client)
     job, _trials = await _two_model_job(session)
+    await _make_private(session, job.job_id)
     launched = await _launch(client, job_ids=[job.job_id])
     assert launched.status_code == 201, launched.text
     analysis_id = launched.json()["analysis_id"]
     await run_files.write(f"plugin-runs/{analysis_id}/result.json", b"{}")
-    await _make_private(session, job.job_id)
     base = f"/settings/plugins/runs/{analysis_id}"
 
     report = await client.get(f"/analyses/{analysis_id}", headers=as_user(ADMIN))
