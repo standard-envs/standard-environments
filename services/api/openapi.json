@@ -42382,6 +42382,7 @@
     },
     "/dataset-pipelines/{definition_id}/runs": {
       "post": {
+        "description": "Start a run of the definition (202); 403 without owner-key spend, 404 unknown,\n409 when blocked or a run is unfinished (naming it), 503 when dispatch fails.",
         "operationId": "createDatasetPipelineRun",
         "parameters": [
           {
