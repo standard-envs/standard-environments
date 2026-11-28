@@ -4173,6 +4173,16 @@ async def test_the_self_hosted_catalog_emits_derived_efforts(
     assert (await qwen_entry()).efforts == ("low", "medium", "high", "xhigh")
 
 
+async def test_held_aliases_are_read_for_more_names_than_a_driver_binds(
+    session,
+) -> None:
+    """No undated cap (Code rule 12): an endpoint listing 20,000 models still refreshes;
+    asyncpg refuses more than 32,767 bound arguments, so the names go as one array."""
+    from ge_api.services.endpoints import _aliases_held
+
+    assert await _aliases_held(session, {f"sh-held-{n}" for n in range(20000)}) == set()
+
+
 async def test_seventeen_stated_effort_levels_are_saved_whole(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:

@@ -19,6 +19,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import SecretStr
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
@@ -465,12 +466,14 @@ async def _aliases_held(session: AsyncSession, names: set[str]) -> set[str]:
     """Names an unreleased job route still reaches; its key is scoped to them."""
     if not names:
         return set()
+    # One array parameter, not one per name: asyncpg binds at most 32,767 arguments.
+    named = sa.any_(sa.literal(sorted(names), type_=ARRAY(sa.Text())))
     rows = await session.execute(
         sa.select(JobGatewayRoute.entry_model, JobGatewayRoute.judge_model).where(
             JobGatewayRoute.released_at.is_(None),
             sa.or_(
-                JobGatewayRoute.entry_model.in_(names),
-                JobGatewayRoute.judge_model.in_(names),
+                JobGatewayRoute.entry_model == named,
+                JobGatewayRoute.judge_model == named,
             ),
         )
     )
