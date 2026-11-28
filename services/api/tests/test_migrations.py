@@ -267,11 +267,15 @@ def test_statement_statistics_migration_without_loaded_library(
 
     try:
         with engine.connect() as connection:
-            setting = connection.scalar(
-                sa.text("SELECT current_setting('pg_stat_statements.track', true)")
+            loaded = connection.scalar(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_settings "
+                    "WHERE name = 'pg_stat_statements.max' "
+                    "AND context = 'postmaster')"
+                )
             )
-        if setting is not None:
-            pytest.skip("this test exercises a server without the library setting")
+        if loaded:
+            pytest.skip("this test exercises a server without the loaded library")
         command.downgrade(config, "a42c9d3b761e")
         assert state() == (False, False, "a42c9d3b761e")
         with engine.begin() as connection:
@@ -288,34 +292,28 @@ def test_statement_statistics_migration_without_loaded_library(
             engine.dispose()
 
 
-def test_statement_statistics_gate_uses_library_setting(
+def test_statement_statistics_gate_ignores_placeholder_setting(
     migrated_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A visible library setting reaches the extension install under local ge."""
+    """Placeholder GUCs without a preloaded library skip extension installation."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     try:
         with engine.connect() as connection:
-            if (
-                connection.scalar(
-                    sa.text("SELECT current_setting('pg_stat_statements.track', true)")
+            if connection.scalar(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_settings "
+                    "WHERE name = 'pg_stat_statements.max' "
+                    "AND context = 'postmaster')"
                 )
-                is not None
             ):
-                pytest.skip("this test requires the library setting to be absent")
-            if (
-                connection.scalar(
-                    sa.text(
-                        "SELECT setting FROM pg_settings "
-                        "WHERE name = 'shared_preload_libraries'"
-                    )
-                )
-                is not None
-            ):
-                pytest.skip("this test requires the preload setting to be hidden")
+                pytest.skip("this test requires pg_stat_statements not preloaded")
         command.downgrade(config, "8a4841b9ac79")
         with monkeypatch.context() as environment:
-            environment.setenv("PGOPTIONS", "-c pg_stat_statements.track=top")
+            environment.setenv(
+                "PGOPTIONS",
+                "-c pg_stat_statements.track=top -c pg_stat_statements.max=5000",
+            )
             probe = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
             try:
                 with probe.connect() as connection:
@@ -330,14 +328,22 @@ def test_statement_statistics_gate_uses_library_setting(
                     )
             finally:
                 probe.dispose()
-            with pytest.raises(
-                sa.exc.DBAPIError, match="permission denied to create extension"
-            ):
-                command.upgrade(config, "a42c9d3b761e")
+            command.upgrade(config, "a42c9d3b761e")
         with engine.connect() as connection:
-            assert connection.scalar(
-                sa.text("SELECT version_num FROM alembic_version")
-            ) == ("8a4841b9ac79")
+            row = connection.execute(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_extension "
+                    "WHERE extname = 'pg_stat_statements'), "
+                    "EXISTS (SELECT 1 FROM pg_namespace "
+                    "WHERE nspname = 'query_stats'), "
+                    "(SELECT version_num FROM alembic_version)"
+                )
+            ).one()
+            assert (bool(row[0]), bool(row[1]), str(row[2])) == (
+                False,
+                False,
+                "a42c9d3b761e",
+            )
     finally:
         try:
             command.upgrade(config, "head")

@@ -26,7 +26,11 @@ def upgrade() -> None:
                     RAISE NOTICE 'pg_stat_statements already exists in schema %',
                         installed_schema;
                 END IF;
-            ELSIF current_setting('pg_stat_statements.track', true) IS NOT NULL THEN
+            ELSIF EXISTS (
+                SELECT 1 FROM pg_settings
+                WHERE name = 'pg_stat_statements.max'
+                  AND context = 'postmaster'
+            ) THEN
                 CREATE SCHEMA IF NOT EXISTS query_stats;
                 CREATE EXTENSION IF NOT EXISTS pg_stat_statements
                     WITH SCHEMA query_stats;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -20,6 +21,7 @@ from alembic.config import Config
 
 ROOT = Path(__file__).resolve().parents[3]
 RESTORE = ROOT / "infra" / "db-dumps" / "restore.sh"
+GRANT_DB_DUMP = ROOT / "infra" / "control-plane" / "scripts" / "grant_db_dump.sql"
 
 # psql and pg_restore as restore.sh calls them: each logs its arguments.
 FAKE = """#!/bin/sh
@@ -57,13 +59,76 @@ def test_a_dump_restores_into_a_new_ge_test_database(
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "183b1c2d3e4f"
     calls = (tmp_path / "calls").read_text().splitlines()
-    assert any("create database ge_test_drill" in call for call in calls)
-    assert any(
-        call.startswith(
+    untrusted_idx = next(
+        i for i, call in enumerate(calls) if "pg_available_extension_versions" in call
+    )
+    list_idx = next(i for i, call in enumerate(calls) if "pg_restore --list " in call)
+    create_idx = next(
+        i for i, call in enumerate(calls) if "create database ge_test_drill" in call
+    )
+    restore_idx = next(
+        i
+        for i, call in enumerate(calls)
+        if call.startswith(
             "pg_restore --dbname=postgresql://ge:ge@localhost:5432/ge_test_drill "
         )
-        for call in calls
     )
+    head_idx = next(i for i, call in enumerate(calls) if "alembic_version" in call)
+    assert untrusted_idx < list_idx < create_idx < restore_idx < head_idx
+    untrusted_sql = "\n".join(calls[untrusted_idx:list_idx])
+    assert "v.superuser" in untrusted_sql
+    assert "NOT v.trusted" in untrusted_sql
+
+
+def test_restore_pins_archive_across_symlink_rotation(tmp_path: Path) -> None:
+    """Rotating the current symlink between --list and restore keeps the same dump."""
+    gen1 = tmp_path / "gen1"
+    gen2 = tmp_path / "gen2"
+    gen1.mkdir()
+    gen2.mkdir()
+    (gen1 / "ge.dump").write_text("GEN1-ARCHIVE")
+    (gen2 / "ge.dump").write_text("GEN2-ARCHIVE")
+    current = tmp_path / "current"
+    current.symlink_to(gen1)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_psql = f"""#!/bin/sh
+case "$*" in
+  *"create database"*)
+    ln -s "{gen2}" "{tmp_path / "current.new"}"
+    python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \\
+      "{tmp_path / "current.new"}" "{current}"
+    rm -rf "{gen1}"
+    ;;
+  *alembic_version*)
+    echo 183b1c2d3e4f
+    ;;
+esac
+"""
+    fake_restore = """#!/bin/sh
+for last; do :; done
+case "$*" in
+  *"--list"*) printf 'list:%s\\n' "$(cat "$last")" >>"$ARCHIVE_LOG" ;;
+  *) printf 'restore:%s\\n' "$(cat "$last")" >>"$ARCHIVE_LOG" ;;
+esac
+"""
+    (bin_dir / "psql").write_text(fake_psql)
+    (bin_dir / "psql").chmod(0o755)
+    (bin_dir / "pg_restore").write_text(fake_restore)
+    (bin_dir / "pg_restore").chmod(0o755)
+
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "ARCHIVE_LOG": str(tmp_path / "archives"),
+    }
+    done = _restore(env, str(current / "ge.dump"), "ge_test_rotate")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "archives").read_text().splitlines() == [
+        "list:GEN1-ARCHIVE",
+        "restore:GEN1-ARCHIVE",
+    ]
 
 
 @pytest.mark.parametrize("name", ["ge", "postgres", "ge_test", "ge_test_x; drop"])
@@ -99,8 +164,8 @@ def test_only_a_local_server_is_restored_into(
 
 
 @pytest.fixture
-def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str]]:
-    """Build a real archive in an isolated cluster with an unprivileged restore role."""
+def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str, str]]:
+    """Build a real archive as the restricted dump user on a passworded cluster."""
     tools = ("initdb", "pg_ctl", "pg_dump", "pg_restore", "psql")
     if not all(shutil.which(tool) for tool in tools):
         pytest.skip("needs PostgreSQL server and client tools")
@@ -114,11 +179,24 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str]]:
     stem = f"{base[:35]}_{uuid4().hex[:8]}"
     source = f"{stem}_source"
     dump = tmp_path / "extensions.dump"
+    password = secrets.token_urlsafe(18)
     with tempfile.TemporaryDirectory(prefix="cluster-", dir=cache) as folder:
         root = Path(folder)
         data = root / "data"
+        pwfile = root / "pw"
+        pwfile.write_text(password)
+        pwfile.chmod(0o600)
         subprocess.run(
-            ["initdb", "-D", str(data), "-U", "postgres", "-A", "trust"],
+            [
+                "initdb",
+                "-D",
+                str(data),
+                "-U",
+                "postgres",
+                "-A",
+                "scram-sha-256",
+                f"--pwfile={pwfile}",
+            ],
             check=True,
             capture_output=True,
         )
@@ -139,7 +217,7 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str]]:
             capture_output=True,
         )
         try:
-            admin = f"postgresql://postgres@127.0.0.1:{port}"
+            admin = f"postgresql://postgres:{password}@127.0.0.1:{port}"
             subprocess.run(
                 [
                     "psql",
@@ -147,7 +225,9 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str]]:
                     "-v",
                     "ON_ERROR_STOP=1",
                     "-c",
-                    "CREATE ROLE ge LOGIN CREATEDB NOSUPERUSER",
+                    f"CREATE ROLE ge LOGIN CREATEDB NOSUPERUSER PASSWORD '{password}'",
+                    "-c",
+                    f"CREATE ROLE ge_dump LOGIN NOSUPERUSER PASSWORD '{password}'",
                     "-c",
                     f'CREATE DATABASE "{source}" OWNER ge',
                 ],
@@ -161,26 +241,59 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str]]:
                     "-v",
                     "ON_ERROR_STOP=1",
                     "-c",
-                    "CREATE SCHEMA query_stats; "
-                    "CREATE EXTENSION pg_stat_statements WITH SCHEMA query_stats; "
-                    "COMMENT ON EXTENSION pg_stat_statements IS 'statistics'; "
-                    "CREATE EXTENSION pg_trgm; "
+                    "CREATE SCHEMA query_stats AUTHORIZATION ge",
+                    "-c",
+                    "CREATE EXTENSION pg_stat_statements WITH SCHEMA query_stats",
+                    "-c",
+                    "COMMENT ON EXTENSION pg_stat_statements IS 'statistics'",
+                    "-c",
+                    "CREATE EXTENSION pg_trgm",
+                    "-c",
                     "CREATE TABLE sample (value text); "
+                    "ALTER TABLE sample OWNER TO ge; "
                     "INSERT INTO sample VALUES ('example'); "
                     "CREATE INDEX sample_trgm ON sample "
                     "USING gin (value gin_trgm_ops); "
                     "CREATE TABLE alembic_version (version_num text); "
+                    "ALTER TABLE alembic_version OWNER TO ge; "
                     "INSERT INTO alembic_version VALUES ('test_revision')",
                 ],
                 check=True,
                 capture_output=True,
             )
             subprocess.run(
-                ["pg_dump", "--format=custom", f"--file={dump}", f"{admin}/{source}"],
+                [
+                    "psql",
+                    f"{admin}/{source}",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-v",
+                    f"database_name={source}",
+                    "-v",
+                    "dump_user=ge_dump",
+                    "-v",
+                    "migrator_user=ge",
+                    "-f",
+                    str(GRANT_DB_DUMP),
+                ],
                 check=True,
                 capture_output=True,
             )
-            yield dump, port, stem
+            dump_url = f"postgresql://ge_dump:{password}@127.0.0.1:{port}/{source}"
+            subprocess.run(
+                [
+                    "pg_dump",
+                    "--format=custom",
+                    "--no-owner",
+                    "--no-acl",
+                    "--no-publications",
+                    f"--file={dump}",
+                    dump_url,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            yield dump, port, stem, password
         finally:
             subprocess.run(
                 ["pg_ctl", "-D", str(data), "-w", "stop", "-m", "fast"],
@@ -191,18 +304,19 @@ def extension_archive(tmp_path: Path) -> Iterator[tuple[Path, int, str]]:
 
 @pytest.mark.parametrize("user,has_statistics", [("ge", False), ("postgres", True)])
 def test_restore_preserves_usable_extensions(
-    extension_archive: tuple[Path, int, str], user: str, has_statistics: bool
+    extension_archive: tuple[Path, int, str, str], user: str, has_statistics: bool
 ) -> None:
     """Keep trusted extensions and skip untrusted ones only for a non-superuser."""
-    dump, port, stem = extension_archive
+    dump, port, stem, password = extension_archive
     listing = subprocess.run(
         ["pg_restore", "--list", str(dump)], capture_output=True, text=True, check=True
     ).stdout
+    assert " SCHEMA - query_stats " in listing
     assert " EXTENSION - pg_stat_statements " in listing
     assert " COMMENT - EXTENSION pg_stat_statements " in listing
     assert " EXTENSION - pg_trgm " in listing
     name = f"{stem}_{user}"
-    server = f"postgresql://{user}@127.0.0.1:{port}"
+    server = f"postgresql://{user}:{password}@127.0.0.1:{port}"
     env = {**os.environ, "GE_DB_DUMP_RESTORE_SERVER": server}
     result = _restore(env, str(dump), name)
     assert result.returncode == 0, result.stderr
@@ -229,12 +343,12 @@ def test_restore_preserves_usable_extensions(
 
 
 def test_statement_statistics_install_and_downgrade(
-    extension_archive: tuple[Path, int, str],
+    extension_archive: tuple[Path, int, str, str],
 ) -> None:
-    """A loaded library installs into its schema and is removed on downgrade."""
-    _, port, stem = extension_archive
+    """A loaded library installs into its schema and preserves unrelated objects."""
+    _, port, stem, password = extension_archive
     name = f"{stem}_migration"
-    server = f"postgresql://postgres@127.0.0.1:{port}"
+    server = f"postgresql://postgres:{password}@127.0.0.1:{port}"
     subprocess.run(
         [
             "psql",
@@ -247,20 +361,23 @@ def test_statement_statistics_install_and_downgrade(
         check=True,
         capture_output=True,
     )
-    url = f"postgresql+psycopg://postgres@127.0.0.1:{port}/{name}"
+    url = f"postgresql+psycopg://postgres:{password}@127.0.0.1:{port}/{name}"
+    ge_url = f"postgresql+psycopg://ge:{password}@127.0.0.1:{port}/{name}"
     api = ROOT / "services/api"
     config = Config(str(api / "alembic.ini"))
     config.set_main_option("script_location", str(api / "migrations"))
     config.set_main_option("sqlalchemy.url", url)
     config.cmd_opts = Namespace(x=[f"url={url}"])
     engine = sa.create_engine(url)
+    ge_engine = sa.create_engine(ge_url)
     try:
-        with engine.connect() as connection:
-            assert (
-                connection.scalar(
-                    sa.text("SELECT current_setting('pg_stat_statements.track', true)")
+        with ge_engine.connect() as connection:
+            assert connection.scalar(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_settings "
+                    "WHERE name = 'pg_stat_statements.max' "
+                    "AND context = 'postmaster')"
                 )
-                == "top"
             )
         command.upgrade(config, "a42c9d3b761e")
         with engine.connect() as connection:
@@ -274,11 +391,21 @@ def test_statement_statistics_install_and_downgrade(
                 )
                 == "query_stats"
             )
-        error = None
-        try:
+        with engine.begin() as connection:
+            connection.execute(sa.text("CREATE TABLE query_stats.keep_me (id integer)"))
+        with pytest.raises(sa.exc.DBAPIError, match="cannot drop schema query_stats"):
             command.downgrade(config, "8a4841b9ac79")
-        except sa.exc.DBAPIError as exc:
-            error = exc
+        with engine.connect() as connection:
+            assert connection.scalar(
+                sa.text("SELECT to_regclass('query_stats.keep_me')")
+            )
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == "a42c9d3b761e"
+            )
+        with engine.begin() as connection:
+            connection.execute(sa.text("DROP TABLE query_stats.keep_me"))
+        command.downgrade(config, "8a4841b9ac79")
         with engine.connect() as connection:
             assert (
                 connection.scalar(
@@ -298,7 +425,6 @@ def test_statement_statistics_install_and_downgrade(
                 )
                 is False
             )
-        if error is not None:
-            raise error
     finally:
+        ge_engine.dispose()
         engine.dispose()

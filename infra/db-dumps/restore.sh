@@ -20,14 +20,17 @@ fi
 mkdir -p "${HOME}/.cache/ge-db-restore"
 work="$(mktemp -d "${HOME}/.cache/ge-db-restore/toc.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
-# The archive installs the destination's default version, whose trust controls CREATE.
+# Pin one archive so a backup rotation swapping `current` cannot split TOC and data.
+archive="${work}/archive.dump"
+ln -L "${dump}" "${archive}" 2>/dev/null || cp -L "${dump}" "${archive}"
+# The archive installs the destination's default version; superuser/trust control CREATE.
 psql "${server}/postgres" -XAt -v ON_ERROR_STOP=1 -c "
   SELECT v.name FROM pg_available_extension_versions v
   JOIN pg_available_extensions e ON e.name = v.name AND e.default_version = v.version
   JOIN pg_roles r ON r.rolname = current_user
-  WHERE NOT r.rolsuper AND NOT v.trusted
+  WHERE NOT r.rolsuper AND v.superuser AND NOT v.trusted
 " >"${work}/untrusted"
-pg_restore --list "${dump}" >"${work}/all"
+pg_restore --list "${archive}" >"${work}/all"
 awk '
   FILENAME == ARGV[1] { untrusted[$0] = 1; next }
   $4 == "EXTENSION" && $5 == "-" && ($6 in untrusted) { next }
@@ -37,5 +40,5 @@ awk '
 
 psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}"
 pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error \
-  --use-list="${work}/selected" "${dump}"
+  --use-list="${work}/selected" "${archive}"
 psql "${server}/${name}" -Atc 'select version_num from alembic_version'

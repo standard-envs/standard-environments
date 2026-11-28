@@ -1,0 +1,14 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent9/pg-stat-statements"
+  at: "2026-11-28T05:17:19.003397Z"
+  kind: reread
+  status: pass
+  method: "Reread the instance/migration passage against services/api/migrations/versions/20261127_pg_stat_statements.py; the rest of the note was not reread."
+  details: "Record that the migration gates installation on pg_stat_statements.max registered in pg_settings with context = postmaster."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "agent9/pg-stat-statements"
+  at: "2026-11-28T05:17:20.116088Z"
+  kind: reread
+  status: pass
+  method: "Reread the dump and restore passages against infra/db-dumps/restore.sh, infra/db-dumps/dump.sh, infra/control-plane/scripts/grant_db_dump.sql, and packages/ge-core/tests/test_db_dump_restore_script.py; the rest of the note was not reread."
+  details: "Record archive pinning across symlink rotation, v.superuser AND NOT v.trusted filtering, and restricted dump_user end-to-end verification."
