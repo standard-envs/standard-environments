@@ -95,6 +95,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    DatasetPipelineRun,
     DatasetPrivateApp,
     DatasetPrivateAppCredential,
     DatasetPrivateAppTool,
@@ -250,7 +251,9 @@ class PublicationRefused(RuntimeError):
         code: str,
         *,
         status: Literal["refused", "unsupported"] = "refused",
-        kind: Literal["dataset", "task", "app", "storage", "database"] = "dataset",
+        kind: Literal[
+            "dataset", "task", "app", "storage", "database", "run"
+        ] = "dataset",
         detail: str | None = None,
     ) -> None:
         self.code = code
@@ -918,10 +921,12 @@ class PostgresDatasetPublisher:
         taxonomy_report: Mapping[str, object] | None = None,
         taxonomy_report_digest: str | None = None,
         allow_legacy_unclassified: bool = False,
+        run_id: UUID | None = None,
     ) -> None:
         self._principal = principal
         self._storage = storage
         self._session_scope = session_scope
+        self._run_id = run_id
         if (taxonomy_report is None) != (taxonomy_report_digest is None):
             raise ValueError("taxonomy report and digest must be provided together")
         if taxonomy_report is None and not allow_legacy_unclassified:
@@ -937,6 +942,22 @@ class PostgresDatasetPublisher:
         #: importer-stage refusal after the identity is parsed looks exactly
         #: like a publication refusal, so the shape cannot answer it.
         self.publish_reached = False
+
+    async def _require_run_unfinished(self, session: AsyncSession) -> None:
+        """Hold the run row through commit, refusing work after its run finished."""
+        if self._run_id is None:
+            return
+        result = await session.execute(
+            sa.select(
+                DatasetPipelineRun.run_id,
+                DatasetPipelineRun.finished_at,
+            )
+            .where(DatasetPipelineRun.run_id == self._run_id)
+            .with_for_update(read=True)
+        )
+        run = result.one_or_none()
+        if run is None or run.finished_at is not None:
+            raise PublicationRefused("publication_run_finished", kind="run")
 
     async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
         """Classify this import under the publication's own locks, writing nothing.
@@ -1342,6 +1363,7 @@ class PostgresDatasetPublisher:
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
+            await self._require_run_unfinished(session)
             final = await _classify_locked(session, validated, self._storage)
             if final.duplicate:
                 dataset_id = final.dataset_id
@@ -1487,6 +1509,7 @@ class PostgresDatasetPublisher:
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
+                await self._require_run_unfinished(session)
                 final = await _classify_locked(session, validated, self._storage)
                 diagnostic = None
                 if final.duplicate:

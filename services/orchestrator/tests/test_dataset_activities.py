@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -882,6 +882,43 @@ async def test_mark_failed_persists_the_error_detail() -> None:
     assert updates[0]["error_detail"] == "d"
 
 
+async def test_mark_failed_is_a_noop_for_a_finished_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused publication cannot replace a run's existing terminal result."""
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    statements: list[object] = []
+
+    class FinishedRunSession:
+        async def execute(self, statement: object):
+            statements.append(statement)
+            return SimpleNamespace(rowcount=0)
+
+        async def scalar(self, statement: object) -> bool:
+            statements.append(statement)
+            return True
+
+    @asynccontextmanager
+    async def finished_run_scope(settings):
+        del settings
+        yield FinishedRunSession()
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", finished_run_scope
+    )
+
+    await activities.mark_failed(
+        DatasetFailureInput(
+            run_id=str(uuid4()),
+            definition_id=str(uuid4()),
+            error_code="publication_refused",
+            error_detail="publication_run_finished",
+        )
+    )
+
+    assert len(statements) == 2
+
+
 async def test_catalog_sync_loads_the_catalog_under_the_settings_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1607,7 +1644,7 @@ async def test_force_add_curate_then_publish_retains_blocked_report(
         "ge_orchestrator.dataset_activities.read_import_attempts", import_attempts
     )
 
-    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
     await activities.curate(request)
     result = await activities.publish(request)
 
@@ -1702,7 +1739,7 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.read_import_attempts", import_attempts
     )
-    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
     await activities.curate(request)
     context.definition.task_count = 35_855
 
@@ -1779,10 +1816,10 @@ async def test_publish_refusal_names_its_code_and_detail_in_the_failure(
                 0,
                 (
                     ImportDiagnostic(
-                        "manifest_schema_invalid",
+                        "publication_run_finished",
                         "manifest",
                         "manifest",
-                        "dataset import refused: manifest_schema_invalid",
+                        "dataset publication refused: publication_run_finished",
                     ),
                 ),
             )
@@ -1800,14 +1837,20 @@ async def test_publish_refusal_names_its_code_and_detail_in_the_failure(
         "ge_orchestrator.dataset_activities.build_object_storage",
         lambda settings: object(),
     )
+    publisher_arguments: list[dict[str, object]] = []
+
+    def make_publisher(**kwargs: object):
+        publisher_arguments.append(kwargs)
+        return SimpleNamespace(publish_reached=True)
+
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.PostgresDatasetPublisher",
-        lambda **kwargs: SimpleNamespace(publish_reached=True),
+        make_publisher,
     )
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.HarborDatasetImporter", Importer
     )
-    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
     await activities.curate(request)
 
     with pytest.raises(ApplicationError) as caught:
@@ -1815,8 +1858,10 @@ async def test_publish_refusal_names_its_code_and_detail_in_the_failure(
 
     assert caught.value.type == "publication_refused"
     assert caught.value.non_retryable
+    assert publisher_arguments[0]["run_id"] == UUID(request.run_id)
     assert caught.value.message == (
-        "manifest_schema_invalid: dataset import refused: manifest_schema_invalid"
+        "publication_run_finished: dataset publication refused: "
+        "publication_run_finished"
     )
 
 
@@ -3238,7 +3283,7 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
         "ge_orchestrator.dataset_activities.read_import_attempts",
         AsyncMock(return_value=[SimpleNamespace(dataset_id=dataset_id)]),
     )
-    request = _workflow_input(run_id="run-id", definition_id="def-id")
+    request = _workflow_input(run_id=str(uuid4()), definition_id="def-id")
 
     await activities.publish(request)
     await activities.publish(request)
@@ -3361,7 +3406,7 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
         AsyncMock(return_value=[SimpleNamespace(dataset_id=dataset_id)]),
     )
 
-    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
     await getattr(activities, activity_name)(request)
 
     wrapped = importer.call_args.kwargs["publisher"]

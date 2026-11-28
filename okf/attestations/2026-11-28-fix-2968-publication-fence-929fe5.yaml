@@ -1,0 +1,28 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:23:47.769750Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 5 publish row and commit-fence paragraph against harbor_dataset_publish.py (_require_run_unfinished, publish, _publish_license_update), dataset_activities.py (_publish_once, _update), dataset_pipelines.py (request_cancel, _write_cancel_run), and the focused tests; read the Import Module atomic-commit and fail-closed paragraphs against the publisher and cancel path. The rest of each note was not re-read."
+  details: "Run-bound publication holds its run row through commit; finished or missing runs refuse, while the CLI remains run-less and cancel waits are bounded."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:23:47.769750Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 5 publish row and commit-fence paragraph against harbor_dataset_publish.py (_require_run_unfinished, publish, _publish_license_update), dataset_activities.py (_publish_once, _update), dataset_pipelines.py (request_cancel, _write_cancel_run), and the focused tests; read the Import Module atomic-commit and fail-closed paragraphs against the publisher and cancel path. The rest of each note was not re-read."
+  details: "Run-bound publication holds its run row through commit; finished or missing runs refuse, while the CLI remains run-less and cancel waits are bounded."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:26:51.498068Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for dataset publish, DatasetPublishWorkflow, publication refusal, run-row and cancel behavior; the linked dataset-loading note alone records the relational commit fence. The referenced Temporal workflow scheduling and activity contracts do not change; the rest of this note was not re-read."
+  details: "Dataset-loading documents the publication fence; no Temporal scheduling or workflow contract changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:26:52.631713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Execution and evidence integrity sparse-publication paragraph and searched for dataset_pipeline_runs, run_id, publisher and cancellation; the paragraph\u2019s object verification claims are unchanged. The run-bound commit fence changes relational ordering, not the sparse-object verification model; the rest of this note was not re-read."
+  details: "Dataset publication now holds its run row through commit; sparse-object verification claims are unchanged."

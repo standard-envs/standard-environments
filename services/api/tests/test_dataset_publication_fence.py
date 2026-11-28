@@ -1,0 +1,339 @@
+"""A run may commit a publication only while its pipeline row is unfinished."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+import test_z_harbor_dataset_concurrency as concurrency
+from harbor_dataset_test_support import (
+    admin_principal,
+    committed_session_scope,
+    session_scope_for,
+    valid_storage,
+    validated_import,
+    write_unique_fixture,
+)
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from sqlalchemy import event
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_dataset_pipelines_api import _finish_run, _started_run
+from test_dataset_sparse_publication import _version
+from test_harbor_dataset_license_update import _revise_manifest
+
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    DatasetPipelineDefinition,
+    DatasetPipelineRun,
+    User,
+)
+from ge_api.db.tables import (
+    Task as TaskRow,
+)
+from ge_api.services.dataset_pipelines import (
+    PipelineCancellationDispatchFailed,
+    request_cancel,
+)
+from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    ResolvedComponent,
+    UploadedDataset,
+)
+from ge_core.ports.identity import Role
+from ge_core.ports.storage import ObjectStorage
+
+race_database = concurrency.race_database
+
+
+class ParkingPublisher(PostgresDatasetPublisher):
+    """Hold the final transaction after all publication writes have been flushed."""
+
+    def __init__(
+        self,
+        *,
+        parked: asyncio.Event,
+        release: asyncio.Event,
+        **kwargs: object,
+    ) -> None:
+        """Keep the publish transaction open after its relational writes."""
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self.parked = parked
+        self.release = release
+
+    async def _publish_locked(
+        self,
+        session,
+        validated: ValidatedDatasetImport,
+        uploaded: UploadedDataset,
+        resolved: tuple[ResolvedComponent, ...],
+    ) -> None:
+        """Pause publication until the competing run update is observed."""
+        await super()._publish_locked(session, validated, uploaded, resolved)
+        self.parked.set()
+        await self.release.wait()
+
+
+def _publisher(
+    session,
+    user_id: str,
+    *,
+    run_id: UUID | None = None,
+    storage: ObjectStorage | None = None,
+) -> PostgresDatasetPublisher:
+    """Construct a publisher for one principal and optional pipeline run."""
+    return PostgresDatasetPublisher(
+        principal=admin_principal(user_id),
+        storage=storage or valid_storage(),
+        session_scope=session_scope_for(session),
+        allow_legacy_unclassified=True,
+        **({} if run_id is None else {"run_id": run_id}),
+    )
+
+
+async def _versions(tmp_path: Path):
+    """Create validated old and new versions with distinct task bytes."""
+    old_fixture, _ = _version(tmp_path / "old", "1.0.0")
+    new_fixture, _ = _version(tmp_path / "new", "1.0.1", change_bytes=True)
+    return (
+        await validated_import(old_fixture, tmp_path / "keep-old"),
+        await validated_import(new_fixture, tmp_path / "keep-new"),
+    )
+
+
+async def test_finished_run_cannot_publish_older_content_or_block_a_later_attempt(
+    session, users, tmp_path: Path
+) -> None:
+    """Reject stale bytes, preserve latest, then admit them on a live run."""
+    old, new = await _versions(tmp_path)
+    old_run = await _started_run(session, users["admin"])
+    await _finish_run(session, old_run.run_id, status="cancelled", stage="complete")
+
+    new_run = await _started_run(session, users["admin"])
+    accepted_new = await _publisher(
+        session, users["admin"], run_id=new_run.run_id
+    ).publish(new)
+    assert accepted_new.status == "accepted"
+
+    refused_old = await _publisher(
+        session, users["admin"], run_id=old_run.run_id
+    ).publish(old)
+    assert refused_old.status == "refused"
+    assert [item.code for item in refused_old.diagnostics] == [
+        "publication_run_finished"
+    ]
+
+    old_task = old.tasks[0].record
+    new_task = new.tasks[0].record
+    latest = await session.scalar(
+        sa.select(TaskRow)
+        .where(
+            TaskRow.org == new_task.harbor_name.split("/", 1)[0],
+            TaskRow.name == new_task.harbor_name.split("/", 1)[1],
+        )
+        .order_by(TaskRow.version.desc())
+        .limit(1)
+    )
+    stale = await session.scalar(
+        sa.select(TaskRow).where(TaskRow.digest == old_task.bundle_digest)
+    )
+    assert latest is not None and latest.digest == new_task.bundle_digest
+    assert stale is None
+
+    await _finish_run(session, new_run.run_id, status="succeeded", stage="complete")
+    retry_run = await _started_run(session, users["admin"])
+    accepted_retry = await _publisher(
+        session, users["admin"], run_id=retry_run.run_id
+    ).publish(old)
+    assert accepted_retry.status == "accepted"
+
+
+async def test_live_run_can_publish(session, users, tmp_path: Path) -> None:
+    """Allow a run whose row remains unfinished to publish."""
+    old, _ = await _versions(tmp_path)
+    run = await _started_run(session, users["admin"])
+
+    report = await _publisher(session, users["admin"], run_id=run.run_id).publish(old)
+
+    assert report.status == "accepted"
+
+
+async def test_missing_run_refuses_publication(session, users, tmp_path: Path) -> None:
+    """Fail closed when the publisher's run row is absent."""
+    old, _ = await _versions(tmp_path)
+
+    report = await _publisher(session, users["admin"], run_id=uuid4()).publish(old)
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["publication_run_finished"]
+
+
+async def test_finished_run_refuses_a_license_only_update(
+    session, users, canonical_import
+) -> None:
+    """Keep a finished run from committing a license metadata change."""
+    storage = valid_storage()
+    first = await _publisher(session, users["admin"], storage=storage).publish(
+        canonical_import
+    )
+    assert first.status == "accepted"
+    relicensed = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": "MIT",
+            "license_source": "urn:ge:t95:license",
+        },
+    )
+    run = await _started_run(session, users["admin"])
+    await _finish_run(session, run.run_id, status="cancelled", stage="complete")
+
+    report = await _publisher(
+        session, users["admin"], run_id=run.run_id, storage=storage
+    ).publish(relicensed)
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["publication_run_finished"]
+    publication = await session.scalar(sa.select(CanonicalDatasetPublication))
+    assert publication is not None
+    assert publication.license_expression == "UNKNOWN"
+
+
+async def test_runless_cli_publish_remains_unfenced(
+    session, users, tmp_path: Path
+) -> None:
+    """Preserve the run-less publisher used by the CLI."""
+    old, _ = await _versions(tmp_path)
+
+    report = await _publisher(session, users["admin"]).publish(old)
+
+    assert report.status == "accepted"
+
+
+async def test_finishing_update_waits_for_the_publication_commit(
+    race_database: str, tmp_path: Path
+) -> None:
+    """Prove a finishing update waits while the publication holds FOR SHARE."""
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    parked = asyncio.Event()
+    release = asyncio.Event()
+    update_sent = asyncio.Event()
+    user_id = f"t95-fence-{uuid4().hex[:10]}"
+    run_id = uuid4()
+    definition_id = uuid4()
+    fixture = write_unique_fixture(tmp_path / "race", uuid4().hex[:10])
+    old = await validated_import(fixture, tmp_path / "keep-race")
+
+    async with async_sessionmaker(engine, expire_on_commit=False)() as seed:
+        seed.add(User(user_id=user_id, role=Role.ADMIN, display_name="T95 test"))
+        await seed.flush()
+        seed.add(
+            DatasetPipelineDefinition(
+                definition_id=definition_id,
+                catalog_dataset_id=f"t95/{uuid4().hex}",
+                dataset_root="t95",
+                tasks_path="t95/tasks",
+                manifest_path="t95/tasks/dataset.toml",
+                task_index_path="t95/task-index.json",
+                source_id="t95/source",
+                source_revision="a" * 40,
+                family="t95",
+                readiness="runnable",
+                task_count=1,
+                adapter_name="t95",
+                adapter_version="1",
+                mapping_digest="sha256:" + "b" * 64,
+                catalog_digest="sha256:" + "c" * 64,
+                blocked_reasons=[],
+            )
+        )
+        await seed.flush()
+        seed.add(
+            DatasetPipelineRun(
+                run_id=run_id,
+                definition_id=definition_id,
+                requested_by=user_id,
+                status="running",
+                stage="publish",
+                conversion_identity="sha256:" + "d" * 64,
+                started_at=sa.func.now(),
+            )
+        )
+        await seed.commit()
+
+    def note_update(_connection, _cursor, statement, _parameters, _context, _many):
+        """Signal when the competing run update reaches the database."""
+        if "UPDATE dataset_pipeline_runs" in statement:
+            update_sent.set()
+
+    event.listen(engine.sync_engine, "before_cursor_execute", note_update)
+    try:
+        publisher = ParkingPublisher(
+            parked=parked,
+            release=release,
+            principal=admin_principal(user_id),
+            storage=valid_storage(),
+            session_scope=committed_session_scope(engine),
+            allow_legacy_unclassified=True,
+            run_id=run_id,
+        )
+        publication = asyncio.create_task(publisher.publish(old))
+        async with asyncio.timeout(60):
+            await parked.wait()
+            async with async_sessionmaker(
+                engine, expire_on_commit=False
+            )() as finishing:
+                finish = asyncio.create_task(
+                    finishing.execute(
+                        sa.update(DatasetPipelineRun)
+                        .where(DatasetPipelineRun.run_id == run_id)
+                        .values(
+                            status="cancelled",
+                            stage="complete",
+                            finished_at=sa.func.now(),
+                        )
+                    )
+                )
+                await update_sent.wait()
+                assert not finish.done()
+                release.set()
+                await publication
+                await finish
+                await finishing.commit()
+    finally:
+        release.set()
+        event.remove(engine.sync_engine, "before_cursor_execute", note_update)
+        await engine.dispose()
+
+
+async def test_cancel_lock_timeout_returns_existing_cancel_error(
+    session, users, monkeypatch
+) -> None:
+    """Map the existing PostgreSQL lock timeout to the cancel route error."""
+    from test_dataset_pipelines_api import _started_run
+
+    run = await _started_run(session, users["admin"])
+    real_execute = session.execute
+    statements: list[str] = []
+
+    class LockTimeout(Exception):
+        sqlstate = "55P03"
+
+    async def timeout_on_run_update(statement, *args, **kwargs):
+        """Raise PostgreSQL's lock-timeout code for a run update."""
+        rendered = str(statement)
+        statements.append(rendered)
+        if rendered.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS"):
+            raise DBAPIError(rendered, args, LockTimeout(), False)
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", timeout_on_run_update)
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, object(), run_id=run.run_id)  # type: ignore[arg-type]
+
+    assert "SET LOCAL lock_timeout = '30s'" in statements
