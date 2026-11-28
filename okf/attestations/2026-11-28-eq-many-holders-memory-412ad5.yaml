@@ -12,3 +12,9 @@
   status: pass
   method: "Re-read the marks paragraph at 152-234 after the first-push review: it now says one statement per builder in its key order, sizes the union against it with the 2026-11-28 measurements, and no longer credits bind parameters for the saving, against CountedBy._read_change and _answered; no other section was read"
   details: "the whole paragraph now describes one statement per builder, so no sentence still claims one select with one arm per builder or a shared jobs bind"
+- note: "okf/architectures/campaigns.md"
+  by: "deepseek/eq-many-holders-memory"
+  at: "2026-11-28T10:20:56.926711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for builder, CountedBy, arm, union and bind limit; it names no board mark read, so only the note it depends on changed and this one was not read"
