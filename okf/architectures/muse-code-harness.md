@@ -13,6 +13,10 @@ timestamp: "2026-11-28T20:24:30Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-core/src/ge_core/models/credential.py"
+  - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
+  - "services/api/src/ge_api/services/model_catalogs.py"
+  - "services/api/src/ge_api/services/jobs.py"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
   - "packages/ge-core/src/ge_core/models/model_shapes.py"
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"

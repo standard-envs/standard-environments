@@ -1,21 +1,28 @@
 - note: "okf/architectures/harbor-harness-matrix.md"
   by: "claude/muse-followup"
-  at: "2026-11-28T20:25:15.322409Z"
+  at: "2026-11-28T21:29:55.789437Z"
   kind: reread
   status: pass
-  method: "Diffed lines 910-958 of the HEAD version (the Muse Code section body) against the new note's body: identical. Read the replacement paragraph against the muse row in model_providers.py (meta/ prefix, credential provider meta, kinds oauth_subscription and api_key). The rest of the note was not re-read."
-  details: "Muse Code section moved verbatim to okf/architectures/muse-code-harness.md (2026-11-28); the matrix keeps a four-line summary and a link, and lists the new note under related. No behavior or fact changed. 1008 lines before, 962 after."
+  method: "Diffed lines 910-958 of the HEAD version (the Muse Code section body) against the new note's body: identical. Read the replacement paragraph against the muse row in model_providers.py (id muse, harbor_model_prefix meta, credential_provider META, kinds oauth_subscription and api_key). The rest of the note was not re-read."
+  details: "Muse Code section moved verbatim to okf/architectures/muse-code-harness.md (2026-11-28); the matrix keeps a short summary and a link, and lists the new note under related. No fact changed."
 - note: "okf/architectures/muse-code-harness.md"
   by: "claude/muse-followup"
-  at: "2026-11-28T20:25:16.477792Z"
+  at: "2026-11-28T21:29:56.925428Z"
   kind: reread
   status: pass
-  method: "New note: its body is the matrix's Muse Code section text, moved verbatim; checked with diff of lines 910-958 of HEAD:okf/architectures/harbor-harness-matrix.md against the body below the H1, no differences. Sources exist at the listed paths; their content was not re-read."
-  details: "Moved verbatim from harbor-harness-matrix.md (2026-11-28); the text, including its 2026-11-28 live-list facts, is unchanged."
+  method: "Body diffed against the matrix's HEAD section: identical. Searched the code for every identifier and path the note names (muse row, _credential_kinds, credential.py env names, MuseModelsCatalog and x-client-id, _muse_picker_shows, MUSE_CODE_EFFORT_VALUES, _listed_for_admission, credential_scope, reviewed_hosts.py hosts, the fixture name); all exist where the note says, and SHAPE_ADMITTED is gone. Behavior statements (what each function does with a credential) were not re-traced; the 2026-11-28 live-models PR attested them."
+  details: "Muse Code text moved verbatim from harbor-harness-matrix.md (2026-11-28); sources widened to the catalog, credential and admission files it describes."
 - note: "okf/architectures/oidc-byok-vaulting.md"
   by: "claude/muse-followup"
-  at: "2026-11-28T20:25:17.665937Z"
+  at: "2026-11-28T21:29:57.993687Z"
   kind: reread
   status: pass
-  method: "Read the Meta credential passage's closing link; it now targets muse-code-harness.md, where the credential_unusable sentence lives. The rest of the note was not re-read."
+  method: "Read the Meta credential passage's identifiers against credential.py (AGENT_CREDENTIAL_FILES, SIGN_IN_EXPIRY, reject_wrong_muse_login exist) and its closing link, which now targets muse-code-harness.md, where the credential_unusable sentence lives. The rest of the note was not re-read."
   details: "One link retargeted from the harness matrix to the new Muse Code note; no text changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/muse-followup"
+  at: "2026-11-28T21:31:05.358672Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for source_refs, source refs, settings-credentials and okf/ links; it names no source_refs list and no note this change touches. The rest of the note was not re-read."
+  details: "settings-credentials.json's source_refs gains okf/architectures/muse-code-harness.md; no text in the note changes."
