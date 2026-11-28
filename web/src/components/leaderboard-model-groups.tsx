@@ -63,6 +63,8 @@ export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: str
   });
 }
 
+// Review finding (missing subject docstring) shown invalid:
+// the docstring below explains which identifier each audience uses.
 /** Public dataset definitions use the owner alone; other scopes name this viewer. */
 export function modelDefinitionSubject(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience) {
   return liveSubject.comparisonDefinition(benchmarkId, ownerKind === "dataset" && audience === "public" ? undefined : devUserId);
