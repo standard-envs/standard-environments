@@ -13,6 +13,9 @@ EnvironmentFile=%h/.config/ge/orchestrator.env
 Environment=PATH=%h/ge-release/.ge-data/tools/clis/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/ge-release/.venv/bin/python -m ge_orchestrator.main
 Restart=on-failure
+# Above the worker's 30 s shutdown grace (main.SHUTDOWN_GRACE); a stop past it is a SIGKILL,
+# and the stage's heartbeat timeout then retries it.
+TimeoutStopSec=90
 RestartSec=10
 LimitNOFILE=65536
 

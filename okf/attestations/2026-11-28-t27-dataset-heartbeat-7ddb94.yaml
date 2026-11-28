@@ -1,0 +1,73 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:49.074365Z"
+  kind: reread
+  status: pass
+  method: "Dataset stage heartbeat (T27): wrote the 'A stalled stage' paragraph and the curate row's new code, and read both, with the Stage 5 table, against dataset_workflow.py (_activity, _HEARTBEAT_TIMEOUT, PULSED_ACTIVITIES), dataset_activities.py (_pulsed, _envelope_state, _sweep_earlier_attempts, _curate_atomically, curate), main.py (SHUTDOWN_GRACE) and the six new tests. The rest of the note was not re-read."
+  details: "Five long stages heartbeat with a 10-minute timeout; curate stages per attempt, lands by one rename, retries a landed race as curation_envelope_landed, sweeps earlier staging."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:50.179931Z"
+  kind: reread
+  status: pass
+  method: "Dataset stage heartbeat (T27): read the rewritten heartbeat paragraph against ge_api/activity_heartbeat.py, ge_worker/activity_heartbeat.py (re-export), dataset_workflow.py, main.py and test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run; added the ge_api source path. The rest of the note was not re-read."
+  details: "heartbeating() lives in ge_api and serves dataset stages too; dataset worker grace and WorkerShutdown retry."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:51.249734Z"
+  kind: reread
+  status: pass
+  method: "Dataset stage heartbeat (T27): read the shared-utility sentence against ge_api/activity_heartbeat.py, ge_worker/activity_heartbeat.py and test_no_per_item_timers.py. The rest of the note was not re-read."
+  details: "The heartbeat utility's home is ge_api; ge_worker re-exports it."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:52.386836Z"
+  kind: reread
+  status: pass
+  method: "Dataset stage heartbeat (T27): read the TimeoutStopSec sentence against infra/beast/ge-dataset-orchestrator.service, main.py SHUTDOWN_GRACE and systemctl --user show on beast (live unit TimeoutStopUSec=1min 30s, copy from 2026-10-30). The rest of the runbook was not re-read."
+  details: "The dataset unit's TimeoutStopSec=90 sits above the worker's 30 s shutdown grace."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:53.622745Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dataset stage heartbeat (T27) changes activity heartbeat timeouts, curate staging names, the dataset worker's shutdown grace and where heartbeating() lives; no stored rows, schema, access check, model route or user-visible result changes. Searched these notes for heartbeat, start-to-close, graceful, WorkerShutdown, curating, activity_heartbeat and dataset_curate: one hit, the taxonomy backfill CLI's lock heartbeat in dataset-taxonomy-publication.md, which this diff leaves alone. No note body was re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:53.622745Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dataset stage heartbeat (T27) changes activity heartbeat timeouts, curate staging names, the dataset worker's shutdown grace and where heartbeating() lives; no stored rows, schema, access check, model route or user-visible result changes. Searched these notes for heartbeat, start-to-close, graceful, WorkerShutdown, curating, activity_heartbeat and dataset_curate: one hit, the taxonomy backfill CLI's lock heartbeat in dataset-taxonomy-publication.md, which this diff leaves alone. No note body was re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:53.622745Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dataset stage heartbeat (T27) changes activity heartbeat timeouts, curate staging names, the dataset worker's shutdown grace and where heartbeating() lives; no stored rows, schema, access check, model route or user-visible result changes. Searched these notes for heartbeat, start-to-close, graceful, WorkerShutdown, curating, activity_heartbeat and dataset_curate: one hit, the taxonomy backfill CLI's lock heartbeat in dataset-taxonomy-publication.md, which this diff leaves alone. No note body was re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:13:53.622745Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dataset stage heartbeat (T27) changes activity heartbeat timeouts, curate staging names, the dataset worker's shutdown grace and where heartbeating() lives; no stored rows, schema, access check, model route or user-visible result changes. Searched these notes for heartbeat, start-to-close, graceful, WorkerShutdown, curating, activity_heartbeat and dataset_curate: one hit, the taxonomy backfill CLI's lock heartbeat in dataset-taxonomy-publication.md, which this diff leaves alone. No note body was re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:31:49.041680Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (T27): rewrote the curate row's codes and the 'A stalled stage' landed-envelope sentences, and read both against dataset_activities.py (_adopt_landed, curate, _envelope_state, _sweep_earlier_attempts, _curate_atomically) and the four changed curate tests. The rest of the note was not re-read."
+  details: "A landed envelope is adopted by digest in the same attempt (no curation_envelope_landed); unnumbered pre-upgrade staging is swept; the symlink clause is gone."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T05:50:00.626625Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 (T27): wrote the finished-run sentence in 'A stalled stage' and read it against dataset_activities.py _update (finished_at guard, pipeline_run_finished), every run writer listed in the T27 round-2 audit, and test_a_late_stage_write_never_moves_a_finished_run. The rest of the note was not re-read."
+  details: "Non-finishing run writes skip finished runs; pipeline_run_finished; mid-run stage order left to a follow-up ticket."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T06:03:47.401018Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (T27): rewrote the finished-run sentence in 'A stalled stage' for the narrowed guard and read it against dataset_activities.py _update (stage/status guard), the writer table in the round-2 audit, test_a_cancel_during_publish_keeps_the_publication_link and test_a_late_stage_write_never_moves_a_finished_run. The rest of the note was not re-read."
+  details: "Only stage/status writes are guarded on finished runs; fact-only writes such as the publication link land as before."

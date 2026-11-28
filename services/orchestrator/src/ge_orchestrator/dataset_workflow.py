@@ -21,6 +21,18 @@ with workflow.unsafe.imports_passed_through():
     from ge_api.services import dataset_queue
 
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
+# The long stages pulse while they run, so a dead worker's stage retries after this
+# instead of at start-to-close (run 711463c3 held a 24 h timeout after a reboot).
+_HEARTBEAT_TIMEOUT = timedelta(minutes=10)
+PULSED_ACTIVITIES = frozenset(
+    {
+        "dataset_prepare",
+        "dataset_curate",
+        "dataset_classify",
+        "dataset_publish",
+        "dataset_replay",
+    }
+)
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
@@ -90,6 +102,7 @@ async def _activity(name: str, request: object, result_type: type):
         name,
         request,
         start_to_close_timeout=_ACTIVITY_TIMEOUT,
+        heartbeat_timeout=_HEARTBEAT_TIMEOUT if name in PULSED_ACTIVITIES else None,
         retry_policy=_RETRY_POLICY,
         result_type=result_type,
     )

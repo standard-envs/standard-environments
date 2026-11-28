@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import sqlalchemy as sa
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from ge_api.activity_heartbeat import heartbeating
 from ge_api.db.session import session_scope
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -119,6 +121,7 @@ from .taxonomy_classification import (
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
+_MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,9 +364,12 @@ def _expected_manifest_digest(
     context: _Context,
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
+    attempt: int = 1,
 ) -> str:
+    """Recurate in the attempt's own staging to learn the digest a landed manifest
+    must have."""
     attempt_root = context.envelope_root.with_name(
-        f".{context.envelope_root.name}.revalidating"
+        f".{context.envelope_root.name}.revalidating.{attempt}"
     )
     _prepare_attempt_root(attempt_root)
     try:
@@ -380,24 +386,61 @@ def _expected_manifest_digest(
             shutil.rmtree(attempt_root)
 
 
+class _EnvelopeLanded(Exception):
+    """Another attempt of this run renamed its envelope into place first."""
+
+
+def _envelope_state(final_root: Path) -> Literal["landed", "partial", "absent"]:
+    """Read the root before its manifest, so a rename landing between the two reads
+    shows as landed and never as a partial root."""
+    present = final_root.exists()
+    if (final_root / _MANIFEST_NAME).is_file():
+        return "landed"
+    return "partial" if present else "absent"
+
+
+def _refuse_unless_landed(final_root: Path) -> None:
+    """Raise the outcome for a final path some other writer filled."""
+    if _envelope_state(final_root) == "landed":
+        raise _EnvelopeLanded(final_root.name)
+    raise CurationRefused("incomplete_envelope_requires_operator", final_root.name)
+
+
+def _sweep_earlier_attempts(final_root: Path, attempt: int) -> None:
+    """Remove earlier attempts' staging, numbered or unnumbered from older workers, once
+    the envelope has landed; a zombie writing there fails and cannot replace it."""
+    kinds = ("curating", "revalidating")
+    names = [f".{final_root.name}.{kind}" for kind in kinds]
+    names += [f".{final_root.name}.{k}.{n}" for n in range(1, attempt) for k in kinds]
+    for name in names:
+        path = final_root.with_name(name)
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def _curate_atomically(
     context: _Context,
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
+    attempt: int = 1,
 ) -> CuratedEnvelope:
-    """Build outside the final path so a retry never adopts partial output."""
+    """Build in the attempt's own staging, so a timed-out attempt still writing never
+    shares a directory with its retry; the atomic rename picks one envelope."""
     final_root = context.envelope_root
-    attempt_root = final_root.with_name(f".{final_root.name}.curating")
+    attempt_root = final_root.with_name(f".{final_root.name}.curating.{attempt}")
     _prepare_attempt_root(attempt_root)
     try:
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
-        if final_root.exists() or final_root.is_symlink():
-            raise CurationRefused(
-                "incomplete_envelope_requires_operator", final_root.name
-            )
-        os.rename(attempt_root, final_root)
+        if _envelope_state(final_root) != "absent":
+            _refuse_unless_landed(final_root)
+        try:
+            os.rename(attempt_root, final_root)
+        except OSError:
+            if _envelope_state(final_root) != "absent":
+                _refuse_unless_landed(final_root)
+            raise
     except BaseException:
         end_pass("stopped")
         if (
@@ -448,6 +491,21 @@ def _task_total(manifest: Path) -> int:
             non_retryable=True,
         )
     return len(tasks)
+
+
+def _pulsed[**P, R](
+    body: Callable[P, Awaitable[R]],
+) -> Callable[P, Awaitable[R]]:
+    """Run a long stage inside the shared heartbeat, so a dead worker's attempt is
+    retried on the workflow's heartbeat timeout instead of its start-to-close."""
+
+    @functools.wraps(body)
+    async def pulsed(*args: P.args, **kwargs: P.kwargs) -> R:
+        """Run the stage body with the pulse beating."""
+        async with heartbeating():
+            return await body(*args, **kwargs)
+
+    return pulsed
 
 
 class DatasetActivities:
@@ -567,6 +625,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
+        """Write the run's projection; a stage or status write that does not finish the
+        run leaves a finished run as it is and fails with `pipeline_run_finished`."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -576,18 +636,23 @@ class DatasetActivities:
                 ),
                 else_=desired_status,
             )
+        this_run = DatasetPipelineRun.run_id == UUID(run_id)
+        statement = sa.update(DatasetPipelineRun).where(this_run)
+        moves_run = not values.keys().isdisjoint({"stage", "status"})
+        guarded = moves_run and "finished_at" not in values
+        if guarded:
+            # A finished run keeps its stage and status: a late attempt cannot move them
+            # back. Facts alone, such as the publication link, land as they always did.
+            statement = statement.where(DatasetPipelineRun.finished_at.is_(None))
         async with session_scope(self._settings) as session:
-            result = await session.execute(
-                sa.update(DatasetPipelineRun)
-                .where(DatasetPipelineRun.run_id == UUID(run_id))
-                .values(**values)
-            )
+            result = await session.execute(statement.values(**values))
             if getattr(result, "rowcount", None) != 1:
-                raise ApplicationError(
-                    "pipeline_run_missing",
-                    type="pipeline_run_missing",
-                    non_retryable=True,
-                )
+                code = "pipeline_run_missing"
+                if guarded and await session.scalar(
+                    sa.select(DatasetPipelineRun.run_id).where(this_run)
+                ):
+                    code = "pipeline_run_finished"
+                raise ApplicationError(code, type=code, non_retryable=True)
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
         admission_definition = _admission_contract(context.definition)
@@ -705,6 +770,7 @@ class DatasetActivities:
             raise ApplicationError(code, type=code, non_retryable=True)
 
     @activity.defn(name="dataset_prepare")
+    @_pulsed
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
         # The one full-mode validation for this run (254-F), persisted below;
@@ -745,54 +811,69 @@ class DatasetActivities:
         await self._update(request.run_id, stage="convert")
         return context.definition.task_count
 
+    async def _adopt_landed(
+        self,
+        request: DatasetWorkflowInput,
+        context: _Context,
+        admission_report: AdmissionReport,
+        attempt: int,
+    ) -> CurationResult:
+        """Accept an envelope already in place once its manifest matches the digest a
+        fresh curation of the pinned source yields."""
+        manifest_path = context.envelope_root / _MANIFEST_NAME
+        await self._require_retained_report(context, admission_report)
+        try:
+            expected_digest = await asyncio.to_thread(
+                _expected_manifest_digest,
+                context,
+                admission_report,
+                ImportLimits.from_settings(self._settings),
+                attempt,
+            )
+        except CurationRefused as exc:
+            raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
+        raw = await asyncio.to_thread(manifest_path.read_bytes)
+        try:
+            document = json.loads(raw)
+            tasks = document["tasks"]
+            failures = document["conversion_failures"]
+            if not isinstance(tasks, list) or not isinstance(failures, list):
+                raise TypeError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApplicationError(
+                "incomplete_envelope_requires_operator",
+                type="incomplete_envelope_requires_operator",
+                non_retryable=True,
+            ) from exc
+        manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+        if manifest_digest != expected_digest:
+            code = "admission_receipt:digest_mismatch"
+            raise ApplicationError(code, type=code, non_retryable=True)
+        await asyncio.to_thread(_sweep_earlier_attempts, context.envelope_root, attempt)
+        await self._update(
+            request.run_id,
+            stage="curate",
+            manifest_digest=manifest_digest,
+            task_total=len(tasks),
+            failure_total=len(failures),
+        )
+        return CurationResult(
+            manifest_digest=manifest_digest,
+            task_total=len(tasks),
+            failure_total=len(failures),
+        )
+
     @activity.defn(name="dataset_curate")
+    @_pulsed
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
+        attempt = activity.info().attempt if activity.in_activity() else 1
         admission_report = await self._load_admission_report(context, request.run_id)
-        manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
-        if manifest_path.is_file():
-            await self._require_retained_report(context, admission_report)
-            try:
-                expected_digest = await asyncio.to_thread(
-                    _expected_manifest_digest,
-                    context,
-                    admission_report,
-                    ImportLimits.from_settings(self._settings),
-                )
-            except CurationRefused as exc:
-                raise ApplicationError(
-                    exc.code, type=exc.code, non_retryable=True
-                ) from exc
-            raw = await asyncio.to_thread(manifest_path.read_bytes)
-            try:
-                document = json.loads(raw)
-                tasks = document["tasks"]
-                failures = document["conversion_failures"]
-                if not isinstance(tasks, list) or not isinstance(failures, list):
-                    raise TypeError
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ApplicationError(
-                    "incomplete_envelope_requires_operator",
-                    type="incomplete_envelope_requires_operator",
-                    non_retryable=True,
-                ) from exc
-            manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
-            if manifest_digest != expected_digest:
-                code = "admission_receipt:digest_mismatch"
-                raise ApplicationError(code, type=code, non_retryable=True)
-            await self._update(
-                request.run_id,
-                stage="curate",
-                manifest_digest=manifest_digest,
-                task_total=len(tasks),
-                failure_total=len(failures),
-            )
-            return CurationResult(
-                manifest_digest=manifest_digest,
-                task_total=len(tasks),
-                failure_total=len(failures),
-            )
-        if context.envelope_root.exists():
+        # Off the loop: a stat on the envelope disk can stall while the pulse must beat.
+        state = await asyncio.to_thread(_envelope_state, context.envelope_root)
+        if state == "landed":
+            return await self._adopt_landed(request, context, admission_report, attempt)
+        if state == "partial":
             raise ApplicationError(
                 "incomplete_envelope_requires_operator",
                 type="incomplete_envelope_requires_operator",
@@ -804,9 +885,14 @@ class DatasetActivities:
                 context,
                 admission_report,
                 ImportLimits.from_settings(self._settings),
+                attempt,
             )
+        except _EnvelopeLanded:
+            # Validated here, not on a retry: this may be the last attempt.
+            return await self._adopt_landed(request, context, admission_report, attempt)
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
+        await asyncio.to_thread(_sweep_earlier_attempts, context.envelope_root, attempt)
         metrics = envelope.metrics
         failures = len(envelope.manifest.conversion_failures)
         await self._update(
@@ -827,6 +913,7 @@ class DatasetActivities:
         )
 
     @activity.defn(name="dataset_classify")
+    @_pulsed
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
         context = await self._context(request)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
@@ -1120,6 +1207,7 @@ class DatasetActivities:
         return PublishResult(status=publication_status, dataset_id=str(dataset_id))
 
     @activity.defn(name="dataset_publish")
+    @_pulsed
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
@@ -1172,6 +1260,7 @@ class DatasetActivities:
         await self._update(request.run_id, stage="verify")
 
     @activity.defn(name="dataset_replay")
+    @_pulsed
     async def replay(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
         replay = await self._publish_once(context, request.run_id)

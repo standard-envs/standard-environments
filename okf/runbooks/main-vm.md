@@ -909,7 +909,10 @@ systemctl --user daemon-reload && systemctl --user enable --now ge-dataset-orche
 ```
 
 The unit sets `LimitNOFILE=65536`, because the default soft limit of 1,024 stopped a
-955-task publish mid-upload. `release.sh` restarts this installed copy but never refreshes
+955-task publish mid-upload. It sets `TimeoutStopSec=90`, above the worker's 30 s shutdown
+grace: a stage still running at the grace's end fails as a retryable `WorkerShutdown` and
+runs again on the next worker, and one past the stop timeout is killed and retried after its
+10-minute heartbeat timeout. `release.sh` restarts this installed copy but never refreshes
 it, so a change to the unit takes the same `install` and `daemon-reload` by hand.
 
 Only one orchestrator may point at the hosted namespace, because the dataset queue is

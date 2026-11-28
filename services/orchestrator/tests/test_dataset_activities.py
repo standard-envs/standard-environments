@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import hashlib
 import json
 import logging
 import os
 import subprocess
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 
 from ge_api.services.dataset_admission import (
     AdmissionFinding,
@@ -42,12 +46,15 @@ from ge_orchestrator.dataset_activities import (
     _curation_relative_license_evidence,
     _expected_manifest_digest,
     _pinned_definition,
+    _pulsed,
     _task_total,
 )
 from ge_orchestrator.dataset_workflow import (
+    PULSED_ACTIVITIES,
     DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
+    PublishResult,
 )
 
 #: The refusal message is the first finding's detail, which the app now shows.
@@ -2334,7 +2341,9 @@ async def test_curate_cleans_up_an_interrupted_report_write(
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     final_root = tmp_path / "envelopes" / "run-id"
-    attempt_root = final_root.with_name(".run-id.curating")
+    attempt_root = final_root.with_name(
+        ".run-id.curating.1"
+    )  # attempt 1: outside an activity
     context = SimpleNamespace(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
@@ -2852,3 +2861,388 @@ async def test_context_refuses_a_dev_requester_when_identities_are_real(
 
     assert caught.value.type == "dataset_requester_not_owner"
     assert caught.value.non_retryable is True
+
+
+class _StageEntered(Exception):
+    """Stops a stage once it has shown it runs inside a pulse."""
+
+
+def _live_pulses() -> list[asyncio.Task[object]]:
+    """Pulse loops still running on this event loop."""
+    return [
+        task
+        for task in asyncio.all_tasks()
+        if getattr(task.get_coro(), "__qualname__", "") == "heartbeating.<locals>.beat"
+    ]
+
+
+def _pulsing_env(
+    beats: list[tuple[object, ...]], enough: asyncio.Event
+) -> ActivityEnvironment:
+    """An activity that pulses about every millisecond, keeping each pulse's details
+    and setting `enough` at the third."""
+    env = ActivityEnvironment()
+    env.info = replace(
+        env.info,
+        heartbeat_timeout=timedelta(milliseconds=4),
+        heartbeat_details=("saved",),
+    )
+
+    def record(*details: object) -> None:
+        """Keep the pulse's details."""
+        beats.append(details)
+        if len(beats) >= 3:
+            enough.set()
+
+    env.on_heartbeat = record
+    return env
+
+
+async def _run_until_it_returns(
+    env: ActivityEnvironment, step: Callable[..., Awaitable[object]], *args: object
+) -> asyncio.Task[object]:
+    """Run `step` and hand back its finished task. Nothing cancels it from outside: a
+    run still going 5 s on fails the test, so only the pulse's own exit can end it."""
+    run = asyncio.ensure_future(env.run(step, *args))
+    done, _ = await asyncio.wait({run}, timeout=5)
+    if not done:
+        run.cancel()
+        pytest.fail("the stage did not return by itself once its body ended")
+    return run
+
+
+async def test_each_long_stage_pulses_until_it_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The five stages given a heartbeat timeout repeat the last try's details on every
+    pulse while they run and stop pulsing when they raise; no other stage pulses."""
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path
+        )
+    )
+    pulsed = {
+        f"dataset_{stage.__name__}"
+        for stage in activities.all()
+        if hasattr(stage, "__wrapped__")
+    }
+    assert pulsed == PULSED_ACTIVITIES
+
+    beats: list[tuple[object, ...]] = []
+    enough = asyncio.Event()
+    env = _pulsing_env(beats, enough)
+
+    pulses: list[asyncio.Task[object]] = []
+
+    async def held_step(request: DatasetWorkflowInput):
+        """Hold the stage until its third pulse, keep its pulse task, then stop it."""
+        await enough.wait()
+        pulses.extend(_live_pulses())
+        raise _StageEntered
+
+    monkeypatch.setattr(activities, "_context", held_step)
+    request = _workflow_input(run_id="run-id", definition_id="definition-id")
+    for name in sorted(PULSED_ACTIVITIES):
+        beats.clear()
+        enough.clear()
+        pulses.clear()
+        stage = getattr(activities, name.removeprefix("dataset_"))
+        run = await _run_until_it_returns(env, stage, request)
+        assert isinstance(run.exception(), _StageEntered)
+        assert len(beats) >= 3
+        assert set(beats) == {("saved",)}
+        assert len(pulses) == 1
+        assert pulses[0].cancelled()
+
+
+async def test_a_pulsed_stage_stops_pulsing_when_it_returns() -> None:
+    """A stage that returns ends its pulse with it."""
+    beats: list[tuple[object, ...]] = []
+    enough = asyncio.Event()
+    env = _pulsing_env(beats, enough)
+
+    pulses: list[asyncio.Task[object]] = []
+
+    @_pulsed
+    async def stage() -> str:
+        """Return after the third pulse, keeping its pulse task."""
+        await enough.wait()
+        pulses.extend(_live_pulses())
+        return "done"
+
+    run = await _run_until_it_returns(env, stage)
+    assert run.result() == "done"
+    assert len(beats) >= 3
+    assert len(pulses) == 1
+    assert pulses[0].cancelled()
+
+
+class _OneRunSession:
+    """Applies run updates to one stored row, as the table would under their filter."""
+
+    def __init__(self, row: dict[str, object]) -> None:
+        """Hold the stored row."""
+        self.row = row
+
+    async def execute(self, statement):
+        """Update the row unless the update skips finished runs and this one is."""
+        compiled = statement.compile()
+        if "finished_at IS NULL" in str(compiled) and self.row["finished_at"]:
+            return SimpleNamespace(rowcount=0)
+        self.row.update({k: v for k, v in compiled.params.items() if k in self.row})
+        return SimpleNamespace(rowcount=1)
+
+    async def scalar(self, statement):
+        """The stored run exists."""
+        del statement
+        return self.row["run_id"]
+
+
+async def test_a_late_stage_write_never_moves_a_finished_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once cleanup finishes a run, a stage write a late attempt sends fails
+    non-retryably and the run keeps its complete stage and succeeded status."""
+    run_id = uuid4()
+    row: dict[str, object] = {
+        "run_id": run_id,
+        "stage": "replay",
+        "status": "running",
+        "finished_at": None,
+    }
+
+    @asynccontextmanager
+    async def one_run_session(settings):
+        """Yield a session over the one stored run."""
+        del settings
+        yield _OneRunSession(row)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", one_run_session
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+    await activities.cleanup(request)
+    assert (row["stage"], row["status"]) == ("complete", "succeeded")
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._update(str(run_id), stage="curate", task_total=1)
+
+    assert caught.value.type == "pipeline_run_finished"
+    assert caught.value.non_retryable
+    assert (row["stage"], row["status"]) == ("complete", "succeeded")
+
+
+async def test_a_cancel_during_publish_keeps_the_publication_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancel finalized while publish commits leaves the run cancelled and still
+    linked to the publication it made: a write of facts alone is not refused."""
+    run_id = uuid4()
+    dataset_id = uuid4()
+    row: dict[str, object] = {
+        "run_id": run_id,
+        "stage": "classify",
+        "status": "running",
+        "finished_at": None,
+        "publication_dataset_id": None,
+    }
+
+    @asynccontextmanager
+    async def one_run_session(settings):
+        """Yield a session over the one stored run."""
+        del settings
+        yield _OneRunSession(row)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", one_run_session
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+
+    async def context(request: DatasetWorkflowInput) -> SimpleNamespace:
+        """The publish stage's context; publication is stubbed below."""
+        del request
+        return SimpleNamespace()
+
+    async def publish_once(context: object, run: str) -> PublishResult:
+        """Commit the publication after the cancel has finished the run."""
+        del context
+        await activities.mark_cancelled(DatasetCancellationInput(run_id=run))
+        return PublishResult(status="accepted", dataset_id=str(dataset_id))
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_publish_once", publish_once)
+    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+
+    await activities.publish(request)
+
+    assert (row["stage"], row["status"]) == ("complete", "cancelled")
+    assert row["publication_dataset_id"] == dataset_id
+
+
+def _landable_fixture(out_root: Path) -> SimpleNamespace:
+    """The curated fixture with a manifest a landed-envelope check accepts."""
+    envelope = _curated_fixture(out_root)
+    raw = json.dumps({"tasks": [{}], "conversion_failures": []}).encode()
+    (out_root / "harbor-dataset-manifest.v1.json").write_bytes(raw)
+    envelope.manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    return envelope
+
+
+def _curate_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, curate
+) -> tuple[DatasetActivities, SimpleNamespace, AdmissionReport]:
+    """A curate stage over a valid catalog whose curator is *curate*."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        """Serve the fixture context."""
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Drop the run projection write."""
+        del run_id, values
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    return activities, context, report
+
+
+async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Attempt 2 lands while attempt 1's thread still writes: the envelope holds only
+    attempt 2's files, and attempt 1 adopts it after checking its digest."""
+    output_roots: list[Path] = []
+
+    def curate(source_root, out_root, **kwargs):
+        """Attempt 1 lets attempt 2 land mid-write, then writes on."""
+        del source_root, kwargs
+        output = Path(out_root)
+        output_roots.append(output)
+        envelope = _landable_fixture(output)
+        (output / "written-by").write_text(f"attempt-{len(output_roots)}")
+        if len(output_roots) == 1:
+            _curate_atomically(context, report, attempt=2)
+            (output / "late-object").write_bytes(b"after the retry landed")
+        return envelope
+
+    activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
+    final_root = context.envelope_root
+
+    result = await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert result.task_total == 1
+    assert [root.name for root in output_roots] == [
+        ".run-id.curating.1",
+        ".run-id.curating.2",
+        ".run-id.revalidating.1",
+    ]
+    assert final_root.joinpath("written-by").read_text() == "attempt-2"
+    assert not final_root.joinpath("late-object").exists()
+    assert not output_roots[0].exists()
+    assert sorted(path.name for path in final_root.parent.iterdir()) == ["run-id"]
+
+
+async def test_an_envelope_landing_during_the_check_is_adopted_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename landing between curate's root and manifest reads is adopted after its
+    digest check, never refused as a partial root."""
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the landable fixture envelope."""
+        del source_root, kwargs
+        return _landable_fixture(Path(out_root))
+
+    activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
+    manifest = context.envelope_root / "harbor-dataset-manifest.v1.json"
+    real_is_file = Path.is_file
+    landed: list[bool] = []
+
+    def is_file(path: Path) -> bool:
+        """Land the envelope right after the first manifest read."""
+        found = real_is_file(path)
+        if path == manifest and not landed:
+            landed.append(True)
+            _curate_atomically(context, report, attempt=2)
+        return found
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+    result = await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert landed == [True]
+    assert result.task_total == 1
+
+
+async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Staging killed attempts left, numbered or from an older worker, is removed when
+    a later attempt lands."""
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the fixture envelope."""
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
+    parent = context.envelope_root.parent
+    for left in (".run-id.curating", ".run-id.curating.1", ".run-id.revalidating.1"):
+        parent.joinpath(left, "tasks").mkdir(parents=True)
+        parent.joinpath(left, "tasks", "partial-object").write_bytes(b"partial")
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(env.info, attempt=2)
+
+    result = await env.run(
+        activities.curate,
+        _workflow_input(run_id="run-id", definition_id="definition-id"),
+    )
+
+    assert result.task_total == 1
+    assert sorted(path.name for path in parent.iterdir()) == ["run-id"]
+
+
+async def test_an_envelope_root_without_a_manifest_is_refused_before_curating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root some writer left without a manifest needs an operator; nothing curates."""
+    calls: list[Path] = []
+
+    def curate(source_root, out_root, **kwargs):
+        """Record a curation that should not happen."""
+        del source_root, kwargs
+        calls.append(Path(out_root))
+        return _curated_fixture(Path(out_root))
+
+    activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
+    context.envelope_root.joinpath("tasks").mkdir(parents=True)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert caught.value.type == "incomplete_envelope_requires_operator"
+    assert caught.value.non_retryable
+    assert calls == []
