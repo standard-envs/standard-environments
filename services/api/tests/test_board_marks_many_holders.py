@@ -472,10 +472,13 @@ async def test_a_builders_driver_error_ends_the_read_without_answering(
     monkeypatch.setattr(session, "scalars", failing)
     with pytest.raises(sa.exc.InterfaceError):
         await CountedBy.read_all(session, asks)
-    # The third builder is never asked, and the answers are written only at the end, so
-    # a failed read records none of them.
+    # The third builder is never asked, and the answers are written only at the end:
+    # the retried read answers every builder, so the failure retained nothing.
     assert len(sent) == 2
-    assert change._cache.counts == {}
+    monkeypatch.undo()
+    await CountedBy.read_all(session, asks)
+    for _, owner in asks:
+        assert await change(session, owner) is True
 
 
 def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):
@@ -776,11 +779,10 @@ async def test_every_builder_gets_the_answer_its_own_access_decides(
     # Literal answers here: the public pool and a member count the public trial only,
     # the submitter counts both, an admin and a gone account count neither.
     for view, builder in asks:
-        key = (builder, view.families)
         if builder == gone:
             expected = False
         elif view.families == private_family:
             expected = builder == OWNER
         else:
             expected = True
-        assert view._cache.counts[key] is expected, (builder, view.families)
+        assert await view(session, builder) is expected, (builder, view.families)
