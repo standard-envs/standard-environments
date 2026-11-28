@@ -361,8 +361,6 @@ def _normalize(
         )
     models.sort(key=lambda model: model.provider_model_id)
     total = len(models)
-    # A ceiling breach already failed closed above via `_ProviderResponse`'s
-    # bound, so nothing reaches here silently partial (ticket 169).
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
         credential_id=credential.credential_id if credential is not None else None,
