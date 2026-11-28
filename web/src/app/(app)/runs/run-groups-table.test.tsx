@@ -2060,20 +2060,17 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 const LATEST_ID = "5f0c3a1e-0000-4000-8000-0000000000aa";
 const LATEST_BENCHMARK = "8d2e4b10-0000-4000-8000-0000000000bb";
 
-/** Regrade grades a benchmark run's newest member; Library and compared runs keep theirs. */
+/** The row names the newest version only when the retry state says every counted run gets it. */
 it.each([
-  ["a Library dataset", {}, "grades them again without running the agent"],
   [
-    "a compared benchmark",
-    { dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK, comparison_id: "c0ffee00-0000-4000-8000-000000000001" },
-    "grades them again without running the agent",
-  ],
-  [
-    "a custom benchmark",
-    { dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK },
+    "says every run gets it",
+    { regrade_on_newest: true },
+    { comparison_id: "c0ffee00-0000-4000-8000-000000000001" },
     "grades them again on the newest version without running the agent",
   ],
-])("names the version Regrade grades for %s run", async (_kind, group, caption) => {
+  ["says a run does not", { regrade_on_newest: false }, {}, "grades them again without running the agent"],
+  ["carries no word on it", {}, {}, "grades them again without running the agent"],
+])("names the version Regrade grades when the retry state %s", async (_case, state, group, caption) => {
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     /** A JSON response with status 200. */
@@ -2082,11 +2079,11 @@ it.each([
     if (url.endsWith("/retry-state")) {
       return json({
         active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0,
-        recoverable_count: 0, retryable_estimated_usd: "0", regradable_count: 7,
+        recoverable_count: 0, retryable_estimated_usd: "0", regradable_count: 7, ...state,
       });
     }
     if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
-    return Promise.resolve(pageResponse(groupWire(group)));
+    return Promise.resolve(pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK, ...group })));
   }));
   renderTable(undefined, GROUP_ID);
 
