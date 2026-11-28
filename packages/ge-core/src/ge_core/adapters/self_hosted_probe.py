@@ -35,6 +35,9 @@ _MAX_BODY = 2 * 1024 * 1024
 #: Each probe read's bound, and the whole bound of a snapshot read as quick.
 PROBE_TIMEOUT_SECONDS = 10.0
 _TIMEOUT = PROBE_TIMEOUT_SECONDS
+#: Codex security review (2026-11-28): 100,000 ids in a 1.59 MiB body each became a
+#: serial gateway reload under the endpoint lock.
+_MAX_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
 _GGUF_QUANTIZATION = re.compile(
@@ -194,7 +197,7 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
     if len(ids) != len(set(ids)):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.model_id)
-    return tuple(models)
+    return tuple(models[:_MAX_MODELS])
 
 
 def _clean_id(value: object) -> str | None:

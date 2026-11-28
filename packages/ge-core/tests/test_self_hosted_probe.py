@@ -456,8 +456,8 @@ def test_duplicate_model_ids_are_an_invalid_response(parse: Any, payload: Any) -
 
 
 @pytest.mark.parametrize("count", (511, 512, 513, 5000))
-def test_model_lists_are_not_truncated(count: int) -> None:
-    """No undated cap (Code rule 12): every model a server lists is kept."""
+def test_model_lists_are_truncated_at_five_hundred_and_twelve(count: int) -> None:
+    """A server listing more than 512 models keeps the first 512 by id."""
     ids = [f"m{index:04d}" for index in range(count)]
     ollama = parse_ollama(
         json.dumps({"models": [{"model": value} for value in ids]}).encode()
@@ -465,8 +465,8 @@ def test_model_lists_are_not_truncated(count: int) -> None:
     openai = parse_openai_models(
         json.dumps({"data": [{"id": value} for value in ids]}).encode()
     )
-    assert len(ollama) == len(openai) == count
-    assert [model.model_id for model in ollama] == sorted(ids)
+    assert len(ollama) == len(openai) == min(count, 512)
+    assert [model.model_id for model in ollama] == sorted(ids)[: min(count, 512)]
 
 
 # -- URL policy ----------------------------------------------------------------

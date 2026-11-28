@@ -3,15 +3,15 @@
   at: "2026-11-28T18:58:43.177772Z"
   kind: reread
   status: pass
-  method: "Searched the bodies for 512, 16, truncat, effort levels, ceiling, cap and model count against self_hosted_probe.py after _MAX_MODELS and _MAX_EFFORTS were removed; the relay note's probe row names only the 2 MiB body cap, which stays, and neither note states a model-count or effort-count limit. The rest of each note was not re-read."
-  details: "No-cap sweep (2026-11-28): the probe lists every model and every stated effort level; no text in either note named the removed limits."
+  method: "Searched the bodies for 512, 16, truncat, effort levels, ceiling, cap and model count against self_hosted_probe.py after _MAX_EFFORTS was removed and _MAX_MODELS restored (dated 2026-11-28); the relay note's probe row names only the 2 MiB body cap, which stays, and neither note states a model-count or effort-count limit. The rest of each note was not re-read."
+  details: "No-cap sweep (2026-11-28): the probe lists every stated effort level and keeps its 512-model cap; no text in either note named either limit."
 - note: "okf/research/local-model-server-facts.md"
   by: "claude/drop-catalog-caps"
   at: "2026-11-28T18:58:43.177772Z"
   kind: reread
   status: pass
-  method: "Searched the bodies for 512, 16, truncat, effort levels, ceiling, cap and model count against self_hosted_probe.py after _MAX_MODELS and _MAX_EFFORTS were removed; the relay note's probe row names only the 2 MiB body cap, which stays, and neither note states a model-count or effort-count limit. The rest of each note was not re-read."
-  details: "No-cap sweep (2026-11-28): the probe lists every model and every stated effort level; no text in either note named the removed limits."
+  method: "Searched the bodies for 512, 16, truncat, effort levels, ceiling, cap and model count against self_hosted_probe.py after _MAX_EFFORTS was removed and _MAX_MODELS restored (dated 2026-11-28); the relay note's probe row names only the 2 MiB body cap, which stays, and neither note states a model-count or effort-count limit. The rest of each note was not re-read."
+  details: "No-cap sweep (2026-11-28): the probe lists every stated effort level and keeps its 512-model cap; no text in either note named either limit."
 - note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
   by: "claude/drop-catalog-caps"
   at: "2026-11-28T18:58:44.461742Z"
@@ -31,19 +31,19 @@
   at: "2026-11-28T18:59:41.811747Z"
   kind: reread
   status: pass
-  method: "Read the OpenRouter catalog-completeness section, the OpenRouter catalog row of the control table and the CheaperInference sync sentence against direct_openrouter_gateway.py (no _CATALOG_SAFETY_CEILING, _ProviderResponse.data unbounded), provider_http_catalogs.py (no ceiling or page bound, repeated-cursor guard) and test_a_catalog_past_the_old_8192_ceiling_lists_whole; searched each body for ceiling, 8192, 4096, 512 and catalog size. The rest of each note was not re-read."
-  details: "No-cap sweep (2026-11-28): the 8192-row OpenRouter ceiling, the 4096-model ceiling and the 20-page bound are gone; the paged catalogs end a looping server by a repeated cursor."
+  method: "Read the OpenRouter catalog-completeness section, the OpenRouter catalog row of the control table and the CheaperInference sync sentence against direct_openrouter_gateway.py (no _CATALOG_SAFETY_CEILING, _ProviderResponse.data unbounded), provider_http_catalogs.py (no ceiling or page bound, repeated-cursor guard, one deadline over the whole listing) and test_a_catalog_past_the_old_8192_ceiling_lists_whole; searched each body for ceiling, 8192, 4096, 512 and catalog size. The rest of each note was not re-read."
+  details: "No-cap sweep (2026-11-28): the 8192-row OpenRouter ceiling, the 4096-model ceiling and the 20-page bound are gone; a repeated cursor and the one listing deadline end a looping paged server; the self-hosted 512-model cap stays, dated 2026-11-28."
 - note: "okf/architectures/security-threat-model.md"
   by: "claude/drop-catalog-caps"
   at: "2026-11-28T18:59:41.811747Z"
   kind: reread
   status: pass
-  method: "Read the OpenRouter catalog-completeness section, the OpenRouter catalog row of the control table and the CheaperInference sync sentence against direct_openrouter_gateway.py (no _CATALOG_SAFETY_CEILING, _ProviderResponse.data unbounded), provider_http_catalogs.py (no ceiling or page bound, repeated-cursor guard) and test_a_catalog_past_the_old_8192_ceiling_lists_whole; searched each body for ceiling, 8192, 4096, 512 and catalog size. The rest of each note was not re-read."
-  details: "No-cap sweep (2026-11-28): the 8192-row OpenRouter ceiling, the 4096-model ceiling and the 20-page bound are gone; the paged catalogs end a looping server by a repeated cursor."
+  method: "Read the OpenRouter catalog-completeness section, the OpenRouter catalog row of the control table and the CheaperInference sync sentence against direct_openrouter_gateway.py (no _CATALOG_SAFETY_CEILING, _ProviderResponse.data unbounded), provider_http_catalogs.py (no ceiling or page bound, repeated-cursor guard, one deadline over the whole listing) and test_a_catalog_past_the_old_8192_ceiling_lists_whole; searched each body for ceiling, 8192, 4096, 512 and catalog size. The rest of each note was not re-read."
+  details: "No-cap sweep (2026-11-28): the 8192-row OpenRouter ceiling, the 4096-model ceiling and the 20-page bound are gone; a repeated cursor and the one listing deadline end a looping paged server; the self-hosted 512-model cap stays, dated 2026-11-28."
 - note: "okf/architectures/platform-gateway.md"
   by: "claude/drop-catalog-caps"
   at: "2026-11-28T18:59:41.811747Z"
   kind: reread
   status: pass
-  method: "Read the OpenRouter catalog-completeness section, the OpenRouter catalog row of the control table and the CheaperInference sync sentence against direct_openrouter_gateway.py (no _CATALOG_SAFETY_CEILING, _ProviderResponse.data unbounded), provider_http_catalogs.py (no ceiling or page bound, repeated-cursor guard) and test_a_catalog_past_the_old_8192_ceiling_lists_whole; searched each body for ceiling, 8192, 4096, 512 and catalog size. The rest of each note was not re-read."
-  details: "No-cap sweep (2026-11-28): the 8192-row OpenRouter ceiling, the 4096-model ceiling and the 20-page bound are gone; the paged catalogs end a looping server by a repeated cursor."
+  method: "Read the OpenRouter catalog-completeness section, the OpenRouter catalog row of the control table and the CheaperInference sync sentence against direct_openrouter_gateway.py (no _CATALOG_SAFETY_CEILING, _ProviderResponse.data unbounded), provider_http_catalogs.py (no ceiling or page bound, repeated-cursor guard, one deadline over the whole listing) and test_a_catalog_past_the_old_8192_ceiling_lists_whole; searched each body for ceiling, 8192, 4096, 512 and catalog size. The rest of each note was not re-read."
+  details: "No-cap sweep (2026-11-28): the 8192-row OpenRouter ceiling, the 4096-model ceiling and the 20-page bound are gone; a repeated cursor and the one listing deadline end a looping paged server; the self-hosted 512-model cap stays, dated 2026-11-28."
