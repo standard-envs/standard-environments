@@ -225,18 +225,59 @@ def same_task_step(
     )
 
 
+def slot_version_readable(
+    principal: Principal | None,
+    job_task_id: Any,
+    slot_task_id: Any,
+    *,
+    benchmark_id: Any | None = None,
+) -> sa.ColumnElement[bool]:
+    """Whether the version a slot's job ran is the slot's own or one *principal* can
+    view; *benchmark_id* is a stored row's benchmark audience."""
+    viewable = (
+        sa.select(1)
+        .where(
+            Task.task_id == job_task_id,
+            visible_to(principal, benchmark_id=benchmark_id),
+        )
+        .correlate_except(Task)
+        .exists()
+    )
+    return sa.or_(job_task_id.is_not_distinct_from(slot_task_id), viewable)
+
+
+#: A job's version for `_in_shared_run`, aliased once: a join to a per-call ORM alias
+#: added 128 MB to the peak of one `test_run_list_pages.py` test (2026-11-28).
+_JOB_VERSION = sa.table(
+    JobSubmission.__tablename__,
+    sa.column("job_id", JobSubmission.job_id.type),
+    sa.column("task_id", JobSubmission.task_id.type),
+).alias("job_version")
+
+
 def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
-    """Whether a run in `shared` launched this job or holds it as a replacement."""
+    """Whether a run in `shared` launched this job or holds it as a replacement on
+    its slot's own version."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
     readable = sa.select(shared.c.group_id)
+    # Review finding (no benchmark context here) shown invalid: only a slot's own
+    # version counts, with no `visible_to`. A regrade onto another version names its
+    # source job or trial, and `shared_job`'s walk takes that step only if
+    # `readable_task`, which holds the benchmark context, sees the newer version.
     return sa.or_(
         sa.select(1)
         .where(member.job_id == job_id, member.group_id.in_(readable))
         .correlate_except(member)
         .exists(),
         sa.select(1)
-        .where(execution.job_id == job_id, execution.group_id.in_(readable))
-        .correlate_except(execution)
+        .select_from(execution)
+        .join(_JOB_VERSION, _JOB_VERSION.c.job_id == execution.job_id)
+        .where(
+            execution.job_id == job_id,
+            execution.group_id.in_(readable),
+            _JOB_VERSION.c.task_id == execution.task_id,
+        )
+        .correlate_except(execution, _JOB_VERSION)
         .exists(),
     )
 

@@ -96,6 +96,21 @@ class _SlotCandidate:
     scrubber: Callable[[str], str]
 
 
+async def _regraded_agent(
+    session: AsyncSession, job: JobSubmission
+) -> tuple[int, list[dict[str, Any]]]:
+    """The agent entries of the run that left a regrade's trial, and the one that trial
+    ran; -1 when the trial or one matching entry is missing."""
+    regraded = await session.get(Trial, job.retry_of_trial_id)
+    source = await session.get(JobSubmission, regraded.job_id) if regraded else None
+    entries = config_agent_entries(source.harbor_job_config if source else None)
+    agent = (
+        (regraded.harbor_payload.get("config") or {}).get("agent") if regraded else None
+    )
+    found = _agent_indices(agent, entries)
+    return (found[0] if len(found) == 1 else -1), entries
+
+
 async def _match_slot(
     session: AsyncSession,
     principal: Principal,
@@ -112,10 +127,17 @@ async def _match_slot(
     entries = config_agent_entries(job.harbor_job_config)
     target_index = slot.target_ordinal if current.attempt_number == 0 else 0
     job_trials = [trial for trial in trials if trial.job_id == job.job_id]
+    regrade = bool(job.replaces_grade and job.retry_of_trial_id)
+    grader_only = regrade and not entries
+    if grader_only:
+        # A grader-only regrade stores no `agents` (Batch drops them) and grades only
+        # the trial it names, so that trial's own run names the slot's agent.
+        target_index, entries = await _regraded_agent(session, job)
     matches = [
         trial
         for trial in job_trials
-        if _agent_indices(
+        if grader_only
+        or _agent_indices(
             (trial.harbor_payload.get("config") or {}).get("agent"), entries
         )
         == [target_index]
@@ -136,9 +158,21 @@ async def _match_slot(
             else "execution_failed"
         )
     # One run's own evidence problem leaves that run out, never the other groups' runs.
-    if len(matches) != 1 or matches[0].task_digest != executed_digest:
+    if len(matches) != 1 or target_index < 0:
         return _UnavailableSlot("ambiguous_execution")
     trial = matches[0]
+    ran = trial.task_digest
+    # A regrade on a newer version copies the regraded trial's agent output, so
+    # the version that agent ran is the one this slot's review compares.
+    if ran != executed_digest and regrade:
+        # Review finding shown invalid: one hop is the lineage root, since
+        # `retry_grading_job` swaps a regrade for its root and
+        # `_build_version_regrade_retry` copies it; production held no chained
+        # regrade (read-only count, 2026-11-27).
+        regraded = await session.get(Trial, job.retry_of_trial_id)
+        ran = regraded.task_digest if regraded is not None else None
+    if ran != executed_digest:
+        return _UnavailableSlot("ambiguous_execution")
     # A run the preparer cannot see stays in coverage only as its slot id, a key no
     # route accepts, so an export names no output, model or trial of it; no review
     # scope in production holds a generated task either (0 of 4 groups, 2026-11-01).

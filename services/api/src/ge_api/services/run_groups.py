@@ -86,6 +86,7 @@ from ge_api.schemas import (
 from ge_api.services.benchmark_access import (
     benchmark_evaluation_access,
     shared_group,
+    slot_version_readable,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -112,6 +113,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
+    _group_list_audience,
     _hidden_job_group_ids,
     _hidden_shared_group_ids,
     _hidden_trial_ids,
@@ -1530,7 +1532,7 @@ async def _granted_reads(
     visible_before = await _trial_data_visibility(
         session, groups, principal=principal, trial_data_visible=before
     )
-    reads = await _calculated_reads(session, groups)
+    reads = await _calculated_reads(session, groups, principal=principal)
     after = await _evidence_readable_groups(session, unique, principal, trial_data=True)
     _refuse_ungranted(groups, after)
     return await _with_trial_access(
@@ -2091,7 +2093,7 @@ async def _run_group_reads(
     return await _with_trial_access(
         session,
         groups,
-        await _calculated_reads(session, groups),
+        await _calculated_reads(session, groups, principal=principal),
         principal=principal,
         trial_data_visible=None,
         visible_before=before,
@@ -2099,15 +2101,18 @@ async def _run_group_reads(
 
 
 async def _calculated_reads(
-    session: AsyncSession, groups: tuple[RunGroup, ...]
+    session: AsyncSession,
+    groups: tuple[RunGroup, ...],
+    *,
+    principal: Principal | None,
 ) -> list[RunGroupRead]:
-    """Each group's current state and retained metrics, before any reader's trial
-    access is applied to them."""
+    """Each group's current state and retained metrics before trial access is applied;
+    *principal* (None: the group's list audience) sets which newer versions it names."""
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
-    # Execution FKs pin each job to its slot's task version, including migrated rows.
-    # External cross-version regrades are not registered here or in slot history.
+    # An execution keeps its slot's task_id though its regrade may grade a newer
+    # version, so these reads join trials by job_id; trial-page regrades are not here.
     lineage_jobs = (
         sa.select(
             RunGroupAttemptExecution.group_id,
@@ -2296,7 +2301,32 @@ async def _calculated_reads(
         session,
         {row.group_id: (row.region, row.machine_type) for row in quota_paced_rows},
     )
-    children = await session.execute(
+    # A job on another version than its slot's names it only to a reader who can view
+    # it; a stored row's reader is its group's list audience, one branch per audience.
+    audiences: dict[UUID | None, tuple[Principal | None, list[UUID]]] = {}
+    if principal is None:
+        for group in groups:
+            audience, benchmark_id = _group_list_audience(group)
+            audiences.setdefault(benchmark_id, (audience, []))[1].append(group.group_id)
+    version_readable = (
+        slot_version_readable(principal, JobSubmission.task_id, current_jobs.c.task_id)
+        if principal is not None
+        else sa.or_(
+            *(
+                sa.and_(
+                    current_jobs.c.group_id.in_(ids),
+                    slot_version_readable(
+                        audience,
+                        JobSubmission.task_id,
+                        current_jobs.c.task_id,
+                        benchmark_id=benchmark_id,
+                    ),
+                )
+                for benchmark_id, (audience, ids) in audiences.items()
+            )
+        )
+    )
+    child_rows = await session.execute(
         sa.select(
             current_jobs.c.group_id,
             current_jobs.c.task_id,
@@ -2306,6 +2336,7 @@ async def _calculated_reads(
             DraftRevision.sequence,
             representative_jobs.c.job_id.label("representative_job_id"),
             current_jobs.c.job_id.label("current_job_id"),
+            JobSubmission.task_id.label("current_job_task_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
             JobSubmission.last_error,
@@ -2341,6 +2372,26 @@ async def _calculated_reads(
         )
         .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
+    children = child_rows.all()
+    # Asked only when a job ran another version than its slot's, so any other read
+    # looks grants up once, in its access statement.
+    moved = [
+        row.current_job_id
+        for row in children
+        if row.current_job_task_id not in (None, row.task_id)
+    ]
+    viewable: set[tuple[UUID, UUID, UUID]] = set()
+    if moved:
+        rows = await session.execute(
+            sa.select(
+                current_jobs.c.group_id,
+                current_jobs.c.task_id,
+                current_jobs.c.job_id,
+            )
+            .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+            .where(current_jobs.c.job_id.in_(moved), version_readable)
+        )
+        viewable.update(rows.tuples().all())
     trial_summaries = (
         sa.select(
             Trial.job_id,
@@ -2510,6 +2561,7 @@ async def _calculated_reads(
         tuple[UUID, UUID], list[tuple[SandboxPhase, SandboxStage] | None]
     ] = {}
     current_job_ids: dict[tuple[UUID, UUID], list[UUID]] = {}
+    current_job_tasks: dict[tuple[UUID, UUID], list[UUID | None]] = {}
     execution_phase_stages: dict[UUID, list[tuple[SandboxPhase, SandboxStage]]] = {
         group.group_id: [] for group in groups
     }
@@ -2523,6 +2575,7 @@ async def _calculated_reads(
         draft_sequence,
         representative_job_id,
         current_job_id,
+        current_job_task_id,
         status,
         terminal_status,
         last_error,
@@ -2553,6 +2606,12 @@ async def _calculated_reads(
         if execution_stage is not None:
             execution_phase_stages[group_id].append(execution_stage)
         current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
+        current_job_tasks.setdefault((group_id, task_id), []).append(
+            current_job_task_id
+            if current_job_task_id == task_id
+            or (group_id, task_id, current_job_id) in viewable
+            else None
+        )
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
         current = current_job_ids[(group_id, task_id)]
@@ -2581,6 +2640,11 @@ async def _calculated_reads(
                     job_id=representative_job_id,
                     # The drill-down opens the execution the status describes (166).
                     current_job_id=current[0] if len(current) == 1 else None,
+                    current_job_task_id=(
+                        current_job_tasks[(group_id, task_id)][0]
+                        if len(current) == 1
+                        else None
+                    ),
                     status=child_status,
                     stage=phase_stage[1] if phase_stage is not None else None,
                     phase=phase_stage[0] if phase_stage is not None else None,

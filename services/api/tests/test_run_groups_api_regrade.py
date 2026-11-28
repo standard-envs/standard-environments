@@ -36,7 +36,6 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import (
     _operator_retry_request_digest,
@@ -67,15 +66,52 @@ async def stored_bundle(session, users, bundle_storage, tmp_path) -> str:
 
 
 async def _group(
-    client, session, *, count: int, key: str, n_attempts: int = 1, archive: str = ""
+    client,
+    session,
+    *,
+    count: int,
+    key: str,
+    n_attempts: int = 1,
+    archive: str = "",
+    retries: int = 0,
+    benchmark: bool = False,
 ):
-    """Launch a Docker run group and return its id, its tasks and its jobs in order.
-    With *archive*, each task's stored bundle is that real one."""
+    """Launch a Docker run group, over a custom benchmark of its tasks if *benchmark*,
+    and return its id, tasks and jobs in order; *archive* is each task's bundle."""
     dataset_id, tasks = await _benchmark(session, count=count)
     for task in tasks:
         task.archive_digest = archive or task.archive_digest
     await session.flush()
-    request = _request(dataset_id, tasks, key=key)
+    request = (
+        _request_with_retry(
+            dataset_id, tasks, key=key, max_retries=retries, spend_ceiling="10"
+        )
+        if retries
+        else _request(dataset_id, tasks, key=key)
+    )
+    if benchmark:
+        mine = CustomBenchmark(
+            owner_id=USER,
+            name=f"{key}-benchmark",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(mine)
+        await session.flush()
+        session.add_all(
+            CustomBenchmarkTask(
+                benchmark_id=mine.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+            for ordinal, task in enumerate(tasks)
+        )
+        await session.flush()
+        del request["dataset_id"]
+        request["custom_benchmark_id"] = str(mine.benchmark_id)
+        request["selection"] = {"mode": "all"}
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = n_attempts
@@ -1134,8 +1170,8 @@ async def test_an_admins_regrade_keeps_the_owners_task_visibility(
 async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
-    """A regrade already queued from the task page stays outside the group: the
-    slot keeps its failed run and the panel says why."""
+    """A regrade already queued from the task page stays outside the group: the slot
+    keeps its failed run, but neither Retry failed nor Regrade offers it meanwhile."""
     group_id, tasks, jobs = await _group(
         client, session, count=1, key="regrade-taken", archive=stored_bundle
     )
@@ -1163,14 +1199,12 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
     assert queued.job_id not in loaded
     response = await _regrade(client, group_id, "regrade-taken-1")
 
-    assert response.status_code == 202, response.text
-    assert response.json()["created_count"] == 0, response.text
-    assert response.json()["skipped_details"] == {
-        "a regrade of this run's trial is already queued or running": 1
-    }
-    # The panel offers none and names it as the press skips it (#2436).
-    assert state["regradable_count"] == 0
-    assert state["regrade_skipped_details"] == response.json()["skipped_details"]
+    # The task page's regrade settles the slot, so the group has no failure to retry.
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "retry reason codes must be nonempty and unique"
+    counts = ("retryable_count", "regradable_count", "unavailable_count")
+    assert [state[name] for name in counts] == [0, 0, 0]
+    assert state["regrade_skipped_details"] == {}
     current = list(
         await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
     )
@@ -1247,18 +1281,20 @@ async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_tr
     assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
 
 
+@pytest.mark.parametrize("fixed", [False, True])
 async def test_one_press_regrades_two_slots_of_the_same_task(
-    client, session, users, tmp_path, stored_bundle, bundle_storage
+    client, session, users, tmp_path, stored_bundle, bundle_storage, fixed
 ) -> None:
     """Two single-slot runs of one task both failed at grading: one Regrade queues
-    both, because a regrade a slot already holds is not the task's one active run."""
+    both, on the slots' version or a fix's, as neither is the task's one active run."""
     group_id, tasks, jobs = await _group(
         client,
         session,
         count=1,
-        key="regrade-same-task",
+        key=f"regrade-same-task-{fixed}",
         n_attempts=2,
         archive=stored_bundle,
+        benchmark=True,
     )
     _fail(jobs[0], stage="agent", reason="runner_transport")
     await session.flush()
@@ -1268,6 +1304,11 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
         replacement = await session.get(JobSubmission, UUID(job_id))
         _fail(replacement, stage="grader", reason="grader_transport")
         await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
+    graded = (
+        await _next_version(session, tasks[0], "regrade-same-task-fix")
+        if fixed
+        else tasks[0]
+    )
     await session.flush()
 
     assert (await _state(client, group_id))["regradable_count"] == 2
@@ -1275,6 +1316,9 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 2, response.text
+    for job_id in response.json()["replacement_job_ids"]:
+        regrade = await session.get(JobSubmission, UUID(job_id))
+        assert regrade.task_id == graded.task_id
 
 
 @pytest.mark.parametrize(("action", "expected"), [("regrade", 0.7), ("rerun", 0.9)])
@@ -2101,11 +2145,13 @@ async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
         )
 
 
-async def _two_regraded_slots(client, session, tmp_path, archive, storage, key: str):
+async def _two_regraded_slots(
+    client, session, tmp_path, archive, storage, key: str, *, benchmark: bool = False
+):
     """A two-slot group whose grader failures each got a regrade: its tasks, its
     first jobs, their kept trials and the regrade jobs, in task order."""
     group_id, tasks, jobs = await _group(
-        client, session, count=2, key=key, archive=archive
+        client, session, count=2, key=key, archive=archive, benchmark=benchmark
     )
     roots = []
     for job, task in zip(jobs, tasks, strict=True):
@@ -2303,87 +2349,30 @@ async def test_regrade_reads_an_in_place_root_record_against_its_chosen_version(
     assert state["regrade_skipped_details"] == response.json()["skipped_details"] != {}
 
 
-@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root", "view only"])
-async def test_regrade_withholds_another_version_than_its_root_as_the_press_does(
-    client, session, users, tmp_path, stored_bundle, bundle_storage, own
-) -> None:
-    """The group press admits no other version than its root's, finds none for a
-    taskless root, and needs another version to be one the owner may run."""
-    key = f"regrade-other-{own.replace(' ', '-')}"
-    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
-        client, session, tmp_path, stored_bundle, bundle_storage, key
-    )
-    kept = []
-    for job, task in zip(regrades, tasks, strict=True):
-        _fail(job, stage="grader", reason="grader_transport")
-        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
-    first = tasks[0]
+async def _next_version(session, task: Task, key: str) -> Task:
+    """*task*'s next version over the same stored bundle, which any custom benchmark
+    holding *task* now holds in its place, as its author saves a fix."""
     newer = Task(
-        org=first.org,
-        name=first.name,
-        version=first.version + 1,
+        org=task.org,
+        name=task.name,
+        version=task.version + 1,
         digest=_digest(key),
-        archive_digest=first.archive_digest,
-        contributor_id=first.contributor_id,
-        title=first.title,
-        domain=first.domain,
-        state=first.state,
-        provenance=first.provenance,
-        visibility=first.visibility,
+        archive_digest=task.archive_digest,
+        contributor_id=task.contributor_id,
+        title=task.title,
+        domain=task.domain,
+        state=task.state,
+        provenance=task.provenance,
+        visibility=task.visibility,
     )
     session.add(newer)
     await session.flush()
-    withheld = {
-        "a regrade against another task version or lane needs lane admission": 1
-    }
-    if own == "taskless":
-        kept[0].task_id = None
-    elif own == "newer":
-        kept[0].task_id = newer.task_id
-    elif own == "view only":
-        # Another contributor's private version, shared with the owner without Edit.
-        newer.contributor_id = "dev-reviewer"
-        newer.visibility = TaskVisibility.PRIVATE
-        benchmark = CustomBenchmark(
-            owner_id="dev-reviewer",
-            name="View only",
-            domain_keys=["software_computing"],
-            capability_keys=["coding_software_maintenance"],
-            taxonomy_version="v1",
-        )
-        session.add(benchmark)
-        await session.flush()
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=0,
-                task_id=newer.task_id,
-                task_digest=newer.digest,
-            )
-        )
-        session.add(
-            CustomBenchmarkShare(
-                benchmark_id=benchmark.benchmark_id,
-                user_id=USER,
-                granted_by="dev-reviewer",
-                can_edit=False,
-            )
-        )
-        kept[0].task_id = newer.task_id
-        withheld = {f"no task {newer.task_id}": 1}
-    else:
-        roots[0].task_id = None
-        withheld = {f"no task {first.task_id}": 1}
-    await session.flush()
-
-    state = await _state(client, group_id)
-    response = await _regrade(client, group_id, f"{key}-again")
-
-    assert state["regrade_skipped_details"] == withheld
-    assert state["regradable_count"] == 1
-    assert response.status_code == 202, response.text
-    assert response.json()["created_count"] == 1, response.text
-    assert response.json()["skipped_details"] == withheld
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == task.task_id)
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    return newer
 
 
 async def test_a_source_only_retry_is_offered_without_its_own_trial(

@@ -7779,7 +7779,10 @@ class JobService:
             await self._revoke_judge_route(session, job_id)
             await self._ask_for_job_routes(session, row)
             await session.commit()
-            if row.status is RunStatus.FAILED:
+            # A regrade that ended any way may release the slot it held, which the
+            # scheduler decides for it; every agent run also carries `replace`.
+            regrade = row.retry_of_trial_id is not None and row.replaces_grade
+            if row.status is RunStatus.FAILED or regrade:
                 # A lock wait past its timeout fails the step after the commit above,
                 # so the activity's retry repeats only the decision.
                 result = await self._schedule_automatic_retries(

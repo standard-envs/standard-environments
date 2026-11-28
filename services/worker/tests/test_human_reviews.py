@@ -614,7 +614,9 @@ async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
     job_id = uuid4()
     session = AsyncMock()
     session.get.return_value = SimpleNamespace(
-        workflow_run_id="finished-run", status=RunStatus.SUCCEEDED
+        workflow_run_id="finished-run",
+        status=RunStatus.SUCCEEDED,
+        retry_of_trial_id=None,
     )
 
     @asynccontextmanager

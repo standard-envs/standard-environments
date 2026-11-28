@@ -569,10 +569,10 @@ class RunGroupAttemptExecution(Base):
             name="fk_run_group_attempt_executions_lineage",
             ondelete="RESTRICT",
         ),
+        # A regrade on a slot may grade a newer version of the slot's task, so the job
+        # alone is pinned; `task_id` stays the slot's.
         sa.ForeignKeyConstraint(
-            ("job_id", "task_id"),
-            ("job_submissions.job_id", "job_submissions.task_id"),
-            ondelete="RESTRICT",
+            ("job_id",), ("job_submissions.job_id",), ondelete="RESTRICT"
         ),
         sa.UniqueConstraint("slot_id", "attempt_number", "job_id"),
         sa.UniqueConstraint("slot_id", "job_id"),

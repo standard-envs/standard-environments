@@ -16,7 +16,7 @@ from test_run_groups_api_regrade import (  # noqa: F401  (stored_bundle is a fix
 )
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import JobSubmission, RunGroup, Trial
 from ge_api.services.regrade import RegradeRoot, resolve_regrade_roots
 from ge_api.services.run_group_retries import _RegradeCandidate, _RegradeEvidence
 from ge_core.ports.runner import RunStatus
@@ -56,6 +56,7 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
         root_id=root.trial_id,
         source_id=None,
         provenance=None,
+        slot_id=uuid4(),
     )
     many = 32_768
     regrades = [
@@ -67,6 +68,7 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
             root_id=uuid4(),
             source_id=None,
             provenance=None,
+            slot_id=uuid4(),
         )
         for _ in range(many)
     ]
@@ -80,18 +82,21 @@ async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
             root_id=None,
             source_id=uuid4(),
             provenance=provenance,
+            slot_id=uuid4(),
         )
         for provenance in proven
     ]
 
-    evidence = await _RegradeEvidence.read(session, [stored, *regrades, *source_only])
+    group = await session.get(RunGroup, group_id)
+    evidence = await _RegradeEvidence.read(
+        session, group, [stored, *regrades, *source_only]
+    )
 
     assert set(evidence.root_trials) == {root.trial_id}
     assert set(evidence.sources) == {jobs[0].job_id}
     assert evidence.active == {root.trial_id}
     # Only the stored version is one its owner can see.
-    assert len(evidence.hidden) == 2 * many
-    assert (USER, tasks[0].task_id) not in evidence.hidden
+    assert set(evidence.chosen) == {(USER, tasks[0].task_id)}
 
 
 async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
@@ -251,7 +256,7 @@ async def test_regrade_evidence_counts_each_records_job_once(
 ) -> None:
     """The lineage walk counts a slot root's job and a plain run's own job, and the
     evidence takes both counts from it instead of reading them again."""
-    _, tasks, jobs = await _group(
+    group_id, tasks, jobs = await _group(
         client, session, count=2, key="regrade-count-once", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
@@ -269,8 +274,9 @@ async def test_regrade_evidence_counts_each_records_job_once(
         source_id=None,
         provenance=None,
     )
-    slot = failed(trial=root, task=tasks[0], root_id=root.trial_id)
-    plain = failed(trial=own, task=tasks[1], root_id=None)
+    slot = failed(trial=root, task=tasks[0], root_id=root.trial_id, slot_id=uuid4())
+    plain = failed(trial=own, task=tasks[1], root_id=None, slot_id=uuid4())
+    group = await session.get(RunGroup, group_id)
     statements: list[str] = []
     connection = (await session.connection()).sync_connection
 
@@ -280,7 +286,7 @@ async def test_regrade_evidence_counts_each_records_job_once(
 
     sa.event.listen(connection, "before_cursor_execute", capture)
     try:
-        evidence = await _RegradeEvidence.read(session, [slot, plain])
+        evidence = await _RegradeEvidence.read(session, group, [slot, plain])
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
 
@@ -327,7 +333,9 @@ async def test_regrade_evidence_counts_a_source_only_regrades_jobs_once(
         owner=USER,
         source_id=jobs[0].job_id,
         provenance=None,
+        slot_id=uuid4(),
     )
+    group = await session.get(RunGroup, group_id)
     statements: list[str] = []
     connection = (await session.connection()).sync_connection
 
@@ -337,7 +345,7 @@ async def test_regrade_evidence_counts_a_source_only_regrades_jobs_once(
 
     sa.event.listen(connection, "before_cursor_execute", capture)
     try:
-        evidence = await _RegradeEvidence.read(session, [candidate])
+        evidence = await _RegradeEvidence.read(session, group, [candidate])
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
 

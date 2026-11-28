@@ -133,7 +133,11 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
-from ge_api.services.trial_policy import authoritative_trial, scored_attempt
+from ge_api.services.trial_policy import (
+    GRADING_REPLACEMENT_ACTIVE,
+    authoritative_trial,
+    scored_attempt,
+)
 from ge_api.services.visibility import runnable_to, trial_readable_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
@@ -2500,7 +2504,7 @@ async def retry_grading_job(
         session, trial, principal=principal, storage=storage
     )
     # A counted regrade grades the latest version, no matter what (principal, Oct 31);
-    # only a run group's slot, one version by its foreign key, and an added grade pin.
+    # a run group's slot names its benchmark's newest, and an added grade pins one.
     if task_id is None and purpose == REPLACE_GRADING:
         choice = await latest_regrade_choice(session, choices, principal)
     else:
@@ -2555,8 +2559,8 @@ async def retry_grading_job(
         admitted, hold = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
         sandbox_images = columns["sandbox_images"]
-        if switched:
-            sandbox = {key: columns[key] for key in sandbox}
+        # A fix may give its grader a GPU, so its own admission sets the grader machine.
+        sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)
         if (images := admitted.get("source_build_images")) is not None:
             config["environment"] = {
@@ -3079,10 +3083,6 @@ async def judge_selectors_for_jobs(
         for job_id, env in by_job.items()
         if "REWARDKIT_JUDGE" in env
     }
-
-
-#: A replacement in these statuses blocks another regrade.
-GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:

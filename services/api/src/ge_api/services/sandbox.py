@@ -21,6 +21,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import Task
 from ge_api.schemas import SandboxSelection
 from ge_api.services.image_bindings import (
     bound_references,
@@ -28,7 +29,12 @@ from ge_api.services.image_bindings import (
     registry_image_bindings,
     registry_image_map,
 )
-from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
+from ge_api.services.jobs import (
+    AdmitTaskVersion,
+    DraftRunSubject,
+    JobSubmissionRefused,
+    image_publish_hold,
+)
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.sandbox_image_admission import (
@@ -446,6 +452,43 @@ async def resolve_sandbox(
             raise JobSubmissionRefused(
                 f"image analysis refused at submit: {exc}"
             ) from exc
+
+
+def version_admission(
+    session: AsyncSession,
+    *,
+    settings: Settings,
+    storage: ObjectStorage,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+) -> AdmitTaskVersion:
+    """A regrade's admission of another task version on a lane, as a fresh run's: the
+    trial page and the Runs list Regrade both build it here."""
+
+    async def admit(
+        task: Task, selection: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """*task*'s sandbox kwargs on *selection*, and any publish hold it starts."""
+        # Review (a gke source fails this validation) stands: run groups launch only on
+        # registered lanes, and production holds no gke job (read-only, 2026-11-27), so
+        # no slot or trial a regrade admits names a lane `SandboxSelection` refuses.
+        try:
+            _, kwargs = await resolve_sandbox(
+                SandboxSelection.model_validate(selection),
+                settings=settings,
+                storage=storage,
+                task=task,
+                session=session,
+                # Any user's regrade may start a publish, as any retry may: a publish
+                # only records an org's images or builds them from its catalog.
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+            )
+        except ImagePublishPending as exc:
+            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
+        return kwargs, {}
+
+    return admit
 
 
 async def _resolve_sandbox(

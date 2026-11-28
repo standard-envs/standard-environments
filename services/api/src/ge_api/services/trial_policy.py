@@ -30,6 +30,9 @@ from ge_core.lanes import WORKER_LOCAL_ENVIRONMENTS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
+#: A replacement in these statuses blocks another regrade.
+GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     """Exclude a trial once a successful, completely graded retry replaced it, and a
@@ -338,13 +341,17 @@ def _run_tree_kept(trial: type[Trial]) -> sa.ColumnElement[bool]:
     )
 
 
+def regrade_evidence(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Whether a regrade can read the trial: it kept its agent output and run tree."""
+    return sa.and_(agent_output(trial), _run_tree_kept(trial))
+
+
 def regradable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """Of a missing trial, whether the trial Regrade grades it again instead of a rerun:
-    it kept its agent output and run tree, and is void or its grader did not score."""
+    it kept its regrade evidence, and is void or its grader did not score."""
     payload = trial.harbor_payload
     return sa.and_(
-        agent_output(trial),
-        _run_tree_kept(trial),
+        regrade_evidence(trial),
         sa.or_(
             payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
             # Code, not phase (review, issue 1870): the issue names only this code, and

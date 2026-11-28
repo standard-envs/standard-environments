@@ -10429,6 +10429,50 @@ async def test_finish_schedules_the_retry_of_a_job_it_demoted_late(
     assert scheduled == [[job.job_id]]
 
 
+async def test_finish_hands_a_cancelled_regrade_to_the_retry_decision(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A regrade that ends without failing still releases the slot whose trial it
+    held, so its finish names it to the scheduler, which decides that slot."""
+    from ge_api.db.tables.jobs import REPLACE_GRADING
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    scheduled: list[list[UUID] | None] = []
+
+    async def schedule(session_arg, *, source_job_ids=None, **_):
+        """Record the sources the finish evaluates."""
+        scheduled.append(source_job_ids)
+        return AutomaticRetryBatchResult(0, 0, 0, 0)
+
+    monkeypatch.setattr(
+        "ge_worker.service.schedule_automatic_run_group_retries", schedule
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "regrade-end", storage=bundle_storage
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=source.submitted_by,
+        task_id=source.task_id,
+        status=RunStatus.CANCELLED,
+        harbor_job_config={},
+        estimated_usd=None,
+        grading_purpose=REPLACE_GRADING,
+        retry_of_trial_id=trial.trial_id,
+        source_agent_job_id=source.job_id,
+        workflow_run_id="test-run-fixture",
+    )
+    session.add(regrade)
+    await session.commit()
+
+    await service.finish(regrade.job_id, "test-run-fixture")
+
+    assert scheduled == [[regrade.job_id]]
+
+
 async def test_finish_leaves_a_succeeded_job_with_no_trials_succeeded(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

@@ -829,7 +829,11 @@ A run group reports two partitions of the same children:
   (`run_group_attempt_executions.replaces_trial_id`, `net_of_reruns`), so the four still
   add to the plan and the counts match the listed trials. A trial a completed
   trial-page regrade superseded (`authoritative_trial`) counts as scored and leaves the
-  list (`regraded` in the lineage). `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
+  list (`regraded` in the lineage). Since 2026-11-27 a one-slot job's slot whose trial a
+  `replace` regrade is still grading (status in `GRADING_REPLACEMENT_ACTIVE`, moved from
+  `services/jobs.py` to `trial_policy.py` so `run_group_settlement` can read it) or has
+  superseded is held (`_regrade_holds_slot`): it is neither failed nor awaiting
+  automatic retry, and no operator or automatic retry reruns it. `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
   row and lineage card lists the void trials with their exception type
   (`group_trial_outcomes.py`).
 

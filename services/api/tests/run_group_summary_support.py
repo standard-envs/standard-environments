@@ -38,6 +38,11 @@ def _migration(path: Path) -> Any:
     return module
 
 
+#: The revision that added the trial-visibility asks and their `_TASK_GROUPS` query.
+VISIBILITY_MIGRATION = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261127_run_group_trial_visibility.py"
+)
 #: Later revisions that replaced a table's asked columns, in order (`ASK_COLUMNS`).
 ASK_COLUMN_CHANGES = (
     (
@@ -47,6 +52,7 @@ ASK_COLUMN_CHANGES = (
     ),
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261114_summary_ask_provider_phases.py",
+    VISIBILITY_MIGRATION,
     Path(__file__).resolve().parents[3]
-    / "services/api/migrations/versions/20261127_run_group_trial_visibility.py",
+    / "services/api/migrations/versions/20261127_slot_regrade_newer_version.py",
 )

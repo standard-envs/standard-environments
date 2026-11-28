@@ -1223,26 +1223,45 @@ since in production they were mostly quotas that reset hours later.
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
-  Since 2026-10-31 a counted regrade grades against the latest version of the trial's
-  task (same org and name) the user may run, whatever the request names
-  (`regrade.latest_regrade_choice`), so a version a View grant only reads is never
+  Since 2026-10-31 a counted regrade from the trial page grades against the latest
+  version of the trial's task (same org and name) the user may run, whatever the request
+  names (`regrade.latest_regrade_choice`), so a version a View grant only reads is never
   picked and its verifier never gets the user's key: the trials route passes it no version, and the
   trial page names the latest and offers no other. A latest version Harbor cannot
-  regrade refuses the regrade, with no fallback to an older one. A slot's regrade from
-  a run group stays on the slot's version, which an execution's foreign key holds, and
-  an added grade may name `task_id`, a version the user may run, staying on the trial's own without it. A version whose
+  regrade refuses the regrade, with no fallback to an older one. A run group's Regrade
+  instead names the version it grades, as below (2026-11-27: Use latest version reran agents whose
+  output only needed a regrade), and an added grade may name `task_id`, a version the user may run, staying on the trial's own without it. A version whose
   ordered step names differ from the recorded trial's is refused, since Harbor
   replays the same steps. Another version is admitted on the source's lane exactly
-  as a fresh run of it would be (the trials route passes `resolve_sandbox` to
-  `retry_grading_job` as `admit_version`), so its own images and approved bases
-  apply. An unpublished image holds that regrade on the publish its admission starts, for any
+  as a fresh run of it would be (the trials route and the group Regrade both pass
+  `sandbox.version_admission`, which calls `resolve_sandbox`, to `retry_grading_job` as
+  `admit_version`), so its own images and approved bases apply. On the same lane its
+  admission also sets the grader machine (project, region, machine type, provisioning,
+  disk and GPUs) in place of the source's, so a fix that gives its grader a GPU gets one
+  (2026-11-27). An unpublished image holds that regrade on the publish its admission starts, for any
   user (`ImagePublishPending`, 2026-10-30), where it used to be refused. A retry, same-version
   regrade or run-group replacement does not copy the source's
   images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
-  A run-group slot's regrade names the trial's own `task_id`, because a slot is one
-  round's version. A benchmark round plans a regrade only for a trial on the latest
+  A run-group slot's regrade names its `task_id` (`_trial_regrade_job`): in a custom
+  benchmark's group the newest benchmark member of the root task's `org/name` the run's
+  owner may run, when that is newer than the root's version; otherwise, and in a Library
+  dataset's or a comparison's group, the root's own version (`_regrade_versions`). That
+  rule covers slots that kept a trial: a GCP Batch slot whose job failed at grading and
+  kept its output but no trial regrades on the slot's own version in every group
+  (`_build_frozen_grading_replacement` on the slot's `task_id`). The
+  execution's foreign keys pin `(slot_id, group_id, task_id)` to the slot and `job_id`
+  alone to its job (migration `b4d81f3c6e27` dropped the `(job_id, task_id)` pin,
+  2026-11-27), so a regrade on a newer version is the slot's next attempt, its execution
+  keeping the slot's `task_id`. Cancel, Pause, concurrency, spend, progress, settlement
+  and automatic retry cover it as they cover any replacement, and a replay returns it
+  as the slot's replacement. Scoring credits the slot through the regraded trial's
+  lineage (`retry_of_trial_id`), whose summary triggers already ask for the slot's
+  group. `active_task_job` ignores a job that backs a run-group execution, and each
+  regrade is registered on its slot before the next, so one press regrades two slots of
+  one task onto the same newer version. The migration's downgrade fails once a slot
+  holds a newer version's regrade. A benchmark round plans a regrade only for a trial on the latest
   version the user may run and re-runs the others, since a regrade elsewhere could
   never fill that round. It plans a
   multi-step trial as a regrade when every step's agent recorded a result
@@ -1444,23 +1463,36 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`_withheld_regrades`) leaves that count and is returned in `regrade_skipped_details`,
   refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
   vanished with no reason; a source-only regrade takes the press's own
-  `_source_only_refusal`, a root whose regrade is queued or running is named as
-  `_trial_regrade_job` refuses it, and a slot whose own job was purged, or is no longer
+  `_source_only_refusal`, a root whose regrade was queued between the preview's reads is
+  named as `_trial_regrade_job` refuses it, and a slot whose own job was purged, or is no longer
   failed, is named first, as `_create_run_group_attempt_replacement` refuses it, such as
   the cancelled regrades that a Retry cancelled group capped below the group's size leaves
-  current). A trial whose version the job's owner (else the viewer) can no
-  longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
-  and so is a trial graded at another version than its root's that the owner can see
-  but not run (a View grant, which `runnable_to` refuses), a trial whose task row is
-  gone, or that has no task id when the trial it
-  regrades has none either (`no task None`). A failed regrade whose own trial has no task
-  id takes the newest version of its lineage root's task that the owner may run
-  (`latest_regrade_choice`), and with none it is named `no task <root's task id>`; one
-  whose root has no task id is named `no task <its own task id>`. The group press passes
-  `retry_grading_job` no lane admission, so a slot that would grade another version than
-  its root's (that newest version, or the one its own trial graded) is named `a regrade
-  against another task version or lane needs lane admission` (`VERSION_NEEDS_ADMISSION`)
-  when the task's own reasons pass. Those reasons, Harbor's task.toml rule and recorded
+  current). Every slot that kept a trial grades the version `_regrade_versions` picks for
+  its lineage root's task, read once per owner: in a custom benchmark's group, the newest
+  benchmark member of that `org/name` the job's owner (else the viewer) may run, the one
+  Use latest version would rerun (`_runnable_newest_members`, the same read
+  `newer_version_task_ids` makes), when it is newer than the root's version; otherwise,
+  and in a Library dataset's or a comparison's group, the root's own version. The press
+  (`_trial_regrade_job`) names that version as `task_id`, so an owner's newer version
+  outside the benchmark, such as a private successor, never grades a slot its readers read
+  (`test_benchmark_sharing_group_version_pins.py`). In a custom benchmark's group, a root
+  version the owner can no longer see (a private version the benchmark replaced) still
+  grades on that newer member: its `org/name` and version are read only to find it. A view
+  or withdrawn grant runs no member, so it gets none. A root version the owner cannot see
+  with no such member, and no version at all, is named `no task <root's task id>`, and
+  `no task None` when the root has no task id. On every lane
+  (Docker, GKE and GCP Batch), for a job that ran for one slot, a slot whose trial a
+  regrade grades is no longer a failure (`_regrade_holds_slot`: a regrade is queued or
+  running, or a completed one replaced the trial's grade, so `authoritative_trial`
+  fails). A job that ran for several slots holds none of them, so Retry failed still
+  offers its failed slots. A held slot leaves the operator candidates, so
+  Regrade and Retry failed skip it. It also leaves the retry state's failed and pending
+  counts, so the runs table's "not retried" count leaves it out. A trial-page regrade of a slot's trial holds it the same
+  way. The automatic scheduler leaves a held slot undecided (`automatic_retry_due`). A
+  regrade's worker `finish` names the regrade to the scheduler however it ended, and the
+  scheduler adds the current job of each slot whose trial it graded
+  (`_slots_regrades_held`), so a regrade that ended unscored hands its slot to the retry
+  decision at once instead of leaving it to the reconcile. The version's own regrade reasons, Harbor's task.toml rule and recorded
   verdicts, are read on the lineage root's record, as the press reads them. The press
   reads the task.toml of every version the owner can see (`regrade_task_choices`). The
   preview reads only the version the slot would grade, and only when the slot's own run
@@ -1562,7 +1594,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   it follows a racing cancel's stamps) before it creates replacements,
   and puts all three back if none was created. A failed or cancelled slot the cancel
   stamped before that reopen, or one cancelled before it with no stamp (a fail-fast
-  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`, which lineage selects as a column, so it names a reason only for slots the retry reruns). So a retry
+  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`, which lineage selects as a column, so it names a reason only for slots the retry reruns, never one a regrade holds). So a retry
   that `max_replacements` cut short leaves the rest for the next one, and a stamped job
   the worker seals after the reopen stays retryable too; an unstamped failure stays
   with Retry failed and the scheduler, as on any group. Regrade
@@ -3626,7 +3658,7 @@ Launch requests (`JobSubmitRequest`, `RunGroupLaunchRequest`) carry `harness_ver
 
 Every group stores the launch it was submitted with (`run_groups.launch_request`: its selection mode and the request's `run` part, a validated document stored whole). `POST /run-groups/{id}/rerun` (`routers/run_group_reruns.py`, rules in `services/run_group_reruns.py`) submits it again as a new group through the same checks and fan-out as `POST /run-groups` (`submit_group`, `submit_comparison` in `routers/run_groups.py`), over the source's tasks now: all of them when the launch selected all, the same ids for a dataset subset, and one current member per task it ran for a custom benchmark subset (`custom-benchmarks.md`). A comparison sibling's rerun submits every sibling again through `POST /run-groups/comparisons`'s path, linked under a new `comparison_id` and keyed `<bound key>:<i>`, and answers with the new group in the asked sibling's place; each sibling stores the comparison's own launch, not its share of `max_concurrency`, so the split is made once again. A retried key, bound to the run it reruns, replays its group first; a credentialed run is its submitter's alone to rerun (403); a run or sibling still going, or with a failed task awaiting the automatic retry decision, is refused (409), as is a group from before the column or a stored launch the form no longer accepts. The submitter's rerun keeps each stored key (`credential_id`, `judge_credential_id`) while its health is runnable (#2819, 2026-11-26). A stored key that is revoked, expired or otherwise unusable is replaced by the owner's default or only key of its provider and kind (API key or subscription): `rerun_credential` in `services/credentials.py` applies `preferred_credential` (the one default, else the only one) to the owner's runnable keys of that provider and kind. The launch checked the run's route (native, LiteLLM gateway or OpenRouter targets) and its judge selector against the key's provider and kind alone, so such a key runs it the same way (PR 2846: a Codex run on an Anthropic key through LiteLLM, and an API judge with a default subscription, were refused before). A run whose agents are all spendless (`SPENDLESS_AGENTS`, such as nop) and has no other key of that provider and kind takes the owner's default or only runnable key of any provider, or none when no other is usable, as `select_credentials_for_job` picks for it; when several tie with no default among them, the refusal says to mark one as the default, and when several are each the default of their own provider and kind, it names the stored key's provider and kind, since adding one of those clears it (PR 2846). A key that starts machines (a compute provider's token, such as Hugging Face's) is never a candidate for either role. A key the launch picked by itself was never stored, so a rerun picks one again as a new launch would. The judge is resolved first and its key is never an agent candidate, as in `select_credentials_for_job`; an agent that named the judge's own key takes the judge's replacement, since the launch accepts one named key for both roles. When the judge's key was replaced too and the agent's keys tie, the agent also takes the judge's replacement if that key has the stored agent key's provider and kind (any, for spendless agents), since marking another key of that kind as the default would only move the judge's pick (PR 2846). That shared key breaks no tie between defaults of different providers or kinds (`preferred_credential` returns no key when two are defaults), so a spendless agent's refusal still asks for a key of the stored provider and kind. Run again, Use latest version and the trial page's one-task offer all go through it, for each sibling of a comparison too. A Task QA experiment's rerun matches its approved request with each arm's `credential_id` and `judge_credential_id` taken from the approved arms (`RERUN_KEYS`), since only `_keys_now` swaps them, and keeps the approved request as it was, so a resent first launch still replays (`validate_experiment`). With several keys and no default, or with none, the rerun is refused (409) with the key's own reason, the role, and the Settings fix (mark one as the default, or add one). That refusal comes after the rerun's own refusals (still going, no moved task, a task the caller may no longer run), as the launch's revoked-key refusal did before. A retried key still replays its group. Automatic retries never swap a key (ADR-0009). The runs table offers Run again on every finished group, dataset and custom alike (`run-groups-table.tsx`, `runs/use-run-again.ts`): a retry of a failed click keeps its key, so the server dedupes it, while a landed rerun or another group mints a new one; a comparison sibling's button says it reruns the whole comparison, and every sibling's row sends the comparison's one key until that rerun lands, a landing clearing only the key it was sent under; and a rerun from a custom benchmark's Runs list marks its Run scores read stale.
 
-Use latest version is the same route with `scope: "newer_versions"` (`RunGroupRerunRequest.scope`, default `"all"`). It reruns only the failed tasks of a custom benchmark group whose benchmark now holds a newer member of the same org and name, read with `member_rows_query` visibility (`newer_version_task_ids` in `services/run_group_retries.py`, which returns the distinct newer task ids in member order; the rerun slices that list to its launch limit). It names nothing unless the caller could launch on the benchmark now, by the rule every launch applies (`load_launchable` in `services/custom_benchmarks.py`, which `_select_custom_tasks` also calls, read here without the row lock): Edit access or a published benchmark, neither archived nor being deleted, and for a campaign group a published benchmark, with its live campaign checked on the tiles. So a submitter who lost Edit access, or whose benchmark was archived, sees no newer member ids and no button, on the runs table and the campaign panel alike; the launch refuses the same caller anyway. Each newer member must also be one the launch would run for that caller, by the launch's own per-task rule (`selection_runnable` in `services/run_groups.py`, which `_select_custom_tasks` uses): `runnable_to` for a plain group, while a campaign group's pinned tasks were granted by its join. A launch holding one unrunnable task refuses the whole selection ("the exact task selection is not runnable"), so a lab account whose Edit grant reads a newer version it may not run (its owner's next version of a fork shared with it, which `trg_tasks_visibility` lands private, and a task share names one version) is not offered that version, and the rest still are. It also names nothing where Run again would refuse the stored launch, by the same rule (`stored_launch_runs` in `services/run_group_retries.py`, which `rerun_request` calls): no stored launch, a stored launch that no longer validates, or, for a caller other than the submitter (an admin, whom the runs table also shows the button), a launch that used the submitter's stored credentials or task drafts. A comparison sibling names nothing either, so the button is never shown for one. A slot counts when its current job FAILED with no cancel stamped and no automatic retry pending, or when it is a void-rerun slot; scored and cancel-stopped slots never count, and the rest of the run may still be going, so this scope skips the unsettled refusal. A newer task id any group with `launch_request.rerun_of` = this group already holds is not offered again, so each version reruns once whether Use latest version or Run again took it, and a new run that fails or is cancelled is retried from that new run. One press takes at most `RUN_GROUP_SUBSET_LIMIT` (500, the launch limit) moved tasks in member order, on both paths, so the next press runs the rest. A Library dataset group never qualifies. Nothing to move is refused (409, "no failed task of this run has a newer version in its benchmark"), and a direct call for a comparison sibling is still refused (409, pointing to Run again, since its siblings failed different tasks). Before its replay check and task selection every rerun request, Run again and Use latest version alike, takes a transaction advisory lock scoped to its source (`pg_advisory_xact_lock` on `["run-group-rerun", <comparison_id or group_id>]`), not a row lock, so the source run's own writers never wait on a launch. A second press under another key (two tabs, or Run again beside Use latest version) waits there; two Run again presses still both launch, one after the other; on the plain path the lock holds until the request's one commit, after the rerun's `run_group_tasks` rows are written, so the waiter finds the newer tasks held and gets the nothing-to-move 409. On the campaign path `join_campaign` commits its tile claim before the launch, which ends the lock earlier, but the waiter then finds those tiles claimed, not open, and if an `adopt_scored` commit ends it before the claim, the claim's `ON CONFLICT ... WHERE state = 'open'` lets only one join take the tiles; the stored-launch, credential and draft checks still apply. It runs the benchmark's published newer versions, so the launch it submits carries no `task_drafts` on either path: a run that ran task drafts reruns the published versions, not the drafts, whose mappings name the old task ids. Its key is `rerun-latest-<hash>` beside Run again's unchanged `rerun-<hash>`, so the same client key replays each apart. A non-campaign group submits the moved ids as a subset through `submit_group(rerun_of=...)`. A campaign group rejoins its campaign through `join_campaign(only=...)` with the campaigns router's launcher (`campaign_launcher`, which now passes `rerun_of` into `submit_group`), over the whole ordinal range but claiming only the moved tasks, and only while the campaign is live and their tiles are open; its replay looks up the campaign launch key `campaign:<id>:<key>` (`campaign_launch_key`). A repeat under the same key that arrives after its join committed the tile claim but before the group is stored finds no group and no open tile; the tiles its own join key holds (`held_claims` in `services/campaigns.py`, the read the join's own repeat uses) count as its tasks, so it goes on to `join_campaign`, which replays the claim, waits on the run-group key and answers the same group (`test_a_repeat_of_a_launching_campaign_press_answers_its_run`); a press under another key is still refused there (`test_two_use_latest_presses_in_a_campaign_launch_one_rerun`). `GET /run-groups/{id}/retry-state` reports `newer_version_task_ids`, the distinct newer task ids in member order rather than slots, so a two-attempt task appears once. The runs table shows the action beside Regrade only when that list is not empty and the viewer may control the run, and on success a status notice with an Open the new run button.
+Use latest version is the same route with `scope: "newer_versions"` (`RunGroupRerunRequest.scope`, default `"all"`). It reruns only the failed tasks of a custom benchmark group whose benchmark now holds a newer member of the same org and name, read with `member_rows_query` visibility (`newer_version_task_ids` in `services/run_group_retries.py`, which returns the distinct newer task ids in member order; the rerun slices that list to its launch limit). It names nothing unless the caller could launch on the benchmark now, by the rule every launch applies (`load_launchable` in `services/custom_benchmarks.py`, which `_select_custom_tasks` also calls, read here without the row lock): Edit access or a published benchmark, neither archived nor being deleted, and for a campaign group a published benchmark, with its live campaign checked on the tiles. So a submitter who lost Edit access, or whose benchmark was archived, sees no newer member ids and no button, on the runs table and the campaign panel alike; the launch refuses the same caller anyway. Each newer member must also be one the launch would run for that caller, by the launch's own per-task rule (`selection_runnable` in `services/run_groups.py`, which `_select_custom_tasks` uses): `runnable_to` for a plain group, while a campaign group's pinned tasks were granted by its join. A launch holding one unrunnable task refuses the whole selection ("the exact task selection is not runnable"), so a lab account whose Edit grant reads a newer version it may not run (its owner's next version of a fork shared with it, which `trg_tasks_visibility` lands private, and a task share names one version) is not offered that version, and the rest still are. It also names nothing where Run again would refuse the stored launch, by the same rule (`stored_launch_runs` in `services/run_group_retries.py`, which `rerun_request` calls): no stored launch, a stored launch that no longer validates, or, for a caller other than the submitter (an admin, whom the runs table also shows the button), a launch that used the submitter's stored credentials or task drafts. A comparison sibling names nothing either, so the button is never shown for one. A slot counts when its current job FAILED with no cancel stamped and no automatic retry pending, or when it is a void-rerun slot; scored and cancel-stopped slots never count, and the rest of the run may still be going, so this scope skips the unsettled refusal. Since 2026-11-27 a failed slot a regrade holds (`_regrade_holds_slot`) does not count either, nor one the group Regrade would grade (`_slots_regrade_takes`): a Regrade candidate (`_operator_regrade_candidates`) whose job's own trial or lineage root kept its agent output and run tree (`regrade_evidence`, whatever code its grader recorded) and that the Regrade preview does not withhold (`_RegradeEvidence.withheld`), because Regrade grades that answer on the newest version with no agent run; both apply only to a job that ran for one slot. Such a slot still counts when Regrade's task.toml check could refuse it: the newer version declares steps or has no runtime step index yet (`runtime_has_explicit_steps` is not False), the run recorded steps (`recorded_step_names`), or Harbor already refused a regrade of that trial on that version (`recorded_version_refusal`) (`test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix`). An agent-stage failure, or one with no recorded stage, is no Regrade candidate, so it still counts whatever answer it kept (`test_use_latest_version_reruns_an_agent_failure_regrade_does_not_take`). A newer task id any group with `launch_request.rerun_of` = this group already holds is not offered again, so each version reruns once whether Use latest version or Run again took it, and a new run that fails or is cancelled is retried from that new run. One press takes at most `RUN_GROUP_SUBSET_LIMIT` (500, the launch limit) moved tasks in member order, on both paths, so the next press runs the rest. A Library dataset group never qualifies. Nothing to move is refused (409, "no failed task of this run has a newer version in its benchmark"), and a direct call for a comparison sibling is still refused (409, pointing to Run again, since its siblings failed different tasks). Before its replay check and task selection every rerun request, Run again and Use latest version alike, takes a transaction advisory lock scoped to its source (`pg_advisory_xact_lock` on `["run-group-rerun", <comparison_id or group_id>]`), not a row lock, so the source run's own writers never wait on a launch. A second press under another key (two tabs, or Run again beside Use latest version) waits there; two Run again presses still both launch, one after the other; on the plain path the lock holds until the request's one commit, after the rerun's `run_group_tasks` rows are written, so the waiter finds the newer tasks held and gets the nothing-to-move 409. On the campaign path `join_campaign` commits its tile claim before the launch, which ends the lock earlier, but the waiter then finds those tiles claimed, not open, and if an `adopt_scored` commit ends it before the claim, the claim's `ON CONFLICT ... WHERE state = 'open'` lets only one join take the tiles; the stored-launch, credential and draft checks still apply. It runs the benchmark's published newer versions, so the launch it submits carries no `task_drafts` on either path: a run that ran task drafts reruns the published versions, not the drafts, whose mappings name the old task ids. Its key is `rerun-latest-<hash>` beside Run again's unchanged `rerun-<hash>`, so the same client key replays each apart. A non-campaign group submits the moved ids as a subset through `submit_group(rerun_of=...)`. A campaign group rejoins its campaign through `join_campaign(only=...)` with the campaigns router's launcher (`campaign_launcher`, which now passes `rerun_of` into `submit_group`), over the whole ordinal range but claiming only the moved tasks, and only while the campaign is live and their tiles are open; its replay looks up the campaign launch key `campaign:<id>:<key>` (`campaign_launch_key`). A repeat under the same key that arrives after its join committed the tile claim but before the group is stored finds no group and no open tile; the tiles its own join key holds (`held_claims` in `services/campaigns.py`, the read the join's own repeat uses) count as its tasks, so it goes on to `join_campaign`, which replays the claim, waits on the run-group key and answers the same group (`test_a_repeat_of_a_launching_campaign_press_answers_its_run`); a press under another key is still refused there (`test_two_use_latest_presses_in_a_campaign_launch_one_rerun`). `GET /run-groups/{id}/retry-state` reports `newer_version_task_ids`, the distinct newer task ids in member order rather than slots, so a two-attempt task appears once. The runs table shows the action beside Regrade only when that list is not empty and the viewer may control the run, and on success a status notice with an Open the new run button.
 
 The trial page's no-output offer reads the same selection. `GET /trials/{id}`
 returns `latest_version_rerun` (the group and the newer task id) only for a
@@ -3710,7 +3742,27 @@ statement per row), so a verifier's map costs two asks, not one per dimension. A
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
 production's worst zone reaches 154 groups, and 3 have open work. `run_group_task_revisions`
 asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
-the group stays, and the stored child drops its draft revision label.
+the group stays, and the stored child drops its draft revision label. Since migration
+`b4d81f3c6e27` (2026-11-27) a `job_submissions` update asks when `task_id` moves too: a stored
+child names the task its current job ran (`current_job_task_id`, a newer version after a
+slot's Regrade), and deleting that version clears it on the job; lineage then reads that
+execution with no `job_task_id`. The runs table opens a job that names no task from the Runs
+list, found by job id, because a task page refuses another task's job.
+
+A job on a task other than its slot's names it only to a reader who can view that version, on
+Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`; the
+shared-job check reaches such a job only through the lineage walk of `shared_job`,
+2026-11-28). The group's REST detail checks the reader for a child's
+`current_job_task_id`, and the execution lineage for its `job_task_id`. A stored row is read
+with no principal, so it checks the group's list audience (`_group_list_audience`): an
+operator for a dataset group, the benchmark's own audience for a custom one. An owner-only
+row is checked the same way, so its submitter can get no id there for a version of theirs the
+benchmark cannot show. A withheld row drops `current_job_task_id` and keeps
+`current_job_id`. The group read takes each job's task id from the statement that reads the
+jobs, and only when a slot's job ran another task does one more batched statement check who
+can view it, one branch per benchmark for a stored batch; any other read looks benchmark
+grants up only in its access statement (`test_benchmark_sharing_batch_reads.py`). The
+lineage checks in a column of its own statement.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience

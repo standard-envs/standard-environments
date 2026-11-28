@@ -1725,6 +1725,9 @@ class RunGroupChildRead(BaseModel):
     job_id: UUID
     #: The one current execution behind `status`; None when several are current.
     current_job_id: UUID | None = None
+    #: The task `current_job_id` ran, which a slot's regrade on a newer version moves;
+    #: None too for a newer version the reader cannot view.
+    current_job_task_id: UUID | None = None
     status: RunStatus | None
     #: What a running child is doing right now (placing, acquiring capacity,
     #: booting, running, or grading).
@@ -2099,6 +2102,9 @@ class RunGroupAttemptExecutionRead(BaseModel):
     sample_ordinal: int = Field(ge=0)
     attempt_number: int = Field(ge=0)
     job_id: UUID
+    #: The task `job_id` ran (a newer-version regrade's differs from `task_id`);
+    #: None once that version is deleted, or where the reader cannot view it.
+    job_task_id: UUID | None
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None

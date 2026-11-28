@@ -1172,6 +1172,69 @@ it("opens a durable group target and links every compact child to its task and r
   );
 });
 
+// A job whose version was deleted names no task, so no task page opens it.
+it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade by the task its job ran: %s", async (jobTask) => {
+  const slotTask = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+  const regrade = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const wire = groupWire({
+    children: [
+      {
+        task_id: slotTask,
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: regrade,
+        current_job_task_id: jobTask,
+        status: "running",
+        error: null,
+      },
+    ],
+  });
+  const lineage = {
+    slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    task_id: slotTask,
+    task_ordinal: 0,
+    target_ordinal: 0,
+    sample_ordinal: 0,
+    attempt_number: 1,
+    job_id: regrade,
+    job_task_id: jobTask,
+    predecessor_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    status: "running",
+    reason_code: null,
+    failure_reason: null,
+    operator_retry_reason: null,
+    next_attempt_at: null,
+    automatic_retry_decision: null,
+    automatic_retry_state: "not_applicable",
+    automatic_retry_error: null,
+    automatic_retry_evaluated_at: null,
+    is_current: true,
+  };
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    const body = url.includes("/lineage?")
+      ? { items: [lineage], total: 1, limit: 50, next_cursor: null }
+      : url === apiUrl(`/run-groups/${GROUP_ID}`)
+        ? wire
+        : { items: [], total: 0, limit: 50, offset: 0 };
+    return Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, GROUP_ID);
+
+  await screen.findByText("execution lineage");
+  await waitFor(() =>
+    expect(screen.getAllByRole("link", { name: "job 7990fc52" })).toHaveLength(2),
+  );
+  for (const link of screen.getAllByRole("link", { name: "job 7990fc52" })) {
+    expect(link).toHaveAttribute("href", jobTask === null ? `/runs?q=${regrade}` : `/tasks/${jobTask}?job=${regrade}`);
+  }
+});
+
 it("links a replaced child to its current execution, and to the task when several are current", async () => {
   const replacement = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
   const wire = groupWire({
@@ -1963,7 +2026,7 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 
   expect(await screen.findByText(/estimated \$2\.97 for 9 runs/)).toBeInTheDocument();
   expect(
-    screen.getByText("7 failed at grading; grades them again without running the agent"),
+    screen.getByText("7 failed at grading; grades them again on the newest version without running the agent"),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Regrade" }));

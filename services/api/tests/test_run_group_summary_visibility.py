@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import sqlalchemy as sa
-from run_group_summary_support import ASK_COLUMN_CHANGES, _asked, _migration, _row
+from run_group_summary_support import VISIBILITY_MIGRATION, _asked, _migration, _row
 from run_groups_api_support import USER, _benchmark
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -684,7 +684,7 @@ async def test_parent_visibility_change_recalculates_returned_regrade_marker(
         )
         session.add(returned)
     await session.flush()
-    task_groups = _migration(ASK_COLUMN_CHANGES[-1])._TASK_GROUPS
+    task_groups = _migration(VISIBILITY_MIGRATION)._TASK_GROUPS
     affected = await session.scalars(
         sa.text(
             f"SELECT group_id FROM ({task_groups.replace('task_key', ':task_key')}) "

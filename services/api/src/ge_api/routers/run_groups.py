@@ -122,6 +122,7 @@ from ge_api.services.sandbox import (
     SandboxPreflightPending,
     gateway_when_reachable,
     resolve_run_group_sandboxes,
+    version_admission,
 )
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
@@ -1126,7 +1127,11 @@ async def retry_run_group_route(
     settings: ApiConfig,
     group_id: UUID,
     body: RunGroupOperatorRetryRequest,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
 ) -> RunGroupOperatorRetryRead:
+    """Retry the group's failed slots, or with `regrade` grade their kept runs again: on
+    a custom benchmark's newest member the owner may run, else on the slot's version."""
     spends_owner_keys = may_spend_owner_keys(principal, services.settings)
     lane_refusal = services.settings.runner.lane_refusal
     regrade = (
@@ -1137,6 +1142,13 @@ async def retry_run_group_route(
             blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
             may_spend_owner_keys=spends_owner_keys,
             lane_refusal=lane_refusal,
+            admit_version=version_admission(
+                session,
+                settings=services.settings,
+                storage=services.storage,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+            ),
         )
         if body.action == "regrade"
         else None

@@ -1,0 +1,98 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:05.445516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:05.445516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:05.445516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:05.445516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for Use latest version, newer version, _regrade_holds_slot, _slots_regrade_takes, GRADING_REPLACEMENT_ACTIVE, version_admission, admit_version, retry_grading and run_group_attempt_executions; none names them. Bodies not re-read."
+  details: "custom-benchmarks.md now says Use latest version leaves out a slot the group Regrade grades on its slot unless Regrade's task.toml check could refuse it; run-outcome-classification.md says a slot a one-slot replace regrade grades or superseded is held. No text in these notes changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:08.729040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: trials.py moved its regrade admission into sandbox.version_admission with the same resolve_sandbox call. Searched both for the changed terms; read live-events.md lines 220-232, 244-252, 274-286 and 492-500 and checked the summary-ask and run-list triggers join run_group_attempt_executions by job_id, slot_id or group_id, never task_id. Rest not re-read."
+  details: "A newer-version regrade is now the slot's own replacement execution (its task_id stays the slot's after migration b4d81f3c6e27 drops the (job_id, task_id) key), so its job, trial and grade writes wake the group through run_group_attempt_executions as line 226 says; a trial-page regrade still names the groups of the trial it regrades. No note text changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:08.729040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: trials.py moved its regrade admission into sandbox.version_admission with the same resolve_sandbox call. Searched both for the changed terms; read live-events.md lines 220-232, 244-252, 274-286 and 492-500 and checked the summary-ask and run-list triggers join run_group_attempt_executions by job_id, slot_id or group_id, never task_id. Rest not re-read."
+  details: "A newer-version regrade is now the slot's own replacement execution (its task_id stays the slot's after migration b4d81f3c6e27 drops the (job_id, task_id) key), so its job, trial and grade writes wake the group through run_group_attempt_executions as line 226 says; a trial-page regrade still names the groups of the trial it regrades. No note text changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:12.476831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: checked the two edited guides against its format rules: one compact JSON line per block (jq -e . parses both), no em dashes (rg found none), source_refs unchanged. Body not re-read."
+  details: "retry-and-rerun.json says the group Regrade grades on the newest version on the slot, and that Use latest version still reruns an agent-stage or stage-less failure and a fix that adds steps; read-a-trial.json says a regraded slot stops counting as failed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-27T21:49:13.703990Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: test_jobs_api.py changed only regrade assertions (newer-version admission sets the grader machine, 409 text); searched the runbook for regrade, admission, sandbox and test_jobs_api, and no setup step reads them. Body not re-read."
+  details: "No runbook step depends on the changed tests."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T04:22:36.878971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for test_run_groups_api_replay.py, whose one change adds current_job_task_id to an expected child. Searched the body for current_job_task_id and current_job_id (neither occurs) and checked the Run-group read batching section against the diff. The cited sources and tests were not otherwise read."
+  details: "The ADR decides which credential a retry keeps; listing the task a child's current job ran changes no credential selection, binding or retry authority. No note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T05:45:43.038139Z"
+  kind: reread
+  status: pass
+  method: "Round 3 (2026-11-27): read only the changed sentences, against _operator_retry_reason, RunGroupAttemptExecutionRead and run-groups-client.ts (lineage job_task_id), run_audience_keys and benchmark_access.shared_job (a cross-version slot job's keys), and the tests that cover them. The rest of both notes was not re-read."
+  details: "run-submission.md: lineage names no retry reason for a slot a regrade holds and reads a deleted version's execution with no job_task_id. custom-benchmarks.md: a slot job on another task than its slot's gets no benchmark key from the slot, so the Runs list and sync ask shared_job per reader."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T05:45:43.038139Z"
+  kind: reread
+  status: pass
+  method: "Round 3 (2026-11-27): read only the changed sentences, against _operator_retry_reason, RunGroupAttemptExecutionRead and run-groups-client.ts (lineage job_task_id), run_audience_keys and benchmark_access.shared_job (a cross-version slot job's keys), and the tests that cover them. The rest of both notes was not re-read."
+  details: "run-submission.md: lineage names no retry reason for a slot a regrade holds and reads a deleted version's execution with no job_task_id. custom-benchmarks.md: a slot job on another task than its slot's gets no benchmark key from the slot, so the Runs list and sync ask shared_job per reader."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T09:08:15.536800Z"
+  kind: reread
+  status: pass
+  method: "Round 4 (2026-11-28): wrote the paragraph on which reader gets a cross-version job's task id from slot_version_readable (benchmark_access.py), the children query in _run_group_reads, list_run_group_attempt_execution_history, withhold_trial_derived_data and _group_list_audience, against the cases in test_run_group_summaries.py. The rest of the note was not re-read."
+  details: "A child's current_job_task_id and a lineage job_task_id are null for a reader who cannot view that version; a stored row checks its group's list audience; a withheld row drops the child's id and keeps current_job_id."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T11:43:01.039447Z"
+  kind: reread
+  status: pass
+  method: "Round 6 (2026-11-28): reread the one changed paragraph of each note against benchmark_access._in_shared_run, shared_job and slot_version_readable, the writers of run_group_attempt_executions (services/run_groups.py, services/run_group_retries.py, migrations 154 and 155) and test_benchmark_sharing_group_version_pins.py. The rest of both notes was not re-read."
+  details: "_in_shared_run counts a slot's job only on the slot's own version and no longer renders the task visibility rule; a job on another version is shared through shared_job's lineage walk, which asks for read access to that version."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T11:43:01.039447Z"
+  kind: reread
+  status: pass
+  method: "Round 6 (2026-11-28): reread the one changed paragraph of each note against benchmark_access._in_shared_run, shared_job and slot_version_readable, the writers of run_group_attempt_executions (services/run_groups.py, services/run_group_retries.py, migrations 154 and 155) and test_benchmark_sharing_group_version_pins.py. The rest of both notes was not re-read."
+  details: "_in_shared_run counts a slot's job only on the slot's own version and no longer renders the task visibility rule; a job on another version is shared through shared_job's lineage walk, which asks for read access to that version."

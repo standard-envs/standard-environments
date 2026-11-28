@@ -24995,6 +24995,18 @@
             "title": "Job Slot Count",
             "type": "integer"
           },
+          "job_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Task Id"
+          },
           "next_attempt_at": {
             "anyOf": [
               {
@@ -25083,6 +25095,7 @@
           "sample_ordinal",
           "attempt_number",
           "job_id",
+          "job_task_id",
           "predecessor_job_id",
           "status",
           "reason_code",
@@ -25296,6 +25309,18 @@
               }
             ],
             "title": "Current Job Id"
+          },
+          "current_job_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Job Task Id"
           },
           "draft_revision_sequence": {
             "anyOf": [
@@ -52420,6 +52445,7 @@
     },
     "/run-groups/{group_id}/retry": {
       "post": {
+        "description": "Retry the group's failed slots, or with `regrade` grade their kept runs again: on\na custom benchmark's newest member the owner may run, else on the slot's version.",
         "operationId": "retryRunGroupRoute",
         "parameters": [
           {

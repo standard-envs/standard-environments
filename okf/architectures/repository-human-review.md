@@ -140,7 +140,12 @@ and regrades add no model candidates. A terminal event can arrive before its fil
 a trial with no sealed `result.json` stays pending. Each job folder ships as one tree, so
 once that result is readable a declared output still absent is unavailable coverage with reason
 `missing_output`. A problem with one run's own evidence leaves only that run out:
-`ambiguous_execution` (checked against the task digest its own launch ran),
+`ambiguous_execution` (checked against the task digest its own launch ran; since
+2026-11-27 a slot's regrade on a newer version is checked by the regraded trial's
+`task_digest`, the version whose agent output it copies; a grader-only regrade, whose
+Batch job stores no `agents`, is matched through the run that left the trial it grades
+(`_regraded_agent`), on every lane,
+`test_a_slot_regraded_on_a_newer_version_still_compares[worker_local|gcpbatch]`),
 `not_visible`, or `contract_changed` when its captured settings render differently from
 the newest launch's, or when it ran an earlier draft revision of a version whose newest
 launch ran a later one, so a round never mixes two revisions of one draft. Settings compare by `comparison_digest`, which leaves out

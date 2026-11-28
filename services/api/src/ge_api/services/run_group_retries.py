@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -55,7 +55,11 @@ from ge_api.db.tables import (
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
-from ge_api.services.benchmark_access import launch_access, may_read_shared_group
+from ge_api.services.benchmark_access import (
+    launch_access,
+    may_read_shared_group,
+    slot_version_readable,
+)
 from ge_api.services.campaign_cells import LIVE_STATUSES
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -75,9 +79,8 @@ from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
     GRADING_LINEAGE_CYCLIC,
     GRADING_OUTPUTS_UNAVAILABLE,
-    GRADING_REPLACEMENT_ACTIVE,
     RETAINED_AGENT_RESULT_MISSING,
-    VERSION_NEEDS_ADMISSION,
+    AdmitTaskVersion,
     JobSubmissionRefused,
     grading_evidence_refusal,
     grading_replacement_is_active,
@@ -97,7 +100,6 @@ from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     RegradeRoot,
     has_provenance_decision,
-    latest_runnable_versions,
     proven_source_identity,
     provenance_failure,
     recorded_source_failures,
@@ -116,7 +118,10 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.run_group_settlement import (
     _RETAINED_SYSTEM_FAILURES,
+    _ran_for_one_slot,
+    _regrade_holds_slot,
     _retained_retryable_clause,
+    _slot_trial,
     awaiting_automatic_retry,
 )
 from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
@@ -132,7 +137,12 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
+from ge_api.services.trial_policy import (
+    GRADING_REPLACEMENT_ACTIVE,
+    authoritative_trial,
+    regrade_evidence,
+    rerunnable_trial,
+)
 from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.attempt_outcome import AttemptFailure
@@ -141,6 +151,7 @@ from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
     agent_outputs_recorded,
+    recorded_step_names,
     source_agent_failure_refusal,
     source_agent_refusal,
 )
@@ -266,8 +277,8 @@ def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
 
 
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
-    """The current slots an operator retry replaces: failed ones, and any a group
-    cancel stopped. Retry-state counts and prices this same set."""
+    """The current slots an operator retry replaces and no regrade holds (one outlives a
+    group cancel): failed ones, and any a cancel stopped. Retry-state counts these."""
     if group.cancel_requested_at is not None:
         # Retrying a cancelled group reopens it: every slot the cancel left failed or
         # cancelled reruns, whatever stamp the cancel or the scheduler left on it.
@@ -275,14 +286,17 @@ def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
         # cancel returned, since `campaign_cells.follow_jobs` follows only a group that
         # still holds the cell; it spends the owner's own credential, as Retry failed
         # and Run again already do.
-        return _cancel_stopped_clause(group)
-    return sa.or_(
-        sa.and_(
-            JobSubmission.status == RunStatus.FAILED,
-            JobSubmission.cancel_requested_at.is_(None),
-            _operator_selectable_clause(),
+        return sa.and_(_cancel_stopped_clause(group), ~_regrade_holds_slot())
+    return sa.and_(
+        sa.or_(
+            sa.and_(
+                JobSubmission.status == RunStatus.FAILED,
+                JobSubmission.cancel_requested_at.is_(None),
+                _operator_selectable_clause(),
+            ),
+            _cancel_stopped_clause(group),
         ),
-        _cancel_stopped_clause(group),
+        ~_regrade_holds_slot(),
     )
 
 
@@ -451,6 +465,7 @@ async def settled_failed_or_void_tasks(
         # A run the group's cancel stopped, stamped or left to finish, is no failure; a
         # stamp after a reopen, or on another group, is left to the check above.
         sa.not_(sa.func.coalesce(_cancel_stopped_clause(group), sa.false())),
+        ~_regrade_holds_slot(),
     )
     if void_pairs is None:
         void_pairs = await _void_rerun_pairs(session, group)
@@ -458,10 +473,16 @@ async def settled_failed_or_void_tasks(
     # score, so it counts as failed here as it does for Retry failed's trial rerun,
     # and the guide's "Failed" rule names it.
     void = list(void_pairs)
-    return [
-        (org, name, version)
-        for org, name, version in await session.execute(
-            sa.select(Task.org, Task.name, Task.version)
+    rows = (
+        await session.execute(
+            sa.select(
+                RunGroupAttemptCurrentExecution.slot_id,
+                # Only a failed slot Regrade may take needs the evidence read below.
+                sa.and_(failed, _operator_regrade_candidates(group)),
+                Task.org,
+                Task.name,
+                Task.version,
+            )
             .select_from(RunGroupAttemptCurrentExecution)
             .join(
                 RunGroupAttemptExecution,
@@ -488,7 +509,86 @@ async def settled_failed_or_void_tasks(
                 ),
             )
         )
+    ).all()
+    # Regrade grades a slot it takes on the version Use latest version would run, so no
+    # agent reruns it. Review (a campaign's moved tile goes unclaimed) stands: the
+    # regrade's score fills the open tile (test_campaign_reopened_outside_scores.py).
+    taken = (
+        set(await _slots_regrade_takes(session, group))
+        if any(takeable for _, takeable, *_ in rows)
+        else set()
+    )
+    return [
+        (org, name, version)
+        for slot_id, takeable, org, name, version in rows
+        if not (takeable and slot_id in taken)
     ]
+
+
+async def _runnable_newest_members(
+    session: AsyncSession, group: RunGroup, principal: Principal
+) -> tuple[list[Task], dict[tuple[str, str], Task]]:
+    """The group's benchmark members in order, and each task name's newest member when
+    *principal* may run it, as a launch reads them (`_select_custom_tasks`)."""
+    assert group.custom_benchmark_id is not None
+    # Review finding shown invalid: this runs only with a failed or void slot and reads
+    # the whole membership as every launch does (`_select_custom_tasks`); the largest
+    # benchmark (330 members) took 24 ms (19 ms for four columns, 2026-11-13), and no
+    # incident asks for a narrower read, so the shared member query stays.
+    rows = (
+        await session.execute(
+            member_rows_query(group.custom_benchmark_id, principal).add_columns(
+                selection_runnable(principal, pinned=group.campaign_id is not None)
+            )
+        )
+    ).all()
+    members = [task for _, task, _ in rows]
+    # A launch holding a task the caller may read but not run refuses the whole set.
+    runnable = {task.task_id for _, task, may_run in rows if may_run}
+    newest = {
+        name: task
+        for name, task in newest_by_name(members).items()
+        if task.task_id in runnable
+    }
+    return members, newest
+
+
+async def _regrade_versions(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+    task_ids: Collection[UUID],
+) -> dict[UUID, Task]:
+    """The version a Regrade grades for each of *task_ids*: the newer benchmark member
+    *principal* may run, else that version itself where they can see it."""
+    chosen = {
+        task.task_id: task
+        for task in await session.scalars(
+            sa.select(Task).where(
+                Task.task_id == sa.any_(uuid_array(task_ids)), visible_to(principal)
+            )
+        )
+    }
+    # A Library dataset's and a compared run's task lists never move, as in
+    # `newer_version_task_ids`.
+    if group.custom_benchmark_id is None or group.comparison_id is not None:
+        return chosen
+    keys = [(t.task_id, t.org, t.name, t.version) for t in chosen.values()]
+    # A replaced private version leaves its runner's view: its name and number only
+    # find the newer member they may run, and nothing else of it is read.
+    if hidden := set(task_ids) - chosen.keys():
+        unseen = await session.execute(
+            sa.select(Task.task_id, Task.org, Task.name, Task.version).where(
+                Task.task_id == sa.any_(uuid_array(hidden))
+            )
+        )
+        keys.extend(unseen.tuples())
+    _, newest = await _runnable_newest_members(session, group, principal)
+    for task_id, org, name, version in keys:
+        member = newest.get((org, name))
+        if member is not None and member.version > version:
+            chosen[task_id] = member
+    return chosen
 
 
 # This stays here for retry state, the rerun and the trial detail projection; it
@@ -525,27 +625,11 @@ async def newer_version_task_ids(
         )
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
         return []
-    # Review finding shown invalid: this runs only with a failed or void slot and reads
-    # the whole membership as every launch does (`_select_custom_tasks`); the largest
-    # benchmark (330 members) took 24 ms (19 ms for four columns, 2026-11-13), and no
-    # incident asks for a narrower read, so the shared member query stays.
-    rows = (
-        await session.execute(
-            member_rows_query(group.custom_benchmark_id, principal).add_columns(
-                selection_runnable(principal, pinned=group.campaign_id is not None)
-            )
-        )
-    ).all()
-    members = [task for _, task, _ in rows]
-    # A launch holding a task the caller may read but not run refuses the whole set.
-    runnable = {task.task_id for _, task, may_run in rows if may_run}
-    newest = newest_by_name(members)
+    members, newest = await _runnable_newest_members(session, group, principal)
     wanted = {
         newest[org, name].task_id
         for org, name, version in ran
-        if (org, name) in newest
-        and newest[org, name].version > version
-        and newest[org, name].task_id in runnable
+        if (org, name) in newest and newest[org, name].version > version
     }
     if not wanted:
         return []
@@ -586,16 +670,7 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     or any failed grading-only job, that ran for one slot and names output to grade."""
     if group.cancel_requested_at is not None:
         return sa.false()  # only Retry cancelled group reopens a cancelled group
-    sibling = aliased(RunGroupAttemptExecution)
     agent_source = aliased(JobSubmission)
-    # Every slot the job ever ran for: one replaced since still left its trial there.
-    ran_for_one_slot = (
-        sa.select(sa.func.count())
-        .select_from(sibling)
-        .where(sibling.job_id == JobSubmission.job_id)
-        .scalar_subquery()
-        == 1
-    )
     # A grading-only job cannot yet clone a gateway route, so it is not offered one.
     output_ref_alone = sa.and_(
         JobSubmission.retained_output_ref.is_not(None),
@@ -622,7 +697,7 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
             ~JobSubmission.sandbox_graded_in_place,
             sa.exists().where(Trial.job_id == JobSubmission.job_id),
         ),
-        ran_for_one_slot,
+        _ran_for_one_slot(),
         sa.or_(
             output_ref_alone,
             JobSubmission.retry_of_trial_id.is_not(None),
@@ -645,6 +720,7 @@ class _RegradeCandidate:
     status: RunStatus
     terminal_status: RunStatus | None
     owner: str  # the user a press regrades as, and whose task access it applies
+    slot_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -660,47 +736,23 @@ class _RegradeEvidence:
     proven_failures: Mapping[tuple[UUID, UUID], AttemptFailure]
     refusals: Mapping[UUID, list[Trial]]
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
-    hidden: frozenset[tuple[str, UUID]]  # (owner, task version) the owner cannot see
-    unrunnable: frozenset[tuple[str, UUID]]  # (owner, version) it sees but cannot run
     chosen: Mapping[tuple[str, UUID], Task]  # (owner, root's task): version it may run
 
     @classmethod
     async def read(
-        cls, session: AsyncSession, found: Sequence[_RegradeCandidate]
+        cls,
+        session: AsyncSession,
+        group: RunGroup,
+        found: Sequence[_RegradeCandidate],
     ) -> _RegradeEvidence:
-        """Read the evidence of every candidate in *found* in batched reads, before
-        any task.toml."""
-        # Which trial versions each owner cannot see, or sees but cannot run, read
-        # before any task.toml.
-        versions: defaultdict[str, set[UUID]] = defaultdict(set)
-        for candidate in found:
-            if candidate.trial is not None and candidate.trial.task_id is not None:
-                versions[candidate.owner].add(candidate.trial.task_id)
+        """Read the evidence of every candidate in *found*, slots of *group*, in batched
+        reads, before any task.toml."""
         # Review (PR 2618): one read per distinct job owner, and a group's jobs share
-        # its submitter, so a group makes one role read and one `visible_to` read here.
+        # its submitter, so a group makes one role read and one version read here.
         principals = {
             user_id: await owner_principal(session, user_id)
             for user_id in {candidate.owner for candidate in found}
         }
-        hidden: set[tuple[str, UUID]] = set()
-        unrunnable: set[tuple[str, UUID]] = set()
-        for user_id, task_ids in versions.items():
-            seen = dict(
-                (
-                    await session.execute(
-                        sa.select(Task.task_id, runnable_to(principals[user_id])).where(
-                            Task.task_id == sa.any_(uuid_array(list(task_ids))),
-                            visible_to(principals[user_id]),
-                        )
-                    )
-                )
-                .tuples()
-                .all()
-            )
-            hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
-            unrunnable.update(
-                (user_id, task_id) for task_id, run in seen.items() if not run
-            )
         # A source-only regrade's own trials and its source agent's, as the press reads.
         payload_job_ids: set[UUID] = set()
         for candidate in found:
@@ -753,21 +805,21 @@ class _RegradeEvidence:
         root_trials = {
             trial_id: resolved_roots[trial_id].trial for trial_id in root_trials
         }
-        # A trial with no task id grades the newest version of its root's task that the
-        # owner may run (`latest_regrade_choice`), read once per owner.
+        # A press grades the version `_regrade_versions` picks for its root's task, read
+        # once per owner.
         lineages: defaultdict[str, set[UUID]] = defaultdict(set)
         for candidate in found:
             root = root_trials.get(candidate.root_id) if candidate.root_id else None
-            own = candidate.trial
-            if own is not None and own.task_id is None and root and root.task_id:
-                lineages[candidate.owner].add(root.task_id)
+            graded = root or candidate.trial
+            if candidate.trial is not None and graded and graded.task_id:
+                lineages[candidate.owner].add(graded.task_id)
         chosen: dict[tuple[str, UUID], Task] = {}
         for user_id, task_ids in lineages.items():
-            newest = await latest_runnable_versions(
-                session, task_ids, principals[user_id]
+            versions = await _regrade_versions(
+                session, group, principals[user_id], task_ids
             )
             chosen.update(
-                ((user_id, task_id), task) for task_id, task in newest.items()
+                ((user_id, task_id), task) for task_id, task in versions.items()
             )
         source_ids = {
             candidate.source_id or root_trials[candidate.root_id].job_id
@@ -844,8 +896,6 @@ class _RegradeEvidence:
             proven_failures=proven_source_failures,
             refusals=await regrade_refusals(session, roots),
             active=active,
-            hidden=frozenset(hidden),
-            unrunnable=frozenset(unrunnable),
             chosen=chosen,
         )
 
@@ -855,16 +905,14 @@ class _RegradeEvidence:
         return root or candidate.trial
 
     def version(self, candidate: _RegradeCandidate) -> Task | None:
-        """The task version a press grades for *candidate*: its trial's own, or for a
-        trial with no task id the one `latest_regrade_choice` takes for its root."""
+        """The task version a press grades for *candidate*: the one `_regrade_versions`
+        picks for its root's task, as `_trial_regrade_job` names it."""
         trial, graded = candidate.trial, self.graded(candidate)
         if trial is None:
             return candidate.task
         if graded is None or graded.task_id is None:
             return None  # `regrade_task_choices` lists no version of a taskless root
-        if trial.task_id is None:
-            return self.chosen.get((candidate.owner, graded.task_id))
-        return candidate.task
+        return self.chosen.get((candidate.owner, graded.task_id))
 
     def source(self, candidate: _RegradeCandidate) -> JobSubmission | None:
         """The job holding the agent run whose record a press grades for *candidate*."""
@@ -954,19 +1002,10 @@ class _RegradeEvidence:
                 )
                 if refusal:
                     return refusal
-            # `retry_grading_job` finds no version the owner can see and run, or none;
-            # a version other than the root's must also be runnable to the owner.
-            if trial is not None and (
-                (candidate.owner, trial.task_id) in self.hidden
-                or self.version(candidate) is None
-                or (
-                    graded is not None
-                    and trial.task_id != graded.task_id
-                    and (candidate.owner, trial.task_id) in self.unrunnable
-                )
-            ):
+            # `retry_grading_job` finds no version of the root's task the owner may run.
+            if trial is not None and graded and self.version(candidate) is None:
                 # Review: `no task None` is the press's `no_task_refusal` text (#2436).
-                return no_task_refusal(trial.task_id or (graded or trial).task_id)
+                return no_task_refusal(graded.task_id)
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal
         task = self.version(candidate)
@@ -985,18 +1024,18 @@ class _RegradeEvidence:
         return task_regrade_refusal_reason([refusal]) if refusal else None
 
 
-# Review (PR 2618): moving the Regrade preview into its own module is a separate
-# refactor (Git rule 3: one purpose per PR); it reads this module's candidate clause
-# and refusal constants, which a split would have to move or import back.
-async def _withheld_regrades(
+# Review (PR 2618, 2911): splitting out the Regrade preview and its version choice is a
+# separate refactor (Git rule 3); they share this module's candidate clause, refusals
+# and `_runnable_newest_members`, which a split would move or import back. A declined
+# finding's reason stays at its code (Code rule 2, Git rule 8).
+async def _regrade_candidates(
     session: AsyncSession,
     group: RunGroup,
-    current_join: sa.ColumnElement[bool],
-    storage: ObjectStorage,
-    principal: Principal,
-) -> Counter[str]:
-    """The slots the Regrade count holds that a press would skip, by the refusal it
-    would name, so the panel offers none of them and names each reason (#2436)."""
+    pressed_by: str,
+    *only: sa.ColumnElement[bool],
+) -> list[_RegradeCandidate]:
+    """The current slots the Regrade count holds, each with the trial a press grades;
+    *only* narrows them."""
     kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
     own = kept.job_id == JobSubmission.job_id
     rows = await session.execute(
@@ -1012,11 +1051,22 @@ async def _withheld_regrades(
             JobSubmission.status,
             JobSubmission.terminal_status,
             # A press regrades as the job's owner, else as whoever pressed it.
-            sa.func.coalesce(JobSubmission.submitted_by, principal.user_id),
+            sa.func.coalesce(JobSubmission.submitted_by, pressed_by),
+            RunGroupAttemptCurrentExecution.slot_id,
         )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
-        .join(RunGroupAttemptExecution, current_join)
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+                RunGroupAttemptExecution.job_id
+                == RunGroupAttemptCurrentExecution.job_id,
+            ),
+        )
         .join(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
@@ -1026,11 +1076,63 @@ async def _withheld_regrades(
         .where(
             RunGroupAttemptExecution.group_id == group.group_id,
             _operator_regrade_candidates(group),
+            *only,
         )
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
-    found = [_RegradeCandidate(*row) for row in rows.tuples()]
-    evidence = await _RegradeEvidence.read(session, found)
+    return [_RegradeCandidate(*row) for row in rows.tuples()]
+
+
+# Review (retry-state reads Regrade evidence twice) stands: the second read took 22 to
+# 26 ms of server time, 14 to 17% of a request (production, 2026-11-27), and only 6 to
+# 7 ms (21 to 22 statements) repeats the first whoever asks, in-region round trips
+# unmeasured: too little to couple a viewer's read to the submitter's.
+async def _slots_regrade_takes(session: AsyncSession, group: RunGroup) -> list[UUID]:
+    """The failed slots whose kept trial a Regrade press grades on the newest version,
+    read without task.toml; Use latest version leaves these to it."""
+    # The press's own candidates, by kept evidence and not by grader code (review): a
+    # press grades any one-slot grader failure, so its agent needs no new run.
+    # Review (an unscored newer-version regrade never reaches Use latest version)
+    # stands: Regrade still offers the slot, and Retry failed still reruns it.
+    found = await _regrade_candidates(
+        session, group, group.submitted_by, _slot_trial(regrade_evidence)
+    )
+    if not found:
+        return []  # a quiet group's summary pass sends no evidence reads
+    evidence = await _RegradeEvidence.read(session, group, found)
+    taken: list[UUID] = []
+    for candidate in found:
+        graded, task = evidence.graded(candidate), evidence.version(candidate)
+        if evidence.withheld(candidate) is not None or graded is None or task is None:
+            continue
+        if evidence.reads_toml(candidate) and (
+            # Harbor's same-steps rule reads the version's task.toml; with no steps on
+            # either side it cannot refuse, else Use latest version keeps the task.
+            task.runtime_has_explicit_steps is not False
+            or recorded_step_names(graded.harbor_payload)
+            or recorded_version_refusal(
+                task.task_id, graded, evidence.regrades_of(candidate)
+            )
+        ):
+            continue
+        taken.append(candidate.slot_id)
+    return taken
+
+
+async def _withheld_regrades(
+    session: AsyncSession,
+    group: RunGroup,
+    storage: ObjectStorage,
+    principal: Principal,
+) -> Counter[str]:
+    """The slots the Regrade count holds that a press would skip, by the refusal it
+    would name, so the panel offers none of them and names each reason (#2436)."""
+    # Review (the count holds runs the newest version's lane admission refuses) stands:
+    # admission resolves images and may start a publish, which a read must not; the
+    # press names that refusal in `skipped_details`, and a launch of that version on
+    # that lane is refused alike, so Use latest version could not run it either.
+    found = await _regrade_candidates(session, group, principal.user_id)
+    evidence = await _RegradeEvidence.read(session, group, found)
     withheld: Counter[str] = Counter()
     to_read: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
@@ -1059,8 +1161,6 @@ async def _withheld_regrades(
             raise text
         reasons = await task_toml_regrade_reasons(task, text, graded, regrades)
         refusal = task_regrade_refusal_reason(reasons)
-        if refusal is None and task.task_id != graded.task_id:
-            refusal = VERSION_NEEDS_ADMISSION  # the group press passes no admission
         if refusal is not None:
             withheld[refusal] += 1
     return withheld
@@ -1068,8 +1168,8 @@ async def _withheld_regrades(
 
 @dataclass(frozen=True, slots=True)
 class GradingRegrade:
-    """What an operator's Regrade passes to the task page's regrade: the meter and
-    task storage it checks, its estimate inputs, and the acting principal's limits."""
+    """What an operator's Regrade passes to the task page's regrade: the meter, task
+    storage, estimate inputs, principal's limits and another version's admission."""
 
     meter: CostMeter
     storage: ObjectStorage
@@ -1077,6 +1177,7 @@ class GradingRegrade:
     blended_usd_per_million_tokens: float
     may_spend_owner_keys: bool
     lane_refusal: Callable[[str], str | None]
+    admit_version: AdmitTaskVersion | None = None
 
 
 LineageCursor = tuple[int, int, int, int]
@@ -1104,6 +1205,7 @@ class GroupAttemptExecutionRead:
     sample_ordinal: int
     attempt_number: int
     job_id: UUID
+    job_task_id: UUID | None
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
@@ -1325,8 +1427,12 @@ async def list_run_group_attempt_execution_history(
             JobSubmission,
             RunGroupAttemptCurrentExecution.attempt_number,
             RunGroupAttemptCurrentExecution.job_id,
-            # The retry's own rule, so lineage names a reason only for slots it reruns.
+            # The retry's own rules, so lineage names a reason only for slots it reruns.
             _cancel_stopped_clause(group).label("cancel_stopped"),
+            _regrade_holds_slot().label("held"),
+            slot_version_readable(
+                principal, JobSubmission.task_id, RunGroupAttemptExecution.task_id
+            ).label("version_readable"),
         )
         .join(
             RunGroupAttemptSlot,
@@ -1378,6 +1484,7 @@ async def list_run_group_attempt_execution_history(
                 sample_ordinal=sample_ordinal,
                 attempt_number=execution.attempt_number,
                 job_id=execution.job_id,
+                job_task_id=source.task_id if version_readable else None,
                 predecessor_job_id=execution.predecessor_job_id,
                 status=source.status,
                 reason_code=execution.reason_code,
@@ -1387,6 +1494,7 @@ async def list_run_group_attempt_execution_history(
                     source,
                     group=group,
                     cancel_stopped=bool(cancel_stopped),
+                    held=bool(held),
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -1400,6 +1508,7 @@ async def list_run_group_attempt_execution_history(
                     execution,
                     source,
                     group_cancelled=group.cancel_requested_at is not None,
+                    held=bool(held),
                     is_current=(
                         execution.attempt_number == current_attempt_number
                         and execution.job_id == current_job_id
@@ -1419,6 +1528,8 @@ async def list_run_group_attempt_execution_history(
                 current_attempt_number,
                 current_job_id,
                 cancel_stopped,
+                held,
+                version_readable,
             ) in zip(first_rows, page_rows, strict=True)
         ),
         total,
@@ -1431,12 +1542,16 @@ def _automatic_retry_state(
     source: JobSubmission,
     *,
     group_cancelled: bool,
+    held: bool,
     is_current: bool,
 ) -> Literal["pending", "evaluated", "not_applicable"]:
+    """The automatic scheduler's state for this execution, as `awaiting_automatic_retry`
+    reads it, so a slot a regrade holds is not pending."""
     if execution.automatic_retry_decision is not None:
         return "evaluated"
     if (
         is_current
+        and not held
         and not group_cancelled
         and source.status == RunStatus.FAILED
         and source.cancel_requested_at is None
@@ -1454,11 +1569,12 @@ def _operator_retry_reason(
     *,
     group: RunGroup,
     cancel_stopped: bool,
+    held: bool,
     is_current: bool,
 ) -> SystemErrorKind | None:
     """The reason an operator retry would rerun this execution under, if it would;
-    *cancel_stopped* is `_cancel_stopped_clause` read for this row."""
-    if is_current and cancel_stopped:
+    *cancel_stopped* and *held* are its candidate clauses read for this row."""
+    if is_current and cancel_stopped and not held:
         # The slots `_operator_retry_candidates` reruns after a group cancel.
         cancelled_reason = _operator_retry_classification(source).reason
         return (
@@ -1466,6 +1582,7 @@ def _operator_retry_reason(
         )
     if (
         not is_current
+        or held
         or group.cancel_requested_at is not None
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
@@ -1570,7 +1687,9 @@ async def read_run_group_operator_retry_state(
         RunGroupAttemptExecution.job_id == RunGroupAttemptCurrentExecution.job_id,
     )
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
-    failed = JobSubmission.status == RunStatus.FAILED
+    # A slot a regrade holds is no failure, as `_operator_retry_candidates` reads it.
+    held = _regrade_holds_slot()
+    failed = sa.and_(JobSubmission.status == RunStatus.FAILED, ~held)
     # A cancel-stopped slot is explained as unavailable when it cannot be offered.
     ended = sa.or_(failed, _cancel_stopped_clause(group))
     # A cancelled group retries nothing, including trials it let finish.
@@ -1618,9 +1737,7 @@ async def read_run_group_operator_retry_state(
         regradable_count,
         void_rerun_count,
     ) = (int(value) for value in row)
-    withheld = await _withheld_regrades(
-        session, group, current_join, storage, principal
-    )
+    withheld = await _withheld_regrades(session, group, storage, principal)
     regradable_count -= sum(withheld.values())
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
@@ -2475,6 +2592,58 @@ def _build_frozen_grading_replacement(
     )
 
 
+def _build_version_regrade_retry(
+    source: JobSubmission,
+    credentials: Sequence[tuple[CredentialRole, UUID]],
+    sandbox_images: Sequence[JobSandboxImage] | None = None,
+    publish_hold: Mapping[str, Any] | None = None,
+    provenance: dict[str, Any] | None = None,
+) -> JobSubmission:
+    """*source*, a regrade of another version than its slot's, again: the same version,
+    trial, evidence and admitted machine, on any lane; the agent never runs."""
+    judge_credential_id = next(
+        (cid for role, cid in credentials if role is CredentialRole.JUDGE), None
+    )
+    images = _images_or_copy(source, sandbox_images)
+    return JobSubmission(
+        job_id=uuid4(),
+        kind=source.kind,
+        submitted_by=source.submitted_by,
+        task_id=source.task_id,
+        deployment=source.deployment,
+        status=RunStatus.PENDING,
+        retry_of_trial_id=source.retry_of_trial_id,
+        grading_purpose=source.grading_purpose,
+        source_agent_job_id=source.source_agent_job_id,
+        source_agent_provenance=provenance,
+        source_evidence_digest=source.source_evidence_digest,
+        environment=source.environment,
+        sandbox_project_id=source.sandbox_project_id,
+        sandbox_region=source.sandbox_region,
+        sandbox_machine_type=source.sandbox_machine_type,
+        sandbox_provisioning_model=source.sandbox_provisioning_model,
+        sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_gpus=JobSandboxGpu.copies(source.sandbox_gpus),
+        harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
+        retained_output_ref=source.retained_output_ref,
+        estimated_usd=source.estimated_usd,
+        max_attempts=source.max_attempts,
+        credential_source=source.credential_source,
+        env=[JobEnv(name=row.name, value=row.value) for row in source.env],
+        credentials=(
+            [
+                JobCredential(
+                    role=CredentialRole.JUDGE, credential_id=judge_credential_id
+                )
+            ]
+            if judge_credential_id is not None
+            else []
+        ),
+        sandbox_images=images,
+        **replacement_hold(images, publish_hold),
+    )
+
+
 _REPLACEMENT_SOURCE_LOADS = (
     selectinload(JobSubmission.env),
     selectinload(JobSubmission.credentials),
@@ -2642,11 +2811,12 @@ async def _trial_regrade_job(
     trial_id: UUID,
     owner: Principal,
     regrade: GradingRegrade,
+    group: RunGroup,
     *,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
 ) -> JobSubmission:
-    """Queue the task page's regrade of one trial for the run's *owner*, under
-    every refusal it applies, and word a refusal as a run-group one."""
+    """Queue the task page's regrade of one trial of *group* for the run's *owner*,
+    under every refusal it applies, and word a refusal as a run-group one."""
     try:
         # Locked first, as the task page's regrade locks it, so the check cannot race.
         trial = await session.scalar(
@@ -2678,14 +2848,27 @@ async def _trial_regrade_job(
         # slot of the same task. `active_task_job` ignores a job that backs a run-group
         # execution, and each regrade is registered on its slot before the next call
         # (test_one_press_regrades_two_slots_of_the_same_task).
+
+        # Review (admission per slot under the group's locks) stands: a press admits
+        # once per slot it replaces, at most its replacement limit; an outage refuses
+        # the whole press (503, rolled back) as it does a launch, and batching waits on
+        # a measured slow press (Evidence rule 4).
+        own = root.task_id if root is not None else None
+        # Named, so an owner's newer version outside the group's benchmark never grades
+        # a slot its readers read; a version the owner cannot see is refused as no task.
+        chosen = (
+            (await _regrade_versions(session, group, owner, [own])).get(own)
+            if own is not None
+            else None
+        )
         return await retry_grading_job(
             session,
             trial_id,
             meter=regrade.meter,
             principal=owner,
             storage=regrade.storage,
-            # A slot is one round's version of the task; its regrade stays there.
-            task_id=trial.task_id if trial is not None else None,
+            task_id=chosen.task_id if chosen is not None else own,
+            admit_version=regrade.admit_version,
             gateway_route_lifecycle=gateway_route_lifecycle,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
@@ -2903,8 +3086,18 @@ async def _create_run_group_attempt_replacement(
     cas_regrade = _is_grading_replacement(source.harbor_job_config)
     # A Docker regrade keeps its agents and names a trial, so no rerun may clone it.
     local_regrade = source.retry_of_trial_id is not None and not cas_regrade
-    if regrade is None and (
-        local_regrade or (operator_request_id is not None and cas_regrade)
+    # The scheduler retries a regrade of a newer version than the slot's as that same
+    # regrade, since the slot's version and agent run would grade the old one (review).
+    version_regrade = (
+        regrade is None
+        and operator_request_id is None
+        and source.retry_of_trial_id is not None
+        and source.task_id != slot.task_id
+    )
+    if (
+        regrade is None
+        and not version_regrade
+        and (local_regrade or (operator_request_id is not None and cas_regrade))
     ):
         # An operator's retry reruns the agent; a grading-only job has none to clone.
         source, source_attempt_number = await _agent_run_source(session, slot, source)
@@ -2953,8 +3146,9 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current logical attempt already has a retry request")
     # The automatic scheduler regrades a grader-stage failure and an operator's Retry
     # reruns it; an operator's Regrade grades the run's trial, or its retained output.
-    grader_regrade = _is_grader_regrade(source) and (
-        operator_request_id is None or regrade is not None
+    grader_regrade = version_regrade or (
+        _is_grader_regrade(source)
+        and (operator_request_id is None or regrade is not None)
     )
     if grader_regrade and regrade is None and source.retry_of_trial_id is not None:
         root_trial = await session.get(Trial, source.retry_of_trial_id)
@@ -2995,6 +3189,7 @@ async def _create_run_group_attempt_replacement(
             # A retry runs for the run's owner, whoever was allowed to press it.
             await owner_principal(session, source.submitted_by or principal.user_id),
             regrade,
+            group,
             gateway_route_lifecycle=gateway_route_lifecycle,
         )
     else:
@@ -3064,7 +3259,11 @@ async def _create_run_group_attempt_replacement(
             assert refusal is not None
             raise RunGroupRefused(refusal)
         replacement = (
-            _build_frozen_grading_replacement(
+            _build_version_regrade_retry(
+                source, credentials, images, publish_hold=hold, provenance=provenance
+            )
+            if version_regrade
+            else _build_frozen_grading_replacement(
                 source,
                 slot,
                 credentials,
@@ -3087,7 +3286,11 @@ async def _create_run_group_attempt_replacement(
     replacement.available_at = schedule.next_attempt_at
     session.add(replacement)
     await session.flush()
-    if (draft_run := await session.get(DraftRevisionRun, source.job_id)) is not None:
+    # A regrade on a newer version grades its published bytes; the execution keeps the
+    # slot's task id, and scoring credits the slot through the trial's lineage.
+    same_version = replacement.task_id == source.task_id
+    draft_run = await session.get(DraftRevisionRun, source.job_id)
+    if same_version and draft_run is not None:
         # The replacement replays the source's draft bytes: it runs that revision too.
         session.add(
             DraftRevisionRun(
@@ -3738,7 +3941,10 @@ def automatic_retry_due() -> sa.ColumnElement[bool]:
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
-    return sa.and_(_automatic_retryable_source(), eligible_current)
+    # A held slot waits: once its regrade fails, the source is due again.
+    return sa.and_(
+        _automatic_retryable_source(), eligible_current, ~_regrade_holds_slot()
+    )
 
 
 async def _still_due_sources(
@@ -3765,6 +3971,37 @@ async def _set_lock_timeout(session: AsyncSession, value: str) -> str:
     return str(replaced)
 
 
+async def _slots_regrades_held(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> list[UUID]:
+    """The current jobs of slots whose trial a regrade in *job_ids* grades, so the
+    regrade's finish decides the slot its hold no longer covers."""
+    regrade = aliased(JobSubmission)
+    kept = aliased(Trial)
+    return list(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .distinct()
+            .join(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+            )
+            .join(
+                kept,
+                sa.or_(
+                    kept.job_id == JobSubmission.job_id,
+                    kept.trial_id == JobSubmission.retry_of_trial_id,
+                ),
+            )
+            .join(regrade, regrade.retry_of_trial_id == kept.trial_id)
+            .where(
+                regrade.job_id == sa.any_(uuid_array(job_ids)),
+                regrade.replaces_grade,
+            )
+        )
+    )
+
+
 async def schedule_automatic_run_group_retries(
     session: AsyncSession,
     *,
@@ -3780,6 +4017,11 @@ async def schedule_automatic_run_group_retries(
     Named `source_job_ids` wait for locks that a batch over all due sources skips."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
+    if source_job_ids is not None:
+        source_job_ids = [
+            *source_job_ids,
+            *await _slots_regrades_held(session, source_job_ids),
+        ]
     named = source_job_ids is not None
     scope: list[sa.ColumnElement[bool]] = (
         [JobSubmission.job_id == sa.any_(uuid_array(source_job_ids))]
@@ -3998,17 +4240,49 @@ async def schedule_automatic_run_group_retries(
         < len(rows_by_source.get(source_job_id, []))
         == authoritative_counts.get(source_job_id, 0)
     )
-    locked_source_ids = set(
-        await session.scalars(
-            sa.select(JobSubmission.job_id)
+    # The trial page holds FOR SHARE on its trial's job until its regrade commits, so a
+    # source regrading a trial is locked with that trial's job, then its hold re-read.
+    regraded = await session.execute(
+        sa.select(JobSubmission.job_id, Trial.job_id)
+        .join(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
+        .where(JobSubmission.job_id == sa.any_(uuid_array(complete_source_ids)))
+    )
+    roots = {source: root for source, root in regraded.tuples() if root is not None}
+    locked_rows = (
+        await session.execute(
+            sa.select(JobSubmission.job_id, _automatic_retryable_source())
             .where(
-                JobSubmission.job_id == sa.any_(uuid_array(complete_source_ids)),
-                _automatic_retryable_source(),
+                sa.or_(
+                    sa.and_(
+                        JobSubmission.job_id
+                        == sa.any_(uuid_array(complete_source_ids)),
+                        _automatic_retryable_source(),
+                    ),
+                    JobSubmission.job_id == sa.any_(uuid_array(list(roots.values()))),
+                )
             )
             .order_by(JobSubmission.job_id)
+            # Review finding shown invalid: `key_share=True` compiles to FOR NO KEY
+            # UPDATE, not FOR KEY SHARE. It conflicts with the page's FOR SHARE, so
+            # this read waits for that regrade's commit, or skips the row.
             .with_for_update(key_share=True, skip_locked=not named)
         )
+    ).tuples()
+    locked = {job_id: retryable for job_id, retryable in locked_rows}
+    retryable = [
+        job_id
+        for job_id in complete_source_ids
+        if locked.get(job_id) and roots.get(job_id, job_id) in locked
+    ]
+    held_now = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id == sa.any_(uuid_array(retryable)),
+                _regrade_holds_slot(),
+            )
+        )
     )
+    locked_source_ids = set(retryable) - held_now
     if previous_lock_timeout is not None:
         # Only the three waits above are bounded; the writes below wait as before.
         await _set_lock_timeout(session, previous_lock_timeout)
