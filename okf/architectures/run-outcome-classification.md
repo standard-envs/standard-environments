@@ -2118,7 +2118,7 @@ first (matching runs via `RunGroup`, rounds via `CompletedRound`, and jobs inclu
 via `run_group_membership.credited_membership`), excluding comparisons, refinements and events;
 it checks the benchmark's own read gate first (`publication_exists` for a dataset,
 `load_owned(..., edit=False)` for a custom benchmark, returning 404 to strangers rather than
-`[]`), accepts an optional `before=<created_at>|<analysis_id>` keyset cursor with no `total`,
+`[]`), accepts an optional `cursor=<created_at>|<analysis_id>` keyset cursor with no `total`,
 and filters every 50-row batch through `analysis_facts` so unreadable rows between readable
 ones are skipped while filling the requested `limit`. The detail read names the run group's dataset or custom benchmark. Every
 `/analyses` read sits behind the private cache boundary (`Cache-Control: private`), since one

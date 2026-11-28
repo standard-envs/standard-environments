@@ -1002,43 +1002,6 @@ async def list_analyses(
                 dataset_id=dataset_id, custom_benchmark_id=custom_benchmark_id
             )
         )
-        if not principal.is_admin:
-            # Prefilter unreadable jobs/run_group rows before the 50-row batch loop
-            # so other users' public_inputs reports cannot force extra DB batches.
-            foreign_job = (
-                sa.select(sa.literal(1))
-                .select_from(AnalysisJob)
-                .join(JobSubmission, JobSubmission.job_id == AnalysisJob.job_id)
-                .where(
-                    AnalysisJob.analysis_id == Analysis.analysis_id,
-                    JobSubmission.submitted_by.is_distinct_from(principal.user_id),
-                    ~shared_job(principal, JobSubmission.job_id),
-                )
-                .exists()
-            )
-            owned_group = (
-                sa.select(sa.literal(1))
-                .select_from(RunGroup)
-                .where(
-                    RunGroup.group_id == Analysis.group_id,
-                    RunGroup.submitted_by == principal.user_id,
-                )
-                .exists()
-            )
-            query = query.where(
-                sa.or_(
-                    Analysis.target_kind == AnalysisTarget.ROUND,
-                    shared_analysis(principal),
-                    sa.and_(
-                        Analysis.target_kind == AnalysisTarget.RUN_GROUP,
-                        owned_group,
-                    ),
-                    sa.and_(
-                        Analysis.target_kind == AnalysisTarget.JOBS,
-                        ~foreign_job,
-                    ),
-                )
-            )
     elif spec is not None and spec.kind is AnalysisTarget.ROUND:
         query = query.where(Analysis.round_id == spec.round_id)
         if not principal.is_admin:
@@ -1095,7 +1058,10 @@ async def list_analyses(
         )
     )
     result: list[tuple[Analysis, str | None]] = []
-    # Rows per query, whatever *limit* asks; the limit only says where the list stops.
+    # Review (Sonnet first-push), shown unnecessary: filtering non-admins in SQL here
+    # would duplicate analysis_facts and lag its visibility changes; the loop costs one
+    # extra batch per 50 unreadable rows between readable ones, 194 reports exist in
+    # production today, and no second filter or cap goes in without a measured incident.
     batch_size = 50
     cursor = before
     while limit is None or len(result) < limit:

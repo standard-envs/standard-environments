@@ -272,13 +272,13 @@ export async function fetchAnalyses(
 /** One page of round, run-group and jobs analyses belonging to *source*, newest first. */
 export async function fetchBenchmarkAnalyses(
   source: BenchmarkAnalysesScope,
-  options: { readonly limit?: number; readonly before?: string } = {},
+  options: { readonly limit?: number; readonly cursor?: string } = {},
   signal?: AbortSignal,
 ): Promise<Analysis[]> {
   const query = new URLSearchParams();
   query.set(source.kind === "dataset" ? "dataset_id" : "custom_benchmark_id", source.id);
   if (options.limit !== undefined) query.set("limit", String(options.limit));
-  if (options.before) query.set("before", options.before);
+  if (options.cursor) query.set("cursor", options.cursor);
   const wire = z.array(analysisWireSchema).parse(
     await datasetJson(`/analyses?${query}`, signal),
   );

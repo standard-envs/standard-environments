@@ -123,7 +123,7 @@ it("lists dataset jobs and older round analyses and loads more via cursor withou
   expect(fetchBenchmarkAnalyses).toHaveBeenNthCalledWith(
     2,
     { kind: "dataset", id: FIRST },
-    { limit: 26, before: `${page1[24].createdAt}|${page1[24].analysisId}` },
+    { limit: 26, cursor: `${page1[24].createdAt}|${page1[24].analysisId}` },
     expect.anything(),
   );
   expect(within(section).queryByRole("button", { name: "Load more" })).toBeNull();

@@ -104,7 +104,7 @@ GroupQuery = Annotated[UUID | None, Query(description="A run group")]
 JobQuery = Annotated[list[UUID] | None, Query(alias="job_id", description="Jobs")]
 DatasetQuery = Annotated[UUID | None, Query(description="A published dataset")]
 CustomBenchmarkQuery = Annotated[UUID | None, Query(description="A custom benchmark")]
-BeforeCursorQuery = Annotated[
+CursorQuery = Annotated[
     str | None,
     Query(description="Cursor '<created_at>|<analysis_id>' from a previous page"),
 ]
@@ -118,7 +118,7 @@ def _parse_cursor(raw: str | None) -> tuple[datetime, UUID] | None:
     if not sep:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="before must be '<created_at>|<analysis_id>'",
+            detail="cursor must be '<created_at>|<analysis_id>'",
         )
     try:
         created_at = datetime.fromisoformat(stamp)
@@ -126,12 +126,12 @@ def _parse_cursor(raw: str | None) -> tuple[datetime, UUID] | None:
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="before must be '<created_at>|<analysis_id>'",
+            detail="cursor must be '<created_at>|<analysis_id>'",
         ) from exc
     if created_at.tzinfo is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="before timestamp must include a timezone offset",
+            detail="cursor timestamp must include a timezone offset",
         )
     return created_at, analysis_id
 
@@ -411,11 +411,11 @@ async def list_target_analyses(
     # Each row is a launched or uploaded analysis; list_analyses reads pages of 50.
     # The Analyze tab lists and deletes them all.
     limit: Annotated[int | None, Query(ge=1)] = None,
-    before: BeforeCursorQuery = None,
+    cursor: CursorQuery = None,
     comparisons: bool = False,
 ) -> list[AnalysisRead]:
     """One target's or benchmark's analyses the caller may read, newest first."""
-    cursor = _parse_cursor(before)
+    before = _parse_cursor(cursor)
     if dataset_id is not None or custom_benchmark_id is not None:
         if (
             (dataset_id is not None and custom_benchmark_id is not None)
@@ -448,7 +448,7 @@ async def list_target_analyses(
             limit=limit,
             dataset_id=dataset_id,
             custom_benchmark_id=custom_benchmark_id,
-            before=cursor,
+            before=before,
         )
         facts = await analysis_facts(session, [row for row, _ in listed], principal)
         return [
@@ -458,7 +458,7 @@ async def list_target_analyses(
         ]
     spec = _spec(round_id, group_id, job_ids, max_jobs=None)
     return await readable_analyses(
-        session, spec, principal, limit, comparisons=comparisons, before=cursor
+        session, spec, principal, limit, comparisons=comparisons, before=before
     )
 
 

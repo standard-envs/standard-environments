@@ -35965,7 +35965,7 @@
           {
             "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
             "in": "query",
-            "name": "before",
+            "name": "cursor",
             "required": false,
             "schema": {
               "anyOf": [
@@ -35977,7 +35977,7 @@
                 }
               ],
               "description": "Cursor '<created_at>|<analysis_id>' from a previous page",
-              "title": "Before"
+              "title": "Cursor"
             }
           },
           {

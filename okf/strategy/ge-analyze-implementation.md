@@ -492,7 +492,7 @@ input tokens, status) picks one into the URL, opens it, or deletes it through th
 existing delete menu. Comparison syntheses are not analyses of the run and are left
 out of that list. Beside the selectors on both published datasets and custom benchmarks,
 a collapsed "All analyses of this benchmark" list (`GET /analyses?dataset_id=` or
-`custom_benchmark_id=`, 25 per page with a `before` keyset cursor and a Load more button,
+`custom_benchmark_id=`, 25 per page with a `cursor` keyset cursor and a Load more button,
 no total count) lists every readable round, run-group and jobs analysis of that benchmark
 newest first—including pooled runs, non-completed groups and drifted trial-scoped jobs
 reports—with button-styled `Open` links and the delete menu, updating live through

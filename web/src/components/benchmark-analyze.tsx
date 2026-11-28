@@ -769,7 +769,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const benchmarkHistory = useInfiniteQuery({
     queryKey: benchmarkHistoryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, before: pageParam }, signal),
+    queryFn: ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
     getNextPageParam: (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
     enabled: workspace === "analysis",
   });

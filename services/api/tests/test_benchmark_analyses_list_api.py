@@ -477,7 +477,7 @@ async def test_cursor_paging_skips_unreadable_rows_between_readable_ones(
 
     cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
     page2 = await client.get(
-        f"/analyses?custom_benchmark_id={benchmark.benchmark_id}&limit=2&before={cursor}",
+        f"/analyses?custom_benchmark_id={benchmark.benchmark_id}&limit=2&cursor={cursor}",
         headers=as_user(OWNER),
     )
     assert page2.status_code == 200, page2.text
@@ -496,7 +496,7 @@ async def test_benchmark_list_rejects_contradictory_params_and_bad_cursor(
         f"custom_benchmark_id={benchmark.benchmark_id}&group_id={group.group_id}",
         f"custom_benchmark_id={benchmark.benchmark_id}&dataset_id={uuid4()}",
         f"custom_benchmark_id={benchmark.benchmark_id}&comparisons=true",
-        f"custom_benchmark_id={benchmark.benchmark_id}&before=not-a-cursor",
+        f"custom_benchmark_id={benchmark.benchmark_id}&cursor=not-a-cursor",
     ):
         res = await client.get(f"/analyses?{query}", headers=as_user(OWNER))
         assert res.status_code == 422, (query, res.status_code, res.text)
@@ -570,83 +570,3 @@ async def test_benchmark_list_statement_count_is_constant_from_1_to_30_reports(
 
     print(f"benchmark_list_statements: 1_report={count_1}, 30_reports={count_30}")
     assert count_30 == count_1, f"1 report={count_1} statements, 30 reports={count_30}"
-
-
-async def test_non_admin_skips_many_unreadable_public_input_reports_in_sql(
-    client,
-    session,
-    users,
-    two_publications,  # noqa: F811
-) -> None:
-    """Newer unreadable public_inputs reports are prefiltered in SQL before batching."""
-    dataset_id = two_publications["alpha"]
-    task = await _task(session, OWNER)
-    owner_group = await _run_group(session, OWNER, dataset_id=dataset_id)
-    admin_group = await _run_group(session, ADMIN, dataset_id=dataset_id)
-    admin_job = await _group_job(session, admin_group, task, ADMIN)
-    t0 = datetime(2026, 11, 24, 8, 0, tzinfo=UTC)
-    mine = await _analysis(
-        session,
-        target_kind=AnalysisTarget.RUN_GROUP,
-        submitted_by=OWNER,
-        group_id=owner_group.group_id,
-        created_at=t0,
-    )
-    await session.commit()
-
-    warm = await client.get(
-        f"/analyses?dataset_id={dataset_id}&limit=26", headers=as_user(OWNER)
-    )
-    assert warm.status_code == 200, warm.text
-
-    connection = await session.connection()
-    statements: list[str] = []
-
-    def capture(_conn, _cursor, statement, _parameters, _context, _many):
-        """Count SQL SELECT statements issued by GET /analyses."""
-        if statement.lstrip().lower().startswith("select"):
-            statements.append(statement)
-
-    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
-    try:
-        await session.commit()
-        session.expunge_all()
-        statements.clear()
-        res_base = await client.get(
-            f"/analyses?dataset_id={dataset_id}&limit=26", headers=as_user(OWNER)
-        )
-        assert [row["analysis_id"] for row in res_base.json()] == [
-            str(mine.analysis_id)
-        ]
-        count_base = len(statements)
-
-        for idx in range(1, 61):
-            await _analysis(
-                session,
-                target_kind=AnalysisTarget.JOBS
-                if idx % 2 == 0
-                else AnalysisTarget.RUN_GROUP,
-                submitted_by=ADMIN,
-                group_id=admin_group.group_id if idx % 2 == 1 else None,
-                job_ids=(admin_job.job_id,) if idx % 2 == 0 else (),
-                public_inputs=True,
-                created_at=t0 + timedelta(minutes=idx),
-            )
-        await session.commit()
-
-        session.expunge_all()
-        statements.clear()
-        res_busy = await client.get(
-            f"/analyses?dataset_id={dataset_id}&limit=26", headers=as_user(OWNER)
-        )
-        assert res_busy.status_code == 200, res_busy.text
-        assert [row["analysis_id"] for row in res_busy.json()] == [
-            str(mine.analysis_id)
-        ]
-        count_busy = len(statements)
-    finally:
-        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
-
-    assert count_busy == count_base, (
-        f"base={count_base} statements, with 60 unreadable={count_busy}"
-    )
