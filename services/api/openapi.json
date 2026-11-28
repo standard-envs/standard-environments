@@ -42862,7 +42862,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 128,
                   "minLength": 1,
                   "type": "string"
                 },
@@ -42956,7 +42955,6 @@
             "name": "config_digest",
             "required": true,
             "schema": {
-              "maxLength": 128,
               "minLength": 1,
               "title": "Config Digest",
               "type": "string"

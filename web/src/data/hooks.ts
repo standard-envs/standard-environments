@@ -668,6 +668,8 @@ export function useDatasetLeaderboard(
     } : completed.data,
     progressError: allCompleted ? progress.error : null,
     progressPending: allCompleted && progress.isPending,
+    // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.
+    progressPlaceholder: allCompleted && progress.isPlaceholderData,
     refreshProgress: progress.refetch,
   };
 }

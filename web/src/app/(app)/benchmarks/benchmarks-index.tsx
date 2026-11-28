@@ -304,8 +304,9 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
-  // Skipped while a round is held; once released it runs against the last page read.
-  if (page && !held && !leaderboard.progressPending && !leaderboard.progressError) {
+  // Skipped while a round is held, and after release until the unheld page's own read answers,
+  // since the held page in its place carries the held round's offset.
+  if (page && !held && !leaderboard.progressPending && !leaderboard.progressPlaceholder && !leaderboard.progressError) {
     const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
     const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
     const progress = page.nearestIncompleteRound;

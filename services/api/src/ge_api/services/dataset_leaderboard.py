@@ -1187,10 +1187,11 @@ async def dataset_leaderboard(
     )
     eligible, complete_rounds = relation.eligible, relation.complete
     incomplete_rounds, round_total = relation.incomplete, relation.total
-    if held_round is not None and section != "completed":
-        held_offset = await _held_round_offset(session, incomplete_rounds, held_round)
-        if held_offset is not None:
-            incomplete_offset = held_offset
+    held_digests = (
+        await _held_round_digests(session, eligible, held_round)
+        if held_round is not None and section != "completed"
+        else []
+    )
     page = (
         sa.select(complete_rounds)
         .order_by(
@@ -1209,10 +1210,9 @@ async def dataset_leaderboard(
         sa.select(sa.func.count()).select_from(incomplete_rounds).scalar_subquery()
     )
     nearest = (
-        sa.select(incomplete_rounds)
-        .order_by(*_incomplete_order(incomplete_rounds))
-        .limit(1)
-        .offset(incomplete_offset)
+        _nearest_incomplete(
+            incomplete_rounds, incomplete_offset, held_round, held_digests
+        )
         .where(sa.true() if section != "completed" else sa.false())
         .cte("nearest_incomplete_community_round")
     )
@@ -1318,6 +1318,7 @@ async def dataset_leaderboard(
             ),
             nearest.c.completed_at.label("progress_completed_at"),
             nearest.c.score.label("progress_score"),
+            nearest.c.position.label("nearest_position"),
             progress_contributors.c.contributors.label("progress_contributors"),
             missing_tasks.label("progress_missing_tasks"),
             (incomplete_round_total if section != "completed" else sa.literal(0)).label(
@@ -1370,6 +1371,8 @@ async def dataset_leaderboard(
         if row["config_digest"] is not None
     ]
     nearest_incomplete_round = None
+    if result_rows[0]["nearest_position"] is not None:
+        incomplete_offset = int(result_rows[0]["nearest_position"])
     if result_rows[0]["progress_config"] is not None:
         nearest_incomplete_round = progress_read(
             {
@@ -1466,31 +1469,56 @@ def _incomplete_order(rounds: Any) -> tuple[Any, ...]:
     )
 
 
-async def _held_round_offset(
-    session: AsyncSession, rounds: Any, held: DatasetRoundKey
-) -> int | None:
-    """The held round's place among incomplete rounds, None once it is complete;
-    its key names the published digest, which `progress_configuration` makes."""
+async def _held_round_digests(
+    session: AsyncSession, eligible: Any, held: DatasetRoundKey
+) -> list[str]:
+    """The stored digests `progress_configuration` publishes as the held key's digest; a
+    stored digest's config never changes, so a later snapshot gives the same answer."""
+    found = await session.execute(
+        sa.select(eligible.c.config, eligible.c.config_digest)
+        .where(
+            eligible.c.round_pool == held.round_pool,
+            eligible.c.round_number == held.round_number,
+        )
+        .distinct()
+    )
+    return [
+        digest
+        for config, digest in found.tuples()
+        if progress_configuration(config, digest, [], [], levels=()).digest
+        == held.config_digest
+    ]
+
+
+def _nearest_incomplete(
+    rounds: Any, offset: int, held: DatasetRoundKey | None, digests: list[str]
+) -> sa.Select[Any]:
+    """The incomplete round the card shows and its place: the held round wherever it now
+    sits, else the round at *offset*, ranked in the page statement's one snapshot."""
+    if held is None or not digests:
+        return (
+            sa.select(rounds, sa.literal(offset).label("position"))
+            .order_by(*_incomplete_order(rounds))
+            .limit(1)
+            .offset(offset)
+        )
     ranked = sa.select(
-        rounds.c.config,
-        rounds.c.config_digest,
-        rounds.c.round_pool,
-        rounds.c.round_number,
+        rounds,
         (sa.func.row_number().over(order_by=_incomplete_order(rounds)) - 1).label(
             "position"
         ),
     ).subquery("ranked_incomplete_round")
-    found = await session.execute(
-        sa.select(ranked.c.config, ranked.c.config_digest, ranked.c.position).where(
-            ranked.c.round_pool == held.round_pool,
-            ranked.c.round_number == held.round_number,
-        )
+    is_held = sa.and_(
+        ranked.c.config_digest.in_(digests),
+        ranked.c.round_pool == held.round_pool,
+        ranked.c.round_number == held.round_number,
     )
-    for config, digest, position in found.tuples():
-        published = progress_configuration(config, digest, [], [], levels=())
-        if published.digest == held.config_digest:
-            return int(position)
-    return None
+    return (
+        sa.select(ranked)
+        .where(sa.or_(is_held, ranked.c.position == offset))
+        .order_by(sa.case((is_held, 0), else_=1), ranked.c.position)
+        .limit(1)
+    )
 
 
 def progress_read(

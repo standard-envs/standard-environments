@@ -89,3 +89,10 @@
   status: pass
   method: "Read the Open a benchmark paragraph's three sentences in docs-authoring.md against the benchmarks-open-a-benchmark-p block of benchmarks.json after the rebase onto 9b0e061f79, and CompleteRoundAction's holding rule (state.step !== idle). The rest of the note was not re-read."
   details: "The note now says a held round stays until Cancel or Done whatever the launch's result, and that moving rounds or switching the model group audience or comparison group releases it; it keeps main's failed progress refresh sentence."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-progress-midrun-wake"
+  at: "2026-11-28T01:39:59.192177Z"
+  kind: reread
+  status: pass
+  method: "Read this branch's two changed passages of dataset-taxonomy-publication.md (the held round key read and the card's offset reconcile), as git diff a6865c1383..a89671075c shows them, against _held_round_digests, _nearest_incomplete and the nearest_position read in dataset_leaderboard, _round_key with digest_alone and both routes' config_digest parameters in routers/datasets.py, the ROUNDS_CHANGED refusal in _round_gap, progressPlaceholder in useDatasetLeaderboard and the reconcile condition in benchmarks-index.tsx. The tests that cover these sentences had not yet run on this head when this was recorded. The rest of the note was not re-read."
+  details: "A held round key resolves to its stored digests first, and the page statement picks that round and its place in one snapshot; a lone config_digest on the leaderboard is a 422; neither route caps the digest's length; the card's offset reconcile waits while the unheld page is the held page's placeholder."

@@ -91,12 +91,21 @@ router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 
 def _round_key(
-    config_digest: str | None, round_pool: str | None, round_number: int | None
+    config_digest: str | None,
+    round_pool: str | None,
+    round_number: int | None,
+    *,
+    digest_alone: bool = False,
 ) -> DatasetRoundKey | None:
-    """The Library round key a panel sends with a read or plan, if any; 422 when
-    only part of it is sent."""
+    """The Library round key a panel sends with a read or plan, if any; 422 when only
+    part of it is sent, unless *digest_alone* lets the digest name a panel position."""
     if round_pool is None and round_number is None:
-        return None
+        if config_digest is None or digest_alone:
+            return None
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="round_pool and round_number must be supplied with config_digest",
+        )
     if round_pool is None or round_number is None:
         # Review finding (string 422 detail) shown invalid:
         # This router's group write and leaderboard routes use string detail too.
@@ -277,7 +286,7 @@ async def get_dataset_leaderboard(
     missing_limit: Annotated[int, Query(ge=1)] = 20,
     missing_offset: Annotated[int, Query(ge=0)] = 0,
     section: Literal["all", "completed", "progress"] = "all",
-    config_digest: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    config_digest: Annotated[str | None, Query(min_length=1)] = None,
     round_pool: Annotated[str | None, Query(min_length=1)] = None,
     round_number: Annotated[int | None, Query(ge=1)] = None,
 ) -> DatasetLeaderboardPage:
@@ -490,7 +499,7 @@ async def get_round_completion(
     settings: ApiConfig,
     services: CoreServices,
     dataset_id: UUID,
-    config_digest: Annotated[str, Query(min_length=1, max_length=128)],
+    config_digest: Annotated[str, Query(min_length=1)],
     incomplete_offset: Annotated[int, Query(ge=0)] = 0,
     round_pool: Annotated[str | None, Query(min_length=1)] = None,
     round_number: Annotated[int | None, Query(ge=1)] = None,
@@ -501,7 +510,7 @@ async def get_round_completion(
     """The round at this panel position replayed on the caller's credentials,
     under another judge or agent credential when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
-    round_key = _round_key(config_digest, round_pool, round_number)
+    round_key = _round_key(config_digest, round_pool, round_number, digest_alone=True)
 
     async def plan() -> RoundCompletion:
         """Plan the completion once the publication is known to exist."""

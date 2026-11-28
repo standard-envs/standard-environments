@@ -566,11 +566,16 @@ contributors with their task counts. For every viewer, visitors included, the
 response also counts the rounds that remain completable by fresh launches and
 returns the requested `incomplete_offset` entry, ordered by highest coverage and
 then earliest reachable round. Since 2026-11-27 a read that also sends a round key
-(`config_digest`, `round_pool` and `round_number`; sending only part of it is a 422) returns that round
-at its current `incomplete_round_offset` while it is still incomplete, else the
-`incomplete_offset` entry. The key carries the published digest, so the lookup is a second
-statement that ranks the incomplete rounds and compares each candidate's published digest
-(`_held_round_offset`); a read with no key makes the same single statement as before. A non-public missing task, or one this viewer
+(`config_digest`, `round_pool` and `round_number`; sending only part of it, a lone `config_digest`
+included, is a 422) returns that round at its current `incomplete_round_offset` while it is still
+incomplete, else the `incomplete_offset` entry. The key carries the published digest. A first
+statement finds the stored digests that publish as it (`_held_round_digests`), and no later score
+changes them. The page statement then picks that round and its place among the incomplete rounds
+in its own snapshot (`_nearest_incomplete`), so a score committed between the two statements
+cannot answer another round. A read with no key makes the same single statement as before.
+Completion planning still takes `config_digest` alone as the configuration at the panel's
+position. Neither route limits the digest's length. A digest naming no round reads as no key
+here, and completion refuses it as a round that moved. A non-public missing task, or one this viewer
 cannot open, excludes the candidate for that viewer, while a failed or invalid
 attempt leaves that task missing and does not consume a scored-round ordinal.
 The progress projection includes the coarse agent and judge credential routes and
@@ -740,7 +745,8 @@ another round first answers the held round at its new place: its launch plans at
 and its missing-task pager pages it. The action is keyed by the round's digest and key
 (`progressActionKey`), so a move does not remount it; once the round is no longer incomplete the
 card shows the copy held at opening (`heldRound`). The card skips its offset reconcile while the
-round is held and runs it against the last page read once the round is released.
+round is held, and after release until the unheld page's own read answers, because the held page
+shown in its place (`progressPlaceholder`) carries the held round's offset.
 Paging to another incomplete round releases it.
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
