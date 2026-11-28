@@ -1136,11 +1136,9 @@ class GcsStorage:
             raise OSError("incomplete or invalid GCS presence batch response") from exc
         if len(responses) != len(keys):
             raise OSError("incomplete GCS presence batch response")
-        missing = False
+        if any(response.status_code == 404 for response in responses):
+            return False
         for key, response in zip(keys, responses, strict=True):
-            if response.status_code == 404:
-                missing = True
-                continue
             if response.status_code != 200:
                 raise from_http_response(response)
             try:
@@ -1149,7 +1147,7 @@ class GcsStorage:
                 raise OSError("invalid GCS presence batch metadata") from exc
             if not isinstance(metadata, dict) or metadata.get("name") != key:
                 raise OSError("unexpected key in GCS presence batch response")
-        return not missing
+        return True
 
     async def all_exist(self, digests: Sequence[str]) -> bool:
         """Confirm the set with GCS metadata batches and no object downloads."""

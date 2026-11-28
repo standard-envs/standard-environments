@@ -1818,3 +1818,13 @@ async def test_all_exist_bypasses_storage_for_an_empty_set() -> None:
 
     assert await _presence_store(transport).all_exist([])
     assert transport.batches == []
+
+
+async def test_all_exist_refuses_a_confirmed_absence_despite_another_error() -> None:
+    """A mixed result with a missing digest still refuses in the first batch."""
+    digests = [digest_of(b"unavailable"), digest_of(b"absent")]
+    keys = [key_for(digest) for digest in digests]
+    transport = PresenceBatchTransport(statuses={keys[0]: [503], keys[1]: [404]})
+
+    assert not await _presence_store(transport).all_exist(digests)
+    assert transport.batches == [keys]
