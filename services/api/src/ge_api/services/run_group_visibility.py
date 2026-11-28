@@ -377,6 +377,10 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
         .where(
             RunGroup.group_id == Analysis.group_id,
             shared_group(principal),
+            # Review finding (a purge should hide a shared report) shown invalid: a
+            # purge deletes stored files and decides nobody's access, so one rule holds
+            # for the writer and every reader: each trial the report read passes
+            # `trial_readable_to`, which a private input fails and a purge does not.
             group_trial_evidence_readable_to(principal),
         )
         .correlate_except(RunGroup)
