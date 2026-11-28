@@ -54,3 +54,17 @@
   status: pass
   method: "Reread the Idempotent Atomic Commits and Fail-Closed Behavior paragraphs against the final publisher. Verified the unlocked early check is not the fence, and the final FOR SHARE read follows publication writes and the flushed accepted receipt in both commit transactions. The rest of this note was not re-read."
   details: "Registered publication refuses a missing or finished run at its final commit fence; run-less CLI publishing remains unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:29:31.801934Z"
+  kind: reread
+  status: pass
+  method: "Reread the publication and cancel passages against the final publisher transactions, request_cancel, _write_cancel_run and the row-lock and lock-timeout tests; the rest of each note was not re-read."
+  details: "Both canonical and license-only transactions flush all writes and the accepted receipt before the final FOR SHARE read; cancel waits only across commit, and finished runs refuse publication."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:29:31.801934Z"
+  kind: reread
+  status: pass
+  method: "Reread the publication and cancel passages against the final publisher transactions, request_cancel, _write_cancel_run and the row-lock and lock-timeout tests; the rest of each note was not re-read."
+  details: "Both canonical and license-only transactions flush all writes and the accepted receipt before the final FOR SHARE read; cancel waits only across commit, and finished runs refuse publication."
