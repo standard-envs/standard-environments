@@ -1710,6 +1710,33 @@ async def test_an_admin_refused_a_report_is_refused_its_runs_files(
     assert (files.status_code, one.status_code, archive.status_code) == (404, 404, 404)
 
 
+async def test_a_launch_over_an_owner_only_group_is_stamped_and_refused_to_an_admin(
+    client, session, users
+) -> None:
+    """A report over an owner-only run group is stamped owner-only at launch, so an
+    admin neither lists its run nor reads its files."""
+    await _set_up(client)
+    group = await _custom_run_group(session, OWNER)
+    group.owner_only = True
+    await session.commit()
+
+    launched = await _launch(client, group_id=group.group_id)
+
+    assert launched.status_code == 201, launched.text
+    analysis_id = launched.json()["analysis_id"]
+    row = await session.get(Analysis, UUID(analysis_id))
+    assert row is not None
+    assert row.owner_only is True
+    listed = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(ADMIN)
+    )
+    files = await client.get(
+        f"/settings/plugins/runs/{analysis_id}/files", headers=as_user(ADMIN)
+    )
+    assert analysis_id not in [run["analysis_id"] for run in listed.json()]
+    assert files.status_code == 404
+
+
 def test_the_zip_streams_a_large_file_in_pieces(tmp_path) -> None:
     """Principal (2026-09-30): no part of the app holds a file whole; a 3 MiB trace
     leaves in pieces of at most about the 1 MiB read, and still unzips intact."""
