@@ -19,12 +19,12 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import SecretStr
-from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
 from ge_api.db.background import start_beside
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
@@ -467,7 +467,7 @@ async def _aliases_held(session: AsyncSession, names: set[str]) -> set[str]:
     if not names:
         return set()
     # One array parameter, not one per name: asyncpg binds at most 32,767 arguments.
-    named = sa.any_(sa.literal(sorted(names), type_=ARRAY(sa.Text())))
+    named = sa.any_(text_array(sorted(names)))
     rows = await session.execute(
         sa.select(JobGatewayRoute.entry_model, JobGatewayRoute.judge_model).where(
             JobGatewayRoute.released_at.is_(None),
