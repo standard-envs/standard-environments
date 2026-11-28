@@ -1124,8 +1124,9 @@ async def _persist_revocation(
             )
             return
     # Review finding shown invalid: no admission lock, so a revoke commits without
-    # waiting for a submission. A run queued after `_cut_runs` reads is refused at
-    # launch and cancelled by its owner's recovery, as for any queued revoked run.
+    # waiting for a submission. A run queued after `_cut_runs` reads starts nothing:
+    # its launch reads this committed revocation and refuses, as
+    # `test_a_queued_run_a_revoke_skipped_is_refused_at_launch` shows.
     if not await _cut_runs(bind, credential_id, moment):
         wake_dispatcher()
     start_gateway_cleanup()
