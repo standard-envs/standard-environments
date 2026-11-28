@@ -72,11 +72,13 @@ async def test_wait_wakes_pages_and_releases_after_trials_finish(monkeypatch) ->
         return result
 
     monkeypatch.setattr(control, "_endpoint_in_use", read)
-    wake = AsyncMock()
+    woken_after = []
+    wake = AsyncMock(side_effect=lambda *_: woken_after.append(busy.await_count))
     monkeypatch.setattr(control, "_wake_endpoint_pages", wake)
     await control._wait_for_endpoint(factory, endpoint_id)
     assert busy.await_count == 2
     assert wake.await_args_list == [call(factory, endpoint_id)] * 2
+    assert woken_after == [1, 2]
 
 
 async def test_wait_times_out_without_loading(monkeypatch) -> None:
