@@ -233,3 +233,7 @@ Recognized metadata is validated even without repository defaults.
 
 The effective contract serializes renderer, descriptor, result role and their task/repository/default origins into detached JSON and canonical SHA-256 identity.
 Its frozen models and immutable completion markers permit historical snapshots without consulting a later mutable repository manifest.
+
+## Host kernel floor (`[metadata.ge] host_kernel_min`)
+
+A task requiring a newer Linux host kernel (for example Landlock ABI >= 6 on `6.12+` for `isolate`) declares `[metadata.ge] host_kernel_min = "MAJOR.MINOR"` (`"6.12"`). Only strict two-component `MAJOR.MINOR` ASCII-digit strings above `"0.0"` are accepted (`parse_kernel_version` / `parse_host_kernel_min` in `ge_core/gcp_batch/shape.py`); any non-string, missing/extra version component, suffix, or `"0.0"` raises `InvalidHostKernelMin`. Bundle import (`parse_bundle` -> `BundleError`), single and run-group GCP Batch admission (`sandbox.py` -> `JobSubmissionRefused`), and Batch runner shape derivation (`_derived_shape` -> `GcpBatchRefused`) all fail closed on malformed declarations or when no `GcpBatchSettings.kernel_boot_images` entry is `>=` the requested `(major, minor)` tuple.

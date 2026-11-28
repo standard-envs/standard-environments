@@ -2403,6 +2403,16 @@ does (`publish_org`): from its `ValidityGateRun` (task, or draft revision's draf
 `DraftRevisionRun` (2026-11-12; before, these jobs booted the stock image, and a Sysbox task's
 Harbor checks failed with `unknown or invalid runtime name: sysbox-runc`).
 
+Tasks needing a newer host kernel declare `[metadata.ge] host_kernel_min = "6.12"`
+(`MAJOR.MINOR`). Bundle ingest (`bundles.parse_bundle` -> `BundleError`), single GCP Batch
+admission (`sandbox._gcpbatch_toml_admission`), run-group admission (`sandbox._task_step_facts`
+/ `resolve_run_group_sandboxes`), and the Batch runner (`_derived_shape` / `_submit_shape`)
+all enforce the declaration fail-closed: malformed values or missing
+`GcpBatchSettings.kernel_boot_images` (`GE_GCPBATCH__KERNEL_BOOT_IMAGES`) entries refuse
+publish or submission instead of falling back to the default boot image. Because a published
+task revision and any fork copied from it (`forks.fork_task`) embed their existing `task.toml`,
+already-published tasks and forks must be republished / refreshed to opt into `host_kernel_min`.
+
 ## Docker lane stages digest-pinned public images (2026-10-02)
 
 The Docker lane admits an approved `metadata.ge.source_images` target or a

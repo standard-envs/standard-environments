@@ -13,6 +13,10 @@ datasets = {
   benchmark-conversion = { boot_image_family = "ge-batch-benchmark-conversion" }
 }
 
+kernel_boot_images = {
+  "6.12" = { boot_image_family = "ge-batch-kernel-6-12" }
+}
+
 # Every US region is a placement candidate (principal, 2026-09-03: "every single
 # zone"); each gets a private subnet, router, and Cloud NAT on ge-batch-vpc.
 regions = {

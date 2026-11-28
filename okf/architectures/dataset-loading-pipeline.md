@@ -744,6 +744,7 @@ quarantined as `analysis_invalid`.
 | Temporal frontend | `services/orchestrator` | `localhost:7233` |
 | API | `services/api` | `127.0.0.1:8001` (`mise run dev`) |
 | `GcpBatchSettings.{project,region,bucket,dataset_boot_images}` | `packages/ge-core/src/ge_core/config.py` | unset refuses `gcpbatch` at submit time |
+| `GcpBatchSettings.kernel_boot_images` (`GE_GCPBATCH__KERNEL_BOOT_IMAGES`) | same | `{}` by default; required when a task sets `[metadata.ge] host_kernel_min` |
 | `StorageSettings.bucket` (`GE_STORAGE__BUCKET`) | same | `general-envs-poc-20260824-cas` in the acceptance plans |
 | Feed path | `hp_emit_completed.py` | `<root>/docs/inventory/completed.jsonl`, root default `/mnt/HDD14TB/datasets` |
 | Catalog root for the datasets tools | `bin/harbor-catalog --root`, `bin/build-admission-receipt` | `<workspace>/harbor-datasets` |

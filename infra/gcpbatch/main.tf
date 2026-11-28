@@ -386,6 +386,12 @@ data "google_compute_image" "dataset" {
   project  = coalesce(each.value.boot_image_project, var.project_id)
 }
 
+data "google_compute_image" "kernel" {
+  for_each = var.kernel_boot_images
+  family   = each.value.boot_image_family
+  project  = coalesce(each.value.boot_image_project, var.project_id)
+}
+
 # Reserve-then-run (121): the worker holds one-VM reservations for seconds to
 # minutes; a custom role keeps it to reservations only, not compute.admin.
 resource "google_project_iam_custom_role" "reserver" {

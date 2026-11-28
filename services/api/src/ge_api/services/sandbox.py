@@ -63,6 +63,7 @@ from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBa
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
+from ge_core.gcp_batch.shape import raw_host_kernel_min
 from ge_core.harbor.image_sources import (
     EXECUTED_COMPOSE_FILE,
     MAX_IMAGE_REFS,
@@ -564,8 +565,13 @@ async def _resolve_sandbox(
                     _gcpbatch_toml_admission, toml_path
                 )
                 reasons.extend(toml_reasons)
+                host_kernel_min = toml_kwargs.pop("_host_kernel_min", None)
                 kwargs.update(toml_kwargs)
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
+                if kernel_reason := settings.gcpbatch.host_kernel_reason(
+                    host_kernel_min
+                ):
+                    reasons.append(kernel_reason)
             sources, local_refs = await asyncio.to_thread(
                 _admission_images,
                 root,
@@ -661,6 +667,8 @@ def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, 
     except tomllib.TOMLDecodeError as exc:
         reasons.append(f"task.toml is not valid TOML: {exc}")
     else:
+        if (kernel_min := raw_host_kernel_min(config)) is not None:
+            kwargs["_host_kernel_min"] = kernel_min
         if config_regrade_reasons(config):
             # Harbor cannot regrade it, so its one phase grades in place.
             kwargs[GRADED_IN_PLACE] = True
@@ -669,11 +677,14 @@ def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, 
     return reasons, kwargs
 
 
-def _task_step_facts(toml_path: TaskPath) -> tuple[dict[str, Any], list[str]]:
-    """A task's `gpus` kwarg and step-verifier refusals, both of which validate every
-    declared step, so async callers run this in a worker thread."""
+def _task_step_facts(toml_path: TaskPath) -> tuple[dict[str, Any], list[str], object]:
+    """A task's `gpus` kwarg, step-verifier refusals, and `host_kernel_min`."""
     task_toml = toml_path.read_text()
-    return _task_gpus(task_toml), _step_verifier_reasons(task_toml)
+    try:
+        host_kernel = raw_host_kernel_min(task_toml)
+    except tomllib.TOMLDecodeError:
+        host_kernel = None
+    return _task_gpus(task_toml), _step_verifier_reasons(task_toml), host_kernel
 
 
 def _task_gpus(task_toml: str) -> dict[str, Any]:
@@ -1189,6 +1200,10 @@ async def resolve_run_group_sandboxes(
     task_in_place: set[str] = set()
     for task in tasks:
         found = facts.get(id(task))
+        if found is not None and (
+            kernel_reason := settings.gcpbatch.host_kernel_reason(found.host_kernel_min)
+        ):
+            raise JobSubmissionRefused(f"gcpbatch refused at submit: {kernel_reason}")
         if found is not None and found.gpus:
             refused = gpu_reasons(settings.gcpbatch, {**kwargs, **found.gpus})
             if refused:
@@ -1351,10 +1366,10 @@ async def _group_facts_with_budget(
         if not indexed:
             runtime = await _retain_runtime(task, root, references=runtime_refs)
         toml_path = root / "task.toml"
-        gpus, steps = (
+        gpus, steps, host_kernel_min = (
             await asyncio.to_thread(_task_step_facts, toml_path)
             if toml_path.is_file()
-            else ({}, [])
+            else ({}, [], None)
         )
     return _GroupFacts(
         sources is not None,
@@ -1378,6 +1393,7 @@ async def _group_facts_with_budget(
         )
         if sources is not None
         else (),
+        host_kernel_min,
     )
 
 

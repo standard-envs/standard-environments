@@ -172,3 +172,47 @@ def test_a_failed_bake_reports_and_stops_its_vm(monkeypatch, tmp_path, env, stat
     other = "failed" if status == "ok" else "ok"
     assert f"-d {other} " not in logged
     assert "shutdown -h now" in logged
+
+
+def test_kernel_6_12_flag_installs_backports_kernel_and_allows_zero_refs(monkeypatch):
+    """--kernel-6-12 installs bookworm-backports 6.12 kernel, headers, gcc/dkms."""
+    module = _load(monkeypatch)
+    seen: list[str] = []
+
+    def run(args, **kwargs):
+        if kwargs.get("input"):
+            seen.append(kwargs["input"])
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"status": "TERMINATED"})
+        )
+
+    monkeypatch.setattr(module, "run", run)
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, "ok\n"),
+    )
+    argv = ["bake", "--project", "p", "--zone", "us-east1-b", "--subnetwork", "s"]
+    argv += [
+        "--service-account",
+        "sa",
+        "--family",
+        "ge-batch-kernel-6-12",
+        "--kernel-6-12",
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert module.main() == 0
+    (script,) = seen
+    assert "bookworm-backports" in script
+    assert "linux-image-cloud-amd64" in script
+    assert "linux-headers-cloud-amd64" in script
+    assert "gcc" in script and "dkms" in script
+    assert "update-grub" in script
+    assert "docker login" not in script
+
+
+def test_default_bake_installs_no_backports_kernel(monkeypatch):
+    """Default bake omits bookworm-backports kernel changes."""
+    script = _startup_script(monkeypatch, [])
+    assert "bookworm-backports" not in script
+    assert "linux-image-cloud-amd64" not in script

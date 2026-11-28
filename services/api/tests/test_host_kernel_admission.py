@@ -1,0 +1,151 @@
+"""Publish and gcpbatch admission enforcement for `[metadata.ge] host_kernel_min`."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from ge_api.schemas import SandboxSelection
+from ge_api.services.bundles import BundleError, parse_bundle
+from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
+from ge_api.testing import write_bundle
+from ge_core.config import Settings
+
+SELECTION = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
+BASE_TOML = """[task]
+name = "fixture/kernel"
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+docker_image = "ubuntu:24.04"
+cpus = 2
+memory_mb = 4096
+"""
+
+
+def _settings(*, kernel_612: bool) -> Settings:
+    settings = Settings()
+    settings.gcpbatch.machine_type = "n2-standard-4"
+    if kernel_612:
+        settings.gcpbatch.kernel_boot_images = {
+            "6.12": "projects/p/global/images/family/ge-batch-kernel-6-12"
+        }
+    return settings
+
+
+def _mock_admission(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, toml: str) -> None:
+    root = tmp_path / "bundle"
+    root.mkdir(exist_ok=True)
+    (root / "task.toml").write_text(toml, encoding="utf-8")
+
+    @asynccontextmanager
+    async def materialised(_storage, _digest):
+        yield root
+
+    async def mapped(_session, references):
+        return {ref: f"reg.example/{ref}@sha256:{'a' * 64}" for ref in references}, []
+
+    async def live(mapping, _liveness):
+        return mapping, []
+
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    monkeypatch.setattr("ge_api.services.sandbox._demote_stale", live)
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+
+
+def _write_kernel_bundle(root: Path, host_kernel_min: str) -> Path:
+    write_bundle(root)
+    existing = (root / "task.toml").read_text()
+    (root / "task.toml").write_text(
+        f"{existing}\n[metadata.ge]\nhost_kernel_min = {host_kernel_min}\n",
+        encoding="utf-8",
+    )
+    return root
+
+
+@pytest.mark.parametrize("bad", ['"6"', '"6.12.1"', '"bad"', "6.12", "true"])
+def test_publish_refuses_malformed_host_kernel_min(tmp_path: Path, bad: str) -> None:
+    """`parse_bundle` fails closed on invalid `[metadata.ge] host_kernel_min`."""
+    root = _write_kernel_bundle(tmp_path / "bad-kernel", bad)
+    with pytest.raises(BundleError, match="host_kernel_min"):
+        parse_bundle(root)
+
+
+def test_publish_accepts_valid_host_kernel_min(tmp_path: Path) -> None:
+    root = _write_kernel_bundle(tmp_path / "good-kernel", '"6.12"')
+    assert parse_bundle(root).qualified_name == "acme/widget"
+
+
+@pytest.mark.parametrize(
+    ("toml", "kernel_612", "expect_refused"),
+    [
+        (f'{BASE_TOML}\n[metadata.ge]\nhost_kernel_min = "6.12"\n', False, True),
+        (f'{BASE_TOML}\n[metadata.ge]\nhost_kernel_min = "bad"\n', True, True),
+        (f'{BASE_TOML}\n[metadata.ge]\nhost_kernel_min = "6.12"\n', True, False),
+        (BASE_TOML, False, False),
+    ],
+)
+async def test_single_and_group_admission_enforce_host_kernel_min(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toml: str,
+    kernel_612: bool,
+    expect_refused: bool,
+) -> None:
+    """`resolve_sandbox` & `resolve_run_group_sandboxes` refuse unmet/invalid kernel."""
+    _mock_admission(monkeypatch, tmp_path, toml)
+    settings = _settings(kernel_612=kernel_612)
+    single_task = SimpleNamespace(task_id=None, archive_digest="sha256:a", org="org")
+    indexed_group_task = SimpleNamespace(
+        task_id=None,
+        org="org",
+        archive_digest="sha256:a",
+        runtime_verifier_environment_mode="shared",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=[],
+    )
+
+    if expect_refused:
+        with pytest.raises(JobSubmissionRefused, match="host_kernel_min"):
+            await resolve_sandbox(
+                SELECTION,
+                settings=settings,
+                storage=object(),
+                task=single_task,
+                session=AsyncMock(),
+            )
+        with pytest.raises(JobSubmissionRefused, match="host_kernel_min"):
+            await resolve_run_group_sandboxes(
+                SELECTION,
+                settings=settings,
+                tasks=[indexed_group_task],
+                session=AsyncMock(),
+                storage=object(),  # type: ignore[arg-type]
+            )
+    else:
+        env, _ = await resolve_sandbox(
+            SELECTION,
+            settings=settings,
+            storage=object(),
+            task=single_task,
+            session=AsyncMock(),
+        )
+        assert env == "gcpbatch"
+        resolved = await resolve_run_group_sandboxes(
+            SELECTION,
+            settings=settings,
+            tasks=[indexed_group_task],
+            session=AsyncMock(),
+            storage=object(),  # type: ignore[arg-type]
+        )
+        assert len(resolved) == 1

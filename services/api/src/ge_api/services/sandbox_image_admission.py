@@ -110,6 +110,7 @@ class GroupFacts:
     image_work: int = 0
     image_bytes: int = 0
     source_refs: tuple[str, ...] = ()
+    host_kernel_min: object = None
 
 
 def docker_frozen_new_references(
