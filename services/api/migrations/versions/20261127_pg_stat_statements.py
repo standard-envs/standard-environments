@@ -22,7 +22,8 @@ def upgrade() -> None:
                   AND btrim(libraries.name, ' "') = 'pg_stat_statements'
             ) THEN
                 CREATE SCHEMA IF NOT EXISTS query_stats;
-                CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA query_stats;
+                CREATE EXTENSION IF NOT EXISTS pg_stat_statements
+                    WITH SCHEMA query_stats;
             END IF;
         END
         $$

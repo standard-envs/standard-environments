@@ -258,7 +258,8 @@ def test_statement_statistics_migration_without_visible_preload(
                 sa.text(
                     "SELECT EXISTS (SELECT 1 FROM pg_extension "
                     "WHERE extname = 'pg_stat_statements'), "
-                    "EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'query_stats'), "
+                    "EXISTS (SELECT 1 FROM pg_namespace "
+                    "WHERE nspname = 'query_stats'), "
                     "(SELECT version_num FROM alembic_version)"
                 )
             ).one()
