@@ -1261,11 +1261,20 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has six unconditional rows and seven settings-gated rows;
+  awaiting them. The registry has seven unconditional rows and six settings-gated rows;
   remote-lane reconcile, secret GC and harness release sync are enabled by default, while
   usage close, WorkOS identity sync, plugin-trigger renewal and review-runner relaunch need
-  their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27: access
-  revocations use their write's `look_at` event, analysis and custom-benchmark delete routes
+  their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27. Before this
+  change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
+  when it marked a live Task QA chat; now it marks local launched plugin runs before cancellation
+  and asks after commit even with no chat mark. Before this change, probe rejection marked only
+  local chats and asked for a pass only when one was marked; now it also marks launched plugin
+  runs, cancels queued plugin rows and asks after its independent commit even with no chat. A
+  writer cannot mark rows owned by another deployment. Before
+  this change, that deployment had no shared revoked-access pass after the 10 s row was
+  removed; now its `remote-lane-reconcile` marks and wakes its own revoked plugin runs and
+  Task QA chats before scanning providers. The legacy `sweep_batch_status` activity remains
+  callable for histories already open at deploy. Analysis and custom-benchmark delete routes
   wake every exact workflow concurrently after commit, and the 5 min remote-lane reconcile
   recovers a failed delete wake and wakes held group heads. A failed wake may take up to five
   minutes to recover.

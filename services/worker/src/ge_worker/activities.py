@@ -827,8 +827,11 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Legacy child for an open history: wake lost access, local exits, deleted rows
-        and held heads; new runs use events and the shared remote reconcile."""
+        """Keep this removed child callable while a pre-deploy history is open."""
+        return await self._recover_local()
+
+    async def _recover_local(self) -> int:
+        """Recover revoked, exited, deleted and held rows for this deployment."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
         # Review finding shown invalid: `wake` is one kind of work, signalling workflows
@@ -853,20 +856,11 @@ class JobActivities:
 
     async def reconcile_remote_lanes(self) -> int:
         """Run deployment recovery and return the number of workflows woken."""
-        await self._service.reconcile_remote_lanes()
-        with pass_lap("exited"):
-            exited = await self._service.mark_exited_supervisors()
-        with pass_lap("wake"):
-            woken = await self._wake(exited)
-        with pass_lap("deleted"):
-            deleted = await self.wake_deleted_rows()
-        pass_count("deleted", deleted)
-        woken += deleted
-        with pass_lap("held"):
-            heads = await self._service.held_heads()
-        pass_count("held", len(heads))
-        with pass_lap("wake"):
-            woken += await self._wake(heads)
+        woken = await self._recover_local()
+        try:
+            await self._service.reconcile_remote_lanes()
+        except Exception:  # noqa: BLE001 -- a lane outage must not skip local recovery
+            logger.exception("remote lane reconcile failed")
         return woken
 
     async def wake_deleted_rows(self) -> int:

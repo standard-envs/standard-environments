@@ -269,7 +269,9 @@ def test_a_disabled_estate_scan_keeps_shared_recovery_scheduled() -> None:
     assert "reconcile_remote_lanes" in {row.method for row in on.rows}
     off_rows = {row.method: row for row in off.rows}
     assert "reconcile_remote_lanes" in off_rows
-    assert off_rows["reconcile_remote_lanes"].every == timedelta(minutes=5)
+    assert timedelta(
+        seconds=off_rows["reconcile_remote_lanes"].every_ticks * off.tick_seconds
+    ) == timedelta(minutes=5)
 
 
 async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
@@ -601,6 +603,7 @@ OWN_EVENT_ROWS = frozenset(
         "campaign-reconcile",
         "gateway-sync-asks",
         "image-build-progress",
+        "remote-lane-reconcile",
         "usage-close",
     }
 )
@@ -668,6 +671,51 @@ def test_the_human_review_repair_row_waits_on_storage_not_on_our_own_event() -> 
     rows = {row.schedule_id: row for row in _every_row()}
 
     assert rows["human-review-repair"].kind == Kind.OUTSIDE_SYSTEM
+
+
+def test_the_remote_lane_reconcile_names_its_delete_wake_and_provider_scan() -> None:
+    """The one row covers local own-events and provider changes sent by no event."""
+    row = next(
+        row for row in _every_row() if row.schedule_id == "remote-lane-reconcile"
+    )
+
+    assert row.kind == Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM
+    assert "deleted-workflow wakes" in row.reason and "providers" in row.reason
+
+
+def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() -> None:
+    """The architecture note distinguishes own events from cross-deployment repair."""
+    from pathlib import Path
+
+    unconditional = housekeeping(
+        WorkerSettings(
+            secret_gc_interval_seconds=0,
+            usage_close_enabled=False,
+            harness_release_sync_interval_seconds=0,
+        )
+    )
+    gated = len(_every_row()) - len(unconditional)
+    note = (
+        Path(__file__).resolve().parents[3] / "okf" / "architectures" / "live-events.md"
+    ).read_text()
+    note = " ".join(note.split())
+
+    assert len(unconditional) == 7 and gated == 6
+    assert "seven unconditional rows and six settings-gated rows" in note
+    assert "a settings revoke canceled queued plugin rows" in note
+    assert "now it asks after commit even with no chat mark" in note
+    assert (
+        "probe rejection marked only local chats and asked for a pass only when one"
+        in note
+    )
+    assert (
+        "now it cancels queued plugin rows and asks after its independent commit"
+        in note
+    )
+    assert (
+        "now its `remote-lane-reconcile` marks and wakes its own revoked plugin runs "
+        "and Task QA chats before scanning providers"
+    ) in note
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:

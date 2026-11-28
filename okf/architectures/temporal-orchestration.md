@@ -717,17 +717,22 @@ round, or a newest round whose outputs are still publishing. A running job is ta
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.
 
-The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Credential revocation,
-identity tombstones, plugin-setting changes and role changes mark their affected live rows in
-the write transaction; their existing event witnesses cover the cases the legacy
-`mark_revoked_runs` pass rescanned. Analysis deletion and benchmark deletion signal the exact
-PluginRun or Task QA workflows after commit, concurrently; each request waits for one wake
-window, and the benchmark-deletion service returns every cascaded Task QA workflow id to the
-custom-benchmark route. The next activity read sees a missing row and ends that workflow. If a
-signal fails, the open-workflow-versus-row check in `reconcile_remote_lanes` signals it within
-five minutes. The legacy activity remains callable for an already-open history. Held heads are
-selected and woken by `reconcile_remote_lanes` each tick, one oldest row per group (five
-minutes by default, including when provider scans are disabled).
+The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Before this change, a
+settings revoke canceled queued plugin rows but requested a dispatcher pass only when it
+marked a live Task QA chat; probe rejection marked local chats and requested a pass only when
+one was marked. Now both paths mark this deployment's launched plugin runs and Task QA chats,
+cancel queued plugin rows, and request a dispatcher pass after commit even when no chat was
+marked. A writer cannot wake another
+deployment's workflows, so the shared `reconcile_remote_lanes` now runs `mark_revoked_runs`
+for its own deployment before the provider scan and signals revoked plugin and Task QA rows.
+The legacy `sweep_batch_status` activity remains callable for already-open histories and uses
+the same local recovery helper; no registry row starts it. Analysis deletion and benchmark
+deletion signal exact PluginRun or Task QA workflows after commit, concurrently; the
+benchmark-deletion service returns every cascaded Task QA workflow id to its route. The next
+activity read sees a missing row and ends that workflow. If a signal fails, the shared
+reconcile's open-workflow-versus-row check signals it within five minutes. Held heads are
+selected and woken by that reconcile, one oldest row per group (five minutes by default,
+including when provider scans are disabled).
 Until `zombie-fence` provides a post-reap event, that same shared reconcile's `exited` step
 marks and wakes local rows whose last runtime member was reaped; it runs only where the worker
 serves both `control` and `host`. Production serves no local runner on the control plane. Batch
@@ -739,15 +744,15 @@ reaches that this stack owns (`deployment`), in the write's own transaction
 (`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A row of
 another stack keeps no mark, because only this stack's dispatcher is signalled and that
 stack's sweep skips a row that has a look. The four writes: a tombstone page marks the plugin runs and Task QA chats its
-deleted accounts submitted, own or pay for; a credential revoke marks the chats on that
-credential; a plugin settings save marks the chats on that plugin; a role change marks the
-chats that user owns. The preflight probe's rejection of a credential marks its chats in a
-savepoint of its own connection and asks for the dispatcher pass after that connection
-commits (the refusal rolls its session back), so a chat row another transaction holds
-locked stays unmarked and the revocation still commits. A running plugin run stops only
-on access of its people (`parties_active`); it reads a credential's health once, at launch,
-and has no expiry deadline. Direct database edits bypass these event writers and are not
-recovered by a recurring access scan; use the supported write paths.
+deleted accounts submitted, own or pay for; a credential revoke marks the plugin runs and
+chats using that credential; a plugin settings save marks the chats on that plugin; a role
+change marks the chats that user owns. Probe rejection marks its plugin runs and marks chats
+in a savepoint on its independent connection, then asks for a dispatcher pass after that
+connection commits (the refusal rolls its request session back), so a locked chat stays
+unmarked and the revocation still commits. `plugin_run_poll` stops a run when its row is no
+longer queued or any launcher or payer is inactive; credential revocation cancels its row,
+and its credential health is otherwise read at launch. Direct database edits bypass these
+event writers and are not recovered by a recurring access scan; use the supported write paths.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row
@@ -758,10 +763,10 @@ Local supervisor and surviving-runtime exits set their row's `look_at` from kern
 (`watch_supervisors`), and a `host` worker adopts every running local row once at start
 (`wake_exited_beside`), adopting each row off the event loop after its read session closes.
 `_local_runners` is empty when `host` is not in `WorkerSettings.serves`. Until ticket
-`zombie-fence` provides a post-reap event, `mark_exited_supervisors` in `sweep_batch_status`
-wakes rows whose supervisor is dead, re-waking on every pass a row whose runtime is still live
-under an armed waiter. `live-events.md` item 9 describes the waiters, startup adoption, staged
-publication recovery and this sweep in full.
+`zombie-fence` provides a post-reap event, the shared reconcile and legacy history's
+`mark_exited_supervisors` step wake rows whose supervisor is dead, re-waking on every pass a
+row whose runtime is still live under an armed waiter. `live-events.md` item 9 describes the
+waiters, startup adoption, staged publication recovery and this step in full.
 
 ## Errors and history
 
@@ -932,11 +937,15 @@ and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refr
 (re-armed only if `expires_at` changes, evaluating `credential_health` at
 `max(datetime.now(UTC), workflow_now)`, and woken once at control-worker startup by
 `wake_expiring_sessions_beside` so open pre-deploy runs adopt the deadline). The execution's audit entry on `ge-run-events`,
-the reconcile's execution listing, a status or generation change on the session row, a write that ends its access (tombstone, credential revoke or
-probe rejection, plugin settings save, role change) or the batch status
-sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
-late generations cannot update their replacement. Native checkpoints allow a new
-generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
+the reconcile's execution listing, a status or generation change on the session row, or a
+supported write that ends its access (tombstone, credential revoke or probe rejection, plugin
+settings save, role change) sets `look_at` and asks the owning dispatcher after commit. The
+credential writer marks only its deployment's rows; each deployment's shared reconcile also
+marks and wakes its own rows when another stack revokes their credential. The removed
+batch-status row is not part of this path; the legacy activity remains for already-open
+histories. It stops revoked runtimes and cleans its secret; late generations cannot update
+their replacement. Native checkpoints allow a new generation after the ten-minute idle
+timeout. See [Task QA](task-qa.md).
 
 ## Compute usage metering (2026-10-18)
 

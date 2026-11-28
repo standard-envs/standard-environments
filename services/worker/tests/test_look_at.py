@@ -870,16 +870,38 @@ async def test_deleted_row_notice_ends_exact_workflow(sessions, monkeypatch) -> 
             sessionmaker=sessions,
             deployment=DEPLOYMENT,
             reconcile_remote_lanes=AsyncMock(),
+            mark_revoked_runs=AsyncMock(return_value=([], [])),
             mark_exited_supervisors=AsyncMock(return_value=[]),
             held_heads=AsyncMock(return_value=[]),
         )
-        await JobActivities(
+        list_calls = 0
+
+        async def visibility_delayed_list(query: str) -> AsyncIterator[Any]:
+            """Model Temporal visibility lag before the workflow enters the listing."""
+            nonlocal list_calls
+            list_calls += 1
+            if list_calls == 1:
+                return
+            async for run in env.client.list_workflows(query):
+                yield run
+
+        activities = JobActivities(
             service,
-            env.client,
+            SimpleNamespace(
+                list_workflows=visibility_delayed_list,
+                get_workflow_handle=env.client.get_workflow_handle,
+            ),  # type: ignore[arg-type]
             TemporalSettings(control_task_queue=CONTROL_QUEUE),
             host_queue=None,
-        ).housekeeping("reconcile_remote_lanes")
-        await asyncio.wait_for(handle.result(), 5)
+        )
+        deadline = asyncio.get_running_loop().time() + 30
+        woken = 0
+        while not woken and asyncio.get_running_loop().time() < deadline:
+            woken = await activities.reconcile_remote_lanes()
+            if not woken:
+                await asyncio.sleep(0.1)
+        assert woken == 1 and list_calls == 2
+        await asyncio.wait_for(handle.result(), 30)
 
     assert jobs.reads == 2
     assert jobs.cancelled == [fake.launched.execution]

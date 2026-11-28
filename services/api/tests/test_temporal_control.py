@@ -724,6 +724,25 @@ async def test_persistent_temporal_unavailable_wake_yields_to_reconcile(
     assert workflow_id in caplog.text and "reconcile" in caplog.text
 
 
+@pytest.mark.parametrize("error_type", [ConnectionError, OSError, RuntimeError])
+async def test_wake_workflow_transport_setup_errors_yield_to_reconcile(
+    monkeypatch, caplog, error_type
+) -> None:
+    """A failed client connection or TLS read leaves the committed row for reconcile."""
+    workflow_id = "plugin-run/9a7a9f26-e2ec-4db8-90e0-f1e5d1c33ee0"
+    control = TemporalDatasetWorkflowClient(TemporalSettings())
+
+    async def fail_client():
+        """Fail before Temporal can return a workflow handle."""
+        raise error_type("client setup failed")
+
+    monkeypatch.setattr(control, "_client", fail_client)
+
+    await control.wake_workflow(workflow_id=workflow_id)
+
+    assert workflow_id in caplog.text and "reconcile" in caplog.text
+
+
 async def test_nonretryable_temporal_wake_yields_to_reconcile(caplog) -> None:
     """A failed post-commit wake does not turn a completed delete into an error."""
     from temporalio.service import RPCError, RPCStatusCode

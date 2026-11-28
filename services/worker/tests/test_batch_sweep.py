@@ -488,12 +488,17 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
 
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
-    assert order == ["reconcile", "held"]
+    assert order == ["held", "reconcile"]
     assert client.signals == [
         job_workflow_id(held.first.job_id),
         job_workflow_id(held.alone.job_id),
     ]
     steps = (
+        "revoked",
+        "exited",
+        "deleted",
+        "held",
+        "wake",
         "publish",
         "lane_rows",
         "lane_reconcile",
@@ -502,10 +507,6 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
         "batch_marks",
         "cloud_run",
         "refinements",
-        "exited",
-        "deleted",
-        "held",
-        "wake",
     )
     counts = "lanes=1 active=6 known=6 live=2 listed=2 due=2 deleted=0 held=2 woken=2"
     assert re.fullmatch(_timed("reconcile_remote_lanes", "2", counts, steps), line), (
@@ -541,6 +542,11 @@ async def test_remote_reconcile_counts_held_preparation_wakes(
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
     steps = (
+        "revoked",
+        "exited",
+        "deleted",
+        "held",
+        "wake",
         "publish",
         "lane_rows",
         "lane_reconcile",
@@ -549,10 +555,6 @@ async def test_remote_reconcile_counts_held_preparation_wakes(
         "batch_marks",
         "cloud_run",
         "refinements",
-        "exited",
-        "deleted",
-        "held",
-        "wake",
     )
     counts = "lanes=1 active=3 known=3 live=2 listed=2 due=2 deleted=0 held=1 woken=1"
     assert re.fullmatch(_timed("reconcile_remote_lanes", "1", counts, steps), line), (
@@ -600,7 +602,7 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
     order: list[str] = []
 
     async def reconcile() -> None:
-        """Record the existing shared reconcile before deleted-row recovery."""
+        """Record the provider scan after local deleted-row recovery."""
         order.append("reconcile")
 
     async def heads() -> list[UUID]:
@@ -619,7 +621,7 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
 
     await activities.housekeeping("reconcile_remote_lanes")
 
-    assert order == ["reconcile", "deleted", "held"]
+    assert order == ["deleted", "held", "reconcile"]
     assert client.signals == [workflow_id]
 
 
@@ -718,16 +720,22 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
 
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
-    steps: tuple[str, ...] = ("publish", "lane_rows", "lane_reconcile", "batch_rows")
+    steps: tuple[str, ...] = (
+        "revoked",
+        "exited",
+        "deleted",
+        "held",
+        "wake",
+        "publish",
+        "lane_rows",
+        "lane_reconcile",
+        "batch_rows",
+    )
     steps += (
         "batch_list",
         "batch_marks",
         "cloud_run",
         "refinements",
-        "exited",
-        "deleted",
-        "held",
-        "wake",
     )
     counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2 deleted=0 held=0 woken=0"
     assert re.fullmatch(_timed("reconcile_remote_lanes", "0", counts, steps), line), (

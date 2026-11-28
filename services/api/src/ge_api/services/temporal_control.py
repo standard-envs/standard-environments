@@ -310,6 +310,14 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                             return
                         await asyncio.sleep(retry_wait)
                         retry_wait *= 2
+                    except (OSError, RuntimeError) as exc:
+                        logger.warning(
+                            "Temporal workflow wake could not connect (%s); "
+                            "reconcile will retry workflow_id=%s",
+                            type(exc).__name__,
+                            workflow_id,
+                        )
+                        return
         except TimeoutError:
             logger.warning(
                 "Temporal workflow wake exceeded its %.1fs deadline; "

@@ -49,7 +49,8 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.session import wake_dispatcher
+from ge_api.db.base import current_deployment
+from ge_api.db.session import wake_dispatcher, wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
@@ -1029,6 +1030,31 @@ async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> bo
         return False
 
 
+def _credential_run_match(credential_id: UUID) -> Any:
+    """Match runs spending *credential_id* directly or through a later role."""
+    return sa.or_(
+        Analysis.credential_id == credential_id,
+        Analysis.analysis_id.in_(
+            sa.select(AnalysisRolePick.analysis_id).where(
+                AnalysisRolePick.credential_id == credential_id
+            )
+        ),
+    )
+
+
+def _credential_analysis_cancellation(credential_id: UUID, revoked_at: datetime) -> Any:
+    """Cancel this deployment's queued runs spending *credential_id* in any role."""
+    return (
+        sa.update(Analysis)
+        .where(
+            Analysis.deployment == current_deployment(),
+            _credential_run_match(credential_id),
+            Analysis.status == AnalysisStatus.QUEUED,
+        )
+        .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
+    )
+
+
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
@@ -1037,24 +1063,39 @@ async def _persist_revocation(
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         await mark_access_looks(
-            session, chats=TaskQaSession.credential_id == credential_id
+            session,
+            runs=_credential_run_match(credential_id),
+            chats=TaskQaSession.credential_id == credential_id,
         )
+        await session.execute(_credential_analysis_cancellation(credential_id, moment))
+        wake_dispatcher_on_commit(session.sync_session)
         return
     async with bind.connect() as connection:
         try:
-            await connection.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
-            await connection.execute(
-                sa.update(UserCredential)
-                .where(
-                    UserCredential.credential_id == credential_id,
-                    UserCredential.revoked_at.is_(None),
+            async with AsyncSession(
+                bind=connection,
+                expire_on_commit=False,
+                join_transaction_mode="control_fully",
+            ) as revocation:
+                await revocation.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+                await revocation.execute(
+                    sa.update(UserCredential)
+                    .where(
+                        UserCredential.credential_id == credential_id,
+                        UserCredential.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=moment)
                 )
-                .values(revoked_at=moment)
-            )
-            marked = await _mark_chats_on(connection, credential_id)
-            await connection.commit()
+                marked_runs = await mark_access_looks(
+                    revocation, runs=_credential_run_match(credential_id)
+                )
+                await _mark_chats_on(connection, credential_id)
+                await revocation.execute(
+                    _credential_analysis_cancellation(credential_id, moment)
+                )
+                await revocation.commit()
             start_gateway_cleanup()
-            if marked:
+            if not marked_runs:
                 wake_dispatcher()
         except sa.exc.DBAPIError as exc:
             await connection.rollback()
@@ -2015,27 +2056,17 @@ async def revoke_credential(
     credential.revoked_at = revoked_at
     for job in active_jobs:
         job.cancel_requested_at = job.cancel_requested_at or revoked_at
-    # A plugin run spending it stops too: the worker's next look cancels its execution.
-    await session.execute(
-        sa.update(Analysis)
-        .where(
-            sa.or_(
-                Analysis.credential_id == credential_id,
-                Analysis.analysis_id.in_(
-                    sa.select(AnalysisRolePick.analysis_id).where(
-                        AnalysisRolePick.credential_id == credential_id
-                    )
-                ),
-            ),
-            Analysis.status == AnalysisStatus.QUEUED,
-        )
-        .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
+    await mark_access_looks(
+        session,
+        runs=_credential_run_match(credential_id),
+        chats=TaskQaSession.credential_id == credential_id,
     )
+    await session.execute(_credential_analysis_cancellation(credential_id, revoked_at))
     # A Task QA chat spending it stops at its next look, which no status change sets.
     # Review finding shown invalid: this UPDATE skips a chat that is not live, so it
     # never waits on a launch, which holds its chat row while `execution` is NULL. A
     # new holder of a live chat row must lock the registry before it, as revoke does.
-    await mark_access_looks(session, chats=TaskQaSession.credential_id == credential_id)
+    wake_dispatcher_on_commit(session.sync_session)
     # The pass drops the login's entries no run holds, and its log contexts.
     request_gateway_cleanup(session)
     # Flushed first, so `forget_sign_in`'s count of live sign-ins leaves it out.

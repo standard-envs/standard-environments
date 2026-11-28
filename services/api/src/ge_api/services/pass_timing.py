@@ -68,6 +68,11 @@ LaneCount = Literal[
     "lanes", "active", "known", "live", "listed", "due", "deleted", "held", "woken"
 ]
 LaneStep = Literal[
+    "revoked",
+    "exited",
+    "deleted",
+    "held",
+    "wake",
     "publish",
     "lane_rows",
     "lane_reconcile",
@@ -76,10 +81,6 @@ LaneStep = Literal[
     "batch_marks",
     "cloud_run",
     "refinements",
-    "exited",
-    "deleted",
-    "held",
-    "wake",
 ]
 #: Every label a tally counts, and every label it laps.
 Counted = Count | SweepCount | RoundCount | LaneCount

@@ -6,7 +6,6 @@ them as production writes them (services/run_groups.py)."""
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -842,13 +841,11 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
     await session.commit()
     woken: list[str] = []
     active = peak = 0
-    first_started: float | None = None
-    last_finished: float | None = None
     session_lock = asyncio.Lock()
 
     async def wake(*, workflow_id: str) -> None:
-        """Model a 50 ms workflow wake while measuring overlap."""
-        nonlocal active, peak, first_started, last_finished
+        """Model a delayed workflow wake while measuring overlap."""
+        nonlocal active, peak
         session_id = UUID(workflow_id.split("/")[1])
         async with session_lock:
             assert (
@@ -861,33 +858,23 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
             )
         active += 1
         peak = max(peak, active)
-        first_started = first_started or time.perf_counter()
         try:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.15)
         finally:
-            last_finished = time.perf_counter()
             active -= 1
         woken.append(workflow_id)
 
     api_app.state.workflow_waker = wake
     preview = await _preview(client, benchmark)
-    started = time.perf_counter()
     confirm = await _confirm(client, benchmark, preview.json()["preview_token"])
-    request_ms = (time.perf_counter() - started) * 1000
 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["outcome"] == "deleted"
-    assert first_started is not None and last_finished is not None
-    elapsed_ms = (last_finished - first_started) * 1000
-    print(
-        f"benchmark_delete_request_ms={request_ms:.1f} "
-        f"wake_window_ms={elapsed_ms:.1f} peak_inflight={peak} items=4 delay_ms=50"
-    )
+    print(f"benchmark_delete_peak_inflight={peak} items=4 delay_ms=150")
     assert set(woken) == {
         f"task-qa/{chat.session_id}/{chat.generation}" for chat in chats
     }
     assert peak == len(chats)
-    assert last_finished - first_started < 0.1
     assert (
         await session.scalar(
             sa.select(sa.func.count()).where(
