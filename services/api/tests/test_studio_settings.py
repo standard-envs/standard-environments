@@ -46,7 +46,7 @@ def test_matching_settings_are_verified() -> None:
     )
 
 
-async def test_wait_reports_phase_and_releases_after_trials_finish(monkeypatch) -> None:
+async def test_wait_wakes_pages_and_releases_after_trials_finish(monkeypatch) -> None:
     """An occupied server is held until released, waking its pages at both changes."""
     from unittest.mock import AsyncMock, MagicMock, call
     from uuid import uuid4

@@ -376,18 +376,17 @@ async def test_wait_subscribes_before_read_and_ignores_other_endpoints(monkeypat
         return calls == 1
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
     task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint))
     try:
         await asyncio.wait_for(read.wait(), 1)
         await asyncio.sleep(0)
-        assert closed and not hasattr(job, "phase")
+        assert closed
         wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{unrelated}")
         await asyncio.sleep(0.05)
         assert calls == 1 and not task.done()
         wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint}")
         await asyncio.wait_for(task, 1)
-        assert calls == 2 and not hasattr(job, "phase") and closed
+        assert calls == 2 and closed
         assert not wakes._waiters
     finally:
         task.cancel()
@@ -425,9 +424,8 @@ async def test_wait_reads_an_event_delivered_during_the_snapshot(monkeypatch):
         return False
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
     await asyncio.wait_for(control._wait_for_endpoint(Session, endpoint), 1)
-    assert calls == 2 and not hasattr(job, "phase")
+    assert calls == 2
 
 
 @pytest.mark.parametrize(
@@ -468,7 +466,6 @@ async def test_wait_listener_lifecycle_and_cleanup(monkeypatch, loss):
         return not released
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
     task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint))
     try:
         if loss != "initial":
@@ -480,7 +477,7 @@ async def test_wait_listener_lifecycle_and_cleanup(monkeypatch, loss):
             released = True
             wakes.resync()
             await asyncio.wait_for(task, 1)
-            assert calls == 2 and not hasattr(job, "phase")
+            assert calls == 2
         elif loss == "cancel":
             task.cancel()
         if loss in ("initial", "disconnect"):
@@ -532,13 +529,12 @@ async def test_deadline_rechecks_release_before_delayed_notification(monkeypatch
         return result
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
     task = asyncio.create_task(control._wait_for_endpoint(Session, uuid4()))
     try:
         await asyncio.wait_for(snapshot.wait(), 1)
         released = True
         await asyncio.wait_for(task, 1)
-        assert decisions == [True, False] and not hasattr(job, "phase")
+        assert decisions == [True, False]
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -619,7 +615,6 @@ async def test_real_committed_release_wakes_only_the_affected_wait(
         return result
 
     monkeypatch.setattr(control, "_endpoint_in_use", count)
-    job = control.StudioLoadJob("req", alias, datetime.now(UTC))
     wait = asyncio.create_task(control._wait_for_endpoint(factory, endpoint))
     try:
         await asyncio.wait_for(first_read.wait(), 2)
@@ -643,7 +638,7 @@ async def test_real_committed_release_wakes_only_the_affected_wait(
                 .values(status=RunStatus.SUCCEEDED)
             )
         await asyncio.wait_for(wait, 2)
-        assert reads == [True, False] and not hasattr(job, "phase")
+        assert reads == [True, False]
     finally:
         wait.cancel()
         await asyncio.gather(wait, return_exceptions=True)
@@ -678,7 +673,6 @@ async def test_idle_endpoint_returns_while_listener_is_unavailable(monkeypatch):
 
     wakes = WorkerWakes()
     monkeypatch.setattr(control, "worker_wakes", wakes)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
 
     class Session:
         """Supply a read session for an idle endpoint."""
@@ -696,7 +690,7 @@ async def test_idle_endpoint_returns_while_listener_is_unavailable(monkeypatch):
 
     monkeypatch.setattr(control, "_endpoint_in_use", idle)
     await control._wait_for_endpoint(Session, uuid4())
-    assert not hasattr(job, "phase") and not wakes._waiters
+    assert not wakes._waiters
 
 
 async def test_shared_job_change_wakes_multiple_endpoint_waits(monkeypatch):
@@ -855,8 +849,6 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
         return result
 
     monkeypatch.setattr(control, "_endpoint_in_use", observed)
-    job = control.StudioLoadJob("race", old_alias, datetime.now(UTC))
-    assert not hasattr(job, "phase")
     waiter = asyncio.create_task(control._wait_for_endpoint(factory, endpoint))
     try:
         assert await asyncio.wait_for(decisions.get(), 2) is True
