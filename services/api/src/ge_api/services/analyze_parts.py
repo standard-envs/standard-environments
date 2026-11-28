@@ -485,8 +485,8 @@ class CountedBy:
                 on = sa.and_(ran.c.org == keyed.c.org, ran.c.name == keyed.c.name)
                 arms.append(sa.select(keyed.c.i).distinct().join_from(keyed, ran, on))
             if arms:
-                rows = await session.scalars(sa.union_all(*arms))
-                answered |= set(rows.all())
+                sent = await session.scalars(sa.union_all(*arms))
+                answered |= set(sent.all())
         cache.counts.update({key: i in answered for i, key in enumerate(keys)})
 
 
