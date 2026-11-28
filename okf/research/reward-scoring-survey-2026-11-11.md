@@ -23,6 +23,12 @@ sources:
     resource: "https://github.com/huggingface/Repo2RLEnv/blob/HEAD/docs/concepts/rewards.mdx"
   - id: plugin-mean-reward-tests
     resource: "https://github.com/davidbzyk/plugins/blob/master/plugins/archipelago-to-harbor/tests/test_reward_is_a_mean_graders.py"
+verified:
+  - by: "codex/t95-publication-fence"
+    at: "2026-11-28T22:39:00Z"
+    details: "Dependency-only: the source run-outcome-classification note gains an attestation for a generated OpenAPI description change; this reward-scoring contract is unaffected."
+    method: "Read the reward contract paragraph, which defines reward as a mean and pass@k. The source note's new attestation concerns dataset pipeline API response prose, not scoring. The rest of this research note was not re-read."
+    status: unknown
 ---
 
 # Reward scoring survey: converted graders and their source benchmarks

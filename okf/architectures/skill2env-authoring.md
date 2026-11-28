@@ -205,6 +205,11 @@ verified:
     at: '2026-10-09T20:44:11.278535+00:00'
     method: 'Canonical filename and project artifact contract: checked incoming links and metadata, and read task_config.py plus the project authoring prompt. Supplied projects retain post-solver project.tar through verifier.collect; extraction is required inside the separate grader. Original impact behavior is unchanged. This scope does not re-verify other retained passages. Earlier scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Review corrections checked the direct evidence anchor, standalone CLI refusal, creation world probe and phase account defaults against current sources. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
     status: pass
+  - by: "codex/t95-publication-fence"
+    at: "2026-11-28T22:38:34Z"
+    details: "OpenAPI description changed only for the dataset pipeline start operation; the retired Skill2Env routes remain retired."
+    method: "Searched the tombstone note for the dataset pipeline endpoint and operation name; no matching claim was found. The OpenAPI diff changes only an unrelated operation description and adds no route or schema. The rest of this note was not re-read."
+    status: unknown
 stale_after: '2027-01-01'
 related:
 - okf/architectures/security-threat-model.md
