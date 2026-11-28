@@ -3730,6 +3730,13 @@ on the group page and its expansion; direct REST detail reads for other readers 
 visibility per reader. An expanded row loads execution lineage only when its resolved REST
 group read says trial data is visible. The shared stored row stays universal for non-owner
 list readers.
+A group whose job has no trial row yet gets the same check at the job level. The job must be
+unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
+shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
+row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns
+only the pairs whose two groups and every contributing trial the reader may open. An expanded replica row
+whose REST re-read fails drops the earlier read and shows the error, so an old visibility
+marker no longer keeps lineage on screen.
 `CALCULATION_VERSION` 5 refills the existing rows; a stored row without the marker fails
 closed in the web reader while the worker recalculates it. Direct task-share, benchmark-share
 and account-role changes do not ask for a new row; task visibility, task state, benchmark

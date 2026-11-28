@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
 from ge_api.schemas import RunGroupRead
 from ge_api.services.benchmark_access import shared_group
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal, Role
@@ -57,11 +58,8 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
 def _contributing_trials(
     *, group: Any = RunGroup, group_ids: Sequence[UUID] | None = None
 ) -> sa.CompoundSelect[Any]:
-    """One inventory of a group's source and authoritative replacement trials.
-
-    A replaced source still contributes its job's cost and retained usage, so it stays
-    in the access inventory even after its outcome is superseded.
-    """
+    """A group's source and authoritative replacement trials; a replaced source stays,
+    since its job still supplies cost and retained usage."""
     source_query = (
         sa.select(
             RunGroupAttemptExecution.group_id.label("group_id"),
@@ -102,6 +100,63 @@ def _contributing_trials(
     return sa.union(source_trials, regrades)
 
 
+def _trialless_jobs(
+    *, group: Any = RunGroup, group_ids: Sequence[UUID] | None = None
+) -> sa.Subquery:
+    """Each execution whose job has no Trial row yet, which `_contributing_trials`
+    does not return; its child still shows the job's task, status and progress."""
+    # Review finding (private task, trial-less group listed) shown invalid in part:
+    # these jobs now get `_job_visible`, but `_in_shared_run` admits any job in a shared
+    # run whatever its task, the rule that keeps that run's trials readable, so a shared
+    # run stays readable after a task change.
+    query = sa.select(
+        RunGroupAttemptExecution.group_id.label("group_id"),
+        RunGroupAttemptExecution.job_id.label("job_id"),
+    ).where(~sa.exists().where(Trial.job_id == RunGroupAttemptExecution.job_id))
+    query = (
+        query.where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        if group_ids is not None
+        else query.where(RunGroupAttemptExecution.group_id == group.group_id).correlate(
+            group
+        )
+    )
+    return query.subquery()
+
+
+def _job_visible(
+    principal: Principal | None, *, benchmark_id: UUID | None = None
+) -> sa.ColumnElement[bool]:
+    """`trial_visible_to` for a job with no Trial row: evidence privacy, purge,
+    and a public task or shared run."""
+    visible = job_visible_to(principal, benchmark_id=benchmark_id)
+    if principal is not None and principal.is_admin:
+        return visible
+    return sa.and_(JobSubmission.purged_at.is_(None), visible)
+
+
+def _hidden_jobs(
+    jobs: sa.Subquery, readable: sa.ColumnElement[bool]
+) -> sa.Select[tuple[UUID]]:
+    """The groups in *jobs* holding a trial-less job that *readable* does not admit."""
+    return (
+        sa.select(jobs.c.group_id)
+        .join(JobSubmission, JobSubmission.job_id == jobs.c.job_id)
+        .where(readable.is_not(True))
+    )
+
+
+async def _hidden_job_group_ids(
+    session: AsyncSession, group_ids: Sequence[UUID], principal: Principal
+) -> set[UUID]:
+    """Groups holding a trial-less job *principal* cannot open, in one query."""
+    if not group_ids:
+        return set()
+    jobs = _trialless_jobs(group_ids=group_ids)
+    return set(
+        await session.scalars(_hidden_jobs(jobs, _job_visible(principal)).distinct())
+    )
+
+
 async def _contributing_trial_ids(
     session: AsyncSession, group_ids: Sequence[UUID]
 ) -> dict[UUID, set[UUID]]:
@@ -113,28 +168,6 @@ async def _contributing_trial_ids(
     for group_id, trial_id in rows:
         by_group.setdefault(group_id, set()).add(trial_id)
     return by_group
-
-
-async def _has_hidden_trial(
-    session: AsyncSession,
-    trial_ids: set[UUID],
-    principal: Principal | None,
-    *,
-    benchmark_id: UUID | None = None,
-) -> bool:
-    """Whether any contributing trial is unreadable to *principal*."""
-    if not trial_ids:
-        return False
-    return bool(
-        await session.scalar(
-            sa.select(
-                sa.exists().where(
-                    Trial.trial_id.in_(trial_ids),
-                    trial_visible_to(principal, benchmark_id=benchmark_id).is_not(True),
-                )
-            )
-        )
-    )
 
 
 async def _hidden_trial_ids(
@@ -167,19 +200,23 @@ async def trial_data_visible_to_group_list(
     audience, benchmark_id = (
         (principal, None) if principal is not None else _group_list_audience(group)
     )
+    readable = trial_visible_to(audience, benchmark_id=benchmark_id)
     if trial_ids is not None:
-        return not await _has_hidden_trial(
-            session, trial_ids, audience, benchmark_id=benchmark_id
+        hidden = sa.exists().where(Trial.trial_id.in_(trial_ids), readable.is_not(True))
+    else:
+        contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
+        hidden = (
+            sa.select(1)
+            .select_from(contributing)
+            .join(Trial, Trial.trial_id == contributing.c.trial_id)
+            .where(readable.is_not(True))
+            .exists()
         )
-    contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
-    hidden = (
-        sa.select(1)
-        .select_from(contributing)
-        .join(Trial, Trial.trial_id == contributing.c.trial_id)
-        .where(trial_visible_to(audience, benchmark_id=benchmark_id).is_not(True))
-        .exists()
-    )
-    return not bool(await session.scalar(sa.select(hidden)))
+    hidden_job = _hidden_jobs(
+        _trialless_jobs(group_ids=[group.group_id]),
+        _job_visible(audience, benchmark_id=benchmark_id),
+    ).exists()
+    return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
 
 
 def group_trial_data_readable_to(
@@ -195,7 +232,14 @@ def group_trial_data_readable_to(
         .correlate(group)
         .exists()
     )
-    return sa.or_(group.submitted_by == principal.user_id, ~hidden)
+    hidden_job = (
+        _hidden_jobs(_trialless_jobs(group=group), _job_visible(principal))
+        .correlate(group)
+        .exists()
+    )
+    return sa.or_(
+        group.submitted_by == principal.user_id, sa.and_(~hidden, ~hidden_job)
+    )
 
 
 def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
@@ -286,10 +330,23 @@ async def _hidden_shared_group_ids(
             )
         )
     audience_access = sa.or_(*audience_access_terms)
+    jobs = _trialless_jobs(group_ids=tuple(group.group_id for group in checked))
+    job_access = sa.or_(
+        *(
+            sa.and_(
+                jobs.c.group_id == group.group_id,
+                _job_visible(audience, benchmark_id=benchmark_id),
+            )
+            for group in checked
+            for audience, benchmark_id in (_group_list_audience(group),)
+        )
+    )
     hidden = await session.scalars(
-        sa.select(contributing.c.group_id)
-        .join(Trial, Trial.trial_id == contributing.c.trial_id)
-        .where(audience_access.is_not(True))
-        .distinct()
+        sa.union(
+            sa.select(contributing.c.group_id)
+            .join(Trial, Trial.trial_id == contributing.c.trial_id)
+            .where(audience_access.is_not(True)),
+            _hidden_jobs(jobs, job_access),
+        )
     )
     return set(hidden)

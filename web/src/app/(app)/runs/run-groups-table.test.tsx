@@ -154,6 +154,43 @@ it("does not show child status, progress or elapsed time for a withheld group", 
   expect(screen.queryByText(/elapsed/)).toBeNull();
 });
 
+it("does not fetch or show a withheld group's comparison verdicts", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(pageResponse(groupWire({
+    trial_data_visible: false,
+    comparison_id: "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f",
+  })));
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  expect(await screen.findByText("comparison 5b1d3c9e")).toBeInTheDocument();
+
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/verdicts"))).toBe(false);
+});
+
+it("does not link a withheld group's children to their tasks or runs", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
+    trial_data_visible: false,
+    children: [{
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      task_name: "private task",
+      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+      status: null,
+      stage: null,
+      phase: null,
+      error: null,
+    }],
+  }))));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
+  expect(screen.queryByText("private task")).toBeNull();
+  expect(screen.queryByText("job 3990fc52")).toBeNull();
+  expect(document.querySelector('a[href^="/tasks/138920ac"]')).toBeNull();
+});
+
 it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
   const summary: Record<string, unknown> = {
     ...groupWire({ trial_data_visible: false }),
@@ -193,6 +230,44 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(true);
 });
 
+it("stops showing lineage once the fresh group read fails, whatever it said before", async () => {
+  const summary: Record<string, unknown> = {
+    ...groupWire({ trial_data_visible: false }),
+  };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  replica.rows = [{
+    groupId: GROUP_ID,
+    summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false },
+  }];
+  let detailFails = false;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(detailFails
+        ? new Response(JSON.stringify({ detail: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } })
+        : new Response(JSON.stringify(groupWire({ trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        items: [], total: 0, limit: 50, next_cursor: null,
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), {
+      status: 200, headers: { "content-type": "application/json" },
+    }));
+  }));
+  const queryClient = renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  expect(await screen.findByText("No retained execution lineage.")).toBeVisible();
+
+  detailFails = true;
+  await queryClient.invalidateQueries({ queryKey: ["run-group"] });
+
+  await waitFor(() => expect(screen.queryByText("No retained execution lineage.")).toBeNull());
+  expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
+});
+
 it("does not render or fetch lineage when the fresh group read is withheld", async () => {
   const summary: Record<string, unknown> = {
     ...groupWire({ trial_data_visible: true }),
@@ -230,8 +305,9 @@ it("does not render or fetch lineage when the fresh group read is withheld", asy
   renderTable();
 
   fireEvent.click(await screen.findByText("63e9790c"));
-  expect(await screen.findByText("fresh REST detail task")).toBeVisible();
+  expect(await screen.findByLabelText("Run group details withheld")).toBeVisible();
 
+  expect(screen.queryByText("fresh REST detail task")).toBeNull();
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(false);
 });
 

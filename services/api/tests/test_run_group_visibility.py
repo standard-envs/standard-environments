@@ -19,13 +19,14 @@ from test_custom_benchmark_rounds_api import (
 from test_custom_benchmark_rounds_api import (
     _group as _custom_group,
 )
-from test_group_void_rerun import _api_trial, _group_with_voids, _shared_job
+from test_group_void_rerun import _api_trial, _group_with_voids, _shared_job, _slots
 from test_run_audience_keys import READER
 
 from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupJob,
     RunGroupSummary,
     RunGroupSummaryAsk,
     Task,
@@ -34,7 +35,10 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services.jobs import may_grade
-from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
+from ge_api.services.run_group_visibility import (
+    group_trial_data_readable_to,
+    trial_data_visible_to_group_list,
+)
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.visibility import trial_visible_to
 from ge_api.testing import as_user, drain_group_asks
@@ -260,6 +264,26 @@ async def test_owner_only_trial_with_null_submitter_withholds_shared_group(
     assert row.detail["children"][0]["outcomes"] is None
 
 
+async def test_a_trial_turned_owner_only_withholds_a_stored_visible_row(
+    session, users
+) -> None:
+    """The trials trigger re-asks for a group whose stored row's trial turns private."""
+    group, _task, _job, source, _voids = await _group_with_local_source(
+        session, rewards=(0.99,), void_count=0
+    )
+    await drain_group_asks(session)
+    assert (await _row(session, group.group_id)).trial_data_visible is True
+
+    source.owner_only = True
+    await session.flush()
+    await drain_group_asks(session)
+
+    row = await _row(session, group.group_id)
+    assert row.trial_data_visible is False
+    assert row.summary["cost_usd"] is None
+    assert row.detail["children"][0]["outcomes"] is None
+
+
 @pytest.mark.parametrize("cache_state", ["missing", "unusable"])
 async def test_dataset_list_fallback_withholds_null_owner_trial(
     client, session, users, cache_state
@@ -452,3 +476,68 @@ async def test_withheld_lineage_route_uses_a_non_owner_reader(
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
     assert response.json()["total"] == 0
+
+
+@pytest.mark.parametrize(
+    "private_job_config",
+    [{"owner_only": True}, {"skill_overlay": {"owner_only": True}}],
+    ids=["job-owner-only", "private-skill-overlay"],
+)
+async def test_a_trialless_private_job_withholds_the_group(
+    session, users, private_job_config
+) -> None:
+    """A running job with no Trial row yet gets the job-level check a trial would."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    task = tasks[0]
+    task.visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=task.task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=task.task_id, job_id=job.job_id)
+    )
+    await _slots(session, group, task, job, 1)
+    reader = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    async def readable() -> bool:
+        """The stored-read predicate's verdict for the reader."""
+        return bool(
+            await session.scalar(
+                sa.select(group_trial_data_readable_to(reader)).where(
+                    RunGroup.group_id == group.group_id
+                )
+            )
+        )
+
+    assert await trial_data_visible_to_group_list(session, group) is True
+    assert await readable() is True
+
+    job.harbor_job_config = {**job.harbor_job_config, **private_job_config}
+    await session.flush()
+    await drain_group_asks(session)
+
+    assert (await _row(session, group.group_id)).trial_data_visible is False
+    assert await trial_data_visible_to_group_list(session, group) is False
+    assert (
+        await trial_data_visible_to_group_list(session, group, principal=reader)
+        is False
+    )
+    assert await readable() is False
+    [shared] = await _run_group_reads(session, (group,))
+    [live] = await _run_group_reads(session, (group,), principal=reader)
+    for read in (shared, live):
+        assert read.trial_data_visible is False
+        assert read.children[0].status is None
+        assert read.progress.running_count is None

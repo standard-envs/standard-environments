@@ -284,6 +284,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
             submitted_by: "dev-contributor",
             created_at: "2026-08-31T15:00:00Z",
             environment: "gcpbatch",
+            trial_data_visible: true,
             targets: [{ harness: "grok-build", model_name: "openrouter/acme/model" }],
             children: [{ task_id: TASK_ID, task_name: "org/historical-task", task_version: 4, draft_revision_sequence: 3, job_id: JOB_ID, status: "running" }],
             progress: {

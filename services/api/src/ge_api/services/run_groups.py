@@ -112,6 +112,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
+    _hidden_job_group_ids,
     _hidden_shared_group_ids,
     _hidden_trial_ids,
     withhold_trial_derived_data,
@@ -2735,6 +2736,9 @@ async def _run_group_reads(
         *(trial_ids_by_group.get(group_id, set()) for group_id in checked_group_ids)
     )
     hidden_trial_ids = await _hidden_trial_ids(session, checked_trial_ids, principal)
+    hidden_job_group_ids = await _hidden_job_group_ids(
+        session, tuple(checked_group_ids), principal
+    )
     for index, (group, read) in enumerate(zip(groups, reads, strict=True)):
         if principal.user_id == group.submitted_by:
             visible = True
@@ -2742,7 +2746,7 @@ async def _run_group_reads(
             # Review finding (partial per-reader sums leak) shown invalid:
             # one unreadable source or replacement withholds the whole group;
             # Zero stays shared until T83.
-            visible = not bool(
+            visible = group.group_id not in hidden_job_group_ids and not bool(
                 hidden_trial_ids.intersection(
                     trial_ids_by_group.get(group.group_id, set())
                 )

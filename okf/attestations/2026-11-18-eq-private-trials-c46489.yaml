@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: Searched the changed comparison spy and replay query-count assertions for retry behavior; they only forward the visibility principal and count run-group metadata reads. ADR-0009 and its credential retry claims were not re-read."
   details: "These test instrumentation changes map to ADR-0009 through dependencies, but do not change credential retry behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/agent1-eq-private-trials"
+  at: "2026-11-28T04:16:36.463689Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored run group rows trial-visibility paragraphs against run_group_visibility.py (_trialless_jobs, _job_visible, _hidden_jobs, trial_data_visible_to_group_list, group_trial_data_readable_to, _hidden_shared_group_ids), run_visibility.job_visible_to, comparison_verdict_reads._readable and run-groups-table.tsx (freshDetail, children list and ComparisonVerdicts gates); the rest of the note was not re-read."
+  details: "Added that trial-less jobs get the job-level check, withheld rows list no jobs and fetch no verdicts, the verdicts route returns only pairs whose contributing trials the reader may open, and a failed REST re-read drops the earlier read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/agent1-eq-private-trials"
+  at: "2026-11-28T04:16:37.446059Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored run-group rows paragraph in Sharing against useStoredRunGroupPage and useRunGroups in web/src/data/run-groups-hooks.ts and the stored and live split in run_group_summaries.py; the rest of the note was not re-read."
+  details: "Corrected the REST fallback: it replaces the whole page when Zero's list is syncing, revoked or unparseable, never one missing row; direct detail also withholds on an unreadable trial-less job."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/agent1-eq-private-trials"
+  at: "2026-11-28T04:17:29.966486Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /run-groups/{group_id}/verdicts paragraph against comparison_verdict_reads.py (_readable, group_verdicts) and group_trial_data_readable_to in run_group_visibility.py, plus the ComparisonVerdicts gate in run-groups-table.tsx; the rest of the note was not re-read."
+  details: "Added that a verdict row also needs every contributing trial and trial-less job of both groups readable, and that the runs table skips the route for a withheld group."

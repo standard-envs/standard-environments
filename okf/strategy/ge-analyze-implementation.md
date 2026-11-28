@@ -213,7 +213,9 @@ so it does not undo a later comparison or an analyst's later verdict with the sa
 `GET /run-groups/{group_id}/verdicts` answers the comparison a readable group sits in, mean reward
 first, and nothing until every job has settled. On every lane a row shows only to a reader of both its
 run groups (`evidence_readable_group_ids`, benchmark shares included), so a reader of one sibling sees
-no number that used the other. The runs table, Analyze's saved comparison, and Task QA's proposal and
+no number that used the other. The reader must also open every contributing trial and trial-less job
+of both groups (`group_trial_data_readable_to`), so one owner-only trial drops the row; the runs
+table also skips this route for a group whose trial data is withheld. The runs table, Analyze's saved comparison, and Task QA's proposal and
 evaluation cards read this route. An issue carries its own rows as `measured` on `GET
 /improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero,
 and the panel reads the list again whenever a live state differs from the listed one, Zero's first

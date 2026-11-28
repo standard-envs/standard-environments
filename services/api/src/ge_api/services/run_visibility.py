@@ -130,16 +130,22 @@ def viewer_audience(principal: Principal | None) -> Audience:
     return "evidence" if principal.is_admin else "signed_in"
 
 
-def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
+def job_visible_to(
+    principal: Principal | None, *, benchmark_id: Any | None = None
+) -> sa.ColumnElement[bool]:
     """Jobs their audience reaches (`AUDIENCES`), their own, or shared with them through
     a benchmark, in the statement shape the hot count and list reads were tuned on."""
-    if principal is None:
+    if principal is None and benchmark_id is None:
         return _visitor_runs()
     evidence = job_evidence_allowed(principal)
-    if principal.is_admin:
+    if principal is not None and principal.is_admin:
         return evidence
+    shared = shared_job(principal, JobSubmission.job_id, benchmark_id=benchmark_id)
+    if principal is None:
+        # An identity-free benchmark reader opens shared or public-task jobs,
+        # as `trial_readable_to` does for trials.
+        return sa.and_(evidence, sa.or_(shared, _public_task_runs()))
     own = JobSubmission.submitted_by == principal.user_id
-    shared = shared_job(principal, JobSubmission.job_id)
     return sa.and_(evidence, sa.or_(own, shared, _public_task_runs()))
 
 

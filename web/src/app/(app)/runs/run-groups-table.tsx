@@ -308,11 +308,13 @@ function GroupRow({
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
-  const group = listed.summaryFacts && detail.data ? detail.data : listed;
+  /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
+  const freshDetail = detail.isError ? undefined : detail.data;
+  const group = listed.summaryFacts && freshDetail ? freshDetail : listed;
   // Review finding (authorized viewers should see lineage) shown invalid: the shared row
   // carries one least-privileged verdict for everyone; per-viewer Zero detail is T83.
   const lineageVisible = listed.summaryFacts
-    ? detail.data?.trialDataVisible === true
+    ? freshDetail?.trialDataVisible === true
     : listed.trialDataVisible === true;
   const hasNonterminalChild = group.summaryFacts?.hasNonterminalChild ?? group.children.some((child) =>
     child.status !== null && isActiveRunStatus(child.status),
@@ -543,7 +545,7 @@ function GroupRow({
                   comparison {group.comparisonId.slice(0, 8)}
                 </span>
               ) : null}
-              {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
+              {group.trialDataVisible && group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
               {group.skillOverlay ? (
                 <span
                   className="text-[10.5px] text-faint"
@@ -1068,14 +1070,14 @@ function GroupRow({
                 )
               ) : null}
             </div>
-            {listed.summaryFacts && !detail.data ? (
+            {listed.summaryFacts && !freshDetail ? (
               // A replica row's jobs come from the detail read: say so while it pends or fails.
               !expanded ? null : detail.error ? (
                 <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
               ) : (
                 <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
               )
-            ) : (
+            ) : !group.trialDataVisible ? null : (
             <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">
             <ul className="grid gap-1">
               {group.children.map((child) => (
