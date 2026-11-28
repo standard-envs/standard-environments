@@ -253,7 +253,7 @@ function CustomBenchmarkDetailView({
   const list = (listed: boolean) =>
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
-  // Retain drafts through ordinary reads and transient failures. Refusal unmounts them.
+  // Ordinary reads and transient failures retain drafts; a confirmed refusal clears them.
   const refused = accessFailure(benchmark.error);
   const data = refused ? undefined : benchmark.data;
   // A failed members reread keeps the cached rows beside its notice (below), so the table is on screen and the page marks.
@@ -267,18 +267,22 @@ function CustomBenchmarkDetailView({
   // Review finding shown invalid: the ready read covers changes before the stream listens.
   // A viewer may receive a grant after the detail opens, so the page follows its own subject.
   const followsGrant = !!data && !owned && !capabilities.isAdmin;
+  // Review finding shown invalid: the benchmark API makes archive permanent,
+  // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.
   const canEditShare = followsGrant && !archived ? data.canEdit : undefined;
-  const [grant, setGrant] = useState<{userId: string; canEdit?: boolean; reset: number; downgraded: boolean}>({
-    userId: identity.userId, reset: 0, downgraded: false,
+  const [grant, setGrant] = useState<{userId: string; canEdit?: boolean; reset: number; downgraded: boolean; refused: boolean}>({
+    userId: identity.userId, reset: 0, downgraded: false, refused: false,
   });
+  // Review finding shown invalid: AppShell unmounts the route during account
+  // scope changes; AccountScopedShell removes it on a cross-tab account change.
   const sameViewer = grant.userId === identity.userId;
-  if (!sameViewer || (data && !benchmark.error && grant.canEdit !== canEditShare)) {
+  if (!sameViewer || refused !== grant.refused || (data && !benchmark.error && grant.canEdit !== canEditShare)) {
     const downgraded = sameViewer && grant.canEdit === true && canEditShare === false;
     setGrant({
-      userId: identity.userId, canEdit: canEditShare, reset: grant.reset + Number(downgraded), downgraded,
+      userId: identity.userId, canEdit: canEditShare, reset: grant.reset + Number(downgraded), downgraded, refused,
     });
-    if (downgraded) {
+    if (downgraded || refused) {
       setEditing(null);
       setConfirmArchive(false);
       setOrderDirty(false);
@@ -481,6 +485,7 @@ function CustomBenchmarkDetailView({
                 onCancel={() => setEditing(null)}
                 submitLabel={busy ? "Saving…" : "Save"}
                 busy={busy}
+                readOnly={!editable}
               />
             </section>
           ) : (

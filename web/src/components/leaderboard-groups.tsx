@@ -17,9 +17,9 @@ export function newComparisonGroup(settings: LeaderboardGroups, name: string): C
 }
 
 /** Edit a saved comparison snapshot and preview its independent partitions. */
-export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAdmin = false, settings: initialSettings, initial, onSaved, onClose, onReload }: {
+export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAdmin = false, canEdit = true, settings: initialSettings, initial, onSaved, onClose, onReload }: {
   benchmarkId: string; ownerKind?: GroupOwnerKind; isAdmin?: boolean; settings: LeaderboardGroups; initial: ComparisonGroup;
-  onSaved: (id: string) => Promise<void>; onClose: () => void; onReload?: () => void;
+  canEdit?: boolean; onSaved: (id: string) => Promise<void>; onClose: () => void; onReload?: () => void;
 }) {
   const owner = GROUP_OWNERS[ownerKind];
   const saved = initialSettings.groups.some(/** Check whether this group already exists. */ (g) => g.group_id === initial.group_id);
@@ -29,6 +29,7 @@ export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAd
   const [expanded, setExpanded] = useState(true);
   const contentId = useId();
   const [settings] = useState(initialSettings);
+  const readOnly = !canEdit || settings.archived;
   const [group, setGroup] = useState<ComparisonGroup>({ ...initial, run_group_ids: null, harnesses: "combine", harness_version_mode: "combine" });
   const [preview, setPreview] = useState<BenchmarkLeaderboardPage>();
   const [busy, setBusy] = useState(false);
@@ -70,6 +71,7 @@ export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAd
 
   /** Submit the edited snapshot or calculate its preview without saving. */
   async function submit(save: boolean) {
+    if (save && readOnly) return;
     setBusy(true); setError(undefined);
     try {
       if (save) {
@@ -87,9 +89,9 @@ export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAd
     </div>
     <div id={contentId} hidden={!expanded} className="space-y-4">
     {group.unavailable && <p role="alert">Some saved task families or runs are unavailable. Choose explicit visible settings to replace them.</p>}
-    {group.unavailable && <button disabled={settings.archived} onClick={/** Replace unavailable evidence with visible comparison choices. */ () => edit({ ...newComparisonGroup(settings, group.name), group_id: group.group_id })}>Choose visible comparison settings</button>}
+    {group.unavailable && <button disabled={readOnly} onClick={/** Replace unavailable evidence with visible comparison choices. */ () => edit({ ...newComparisonGroup(settings, group.name), group_id: group.group_id })}>Choose visible comparison settings</button>}
     <h3>{saved ? "Edit group" : "Create group"}</h3>
-    <fieldset disabled={busy || settings.archived} className="space-y-4">
+    <fieldset disabled={busy || readOnly} className="space-y-4">
       <legend className="sr-only">Comparison group settings</legend>
       <label className="block">Group name <input aria-label="Group name" maxLength={200} value={group.name} onChange={/** Update the group name and discard its preview. */ (e) => edit({ name: e.target.value })} className="border border-border-soft p-1" /></label>
       {choosesKind && <label className="block">Who sees this group <select aria-label="Who sees this group" value={kind} onChange={/** Choose the new group's audience and discard its preview. */ (e) => { setKind(e.target.value as GroupKind); setPreview(undefined); }}><option value="public">Every signed-in user (public)</option><option value="custom">Only me (custom)</option></select></label>}
@@ -118,7 +120,7 @@ export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAd
     {settings.archived && <p>This benchmark is archived; groups are read-only.</p>}
     {error && <p role="alert">{error} {onReload && <button disabled={busy} onClick={onReload}>Reload settings (discard edits)</button>}</p>}
     {preview && <div aria-label="Group preview" className="space-y-2"><h4>Preview · {preview.partitions.length} independent leaderboards</h4>{preview.partitions.map(/** Render a preview partition and its coverage. */ (part) => <p key={part.partition_id}>{part.label} · {part.run_group_ids.length} contributing runs · {part.covered_tasks}/{part.task_count} tasks · {part.eligible_trials} eligible attempts</p>)}<p>{preview.total} ranked configurations in the first partition.</p>{Object.entries(preview.exclusions).map(/** Render a preview exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</div>}
-    <div className="flex gap-4"><button disabled={busy || !valid || group.legacy} onClick={/** Preview the edited comparison without saving. */ () => void submit(false)}>Preview comparisons</button><button disabled={busy || settings.archived || !valid} onClick={/** Save the edited group and recalculate its comparison. */ () => void submit(true)}>{busy ? "Working…" : "Save group and recalculate"}</button><button disabled={busy} onClick={onClose}>Cancel</button></div>
+    <div className="flex gap-4"><button disabled={busy || !valid || group.legacy} onClick={/** Preview the edited comparison without saving. */ () => void submit(false)}>Preview comparisons</button><button disabled={busy || readOnly || !valid} onClick={/** Save the edited group and recalculate its comparison. */ () => void submit(true)}>{busy ? "Working…" : "Save group and recalculate"}</button><button disabled={busy} onClick={onClose}>Cancel</button></div>
     </div>
   </div>;
 }

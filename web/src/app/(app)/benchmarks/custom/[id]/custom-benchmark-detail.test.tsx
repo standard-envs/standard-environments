@@ -2219,6 +2219,81 @@ it.each([false, true])("keeps drafts only while the refreshed share allows editi
   }
 });
 
+it("adopts saved members when an order response arrives after downgrade", /** A late save must not replace the clean baseline set by the grant reset. */ async () => {
+  const first = member(1);
+  const second = member(2);
+  serve([first, second]);
+  const editable = customBenchmark({ ownerId: "another-account", taskCount: 2, canEdit: true, canShare: false, canLaunch: true });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  const pendingSave = Promise.withResolvers<void>();
+  const save = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockReturnValue(pendingSave.promise);
+  const user = userEvent.setup();
+  const { client } = renderDetail("tasks");
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("button", { name: "Save order" }));
+  expect(save).toHaveBeenCalledWith(BENCHMARK_ID, [second.task.id, first.task.id], [first.task.id, second.task.id]);
+  await waitFor(/** Settle all reads before delivering the downgrade. */ () => expect(client.isFetching()).toBe(0));
+  detail.mockResolvedValue({ ...editable, canEdit: false, canLaunch: false });
+
+  await act(/** Deliver the removal of Edit while the successful save response is pending. */ async () => {
+    emitChange([`comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`]);
+  });
+  expect(await screen.findByText(/Your access changed to View/)).toBeVisible();
+  expect(rowNames()).toEqual(["task-1-fork", "task-2-fork"]);
+
+  const members = vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers);
+  const memberReads = members.mock.calls.length;
+  const savedMembers = Promise.withResolvers<Awaited<ReturnType<typeof customBenchmarksApi.fetchCustomBenchmarkMembers>>>();
+  members.mockReturnValue(savedMembers.promise);
+  await act(/** Deliver the successful save response after the draft reset. */ async () => pendingSave.resolve());
+  await waitFor(/** Wait until the completed save has asked for current members. */ () => expect(members).toHaveBeenCalledTimes(memberReads + 1));
+  await act(/** Return the order committed while the viewer still had Edit. */ async () => {
+    savedMembers.resolve({ items: [{ ...second, ordinal: 0 }, { ...first, ordinal: 1 }], total: 2, limit: 500, offset: 0 });
+  });
+
+  await waitFor(/** Show the server's committed order without reviving the discarded draft. */ () =>
+    expect(rowNames(), "LATE_ORDER_SAVE_KEEPS_CLEAN_BASE").toEqual(["task-2-fork", "task-1-fork"]));
+  expect(screen.queryByRole("button", { name: "Save order" })).not.toBeInTheDocument();
+});
+
+it.each(["Edit", "Archive…"])("clears the open %s state after refused access and regrant", /** Retry may restore access only to fresh detail, without the previously open form or confirmation. */ async (action) => {
+  serve([member(1)]);
+  const editable = customBenchmark({ ownerId: "another-account", taskCount: 1, canEdit: true, canShare: false, canLaunch: true });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  const { client } = renderDetail("tasks");
+  const user = userEvent.setup();
+  const editForm = { name: "Edit benchmark" };
+  const archive = { name: "Archive" };
+  await chooseHeader(user, action);
+  const draft = action === "Edit" ? screen.getByRole("region", editForm) : screen.getByRole("button", archive);
+  expect(draft).toBeVisible();
+  if (action === "Edit") fireEvent.change(within(draft).getByRole("textbox", { name: "name" }), { target: { value: "Private unsaved rename" } });
+  await waitFor(/** Settle the initial benchmark reads before changing the server responses. */ () => expect(client.isFetching()).toBe(0));
+  const queryKey = customBenchmarkKeys.detail(identityStore.PRESETS.contributor.userId, BENCHMARK_ID);
+  detail.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Temporarily unavailable", 503));
+  await act(/** Simulate a transient refresh failure while the draft stays open. */ async () => {
+    await client.refetchQueries({ queryKey, exact: true });
+  });
+  expect(await screen.findByText("Temporarily unavailable")).toBeVisible();
+  expect(draft).toBeVisible();
+  detail.mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Share removed", 404));
+  await act(/** Reread after the viewer's committed share removal. */ async () => {
+    await client.refetchQueries({ queryKey, exact: true });
+  });
+  expect(await screen.findByText("Share removed")).toBeVisible();
+  expect(draft).not.toBeInTheDocument();
+
+  const restoredName = "Benchmark after regrant";
+  detail.mockResolvedValue({ ...editable, name: restoredName });
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+
+  expect(await screen.findByRole("heading", { name: restoredName })).toBeVisible();
+  const stale = action === "Edit" ? screen.queryByRole("region", editForm) : screen.queryByRole("button", archive);
+  const refusalMarker = action === "Edit" ? "REFUSAL_CLEARS_PARENT_DRAFT" : "REFUSAL_CLEARS_ARCHIVE_CONFIRMATION";
+  expect(stale, refusalMarker).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Benchmark actions" })).toBeEnabled();
+});
+
 it("keeps the member draft when archiving masks the Edit grant", /** An archived detail reports no effective Edit access without changing the share. */ async () => {
   serve([member(1), member(2)]);
   const editable = customBenchmark({ ownerId: "another-account", taskCount: 2, canEdit: true, canShare: false, canLaunch: true });
@@ -2239,6 +2314,65 @@ it("keeps the member draft when archiving masks the Edit grant", /** An archived
   expect.soft(rowNames(), "ARCHIVE_KEEPS_MEMBER_DRAFT").toEqual(["task-2-fork"]);
   expect.soft(screen.queryByText(/Your access changed to View/), "ARCHIVE_HAS_NO_SHARE_WARNING").not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save order" })).not.toBeInTheDocument();
+});
+
+it("keeps open field and Standard drafts but disables their saves on archive", /** Fresh detail controls saving even when the open forms hold live settings snapshots. */ async () => {
+  const first = member(1);
+  const task = first.task;
+  serve([first]);
+  const editable = customBenchmark({ ownerId: "another-account", taskCount: 1, canEdit: true, canShare: false, canLaunch: true });
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
+  vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [] });
+  vi.spyOn(leaderboardApi, "fetchLeaderboardGroups").mockResolvedValue({
+    version: "saved", archived: false, groups: [], run_groups: [],
+    tasks: [{ task_id: task.id, task_name: task.name, org: task.org, versions: [task.version] }],
+    task_versions: [task.version], harness_versions: { codex: ["1"] },
+  });
+  vi.spyOn(leaderboardApi, "fetchLeaderboardSettings").mockResolvedValue({
+    version: "saved", task_ids: null, archived: false,
+    tasks: [{ task_id: task.id, task_digest: task.digest, task_name: task.name }],
+    source_group_id: null, source_unavailable: false, ignore_task_versions: false, run_groups: [],
+  });
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+  });
+  const { client } = renderDetail("leaderboard");
+  const user = userEvent.setup();
+  await chooseHeader(user, "Edit");
+  const field = within(screen.getByRole("region", { name: "Edit benchmark" }));
+  const name = field.getByRole("textbox", { name: "name" });
+  fireEvent.change(name, { target: { value: "Unsaved benchmark name" } });
+  const fieldSave = field.getByRole("button", { name: "Save" });
+  await waitFor(/** Wait for the required field choices to load. */ () => expect(fieldSave).toBeEnabled());
+
+  await user.click(await screen.findByRole("button", { name: "Create group" }));
+  const group = await screen.findByRole("textbox", { name: "Group name" });
+  fireEvent.change(group, { target: { value: "Unsaved group name" } });
+  const groupSave = screen.getByRole("button", { name: "Save group and recalculate" });
+  expect(groupSave).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "Leaderboard settings" }));
+  const version = await screen.findByRole("combobox", { name: "Task version matching" });
+  await user.selectOptions(version, "any");
+  const legacySave = screen.getByRole("button", { name: "Save and recalculate" });
+  expect(legacySave).toBeEnabled();
+  await waitFor(/** Settle the live settings snapshots before archiving the detail. */ () => expect(client.isFetching()).toBe(0));
+  detail.mockResolvedValue({ ...editable, archivedAt: "2026-11-27T18:00:00Z", canEdit: false, canLaunch: false });
+
+  await act(/** Deliver the fresh archived detail without replacing any form's choices. */ async () => {
+    await client.refetchQueries({ queryKey: customBenchmarkKeys.detail(identityStore.PRESETS.contributor.userId, BENCHMARK_ID), exact: true });
+  });
+
+  expect(await screen.findByText(/Archived\. Its tasks and runs stay readable/)).toBeVisible();
+  expect(name).toBeVisible();
+  expect(name).toHaveValue("Unsaved benchmark name");
+  expect(group).toBeVisible();
+  expect(group).toHaveValue("Unsaved group name");
+  expect(version).toBeVisible();
+  expect(version).toHaveValue("any");
+  expect.soft(fieldSave, "ARCHIVE_FIELD_CANNOT_SAVE").toBeDisabled();
+  expect.soft(groupSave, "ARCHIVE_STANDARD_GROUP_CANNOT_SAVE").toBeDisabled();
+  expect.soft(legacySave, "ARCHIVE_STANDARD_SETTINGS_CANNOT_SAVE").toBeDisabled();
 });
 
 it("keeps Standard readable and disables editing after a live share downgrade", /** Close the open Standard settings while retaining the comparison. */ async () => {
@@ -2413,10 +2547,13 @@ it("withdraws prompt editing while keeping the published prompt readable", /** O
   expect(screen.getByRole("textbox", editor)).not.toHaveAttribute("readonly");
   expect(screen.getByRole("textbox", editor)).toHaveValue(draft);
 
+  const savedInOtherTab = "# Updated in another tab\n";
+  prompts.state.fileText = savedInOtherTab;
   await act(/** Deliver the actual recipient and benchmark notice. */ async () => { emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]); });
 
   await waitFor(/** Wait for the prompt to become read-only. */ () => expect(screen.getByRole("textbox", editor), "REVOKED_PUBLIC_PROMPT_EDIT").toHaveAttribute("readonly"));
-  expect(screen.getByRole("textbox", editor), "DOWNGRADE_SAVED_PROMPT").toHaveValue(prompts.state.fileText);
+  await waitFor(/** Read the saved version from the other tab through the still-open editor. */ () =>
+    expect(screen.getByRole("textbox", editor), "DOWNGRADE_REFRESHES_SAVED_PROMPT").toHaveValue(savedInOtherTab));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 

@@ -7,10 +7,11 @@ import { fetchLeaderboardSettings, saveLeaderboardSettings, type LeaderboardSett
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 
 /** Edit an exact selection against the membership token that opened this form. */
-function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCancel, onReload }: {
-  benchmarkId: string; settings: LeaderboardSettings; onSaved: () => Promise<void>; onCancel: () => void; onReload: () => void;
+function SelectionForm({ benchmarkId, settings: initialSettings, canEdit, onSaved, onCancel, onReload }: {
+  benchmarkId: string; settings: LeaderboardSettings; canEdit: boolean; onSaved: () => Promise<void>; onCancel: () => void; onReload: () => void;
 }) {
   const [settings] = useState(initialSettings);
+  const readOnly = !canEdit || settings.archived;
   const [sourceGroup, setSourceGroup] = useState(settings.source_group_id);
   const [ignoreVersions, setIgnoreVersions] = useState(settings.ignore_task_versions);
   const [groupTasks, setGroupTasks] = useState(settings.run_groups.find(/** Find the saved source. */ (group) => group.group_id === sourceGroup)?.tasks ?? []);
@@ -40,6 +41,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
 
   /** Save and refresh current scores before dismissing the settings panel. */
   async function save() {
+    if (readOnly) return;
     setBusy(true); setError(undefined);
     try {
       await saveLeaderboardSettings(benchmarkId, {
@@ -60,7 +62,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
     <h3>Leaderboard tasks</h3>
     {settings.source_unavailable && <p role="alert">The saved task source is unavailable to you. Choose a task source to replace it.</p>}
     <p className="text-sm text-muted">Choose a task source, then include all its tasks or a subset. Scores use matching attempts across benchmark runs; selecting a source does not limit evidence to that run group.</p>
-    <fieldset disabled={busy || settings.archived} className="space-y-2">
+    <fieldset disabled={busy || readOnly} className="space-y-2">
       <legend className="sr-only">Task selection</legend>
       <label className="block">Task source <select aria-label="Leaderboard task source" value={sourceGroup ?? ""} onChange={/** Load the selected source's task choices. */ (event) => void chooseSource(event.target.value || null)}>
         <option value="">Current benchmark tasks</option>
@@ -94,15 +96,15 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
     {settings.archived && <p>This benchmark is archived; settings are read-only.</p>}
     {error && <div role="alert">{error} <button disabled={busy} onClick={onReload}>Reload settings</button></div>}
     <div className="flex gap-4">
-      <button disabled={busy || settings.archived || (chosen.length === 0 && (!all || sourceGroup !== null))} onClick={/** Submit the current edit snapshot. */ () => void save()}>{busy ? "Saving…" : "Save and recalculate"}</button>
+      <button disabled={busy || readOnly || (chosen.length === 0 && (!all || sourceGroup !== null))} onClick={/** Submit the current edit snapshot. */ () => void save()}>{busy ? "Saving…" : "Save and recalculate"}</button>
       <button disabled={busy} onClick={onCancel}>Cancel</button>
     </div>
   </div>;
 }
 
 /** Fetch task choices only while settings are open, independently of score reads. */
-export function LeaderboardSettingsPanel({ benchmarkId, devUserId, onSaved, onClose }: {
-  benchmarkId: string; devUserId: string; onSaved: () => Promise<void>; onClose: () => void;
+export function LeaderboardSettingsPanel({ benchmarkId, devUserId, canEdit = true, onSaved, onClose }: {
+  benchmarkId: string; devUserId: string; canEdit?: boolean; onSaved: () => Promise<void>; onClose: () => void;
 }) {
   const query = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "settings"],
@@ -118,7 +120,7 @@ export function LeaderboardSettingsPanel({ benchmarkId, devUserId, onSaved, onCl
     if (query.isError && query.isFetchedAfterMount) return <div role="alert">{query.error.message} <button onClick={/** Retry loading settings. */ () => void query.refetch()}>Try settings again</button><button onClick={onClose}>Cancel</button></div>;
     return <p>Loading leaderboard settings…</p>;
   }
-  return <SelectionForm key={reload} benchmarkId={benchmarkId} settings={settings} onCancel={onClose} onSaved={onSaved} onReload={/** Replace edits only when an explicit reload succeeds. */ async () => {
+  return <SelectionForm key={reload} benchmarkId={benchmarkId} settings={settings} canEdit={canEdit} onCancel={onClose} onSaved={onSaved} onReload={/** Replace edits only when an explicit reload succeeds. */ async () => {
     const result = await query.refetch();
     if (result.isSuccess) {
       setOpened(result.data);

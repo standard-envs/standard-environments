@@ -692,6 +692,8 @@ account. The save chooses recipients from the current owner and grants. The stre
 does not recheck a grant to deliver the revocation hint. The permission-bearing detail
 rereads REST and drops retained benchmark content and controls on a refusal. A viewer
 who retains public read access sees the detail with their current permissions.
+If the view loses access, a later successful Retry starts without the previous
+drafts or confirmations. A transient read failure keeps them.
 
 A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
 subscribes before its first read to two kinds of notice. Data notices arrive on

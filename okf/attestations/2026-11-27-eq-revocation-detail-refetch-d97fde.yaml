@@ -94,3 +94,24 @@
   status: pass
   method: "Read the recipient notice and sharing passages against benchmark_access.edit_grant_applies and CustomBenchmarkDetailView. The archived response can mask an unchanged Edit grant and is excluded from the draft reset."
   details: "An archive no longer appears as a share downgrade or discards the local drafts through that path."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T00:39:39.696195Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and Sharing behavior against the accessFailure boundary, parent draft and confirmation states, and the field and Standard form save guards. A refused detail clears its parent drafts, a transient failure preserves them, and an archived detail preserves mounted drafts with saving disabled."
+  details: "Retry after regrant starts from saved detail, and archived forms stay readable without offering writes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T00:39:39.696195Z"
+  kind: reread
+  status: pass
+  method: "Read the recipient notice and Sharing behavior against the accessFailure boundary, parent draft and confirmation states, and the field and Standard form save guards. A refused detail clears its parent drafts, a transient failure preserves them, and an archived detail preserves mounted drafts with saving disabled."
+  details: "Retry after regrant starts from saved detail, and archived forms stay readable without offering writes."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T00:39:40.979681Z"
+  kind: reread
+  status: pass
+  method: "Read the Edit-to-View and retained-version clauses against PromptEditor and the prompt file key factory. Each open file invalidates its exact query on the detail reset, including the bound retained draft and revision."
+  details: "The read-only editor rereads saved text after the downgrade."

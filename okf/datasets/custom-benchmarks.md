@@ -283,11 +283,14 @@ tasks retain their own provenance and licensing.
 An open benchmark detail updates when the owner removes its viewer's share or reduces
 it to View. The page hides the benchmark content and actions if access ends. A viewer
 with public read access can keep reading under their current permissions.
+A confirmed refusal clears any open field draft or archive confirmation. If a Retry
+later restores access, the page opens the saved detail.
 When Edit becomes View, a warning explains that unsaved benchmark edits were
 discarded. The member table restores saved order, field and comparison forms close,
 and open prompt files show their saved text in read-only mode.
 Archiving masks edit access without changing the share and does not trigger this
-draft reset or its warning.
+draft reset or its warning. Open field and Standard comparison forms keep their drafts
+visible and disable Save from the archived detail.
 
 The benchmark header's Share action grants View or Edit access by an existing, active GE account's complete email address, matched case-insensitively after trimming input whitespace. The owner and existing operators manage recipients; an editor cannot re-share the benchmark. Recipient listing uses the typed `BenchmarkShareRead` response (`user_id`, nullable email and display name, and `can_edit`). A listed recipient without an email keeps its existing grant and can be removed by account ID; changing its permission is disabled and the callback refuses a missing email. A recipient must sign in before receiving a grant. Missing or duplicate email matches are refused rather than selecting an arbitrary account. Each My benchmarks card's ⋯ menu offers the same Share action, above Delete. A grant also refuses an account whose WorkOS identity was deleted, since it can no longer sign in (`can_sign_in` in `services/identity.py`, the same rule sign-in applies). The dialog's email field suggests every account such a grant would accept, read from `GET /custom-benchmarks/{id}/share-candidates` (`share_candidates` in `benchmark_sharing.py`): able to sign in, with an email no other such account shares, not the owner, and not already a recipient; a benchmark with an unapproved generated member returns the grant's 422 instead. So anyone who can share a benchmark, its owner or an operator, sees those accounts' names and emails; editors and other recipients get 404. Typing an email still works.
 
