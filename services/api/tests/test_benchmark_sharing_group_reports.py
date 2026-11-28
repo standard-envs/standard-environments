@@ -32,11 +32,7 @@ async def test_a_trial_hidden_from_a_share_reader_hides_the_groups_report(
     file, comparison-source and Zero grant reads; the owner reads it throughout."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _group(session, benchmark, tasks)
-    # The upload's rollback expires this session's rows, so the test keeps the id.
-    _, trials, _, _ = await _shared_job(
-        session, group, tasks[0], rewards=(1.0,), voids=0
-    )
-    trial_id = trials[0].trial_id
+    trial = (await _shared_job(session, group, tasks[0], rewards=(1.0,), voids=0))[1][0]
     session.add(
         CustomBenchmarkShare(
             benchmark_id=benchmark.benchmark_id,
@@ -91,7 +87,9 @@ async def test_a_trial_hidden_from_a_share_reader_hides_the_groups_report(
     async def set_owner_only(value: bool) -> None:
         """Flip the group's one trial between owner-only and readable."""
         await session.execute(
-            sa.update(Trial).where(Trial.trial_id == trial_id).values(owner_only=value)
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(owner_only=value)
         )
         await session.commit()
 

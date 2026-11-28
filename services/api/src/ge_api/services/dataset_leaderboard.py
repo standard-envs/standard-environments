@@ -1294,8 +1294,6 @@ async def dataset_leaderboard(
         .where(
             Analysis.round_id == CompletedRound.round_id,
             Analysis.status == AnalysisStatus.READY,
-            # One build serves every viewer, so a writer-only report is skipped.
-            ~Analysis.owner_only,
         )
         .order_by(
             Analysis.round_revision.desc(),

@@ -387,7 +387,7 @@
         },
         {
           "type": "text",
-          "text": ", each plugin's runs and their files, 50 per page newest first with a Load more button to reach older runs. A run whose report you may not open, such as another user's owner-only run or one that read a trial you cannot open, is left out, and its files and zip are refused, since they hold what the report read. For Task QA and the benchmark builder it is Recent conversations: every user's chats with that plugin (also 50 per page with Load more), each named by its owner's saved name (Unnamed when there is none) and with the native log it kept and the ATIF trace made from it. Those files hold that chat's prompts, answers and tool calls; its page, history and export stay its owner's. A Task QA trace can also hold evidence from a run its owner marked owner-only.",
+          "text": ", each plugin's runs and their files, 50 per page newest first with a Load more button to reach older runs. For Task QA and the benchmark builder it is Recent conversations: every user's chats with that plugin (also 50 per page with Load more), each named by its owner's saved name (Unnamed when there is none) and with the native log it kept and the ATIF trace made from it. Those files hold that chat's prompts, answers and tool calls; its page, history and export stay its owner's. A Task QA trace can also hold evidence from a run its owner marked owner-only.",
           "styles": {}
         },
         {

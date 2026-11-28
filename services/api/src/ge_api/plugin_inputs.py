@@ -46,7 +46,6 @@ from ge_api.services.analyses import (
     find_analysis_file,
     read_analysis_file,
     read_recommendations,
-    reads_private_evidence,
     recommendation_followup_error,
     require_comparison_metrics,
     resolve_target,
@@ -605,14 +604,23 @@ def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
 
 
 async def owner_only_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool:
-    """Retain private execution provenance even after source jobs are deleted: the
-    launch's stamp rule over the jobs *recorded* read."""
-    jobs = [
+    """Retain private execution provenance even after source jobs are deleted."""
+    from ge_api.services.visibility import job_evidence_allowed
+
+    ids = [
         UUID(route.removeprefix("/jobs/"))
         for route in recorded
         if route.startswith("/jobs/") and route.count("/") == 2
     ]
-    return await reads_private_evidence(session, jobs)
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    JobSubmission.job_id.in_(ids), ~job_evidence_allowed(None)
+                )
+            )
+        )
+    )
 
 
 async def public_inputs(
