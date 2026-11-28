@@ -19,10 +19,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore the check NOT VALID, which bounds new writes and keeps longer lists."""
-    op.execute(
-        sa.text(
-            f"ALTER TABLE endpoint_models ADD CONSTRAINT {_NAME} "
-            f"CHECK ({_BOUND}) NOT VALID"
+    """Restore the check, refusing while a row states more than 16 effort levels."""
+    # Cutting the list loses levels, and a NOT VALID check still rejects that row's
+    # next update, so refuse before changing anything.
+    if op.get_bind().scalar(
+        sa.text(f"SELECT EXISTS (SELECT 1 FROM endpoint_models WHERE NOT ({_BOUND}))")
+    ):
+        raise RuntimeError(
+            "cannot downgrade: a model states more than 16 effort levels"
         )
+    op.execute(
+        sa.text(f"ALTER TABLE endpoint_models ADD CONSTRAINT {_NAME} CHECK ({_BOUND})")
     )

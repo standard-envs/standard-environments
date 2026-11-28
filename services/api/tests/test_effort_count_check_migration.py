@@ -1,4 +1,4 @@
-"""The effort-count check is dropped, and rolls back unvalidated."""
+"""The effort-count check is dropped, and rollback refuses longer lists."""
 
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -66,27 +66,40 @@ def _insert_model(endpoint_id: object, name: str, levels: list[str]) -> sa.Inser
     )
 
 
-def test_the_effort_count_check_is_dropped_and_kept_unvalidated_on_rollback(
+def test_the_effort_count_check_is_dropped_and_rollback_refuses_longer_lists(
     database_url: str,
 ) -> None:
-    """Rollback keeps a 17-level row and bounds only new writes."""
+    """Rollback refuses a 17-level row, then restores the check validated."""
     with temporary_migrated_database(database_url, purpose="effort-check") as url:
         config = _alembic_config(url)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        first = EndpointModel.model_id == "first"
         try:
             assert _validated(engine) is None
             endpoint_id = _seed(engine)
 
-            command.downgrade(config, PARENT)
+            with pytest.raises(RuntimeError, match="more than 16 effort levels"):
+                command.downgrade(config, PARENT)
 
+            assert _validated(engine) is None
             with engine.begin() as connection:
                 kept = connection.scalar(
-                    sa.select(EndpointModel.reasoning_efforts).where(
-                        EndpointModel.model_id == "first"
-                    )
+                    sa.select(EndpointModel.reasoning_efforts).where(first)
                 )
-            assert kept == LEVELS
-            assert _validated(engine) is False
+                assert kept == LEVELS
+                connection.execute(
+                    sa.update(EndpointModel)
+                    .where(first)
+                    .values(reasoning_efforts=LEVELS[:16])
+                )
+
+            command.downgrade(config, PARENT)
+
+            assert _validated(engine) is True
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.update(EndpointModel).where(first).values(display_name="edited")
+                )
             with (
                 pytest.raises(sa.exc.IntegrityError, match=CHECK_NAME),
                 engine.begin() as connection,
