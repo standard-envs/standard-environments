@@ -65,6 +65,10 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    removed. A run that fails or stops before the swap leaves the previous good pair in place;
    one that stops after it leaves tonight's pair. One run at a time holds the folder
    (`.ge-backup.lock`); a second refuses.
+
+   The migrator-owned `query_stats` schema holds only the `pg_stat_statements` extension.
+   The dump carries it as `CREATE SCHEMA` and `CREATE EXTENSION`; the dump user needs no
+   privileges on that schema.
 2. **Run data:** CAS objects under `gs://<project>-cas/sha256/` are named by their SHA-256
    (`staging/` holds in-flight uploads and is not copied). A first
    `gcloud storage rsync --recursive --no-clobber` into `~/Backups/ge-cas/sha256` copies objects

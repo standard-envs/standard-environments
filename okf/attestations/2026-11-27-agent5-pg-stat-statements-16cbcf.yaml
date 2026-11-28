@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched these dependent notes for pg_stat_statements, query_stats, shared_preload_libraries, Query Insights and Cloud SQL; did not re-read them in full."
   details: "No dependent note describes this guarded extension migration."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/agent5-pg-stat-statements"
+  at: "2026-11-28T00:58:19.117206Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook against dump.sh schema exclusion and pg_dump options, grant_db_dump.sql, and the proposed extension migration; dump behavior for this extension has not been run."
+  details: "Document how the migrator-owned query_stats extension is represented in a dump without adding grants; verify when the stopped backup is next run."
