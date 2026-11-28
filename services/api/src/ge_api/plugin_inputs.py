@@ -51,6 +51,7 @@ from ge_api.services.analyses import (
     recommendation_followup_error,
     require_comparison_metrics,
     resolve_target,
+    target_input_trials,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.human_review_results import trial_preferences
@@ -87,6 +88,9 @@ RESPONSES_FILE = "responses.json"
 EVENT_FILE = "event.json"
 #: Where a run's files sit inside the inputs folder.
 _RUN_FILES = "files/"
+#: The key in *seen*, outside the uploaded responses, listing the trials a group's
+#: values came from when staging read it.
+_GROUP_TRIALS = "group-trials"
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
 #: Tree entries read per call while recording a task's tree, the route's maximum.
@@ -136,6 +140,7 @@ class _Recorder:
         self.reads = reads
         self.principal = principal
         self.responses: dict[str, Any] = {}
+        self.group_trials: list[UUID] = []
 
     async def read(self, route: str, call: Awaitable[Any]) -> Any | None:
         """The route's body, recorded; None (and nothing recorded) when it is a 404."""
@@ -269,6 +274,10 @@ class _Recorder:
             raise ValueError(
                 f"run group {group_id} has withheld trial data for this reader"
             )
+        # The trials behind the values just read, regrades outside the lineage too; only
+        # a change landing between that response and this read can still differ.
+        spec = AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group_id)
+        self.group_trials = await target_input_trials(s, spec)
         items: list[Any] = []
         cursor: str | None = None
         while True:
@@ -354,6 +363,8 @@ async def record_inputs(
         entries += await _stage_trial(recorder, UUID(trial_id), found.omit_suffixes)
     if seen is not None:
         seen.update(recorder.responses)
+        if recorder.group_trials:
+            seen[_GROUP_TRIALS] = [str(trial_id) for trial_id in recorder.group_trials]
     body = json.dumps(recorder.responses, sort_keys=True).encode()
     stored = await reads.services.storage.put_bytes(body)
     entries.append(LayerEntry(RESPONSES_FILE, stored.digest, len(body)))
@@ -641,6 +652,13 @@ def recorded_ids(recorded: dict[str, Any], prefix: str) -> list[UUID]:
     ]
 
 
+def staged_trials(recorded: dict[str, Any]) -> list[UUID]:
+    """The trials staging read: each recorded `/trials/<id>` and, for a group, the
+    trials its values came from when its response was read."""
+    group = [UUID(trial_id) for trial_id in recorded.get(_GROUP_TRIALS, [])]
+    return [*recorded_ids(recorded, "/trials/"), *group]
+
+
 async def owner_only_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool:
     """Retain private execution provenance even after source jobs are deleted: the
     launch's stamp rule over the jobs *recorded* read."""
@@ -652,11 +670,7 @@ async def public_inputs(
 ) -> bool:
     """Whether every job *recorded* read is the launcher's own: `GET /jobs/{id}` and a
     run's files go to its owner and admins, so a report holding another's is private."""
-    read = [
-        UUID(route.removeprefix("/jobs/"))
-        for route in recorded
-        if route.startswith("/jobs/") and route.count("/") == 2
-    ]
+    read = recorded_ids(recorded, "/jobs/")
     if not read:
         return True
     # Review (PR 827), shown invalid: a job's owner is set when it is created and never

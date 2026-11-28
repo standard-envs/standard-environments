@@ -1643,3 +1643,35 @@ async def test_a_public_regraded_trials_agent_phase_log_stages_for_owners_only(
         bucket = await regraded_outputs(None, "agent")
         (staged,) = [e for e in entries if e.path == agent_path]
         assert await bucket.get_bytes(staged.digest) == BUILD_LOG
+
+
+async def test_staging_a_group_records_the_trials_behind_its_values(
+    session, users, api_app
+) -> None:
+    """A group's values include a regrade whose job is outside its lineage, so staging
+    records the group's trials as it reads the group, the regrade among them."""
+    from run_groups_api_support import USER
+    from test_run_group_visibility import _add_local_regrade, _group_with_local_source
+
+    from ge_api.plugin_inputs import recorded_ids, staged_trials
+
+    group, task, _job, source, _voids = await _group_with_local_source(
+        session, rewards=(0.9,), void_count=0
+    )
+    _regrade, regrade = await _add_local_regrade(
+        session, task, source, owner_only=False
+    )
+    await session.commit()
+    seen: dict[str, Any] = {}
+
+    await record_inputs(
+        session,
+        _reads(api_app, None),
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        AnalysisTargetSpec(kind=AnalysisTarget.RUN_GROUP, group_id=group.group_id),
+        RUN_ANALYSIS,
+        seen=seen,
+    )
+
+    assert regrade.trial_id not in recorded_ids(seen, "/trials/")
+    assert set(staged_trials(seen)) == {source.trial_id, regrade.trial_id}

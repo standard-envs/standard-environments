@@ -2368,15 +2368,16 @@ async def test_staging_a_launch_narrowed_to_one_model_records_its_whole_job(
         assert set(rows) == {named_id, sibling_id}
 
 
-async def test_staging_a_group_report_records_a_regrade_outside_its_lineage(
+async def test_staging_a_group_report_records_a_regrade_replaced_while_it_uploads(
     sessions, store, tmp_path, monkeypatch
 ):
-    """A group's values include its authoritative regrades, but staging reads only its
-    lineage jobs, so a regrade outside the lineage is recorded from the upload's set."""
+    """A group's values include a regrade outside its lineage, so the report records the
+    group's trials as staging read them, the regrade a later one replaced among them."""
     from test_run_group_concurrency import _seed_capped_group
 
     from ge_api.db.tables import AnalysisInputTrial, Job, Trial, TrialReward
     from ge_api.db.tables.jobs import REPLACE_GRADING
+    from ge_api.plugin_inputs import _GROUP_TRIALS
     from ge_core.models.market import CredentialSource
     from ge_worker import plugin_runs
 
@@ -2398,6 +2399,29 @@ async def test_staging_a_group_report_records_a_regrade_outside_its_lineage(
             harbor_payload={},
         )
 
+    async def regrade_of(session, task_id: UUID, trial_id: UUID, name: str) -> Trial:
+        """A scored regrade of *trial_id*, run outside the group's lineage."""
+        job = JobSubmission(
+            kind="harbor_run",
+            submitted_by=LAUNCHER,
+            task_id=task_id,
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+            retry_of_trial_id=trial_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+        session.add(job)
+        await session.flush()
+        session.add(Job(job_id=job.job_id, harbor_payload={}))
+        await session.flush()
+        regrade = trial(job.job_id, name)
+        session.add(regrade)
+        await session.flush()
+        session.add(
+            TrialReward(trial_id=regrade.trial_id, dimension="reward", value=1.0)
+        )
+        return regrade
+
     async with sessions() as session, session.begin():
         group_id, (source_job,) = await _seed_capped_group(
             session, submitted_by=LAUNCHER, max_concurrency=None, count=1
@@ -2408,34 +2432,27 @@ async def test_staging_a_group_report_records_a_regrade_outside_its_lineage(
         source = trial(source_job.job_id, "task__source")
         session.add(source)
         await session.flush()
-        regrade_job = JobSubmission(
-            kind="harbor_run",
-            submitted_by=LAUNCHER,
-            task_id=source_job.task_id,
-            status=RunStatus.SUCCEEDED,
-            harbor_job_config={},
-            retry_of_trial_id=source.trial_id,
-            grading_purpose=REPLACE_GRADING,
-        )
-        session.add(regrade_job)
-        await session.flush()
-        session.add(Job(job_id=regrade_job.job_id, harbor_payload={}))
-        await session.flush()
-        regrade = trial(regrade_job.job_id, "task__regrade")
-        session.add(regrade)
-        await session.flush()
-        session.add(
-            TrialReward(trial_id=regrade.trial_id, dimension="reward", value=1.0)
-        )
+        regrade = await regrade_of(session, source_job.task_id, source.trial_id, "a")
         analysis = await session.get(Analysis, analysis_id)
         assert analysis is not None
         analysis.target_kind = AnalysisTarget.RUN_GROUP
         analysis.group_id = group_id
-        source_id, regrade_id = source.trial_id, regrade.trial_id
+        task_id, source_id, regrade_id = (
+            source_job.task_id,
+            source.trial_id,
+            regrade.trial_id,
+        )
+    later: list[UUID] = []
 
     async def stage(*args, **kwargs):
-        """Return the lineage's records: the group and its source trial."""
-        recorded = {f"/run-groups/{group_id}": {}, f"/trials/{source_id}": {}}
+        """Record the group as staging reads it, then regrade its regrade mid-upload."""
+        recorded = {
+            f"/run-groups/{group_id}": {},
+            f"/trials/{source_id}": {},
+            _GROUP_TRIALS: [str(source_id), str(regrade_id)],
+        }
+        async with sessions() as session, session.begin():
+            later.append((await regrade_of(session, task_id, regrade_id, "b")).trial_id)
         return "cas:sha256:" + "b" * 64 + "/analyze-runs", recorded
 
     monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
@@ -2450,6 +2467,101 @@ async def test_staging_a_group_report_records_a_regrade_outside_its_lineage(
             )
         )
         assert set(rows) == {source_id, regrade_id}
+    assert later and later[0] not in {source_id, regrade_id}
+
+
+async def test_staging_a_round_report_records_no_member_the_round_gains_meanwhile(
+    sessions, store, tmp_path, monkeypatch
+):
+    """A round report records the members staging read, so a trial the round takes in
+    while the inputs upload is not among them."""
+    from test_run_group_concurrency import _seed_capped_group
+
+    from ge_api.db.tables import AnalysisInputTrial, CompletedRound, Job, Trial
+    from ge_api.db.tables.run_groups import RunGroup
+    from ge_core.models.market import CredentialSource
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    digest = "sha256:" + "d" * 64
+
+    def trial(job_id: UUID, name: str) -> Trial:
+        """A finished trial of *job_id*, shaped as a Harbor result writes it."""
+        return Trial(
+            trial_id=uuid4(),
+            job_id=job_id,
+            trial_name=name,
+            task_name="org/task",
+            task_digest="sha256:" + "c" * 64,
+            agent_name="codex",
+            model_name="openai/gpt-5.6-terra",
+            submitted_by=LAUNCHER,
+            credential_source=CredentialSource.UNKNOWN,
+            finished_at=datetime.now(UTC),
+            harbor_payload={},
+        )
+
+    async with sessions() as session, session.begin():
+        group_id, (member_job, gained_job) = await _seed_capped_group(
+            session, submitted_by=LAUNCHER, max_concurrency=None, count=2
+        )
+        group = await session.get(RunGroup, group_id)
+        assert group is not None
+        for job in (member_job, gained_job):
+            job.status = RunStatus.SUCCEEDED
+            session.add(Job(job_id=job.job_id, harbor_payload={}))
+        await session.flush()
+        member, gained = trial(member_job.job_id, "m"), trial(gained_job.job_id, "g")
+        session.add_all([member, gained])
+        await session.flush()
+        round_row = CompletedRound(
+            dataset_id=group.dataset_id,
+            config_digest=digest,
+            round_pool="pool",
+            round_number=1,
+            member_trial_ids=[member.trial_id],
+            membership_digest=digest,
+            completed_at=datetime.now(UTC),
+        )
+        session.add(round_row)
+        await session.flush()
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis is not None
+        analysis.target_kind = AnalysisTarget.ROUND
+        analysis.round_id = round_row.round_id
+        analysis.round_revision = 1
+        round_id, member_id, gained_id = (
+            round_row.round_id,
+            member.trial_id,
+            gained.trial_id,
+        )
+
+    async def stage(*args, **kwargs):
+        """Record the round's first revision, then let it take in a trial mid-upload."""
+        recorded = {
+            f"/rounds/{round_id}": {"revision": 1, "membership_digest": digest},
+            f"/trials/{member_id}": {},
+        }
+        async with sessions() as session, session.begin():
+            await session.execute(
+                sa.update(CompletedRound)
+                .where(CompletedRound.round_id == round_id)
+                .values(member_trial_ids=[member_id, gained_id], revision=2)
+            )
+        return "cas:sha256:" + "b" * 64 + "/analyze-runs", recorded
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    assert await activities.stage(str(analysis_id))
+    async with sessions() as session:
+        rows = await session.scalars(
+            sa.select(AnalysisInputTrial.trial_id).where(
+                AnalysisInputTrial.analysis_id == analysis_id
+            )
+        )
+        assert set(rows) == {member_id}
 
 
 async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
