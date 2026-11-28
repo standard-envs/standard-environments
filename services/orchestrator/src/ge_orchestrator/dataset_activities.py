@@ -11,7 +11,7 @@ import shutil
 import stat
 import tomllib
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -119,9 +119,6 @@ from .taxonomy_classification import (
     write_report,
 )
 
-#: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
-#: refuse a dataset past ~16k tasks at publish, after classification was paid.
-_CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
 _MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 
 
@@ -1179,13 +1176,6 @@ class DatasetActivities:
         if snapshot_parent is not None:
             await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
         default_limits = ImportLimits.from_settings(self._settings)
-        limits = replace(
-            default_limits,
-            max_manifest_bytes=max(
-                default_limits.max_manifest_bytes,
-                context.definition.task_count * _CURATED_MANIFEST_BYTES_PER_TASK,
-            ),
-        )
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
@@ -1193,11 +1183,11 @@ class DatasetActivities:
                 publisher=publisher,
                 sessions=lambda: session_scope(self._settings),
                 storage=storage,
-                limits=limits,
+                limits=default_limits,
                 run=context.run,
                 replay=replay,
             ),
-            limits=limits,
+            limits=default_limits.for_curated_dataset(context.definition.task_count),
             snapshot_parent=snapshot_parent,
         )
         report = await importer.import_harbor_dataset(

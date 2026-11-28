@@ -15,7 +15,7 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from operator import attrgetter
@@ -119,6 +119,13 @@ class ImportLimits:
             max_task_bytes=getattr(
                 settings, "dataset_max_task_bytes", DEFAULT_MAX_TASK_BYTES
             )
+        )
+
+    def for_curated_dataset(self, task_count: int) -> ImportLimits:
+        """Reserve manifest capacity for the dataset whose bytes are being read."""
+        return replace(
+            self,
+            max_manifest_bytes=max(self.max_manifest_bytes, task_count * 32 * 1024),
         )
 
     def __post_init__(self) -> None:

@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ge_api.db.tables import CanonicalDatasetPublication, DatasetPipelineRun
+from ge_api.db.tables import CanonicalDatasetPublication, Dataset, DatasetPipelineRun
 from ge_api.services.harbor_dataset_import import (
     DatasetPublisher,
     HarborDatasetManifestV1,
@@ -140,41 +140,47 @@ class PredecessorCheckingPublisher:
     run: DatasetPipelineRun
     replay: bool = False
 
-    def _scope(
+    def _publications(
         self, target: HarborDatasetManifestV1
-    ) -> tuple[sa.ColumnElement[bool], ...]:
-        """Limit candidates to prior publications of the same canonical dataset."""
+    ) -> sa.Select[tuple[CanonicalDatasetPublication, int]]:
+        """Scope older publications and read their canonical task counts."""
         row = CanonicalDatasetPublication
         return (
-            row.name == target.dataset.name,
-            row.source_upstream == target.provenance.upstream,
-            row.created_at < self.run.created_at,
+            sa.select(row, Dataset.task_count)
+            .join(Dataset, Dataset.dataset_id == row.dataset_id)
+            .where(
+                row.name == target.dataset.name,
+                row.source_upstream == target.provenance.upstream,
+                row.created_at < self.run.created_at,
+            )
         )
 
     async def _candidate(
         self, target: HarborDatasetManifestV1
-    ) -> CanonicalDatasetPublication | None:
-        """Read the candidate row in a short session before CAS verification."""
+    ) -> tuple[CanonicalDatasetPublication, int] | None:
+        """Read the candidate metadata in a short session before CAS verification."""
         if target.apps or _release(target.dataset.version) is None:
             return None
-        row = CanonicalDatasetPublication
         async with self.sessions() as session:
-            rows = await session.scalars(sa.select(row).where(*self._scope(target)))
-            candidate = _select_predecessor(rows.all(), target)
-            if candidate is not None:
-                session.expunge(candidate)
-        return candidate
+            rows = (await session.execute(self._publications(target))).all()
+            candidate = _select_predecessor([row for row, _ in rows], target)
+            if candidate is None:
+                return None
+            task_count = next(count for row, count in rows if row is candidate)
+            session.expunge(candidate)
+            return candidate, task_count
 
     async def _read_base(
-        self, row: CanonicalDatasetPublication
+        self, row: CanonicalDatasetPublication, task_count: int
     ) -> HarborDatasetManifestV1:
         """Read bounded CAS bytes and authenticate the row against the manifest."""
+        limits = self.limits.for_curated_dataset(task_count)
         try:
             raw = await self.storage.get_prefix(
-                row.manifest_digest, self.limits.max_manifest_bytes + 1
+                row.manifest_digest, limits.max_manifest_bytes + 1
             )
             base = await asyncio.to_thread(
-                verify_stored_manifest, raw, row.manifest_digest, self.limits
+                verify_stored_manifest, raw, row.manifest_digest, limits
             )
         except ValueError as exc:
             raise _invalid() from exc
@@ -184,6 +190,7 @@ class PredecessorCheckingPublisher:
             or base.dataset.source_revision.kind != row.source_revision_kind
             or base.dataset.source_revision.value != row.source_revision_value
             or base.provenance.upstream != row.source_upstream
+            or len(base.tasks) != task_count
             or not _compatible(row, base)
         ):
             raise _invalid()
@@ -194,30 +201,34 @@ class PredecessorCheckingPublisher:
         candidate = await self._candidate(target)
         if candidate is None:
             return None
+        row, task_count = candidate
         try:
-            base = await self._read_base(candidate)
+            base = await self._read_base(row, task_count)
         except FileNotFoundError:
             return None
         if base.apps:
             return None
-        return _Pin(candidate.dataset_id, candidate.manifest_digest)
+        return _Pin(row.dataset_id, row.manifest_digest)
 
     async def _verify_pin(self, pin: _Pin, target: HarborDatasetManifestV1) -> None:
         """Reopen this pin without testing any alternative candidate."""
-        publication = CanonicalDatasetPublication
         async with self.sessions() as session:
-            row = await session.scalar(
-                sa.select(publication).where(
-                    *self._scope(target), publication.dataset_id == pin.dataset_id
+            result = await session.execute(
+                self._publications(target).where(
+                    CanonicalDatasetPublication.dataset_id == pin.dataset_id
                 )
             )
-            if row is None or row.manifest_digest != pin.manifest_digest:
+            found = result.one_or_none()
+            if found is None:
+                raise _invalid()
+            row, task_count = found
+            if row.manifest_digest != pin.manifest_digest:
                 raise _invalid()
             if _select_predecessor([row], target) is None:
                 raise _invalid()
             session.expunge(row)
         try:
-            base = await self._read_base(row)
+            base = await self._read_base(row, task_count)
         except FileNotFoundError as exc:
             raise _invalid("pipeline_reuse_base_missing") from exc
         if base.apps:

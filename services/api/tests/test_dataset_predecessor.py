@@ -90,11 +90,16 @@ async def _new_run(
     return run
 
 
-def _release(validated: ValidatedDatasetImport, version: str) -> ValidatedDatasetImport:
+def _release(
+    validated: ValidatedDatasetImport, version: str, *, description: str | None = None
+) -> ValidatedDatasetImport:
     """Keep the same verified task snapshots under a different release."""
     manifest = validated.manifest
+    fields = {"version": version}
+    if description is not None:
+        fields["description"] = description
     manifest = manifest.model_copy(
-        update={"dataset": manifest.dataset.model_copy(update={"version": version})}
+        update={"dataset": manifest.dataset.model_copy(update=fields)}
     )
     raw = rfc8785.dumps(manifest.model_dump(mode="json")) + b"\n"
     return replace(
@@ -206,9 +211,12 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
 ) -> None:
     """Both accepted publications write the full target to an independent CAS."""
     scope = session_scope_for(session)
-    base, target = (
-        _release(canonical_two_task_import, version) for version in ("1.0.0", "1.0.1")
+    base = _release(
+        canonical_two_task_import, "1.0.0", description="Legacy metadata. " * 100
     )
+    target = _release(canonical_two_task_import, "1.0.1")
+    assert len(base.manifest_bytes) > len(target.manifest_bytes)
+    limits = ImportLimits(max_manifest_bytes=len(target.manifest_bytes))
     base_storage = LocalFileStorage(tmp_path / "base")
     accepted = await publisher_factory(base_storage).publish(base)
     base_row = await read_canonical_projection(
@@ -224,9 +232,7 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
         run = await _new_run(session, users["admin"], target.manifest_digest)
         run_id = run.run_id
         publisher = publisher_factory(storage)
-        wrapper = PredecessorCheckingPublisher(
-            publisher, scope, storage, ImportLimits(), run
-        )
+        wrapper = PredecessorCheckingPublisher(publisher, scope, storage, limits, run)
         if not has_base:
 
             async def fail_read(digest: str, max_bytes: int) -> bytes:
@@ -269,7 +275,7 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
             publisher_factory(storage),
             scope,
             storage,
-            ImportLimits(),
+            limits,
             resolved,
             replay=True,
         )
@@ -300,7 +306,7 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
                 publisher_factory(storage),
                 scope,
                 storage,
-                ImportLimits(),
+                limits,
                 legacy,
                 replay=True,
             )
