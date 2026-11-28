@@ -1054,8 +1054,9 @@ function GroupRow({
                       >
                         {regrade.isPending ? "Regrading…" : "Regrade"}
                       </button> : null}
+                      {/* Only a custom benchmark's run outside a comparison moves to a newer version (`_regrade_versions`). */}
                       <span className="text-muted">
-                        {regradableCount} failed at grading; grades them again on the newest version without running the agent
+                        {regradableCount} failed at grading; grades them again{group.customBenchmarkId && !group.comparisonId ? " on the newest version" : ""} without running the agent
                       </span>
                     </>
                   ) : null}

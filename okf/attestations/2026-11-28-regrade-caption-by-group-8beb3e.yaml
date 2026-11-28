@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:40:17.261212Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a run-group slot's Regrade version against _regrade_versions (run_group_retries.py) and the changed caption in run-groups-table.tsx; the rest of the note was not read."
+  details: "Adds that the group row's Regrade line names the newest version only for a custom benchmark's group with no comparison."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:40:18.544445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for one sentence's wording in docs_seed/read-a-trial.json. Searched the note for read-a-trial and for Regrade; the note was not re-read."
+  details: "A guide sentence now says which runs Regrade grades on a newer version; no seeding or authoring behaviour changes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T10:41:31.044604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
+  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
