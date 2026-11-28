@@ -94,21 +94,26 @@ async function active(delegate: QueryDelegate, context: object = ctx) {
   return rows.map(row => row.jobId as string);
 }
 
-/** Account `w` holds dataset, benchmark and live-share keys as rows. */
+/** Account `w` holds its own, benchmark and live-share keys as rows. */
 const opened = {userId: 'w'};
 
-/** A replica where `w` holds its two keys as rows, *running* in flight, and the database to hold or give back runs on. */
+/** A replica where `w` holds the keys `store_viewer_keys` writes and submitted run 3, *running* in flight, and the database to hold or give back runs on. */
 function heldReplica(running: number[] = []): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   const delegate = replica(running, {}, [], db);
-  for (const key of [`dataset:${DATASET}`, `bench:${BENCHMARK}`, `cb:${BENCHMARK}`, `live:${job(1)}`, `live:${job(5)}`]) {
+  for (const key of ['user:w', `bench:${BENCHMARK}`, `cb:${BENCHMARK}`, `live:${job(1)}`, `live:${job(5)}`]) {
     db.prepare('INSERT INTO "viewerKeys" VALUES (?, ?)').run('w', key);
   }
+  db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(3), 'user:w');
   return {db, delegate};
 }
 
-/** What a hold's commit does to the replica: run *n* keeps its row and loses every key. */
-const hold = (db: Database, n: number) => db.prepare('DELETE FROM "runListKeys" WHERE "jobId" = ?').run(job(n));
+/** The key prefixes a reader reaches a run through, which a hold deletes (`hold_sql`: `_REACH` and the share part's). */
+const ACCESS = ['audience:', 'user:', 'bench:', 'bench_owner:', 'live:'];
+/** What a hold's commit does to the replica: run *n* keeps its row and its filter keys and loses its access keys. */
+const hold = (db: Database, n: number) => db.prepare(
+  `DELETE FROM "runListKeys" WHERE "jobId" = ? AND (${ACCESS.map(() => 'substr("key", 1, ?) = ?').join(' OR ')})`,
+).run(job(n), ...ACCESS.flatMap(prefix => [prefix.length, prefix]));
 
 /** PR 15: a hold deletes the run's keys, so the row a trailing replica still holds is served by no runs query until the pass. */
 test('a held run leaves every runs query while its row is still in the replica, and the pass gives it back', async () => {
@@ -125,8 +130,10 @@ test('a held run leaves every runs query while its row is still in the replica, 
     assert.equal((await active(delegate, viewer)).includes(job(3)), false);
     assert.deepEqual(await byIds(delegate, [job(3)], viewer), []);
   }
-  db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(3), `dataset:${DATASET}`);
+  db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(3), 'user:w');
   assert.deepEqual((await listed(delegate, {}, opened)).map(r => r.id), [5, 4, 3, 1].map(job));
+  // The hold left run 3's filter key, so the dataset filter finds it once the pass gives access back.
+  assert.deepEqual((await listed(delegate, {scope: {datasetId: DATASET}}, opened)).map(r => r.id), [job(3)]);
 });
 
 /** Spec 15 item 4: deleting a `live:` key removes its run from every runs query. */
