@@ -183,6 +183,47 @@ async def test_anthropic_refuses_a_repeated_cursor_after_two_requests() -> None:
     assert requests == [None, "same"]
 
 
+async def test_anthropic_refuses_a_cursor_cycle_on_the_third_request() -> None:
+    """A cursor cycle a, b, a is refused when the third answer repeats the first."""
+    requests: list[str | None] = []
+    answers = {None: "a", "a": "b", "b": "a"}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Answer each request with the next cursor of the cycle."""
+        await asyncio.sleep(0)
+        after = request.url.params.get("after_id")
+        requests.append(after)
+        page = _anthropic_page(
+            ["claude-model-0"], has_more=True, last_id=answers[after]
+        )
+        return httpx.Response(200, json=page)
+
+    result = await asyncio.wait_for(_list_anthropic(handler), 5)
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert requests == [None, "a", "b"]
+
+
+async def test_google_refuses_a_token_cycle_on_the_third_request() -> None:
+    """A token cycle a, b, a is refused when the third answer repeats the first."""
+    requests: list[str | None] = []
+    answers = {None: "a", "a": "b", "b": "a"}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Answer each request with the next token of the cycle."""
+        await asyncio.sleep(0)
+        token = request.url.params.get("pageToken")
+        requests.append(token)
+        return httpx.Response(
+            200, json=_google_page(["gemini-model-0"], answers[token])
+        )
+
+    result = await asyncio.wait_for(_list_google(handler), 5)
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert requests == [None, "a", "b"]
+
+
 async def test_google_lists_a_page_past_the_old_ceiling() -> None:
     """4,097 models on one page all list."""
     ids = [f"gemini-model-{n}" for n in range(PAST_THE_OLD_CEILING)]
