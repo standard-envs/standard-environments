@@ -2998,7 +2998,9 @@ grading retry have Recheck readiness for a Docker daemon change. The benchmark
 launcher reads again on submit. The API checks the selected lane when a task run
 is submitted. Grading retry keeps an explicit lane choice and blocks both submit
 actions if its readiness read is pending, fails or marks the lane unavailable
-without a preparation path. Job progress reports `preparing_runner`.
+without a preparation path. A repairable GCP Batch verdict keeps the option
+selectable, and the grading retry sends it as the request's `environment`.
+Job progress reports `preparing_runner`.
 The stage parser maps unknown API strings to `null`; Job, Run and RunGroupChild
 expose that nullable stage, while `SandboxStage` names known tone-map keys.
 A missing stage uses the status tone.

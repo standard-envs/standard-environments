@@ -497,7 +497,7 @@ function DraftRunControls({
         lanesError={executionLanes.error}
         readinessRecheck={{
           disabled: executionLanes.isFetching,
-          onRecheck: () => void executionLanes.refetch(),
+          onRecheck: /** Fetch current lane verdicts for the draft picker. */ () => void executionLanes.refetch(),
         }}
         judgeCredentialId={judgeCredentialId}
         onPickJudgeCredential={setJudgeCredentialId}

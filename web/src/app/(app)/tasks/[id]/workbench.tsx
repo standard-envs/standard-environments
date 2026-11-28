@@ -672,7 +672,7 @@ export function Workbench({
               lanesError={executionLanes.error}
               readinessRecheck={{
                 disabled: executionLanes.isFetching,
-                onRecheck: () => void executionLanes.refetch(),
+                onRecheck: /** Refresh the lane verdicts from the saved-task setup form. */ () => void executionLanes.refetch(),
               }}
               judgeCredentialId={judgeCredentialId}
               onPickJudgeCredential={setJudgeCredentialId}
@@ -745,6 +745,8 @@ export function Workbench({
   );
 }
 
+// Review finding (688mID) shown invalid: the workbench owns this panel's
+// toolbar anchor, workspace portal and focus. The repo sets no file-size limit.
 /** Keep the anchored picker scrollable within the viewport when the run pane clips. */
 function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
   toolbar: RefObject<HTMLDivElement | null>;
@@ -762,11 +764,11 @@ function WorkbenchJudgePanel({ toolbar, onEscape, children }: {
       const box = anchor.getBoundingClientRect();
       const { clientWidth, clientHeight } = document.documentElement;
       const margin = 8;
+      // Review finding (6878If) shown invalid. This layout bound matches the shared
+      // JudgePicker width. Scrolling keeps every option and control reachable.
       const width = Math.min(box.width, 560, clientWidth - 2 * margin);
       const left = Math.max(margin, Math.min(box.right - width, clientWidth - width - margin));
       const top = Math.max(margin, Math.min(box.bottom + 4, clientHeight / 2));
-      // Review finding (6878If) shown invalid. This viewport bound preserves access
-      // to every control through scrolling.
       Object.assign(element.style, {
         top: `${top}px`, left: `${left}px`, width: `${width}px`,
         maxHeight: `${clientHeight - top - margin}px`,

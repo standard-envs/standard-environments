@@ -555,8 +555,8 @@ describe("DraftWorkbench saving a private fork", () => {
 });
 
 describe("DraftWorkbench", () => {
-  it("rechecks lane readiness in the draft workbench", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+  it("rechecks lane readiness in the draft workbench", /** Verify that a draft can use Docker once its daemon comes back. */ async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Serve the draft workspace outside the readiness query. */ async () => workspaceResponse()));
     const docker = {
       provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
       acceptsDrafts: true, ready: true, reason: null,
@@ -575,6 +575,7 @@ describe("DraftWorkbench", () => {
 
   it.each(["pending", "running"] as const)(
     "pauses readiness while a draft run is %s and refreshes the reopened picker",
+    /** Keep the active job open, then finish it and check the picker's catch-up read. */
     async (status) => {
       const job: api.PlatformJob = {
         id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
@@ -585,7 +586,7 @@ describe("DraftWorkbench", () => {
       vi.spyOn(api, "fetchActiveJob").mockResolvedValue(job);
       const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue(job);
       vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
-      vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+      vi.stubGlobal("fetch", vi.fn(/** Serve the draft workspace while the job state changes. */ async () => workspaceResponse()));
       const docker = {
         provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
         acceptsDrafts: true, ready: true, reason: null,
@@ -596,22 +597,21 @@ describe("DraftWorkbench", () => {
 
       expect(await screen.findByRole("heading", { name: "Run in progress" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Recheck readiness" })).not.toBeInTheDocument();
-      await act(async () => { markReady(); });
+      await act(/** Confirm the active run view's subscription. */ async () => { markReady(); });
       expect(readiness).toHaveBeenCalled();
       const reads = readiness.mock.calls.length;
-      await act(async () => {
-        // A confirmed stream only receives notices for the subjects it asked for.
+      await act(/** Deliver notices only for the subjects the confirmed stream requested. */ async () => {
         if (streamSubjects().includes("lane_readiness")) emitChange(["lane_readiness"]);
       });
       expect(readiness).toHaveBeenCalledTimes(reads);
 
       readiness.mockResolvedValue({ lanes: [docker] });
       fetchJob.mockResolvedValue({ ...job, status: "succeeded" });
-      await act(async () => { emitChange([`job:${job.id}`]); });
+      await act(/** Notify the draft workbench that the job reached its terminal state. */ async () => { emitChange([`job:${job.id}`]); });
 
       const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
       expect(lanes.getByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
-      await act(async () => { markReady(); });
+      await act(/** Confirm the reopened picker's subject so the stale option can refresh. */ async () => { markReady(); });
       expect(await lanes.findByRole("option", { name: docker.description })).toBeEnabled();
       expect(readiness).toHaveBeenCalledTimes(reads + 1);
     },

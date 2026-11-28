@@ -211,9 +211,9 @@ it("disables a lane that is unavailable and cannot prepare", async () => {
   expect(gcp?.textContent).toBe("GCP Batch — unavailable: no project");
 });
 
-it("rechecks lane readiness before a grading retry", async () => {
+it("rechecks lane readiness before a grading retry", /** Check that the retry picker enables Docker after the daemon recovers. */ async () => {
   let reads = 0;
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  vi.stubGlobal("fetch", vi.fn(/** Return a stopped Docker daemon on the first readiness read only. */ async (url: string) => {
     if (!String(url).endsWith("/run-groups/readiness")) return Response.json(retryState([]));
     reads += 1;
     const docker = LANES.lanes[0];
@@ -230,8 +230,8 @@ it("rechecks lane readiness before a grading retry", async () => {
   expect(reads).toBe(2);
 });
 
-it("shows the readiness refusal in the grading retry controls", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+it("shows the readiness refusal in the grading retry controls", /** Keep Recheck available when the lane endpoint fails. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Fail the readiness endpoint while keeping the trial regradable. */ async (url: string) =>
     String(url).endsWith("/run-groups/readiness")
       ? Response.json({ detail: "Could not check lane readiness" }, { status: 503 })
       : Response.json(retryState([])),
@@ -242,18 +242,30 @@ it("shows the readiness refusal in the grading retry controls", async () => {
   expect(screen.getByRole("button", { name: "Recheck readiness" })).toBeEnabled();
 });
 
-it("grades on the chosen lane", async () => {
-  /** Picking a lane sends it with the retry; leaving it keeps the run's own. */
+it.each([
+  { status: "ready", lane: LANES.lanes[1] },
+  {
+    status: "automatically preparable",
+    lane: {
+      ...LANES.lanes[1],
+      ready: false,
+      can_prepare: true,
+      reason: "runner_image_behind_contract: old",
+    },
+  },
+])("grades on the chosen $status lane", /** Send the chosen provider in the grading retry. */ async ({ lane }) => {
   // 9936ea3f ran on Docker; its v4 grader builds only on amd64, so GCP Batch.
   const posts: unknown[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
+    vi.fn(/** Serve lane readiness and record the trial's grading request. */ async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith(`/trials/${TRIAL}/retry-grading`) && init?.method === "POST") {
         posts.push(JSON.parse(String(init.body)));
         return Response.json({ job_id: REPLACEMENT }, { status: 202 });
       }
-      if (String(url).endsWith("/run-groups/readiness")) return Response.json(LANES);
+      if (String(url).endsWith("/run-groups/readiness")) {
+        return Response.json({ lanes: [LANES.lanes[0], lane] });
+      }
       return Response.json(retryState([]));
     }),
   );
@@ -266,9 +278,14 @@ it("grades on the chosen lane", async () => {
     "GCP Batch",
   ]);
   await userEvent.selectOptions(select, "gcpbatch");
+  expect(select).toHaveValue("gcpbatch");
   await userEvent.click(screen.getByRole("button", { name: "Retry grading" }));
 
-  await vi.waitFor(() => expect(posts).toEqual([{ environment: "gcpbatch" }]));
+  await vi.waitFor(/** Check the grading submission's selected provider. */ () => {
+    expect(posts, "Expected a grading POST for the selected GCP Batch lane").toEqual([
+      { environment: "gcpbatch" },
+    ]);
+  });
 });
 
 const RERUN_GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
