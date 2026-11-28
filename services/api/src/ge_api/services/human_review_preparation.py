@@ -143,6 +143,10 @@ async def _match_slot(
     if ran != executed_digest and job.replaces_grade and job.retry_of_trial_id:
         # A regrade on a newer version copies the regraded trial's agent output, so
         # the version that agent ran is the one this slot's review compares.
+        # Review finding shown invalid: one hop is the lineage root, since
+        # `retry_grading_job` swaps a regrade for its root and
+        # `_build_version_regrade_retry` copies it; production held no chained
+        # regrade (read-only count, 2026-11-27).
         regraded = await session.get(Trial, job.retry_of_trial_id)
         ran = regraded.task_digest if regraded is not None else None
     if ran != executed_digest:
