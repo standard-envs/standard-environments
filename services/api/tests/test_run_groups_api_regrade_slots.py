@@ -138,6 +138,75 @@ async def test_regrade_grades_the_newest_version_its_root_may_run_as_the_press_d
         assert by_root[roots[0].trial_id] == graded
 
 
+@pytest.mark.parametrize(
+    "case, on_newest",
+    [
+        ("moves to the newest", True),
+        ("newest, no trial", True),
+        ("older one withheld", True),
+        ("library", False),
+        ("older, no trial", False),
+        ("owner may not run", False),
+        ("left the benchmark", False),
+        ("rolled back", False),
+    ],
+)
+async def test_retry_state_says_newest_only_when_every_counted_slot_gets_it(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+    monkeypatch,
+    case,
+    on_newest,
+) -> None:
+    """`regrade_on_newest`, the row's "on the newest version": false when a counted
+    slot grades any version but its benchmark's newest, or its task left it."""
+    key = f"regrade-says-{case.replace(',', '').replace(' ', '-')}"
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key=key,
+        archive=stored_bundle,
+        benchmark=case != "library",
+    )
+    first = tasks[0]
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        if task is first and case.endswith("no trial"):
+            _on_batch(job, monkeypatch)  # kept its output and left no trial
+            continue
+        recorded = not (task is first and case == "older one withheld")
+        await _keep_trial(
+            session, job, task, tmp_path, bundle_storage, agent_result=recorded
+        )
+    if case in ("moves to the newest", "older, no trial"):
+        await _next_version(session, first, key)
+    elif case in ("owner may not run", "older one withheld"):
+        newer = await _next_version(session, first, key)
+        newer.contributor_id = "dev-reviewer"
+        newer.visibility = TaskVisibility.PRIVATE
+    elif case == "left the benchmark":
+        await session.execute(
+            sa.delete(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.task_id == first.task_id
+            )
+        )
+    elif case == "rolled back":
+        # Made current on an earlier import: the run's version is above the member's.
+        member = await _next_version(session, first, key)
+        first.version = member.version + 1
+    await session.flush()
+
+    state = await _state(client, group_id)
+
+    assert state["regradable_count"] == (1 if case == "older one withheld" else 2)
+    assert state["regrade_on_newest"] is on_newest
+
+
 async def test_regrade_grades_a_fixed_version_on_its_slot_without_a_new_run(
     client,
     session,
@@ -399,6 +468,40 @@ async def test_a_slot_whose_trial_a_regrade_graded_is_no_longer_failed(
         JobSubmission, UUID(pressed.json()["replacement_job_ids"][0])
     )
     assert regrade.retry_of_trial_id == trials[1].trial_id
+
+
+async def test_a_trial_regrade_of_a_two_slot_run_holds_neither_slot(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+) -> None:
+    """A trial names no slot, so regrading a trial of a run that covered two slots
+    leaves both of them for Retry failed."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        n_attempts=2,
+        key="regrade-two-slot-run",
+        archive=stored_bundle,
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    before = await _state(client, group_id)
+    standalone = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert standalone.status_code == 202, standalone.text
+
+    after = await _state(client, group_id)
+
+    for state in (before, after):
+        assert state["retryable_count"] == 2
+    assert after["retryable_estimated_usd"] == before["retryable_estimated_usd"]
 
 
 async def test_retry_cancelled_group_leaves_a_slot_a_regrade_holds(
@@ -703,8 +806,10 @@ async def test_a_compared_runs_regrade_keeps_its_slot_task(
     newer = await _next_version(session, task, "compared-regrade-fix")
     await session.flush()
 
+    state = await _state(client, sibling["group_id"])
     pressed = await _regrade(client, sibling["group_id"], "compared-regrade-press")
 
+    assert (state["regradable_count"], state["regrade_on_newest"]) == (1, False)
     assert pressed.status_code == 202, pressed.text
     (replacement_id,) = pressed.json()["replacement_job_ids"]
     replacement = await session.get(JobSubmission, UUID(replacement_id))

@@ -2034,7 +2034,7 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 
   expect(await screen.findByText(/estimated \$2\.97 for 9 runs/)).toBeInTheDocument();
   expect(
-    screen.getByText("7 failed at grading; grades them again on the newest version without running the agent"),
+    screen.getByText("7 failed at grading; grades them again without running the agent"),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Regrade" }));
@@ -2059,6 +2059,37 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
 
 const LATEST_ID = "5f0c3a1e-0000-4000-8000-0000000000aa";
 const LATEST_BENCHMARK = "8d2e4b10-0000-4000-8000-0000000000bb";
+
+/** The row names the newest version only when the retry state says every counted run gets it. */
+it.each([
+  [
+    "says every run gets it",
+    { regrade_on_newest: true },
+    { comparison_id: "c0ffee00-0000-4000-8000-000000000001" },
+    "grades them again on the newest version without running the agent",
+  ],
+  ["says a run does not", { regrade_on_newest: false }, {}, "grades them again without running the agent"],
+  ["carries no word on it", {}, {}, "grades them again without running the agent"],
+])("names the version Regrade grades when the retry state %s", async (_case, state, group, caption) => {
+  /** The row's reads: this case's retry state, an empty lineage and the one group. */
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    /** A JSON response with status 200. */
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+    if (url.endsWith("/retry-state")) {
+      return json({
+        active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0,
+        recoverable_count: 0, retryable_estimated_usd: "0", regradable_count: 7, ...state,
+      });
+    }
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    return Promise.resolve(pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK, ...group })));
+  }));
+  renderTable(undefined, GROUP_ID);
+
+  expect(await screen.findByText(`7 failed at grading; ${caption}`)).toBeInTheDocument();
+});
 
 /** A custom-benchmark group's fetches with *newer* failed tasks on a newer version; each
  *  rerun body is kept, and a rerun answers with the new group. */

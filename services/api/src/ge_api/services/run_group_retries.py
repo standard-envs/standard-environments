@@ -1072,7 +1072,12 @@ async def _regrade_candidates(
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
         .outerjoin(kept, sa.or_(own, kept.trial_id == JobSubmission.retry_of_trial_id))
-        .outerjoin(Task, Task.task_id == kept.task_id)
+        # A press grades a slot with no trial on the slot's own task.
+        .outerjoin(
+            Task,
+            Task.task_id
+            == sa.func.coalesce(kept.task_id, RunGroupAttemptExecution.task_id),
+        )
         .where(
             RunGroupAttemptExecution.group_id == group.group_id,
             _operator_regrade_candidates(group),
@@ -1124,9 +1129,9 @@ async def _withheld_regrades(
     group: RunGroup,
     storage: ObjectStorage,
     principal: Principal,
-) -> Counter[str]:
-    """The slots the Regrade count holds that a press would skip, by the refusal it
-    would name, so the panel offers none of them and names each reason (#2436)."""
+) -> tuple[Counter[str], list[Task | None]]:
+    """The counted slots a press would skip, by the refusal it would name (#2436),
+    and the version a press grades for each slot the panel offers."""
     # Review (the count holds runs the newest version's lane admission refuses) stands:
     # admission resolves images and may start a publish, which a read must not; the
     # press names that refusal in `skipped_details`, and a launch of that version on
@@ -1134,6 +1139,7 @@ async def _withheld_regrades(
     found = await _regrade_candidates(session, group, principal.user_id)
     evidence = await _RegradeEvidence.read(session, group, found)
     withheld: Counter[str] = Counter()
+    offered: list[Task | None] = []
     to_read: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
         graded, task = evidence.graded(candidate), evidence.version(candidate)
@@ -1141,6 +1147,8 @@ async def _withheld_regrades(
             withheld[reason] += 1
         elif evidence.reads_toml(candidate) and graded is not None and task is not None:
             to_read.append((graded, task, evidence.regrades_of(candidate)))
+        else:
+            offered.append(task)
     # One concurrent read per distinct bundle, never one serial read per slot.
     tasks = {task.archive_digest: task for _, task, _ in to_read}
     texts = dict(
@@ -1156,14 +1164,49 @@ async def _withheld_regrades(
     for graded, task, regrades in to_read:
         text = texts[task.archive_digest]
         if isinstance(text, (RegradeEligibilityUnavailable, TaskStorageUnreachable)):
-            continue  # unreadable now: offered, and the press names the reason
+            offered.append(task)  # unreadable now: the press names the reason
+            continue
         if isinstance(text, BaseException):
             raise text
         reasons = await task_toml_regrade_reasons(task, text, graded, regrades)
         refusal = task_regrade_refusal_reason(reasons)
         if refusal is not None:
             withheld[refusal] += 1
-    return withheld
+        else:
+            offered.append(task)
+    return withheld, offered
+
+
+async def _grades_newest_members(
+    session: AsyncSession, group: RunGroup, versions: Sequence[Task | None]
+) -> bool:
+    """Whether each of *versions* is the same as the newest member of its `org/name`
+    in the group's benchmark, whoever may run it; false if the name left it."""
+    if group.custom_benchmark_id is None or not versions:
+        return False  # a Library dataset has no benchmark to be newest in
+    # Review note: no reader filter. A newer member the reader cannot see, a revoked
+    # share included, only makes this false and names nothing; a filtered read would
+    # claim "newest" untruly. Production, 2026-11-28 19:43Z: of 370 custom groups none
+    # had a submitter without benchmark read or an unseen member; no task share rows.
+    rows = await session.execute(
+        sa.select(Task.org, Task.name, sa.func.max(Task.version))
+        .join(
+            CustomBenchmarkTask,
+            sa.and_(
+                CustomBenchmarkTask.task_id == Task.task_id,
+                CustomBenchmarkTask.task_digest == Task.digest,
+            ),
+        )
+        .where(CustomBenchmarkTask.benchmark_id == group.custom_benchmark_id)
+        .group_by(Task.org, Task.name)
+    )
+    newest = {(org, name): version for org, name, version in rows.tuples()}
+    return all(
+        task is not None
+        and (name := (task.org, task.name)) in newest
+        and task.version == newest[name]
+        for task in versions
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1198,6 +1241,8 @@ class AttemptExecutionRead:
 
 @dataclass(frozen=True, slots=True)
 class GroupAttemptExecutionRead:
+    """One attempt of a run-group slot, as the lineage read returns it."""
+
     slot_id: UUID
     task_id: UUID
     task_ordinal: int
@@ -1238,6 +1283,8 @@ class GroupOperatorRetryStateRead:
     regradable_count: int = 0
     #: The slots Regrade withholds from that count, by the refusal a press would name.
     regrade_skipped_details: dict[str, int] = field(default_factory=dict)
+    #: Whether no such slot grades an older version than its benchmark has.
+    regrade_on_newest: bool = False
     #: The slots a void rerun replaces: void or failed trials of succeeded jobs.
     void_rerun_count: int = 0
     #: The newer task ids Use latest version would run, once each, in member order.
@@ -1734,7 +1781,7 @@ async def read_run_group_operator_retry_state(
         regradable_count,
         void_rerun_count,
     ) = (int(value) for value in row)
-    withheld = await _withheld_regrades(session, group, storage, principal)
+    withheld, offered = await _withheld_regrades(session, group, storage, principal)
     regradable_count -= sum(withheld.values())
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
@@ -1776,6 +1823,7 @@ async def read_run_group_operator_retry_state(
         # Read only by the submitter, whose access these reasons use, or an admin, who
         # sees every task (`visible_to`), so none names a task its reader cannot see.
         regrade_skipped_details=dict(withheld),
+        regrade_on_newest=await _grades_newest_members(session, group, offered),
         newer_version_task_ids=await newer_version_task_ids(
             session, group, principal, void_pairs
         ),
@@ -2855,6 +2903,11 @@ async def _trial_regrade_job(
         # the whole press (503, rolled back) as it does a launch, and batching waits on
         # a measured slow press (Evidence rule 4).
         own = root.task_id if root is not None else None
+        # Review finding (the member read repeats per slot) stands: one read took 24 ms
+        # at the largest benchmark (330 members, 2026-11-13), a press makes at most its
+        # replacement limit of them, and batching waits on a measured slow press
+        # (Evidence rule 4).
+
         # Named, so an owner's newer version outside the group's benchmark never grades
         # a slot its readers read; a version the owner cannot see is refused as no task.
         chosen = (

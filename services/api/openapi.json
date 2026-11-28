@@ -24906,6 +24906,7 @@
         "type": "object"
       },
       "RunGroupAttemptExecutionRead": {
+        "description": "One attempt of a run-group slot in the lineage response.",
         "properties": {
           "attempt_number": {
             "minimum": 0.0,
@@ -26356,6 +26357,11 @@
             "minimum": 0.0,
             "title": "Regradable Count",
             "type": "integer"
+          },
+          "regrade_on_newest": {
+            "default": false,
+            "title": "Regrade On Newest",
+            "type": "boolean"
           },
           "regrade_skipped_details": {
             "additionalProperties": {

@@ -1251,7 +1251,14 @@ since in production they were mostly quotas that reset hours later.
   dataset's or a comparison's group, the root's own version (`_regrade_versions`). That
   rule covers slots that kept a trial: a GCP Batch slot whose job failed at grading and
   kept its output but no trial regrades on the slot's own version in every group
-  (`_build_frozen_grading_replacement` on the slot's `task_id`). The
+  (`_build_frozen_grading_replacement` on the slot's `task_id`). The group row's Regrade
+  line says "on the newest version" only when the retry state's `regrade_on_newest` is
+  true (`_grades_newest_members`): each slot Regrade offers grades the same version
+  as the newest member of its `org/name` in the group's benchmark, whoever may run that
+  member; a Library dataset's group, a task that left the benchmark, and no offered slot
+  make it false. The versions are the ones `_withheld_regrades` reads for the slots it
+  offers (`_RegradeEvidence.version`), so a slot with no trial is judged on its own
+  task's version. The
   execution's foreign keys pin `(slot_id, group_id, task_id)` to the slot and `job_id`
   alone to its job (migration `b4d81f3c6e27` dropped the `(job_id, task_id)` pin,
   2026-11-27), so a regrade on a newer version is the slot's next attempt, its execution
