@@ -2899,6 +2899,15 @@ async def test_each_long_stage_pulses_while_it_runs(
             await asyncio.wait_for(env.run(stage, request), timeout=5)
 
 
+def _landable_fixture(out_root: Path) -> SimpleNamespace:
+    """The curated fixture with a manifest a landed-envelope check accepts."""
+    envelope = _curated_fixture(out_root)
+    raw = json.dumps({"tasks": [{}], "conversion_failures": []}).encode()
+    (out_root / "harbor-dataset-manifest.v1.json").write_bytes(raw)
+    envelope.manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    return envelope
+
+
 def _curate_stage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, curate
 ) -> tuple[DatasetActivities, SimpleNamespace, AdmissionReport]:
@@ -2937,7 +2946,7 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Attempt 2 lands while attempt 1's thread still writes: the envelope holds only
-    attempt 2's files, and attempt 1 ends in a retryable error."""
+    attempt 2's files, and attempt 1 adopts it after checking its digest."""
     output_roots: list[Path] = []
 
     def curate(source_root, out_root, **kwargs):
@@ -2945,7 +2954,7 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
         del source_root, kwargs
         output = Path(out_root)
         output_roots.append(output)
-        envelope = _curated_fixture(output)
+        envelope = _landable_fixture(output)
         (output / "written-by").write_text(f"attempt-{len(output_roots)}")
         if len(output_roots) == 1:
             _curate_atomically(context, report, attempt=2)
@@ -2955,16 +2964,15 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
     activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
     final_root = context.envelope_root
 
-    with pytest.raises(ApplicationError) as caught:
-        await activities.curate(
-            _workflow_input(run_id="run-id", definition_id="definition-id")
-        )
+    result = await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
 
-    assert caught.value.type == "curation_envelope_landed"
-    assert not caught.value.non_retryable
+    assert result.task_total == 1
     assert [root.name for root in output_roots] == [
         ".run-id.curating.1",
         ".run-id.curating.2",
+        ".run-id.revalidating.1",
     ]
     assert final_root.joinpath("written-by").read_text() == "attempt-2"
     assert not final_root.joinpath("late-object").exists()
@@ -2972,18 +2980,18 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
     assert sorted(path.name for path in final_root.parent.iterdir()) == ["run-id"]
 
 
-async def test_an_envelope_landing_during_the_check_is_retried_not_refused(
+async def test_an_envelope_landing_during_the_check_is_adopted_not_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A rename landing between curate's root and manifest reads ends in the retryable
-    landed error, never the operator refusal."""
+    """A rename landing between curate's root and manifest reads is adopted after its
+    digest check, never refused as a partial root."""
 
     def curate(source_root, out_root, **kwargs):
-        """Curate the fixture envelope."""
+        """Curate the landable fixture envelope."""
         del source_root, kwargs
-        return _curated_fixture(Path(out_root))
+        return _landable_fixture(Path(out_root))
 
-    activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
+    activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
     manifest = context.envelope_root / "harbor-dataset-manifest.v1.json"
     real_is_file = Path.is_file
     landed: list[bool] = []
@@ -2993,25 +3001,24 @@ async def test_an_envelope_landing_during_the_check_is_retried_not_refused(
         found = real_is_file(path)
         if path == manifest and not landed:
             landed.append(True)
-            _curated_fixture(context.envelope_root)
+            _curate_atomically(context, report, attempt=2)
         return found
 
     monkeypatch.setattr(Path, "is_file", is_file)
 
-    with pytest.raises(ApplicationError) as caught:
-        await activities.curate(
-            _workflow_input(run_id="run-id", definition_id="definition-id")
-        )
+    result = await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
 
     assert landed == [True]
-    assert caught.value.type == "curation_envelope_landed"
-    assert not caught.value.non_retryable
+    assert result.task_total == 1
 
 
 async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Staging a killed attempt left behind is removed when a later attempt lands."""
+    """Staging killed attempts left, numbered or from an older worker, is removed when
+    a later attempt lands."""
 
     def curate(source_root, out_root, **kwargs):
         """Curate the fixture envelope."""
@@ -3020,7 +3027,7 @@ async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(
 
     activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
     parent = context.envelope_root.parent
-    for left in (".run-id.curating.1", ".run-id.revalidating.1"):
+    for left in (".run-id.curating", ".run-id.curating.1", ".run-id.revalidating.1"):
         parent.joinpath(left, "tasks").mkdir(parents=True)
         parent.joinpath(left, "tasks", "partial-object").write_bytes(b"partial")
     env = ActivityEnvironment()
@@ -3035,10 +3042,10 @@ async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(
     assert sorted(path.name for path in parent.iterdir()) == ["run-id"]
 
 
-async def test_a_dangling_envelope_symlink_is_refused_before_curating(
+async def test_an_envelope_root_without_a_manifest_is_refused_before_curating(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A final path that is a broken symlink needs an operator; no attempt curates."""
+    """A root some writer left without a manifest needs an operator; nothing curates."""
     calls: list[Path] = []
 
     def curate(source_root, out_root, **kwargs):
@@ -3048,8 +3055,7 @@ async def test_a_dangling_envelope_symlink_is_refused_before_curating(
         return _curated_fixture(Path(out_root))
 
     activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
-    context.envelope_root.parent.mkdir(parents=True)
-    context.envelope_root.symlink_to(tmp_path / "missing")
+    context.envelope_root.joinpath("tasks").mkdir(parents=True)
 
     with pytest.raises(ApplicationError) as caught:
         await activities.curate(

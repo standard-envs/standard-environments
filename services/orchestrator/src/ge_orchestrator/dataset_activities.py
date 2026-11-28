@@ -393,7 +393,7 @@ class _EnvelopeLanded(Exception):
 def _envelope_state(final_root: Path) -> Literal["landed", "partial", "absent"]:
     """Read the root before its manifest, so a rename landing between the two reads
     shows as landed and never as a partial root."""
-    present = final_root.exists() or final_root.is_symlink()
+    present = final_root.exists()
     if (final_root / _MANIFEST_NAME).is_file():
         return "landed"
     return "partial" if present else "absent"
@@ -407,13 +407,15 @@ def _refuse_unless_landed(final_root: Path) -> None:
 
 
 def _sweep_earlier_attempts(final_root: Path, attempt: int) -> None:
-    """Remove earlier attempts' staging once the envelope has landed; a zombie still
-    writing there fails, and its rename cannot replace the landed envelope."""
-    for earlier in range(1, attempt):
-        for kind in ("curating", "revalidating"):
-            path = final_root.with_name(f".{final_root.name}.{kind}.{earlier}")
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
+    """Remove earlier attempts' staging, numbered or unnumbered from older workers, once
+    the envelope has landed; a zombie writing there fails and cannot replace it."""
+    kinds = ("curating", "revalidating")
+    names = [f".{final_root.name}.{kind}" for kind in kinds]
+    names += [f".{final_root.name}.{k}.{n}" for n in range(1, attempt) for k in kinds]
+    for name in names:
+        path = final_root.with_name(name)
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def _curate_atomically(
@@ -802,61 +804,68 @@ class DatasetActivities:
         await self._update(request.run_id, stage="convert")
         return context.definition.task_count
 
+    async def _adopt_landed(
+        self,
+        request: DatasetWorkflowInput,
+        context: _Context,
+        admission_report: AdmissionReport,
+        attempt: int,
+    ) -> CurationResult:
+        """Accept an envelope already in place once its manifest matches the digest a
+        fresh curation of the pinned source yields."""
+        manifest_path = context.envelope_root / _MANIFEST_NAME
+        await self._require_retained_report(context, admission_report)
+        try:
+            expected_digest = await asyncio.to_thread(
+                _expected_manifest_digest,
+                context,
+                admission_report,
+                ImportLimits.from_settings(self._settings),
+                attempt,
+            )
+        except CurationRefused as exc:
+            raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
+        raw = await asyncio.to_thread(manifest_path.read_bytes)
+        try:
+            document = json.loads(raw)
+            tasks = document["tasks"]
+            failures = document["conversion_failures"]
+            if not isinstance(tasks, list) or not isinstance(failures, list):
+                raise TypeError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApplicationError(
+                "incomplete_envelope_requires_operator",
+                type="incomplete_envelope_requires_operator",
+                non_retryable=True,
+            ) from exc
+        manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+        if manifest_digest != expected_digest:
+            code = "admission_receipt:digest_mismatch"
+            raise ApplicationError(code, type=code, non_retryable=True)
+        await asyncio.to_thread(_sweep_earlier_attempts, context.envelope_root, attempt)
+        await self._update(
+            request.run_id,
+            stage="curate",
+            manifest_digest=manifest_digest,
+            task_total=len(tasks),
+            failure_total=len(failures),
+        )
+        return CurationResult(
+            manifest_digest=manifest_digest,
+            task_total=len(tasks),
+            failure_total=len(failures),
+        )
+
     @activity.defn(name="dataset_curate")
     @_pulsed
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
         attempt = activity.info().attempt if activity.in_activity() else 1
         admission_report = await self._load_admission_report(context, request.run_id)
-        manifest_path = context.envelope_root / _MANIFEST_NAME
         # Off the loop: a stat on the envelope disk can stall while the pulse must beat.
         state = await asyncio.to_thread(_envelope_state, context.envelope_root)
         if state == "landed":
-            await self._require_retained_report(context, admission_report)
-            try:
-                expected_digest = await asyncio.to_thread(
-                    _expected_manifest_digest,
-                    context,
-                    admission_report,
-                    ImportLimits.from_settings(self._settings),
-                    attempt,
-                )
-            except CurationRefused as exc:
-                raise ApplicationError(
-                    exc.code, type=exc.code, non_retryable=True
-                ) from exc
-            raw = await asyncio.to_thread(manifest_path.read_bytes)
-            try:
-                document = json.loads(raw)
-                tasks = document["tasks"]
-                failures = document["conversion_failures"]
-                if not isinstance(tasks, list) or not isinstance(failures, list):
-                    raise TypeError
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ApplicationError(
-                    "incomplete_envelope_requires_operator",
-                    type="incomplete_envelope_requires_operator",
-                    non_retryable=True,
-                ) from exc
-            manifest_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
-            if manifest_digest != expected_digest:
-                code = "admission_receipt:digest_mismatch"
-                raise ApplicationError(code, type=code, non_retryable=True)
-            await asyncio.to_thread(
-                _sweep_earlier_attempts, context.envelope_root, attempt
-            )
-            await self._update(
-                request.run_id,
-                stage="curate",
-                manifest_digest=manifest_digest,
-                task_total=len(tasks),
-                failure_total=len(failures),
-            )
-            return CurationResult(
-                manifest_digest=manifest_digest,
-                task_total=len(tasks),
-                failure_total=len(failures),
-            )
+            return await self._adopt_landed(request, context, admission_report, attempt)
         if state == "partial":
             raise ApplicationError(
                 "incomplete_envelope_requires_operator",
@@ -871,13 +880,9 @@ class DatasetActivities:
                 ImportLimits.from_settings(self._settings),
                 attempt,
             )
-        except _EnvelopeLanded as exc:
-            # Its retry takes the landed branch above and validates it by digest.
-            raise ApplicationError(
-                "curation_envelope_landed",
-                type="curation_envelope_landed",
-                non_retryable=False,
-            ) from exc
+        except _EnvelopeLanded:
+            # Validated here, not on a retry: this may be the last attempt.
+            return await self._adopt_landed(request, context, admission_report, attempt)
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
         await asyncio.to_thread(_sweep_earlier_attempts, context.envelope_root, attempt)
