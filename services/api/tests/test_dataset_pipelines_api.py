@@ -434,6 +434,17 @@ async def test_cancel_service_refuses_missing_and_terminal_runs(session, users) 
     assert caught.value.status == "succeeded"
 
 
+async def _finish_run(session: AsyncSession, run_id: UUID, **values: object) -> None:
+    """Commit a finishing write on the run, as a worker racing the API would."""
+    await session.execute(
+        sa.update(DatasetPipelineRun)
+        .where(DatasetPipelineRun.run_id == run_id)
+        .values(finished_at=sa.func.now(), **values)
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+
+
 async def test_a_cancel_racing_a_finishing_run_leaves_its_result(
     session, users, monkeypatch
 ) -> None:
@@ -445,12 +456,7 @@ async def test_a_cancel_racing_a_finishing_run_leaves_its_result(
     async def get_then_finish(entity, ident, **kwargs):
         """Read the run, then write cleanup's result before the cancel writes."""
         found = await real_get(entity, ident, **kwargs)
-        await session.execute(
-            sa.update(DatasetPipelineRun)
-            .where(DatasetPipelineRun.run_id == ident)
-            .values(status="succeeded", stage="complete", finished_at=sa.func.now())
-            .execution_options(synchronize_session=False)
-        )
+        await _finish_run(session, ident, status="succeeded", stage="complete")
         return found
 
     monkeypatch.setattr(session, "get", get_then_finish)
@@ -464,6 +470,57 @@ async def test_a_cancel_racing_a_finishing_run_leaves_its_result(
     await session.refresh(run)
     assert (run.status, run.stage) == ("succeeded", "complete")
     assert run.finished_at is not None
+
+
+async def test_a_cancel_whose_dispatch_fails_after_the_run_finished_returns_it(
+    session, users
+) -> None:
+    run = await _started_run(session, users["admin"])
+
+    class FinishingThenFailingClient(CancellingWorkflowClient):
+        async def cancel(self, *, workflow_id: str) -> None:
+            await _finish_run(
+                self.session,
+                run.run_id,
+                status="failed",
+                error_code="workflow_dispatch_failed",
+            )
+            raise RuntimeError("temporal unavailable")
+
+    returned = await request_cancel(
+        session, FinishingThenFailingClient(session=session), run_id=run.run_id
+    )
+
+    assert (returned.status, returned.error_code) == (
+        "failed",
+        "workflow_dispatch_failed",
+    )
+
+
+async def test_a_dispatch_failure_after_the_run_finished_leaves_its_result(
+    session, users
+) -> None:
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+
+    class FinishingThenFailingClient(RecordingWorkflowClient):
+        async def start(self, *, run_id: UUID, **kwargs: object) -> str:
+            await _finish_run(session, run_id, status="succeeded", stage="complete")
+            raise RuntimeError("temporal answered too late")
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            FinishingThenFailingClient(),
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.stage, run.error_code) == ("succeeded", "complete", None)
 
 
 async def test_only_admin_can_cancel_an_active_pipeline(
@@ -612,6 +669,11 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
     assert run is not None
     assert run.status == "failed"
     assert run.error_code == "workflow_dispatch_failed"
+    assert run.finished_at is not None, "a failed dispatch finishes the run"
+    with pytest.raises(PipelineRunTerminal):
+        await request_cancel(
+            session, CancellingWorkflowClient(session=session), run_id=run.run_id
+        )
 
 
 async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch(

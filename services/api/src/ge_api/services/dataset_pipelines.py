@@ -328,7 +328,11 @@ async def start_run(
             raise RuntimeError("workflow identity mismatch")
     except Exception as exc:
         await _write_run(
-            session, run, status="failed", error_code="workflow_dispatch_failed"
+            session,
+            run,
+            status="failed",
+            error_code="workflow_dispatch_failed",
+            finished_at=sa.func.now(),
         )
         raise PipelineWorkflowDispatchFailed(str(exc)) from exc
     return run
@@ -337,8 +341,8 @@ async def start_run(
 async def _write_run(
     session: AsyncSession, run: DatasetPipelineRun, **values: object
 ) -> bool:
-    """Write the run in one UPDATE under `run_write_rule`, commit and reload it; False
-    when the rule refused the write because the run finished first."""
+    """One UPDATE under `run_write_rule`, then reload and commit, so no transaction
+    stays open; False when the run finished first and the rule refused the write."""
     statement = sa.update(DatasetPipelineRun).where(
         DatasetPipelineRun.run_id == run.run_id
     )
@@ -348,8 +352,8 @@ async def _write_run(
     result = await session.execute(
         statement.values(**values).execution_options(synchronize_session=False)
     )
-    await session.commit()
     await session.refresh(run)
+    await session.commit()
     return getattr(result, "rowcount", None) == 1
 
 
