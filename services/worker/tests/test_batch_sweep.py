@@ -514,6 +514,32 @@ async def test_remote_reconcile_wakes_oldest_held_group_heads(
     )
 
 
+async def test_remote_reconcile_counts_the_deleted_rows_it_woke(
+    session: AsyncSession,
+    batch: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The reconcile's line counts the deleted rows its local recovery woke."""
+    from ge_worker import runner_build_events
+
+    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
+    monkeypatch.setattr(
+        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
+    )
+    activities = JobActivities(
+        _service(session, {"gcpbatch": batch.runner}),
+        _Client(),
+        TemporalSettings(),
+        host_queue=None,
+    )
+    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=2))
+
+    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
+
+    assert "result=2 " in line and " deleted=2 " in line, line
+
+
 async def test_remote_reconcile_counts_held_preparation_wakes(
     session: AsyncSession,
     batch: SimpleNamespace,

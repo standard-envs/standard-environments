@@ -713,6 +713,13 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         in note
     )
     assert (
+        "It commits the revocation and the chat marks first, then marks and cancels, "
+        "in a second transaction that cannot undo them, the queued runs no other "
+        "transaction holds"
+    ) in note
+    assert "Neither cancel is limited to the writer's deployment" in note
+    assert "that deployment's next dispatcher pass (nudged every 30 s) wakes it" in note
+    assert (
         "now its `remote-lane-reconcile` marks and wakes its own revoked plugin runs "
         "and Task QA chats before scanning providers"
     ) in note

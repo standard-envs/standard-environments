@@ -847,7 +847,9 @@ class JobActivities:
         with pass_lap("wake"):
             woken += await self._wake(exited)
         with pass_lap("deleted"):
-            woken += await self.wake_deleted_rows()
+            deleted = await self.wake_deleted_rows()
+        pass_count("deleted", deleted)
+        woken += deleted
         with pass_lap("held"):
             heads = await self._service.held_heads()
         pass_count("held", len(heads))

@@ -3,13 +3,16 @@ credential it runs with, and a launch queues an analysis for the worker, no job.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
+import time
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -1057,6 +1060,167 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
 
     assert first == second
     assert queued == 1
+
+
+async def _committed_launcher(
+    isolated_engine, api_app, monkeypatch, submitters: tuple[str, ...]
+) -> tuple[Any, list[Any], Any, Any]:
+    """An Admins card on one key, a source job per submitter, and a launch that commits
+    as one request does; returns the sessions, sources, key and that launch."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings, User
+    from ge_api.services.analyses import target_spec
+    from ge_api.services.credentials import register_credential
+    from ge_api.settings import get_api_settings
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.identity import Principal, Role
+
+    services = api_app.state.services
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    roles = {ADMIN: Role.ADMIN, DEV: Role.DEV}
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                User(user_id=name, role=role, is_active=True)
+                for name, role in roles.items()
+            ]
+        )
+    async with sessions() as session, session.begin():
+        credential = await register_credential(
+            session,
+            services.secrets,
+            user_id=ADMIN,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="analysis",
+            secret=OPENAI_KEY,
+            salt="plugin-probe-lock",
+        )
+        session.add(
+            PluginSettings(
+                plugin="run-analysis",
+                launch=PluginLaunch.ADMINS,
+                agent="codex",
+                model="openai/gpt-6-luna",
+                picked_model="gpt-6-luna",
+                credential_id=credential.credential_id,
+            )
+        )
+        sources = [
+            JobSubmission(
+                harbor_job_config={}, submitted_by=name, status=RunStatus.SUCCEEDED
+            )
+            for name in submitters
+        ]
+        session.add_all(sources)
+
+    async def admits(session, **_):  # noqa: ANN001, ANN202
+        """The credential's live catalog admits the model."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admits)
+
+    async def launch(user: str, source: Any) -> UUID:
+        """One launch in its own transaction, as one request runs it."""
+        async with sessions() as session, session.begin():
+            analysis = await plugin_runs.launch_plugin_run(
+                session,
+                services,
+                get_api_settings(),
+                target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
+                Principal(user_id=user, role=roles[user]),
+                "run-analysis",
+                catalogs=object(),  # type: ignore[arg-type]
+            )
+            return analysis.analysis_id
+
+    return sessions, sources, credential, launch
+
+
+@pytest.mark.parametrize("holder", [DEV, ADMIN], ids=["own-run", "anothers-run"])
+async def test_a_rejected_key_is_revoked_while_a_queued_run_spends_it(
+    isolated_engine, api_app, monkeypatch, holder: str
+) -> None:
+    """A launch locks no queued run it does not return, so its probe's rejection revokes
+    the key and cancels the queued run at once, whoever launched that run."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services import credentials as credentials_module
+    from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+
+    sessions, sources, credential, launch = await _committed_launcher(
+        isolated_engine, api_app, monkeypatch, (holder, DEV)
+    )
+    queued_id = await launch(holder, sources[0])
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001, ANN202
+        """The provider's answer: the key is rejected."""
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    class Forced(credentials_module.CredentialPreflight):
+        """The preflight with the live probe on, as production runs it."""
+
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            """Turn the live probe on whatever the settings say."""
+            kwargs["enabled"] = True
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
+    started = time.monotonic()
+    with pytest.raises(plugin_runs.PluginRunRefused):
+        await launch(DEV, sources[1])
+    elapsed = time.monotonic() - started
+
+    async with sessions() as session:
+        stored = await session.get(UserCredential, credential.credential_id)
+        queued = await session.get(Analysis, queued_id)
+        assert stored is not None and queued is not None
+        assert stored.revoked_at is not None
+        assert queued.status == "cancelled"
+    assert elapsed < 1
+
+
+@pytest.mark.parametrize("cancelled", [True, False], ids=["cancelled", "released"])
+async def test_a_relaunch_reads_its_queued_run_again_under_the_lock(
+    isolated_engine, api_app, monkeypatch, cancelled: bool
+) -> None:
+    """A cancel that commits after the unlocked read makes the relaunch queue a new run;
+    a lock released with the run still queued returns it."""
+    sessions, sources, _credential, launch = await _committed_launcher(
+        isolated_engine, api_app, monkeypatch, (DEV,)
+    )
+    queued_id = await launch(DEV, sources[0])
+
+    async def until_blocked() -> None:
+        """Return once a transaction on this database waits for a lock."""
+        waiting = sa.text(
+            "SELECT count(*) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        async with asyncio.timeout(10):
+            while True:
+                async with sessions() as session:
+                    if await session.scalar(waiting):
+                        return
+                await asyncio.sleep(0.05)
+
+    async with sessions() as holder, holder.begin():
+        held = await holder.get(Analysis, queued_id, with_for_update=True)
+        assert held is not None
+        if cancelled:
+            held.status = AnalysisStatus.CANCELLED
+            await holder.flush()
+        relaunch = asyncio.create_task(launch(DEV, sources[0]))
+        await until_blocked()
+    again = await relaunch
+
+    async with sessions() as session:
+        runs = await session.scalar(sa.select(sa.func.count()).select_from(Analysis))
+        returned = await session.get(Analysis, again)
+    assert returned is not None and returned.status == "queued"
+    assert (again != queued_id, runs) == ((True, 2) if cancelled else (False, 1))
 
 
 async def test_the_legacy_round_route_lists_only_published_analyses(

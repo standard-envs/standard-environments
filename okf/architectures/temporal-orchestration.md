@@ -721,10 +721,17 @@ The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Before this ch
 settings revoke canceled queued plugin rows but requested a dispatcher pass only when it
 marked a live Task QA chat; probe rejection marked local chats and requested a pass only when
 one was marked. Now both paths mark this deployment's launched plugin runs and Task QA chats,
-cancel queued plugin rows, and request a dispatcher pass after commit even when no chat was
-marked. A writer cannot wake another
-deployment's workflows, so the shared `reconcile_remote_lanes` now runs `mark_revoked_runs`
-for its own deployment before the provider scan and signals revoked plugin and Task QA rows.
+cancel every queued plugin run on the credential, on every deployment, and request a dispatcher
+pass after commit even when no chat was marked. Probe rejection commits the revocation and its
+chat marks on its own connection first, then cuts the runs in a second transaction
+(`credentials._cut_runs`) that takes only the rows no other transaction holds (`FOR NO KEY
+UPDATE SKIP LOCKED`, the cancel's own lock): a held unlaunched run is refused at launch, a held
+launched one is cancelled by its owner's reconcile, and a failure there is logged without
+undoing the revocation. A writer cannot wake another deployment's workflows. A run it cancels
+there gets a `look_at` from the status trigger, and that deployment's next dispatcher pass
+(nudged every 30 s) wakes it. Its Task QA chats, and plugin runs no write cancelled or
+marked, wait for the shared `reconcile_remote_lanes` (300 s by default), which now runs
+`mark_revoked_runs` for its own deployment before the provider scan and signals them.
 The legacy `sweep_batch_status` activity remains callable for already-open histories and uses
 the same local recovery helper; no registry row starts it. Analysis deletion and benchmark
 deletion signal exact PluginRun or Task QA workflows after commit, concurrently; the
@@ -741,18 +748,21 @@ status changes with no message are still found by the remote-lane reconcile
 
 Four writes that end a person's or credential's access set `look_at` on the live rows each
 reaches that this stack owns (`deployment`), in the write's own transaction
-(`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A row of
-another stack keeps no mark, because only this stack's dispatcher is signalled and that
-stack's sweep skips a row that has a look. The four writes: a tombstone page marks the plugin runs and Task QA chats its
+(`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A write
+marks no other stack's row, because only this stack's dispatcher is signalled; a foreign run a
+revocation cancels gets its `look_at` from the status trigger, and its owner's next dispatcher
+pass wakes it. The four writes: a tombstone page marks the plugin runs and Task QA chats its
 deleted accounts submitted, own or pay for; a credential revoke marks the plugin runs and
 chats using that credential; a plugin settings save marks the chats on that plugin; a role
-change marks the chats that user owns. Probe rejection marks its plugin runs and marks chats
-in a savepoint on its independent connection, then asks for a dispatcher pass after that
-connection commits (the refusal rolls its request session back), so a locked chat stays
-unmarked and the revocation still commits. `plugin_run_poll` stops a run when its row is no
+change marks the chats that user owns. Probe rejection marks chats in a savepoint on its
+independent connection, so a locked chat stays unmarked and the revocation still commits, and
+marks its plugin runs in the second transaction that cancels them; both commit apart from the
+request, whose refusal rolls its session back. `plugin_run_poll` stops a run when its row is no
 longer queued or any launcher or payer is inactive; credential revocation cancels its row,
 and its credential health is otherwise read at launch. Direct database edits bypass these
-event writers and are not recovered by a recurring access scan; use the supported write paths.
+event writers, and the owner's reconcile finds only what `mark_revoked_runs` reads (a revoked
+credential, an inactive launcher or payer, a refused chat), up to 300 s later by default; use
+the supported write paths.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row

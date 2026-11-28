@@ -49,7 +49,6 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.base import current_deployment
 from ge_api.db.session import wake_dispatcher, wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
@@ -1043,11 +1042,11 @@ def _credential_run_match(credential_id: UUID) -> Any:
 
 
 def _credential_analysis_cancellation(credential_id: UUID, revoked_at: datetime) -> Any:
-    """Cancel this deployment's queued runs spending *credential_id* in any role."""
+    """Cancel every queued run spending *credential_id* in any role: a revocation
+    never narrows by deployment."""
     return (
         sa.update(Analysis)
         .where(
-            Analysis.deployment == current_deployment(),
             _credential_run_match(credential_id),
             Analysis.status == AnalysisStatus.QUEUED,
         )
@@ -1055,11 +1054,42 @@ def _credential_analysis_cancellation(credential_id: UUID, revoked_at: datetime)
     )
 
 
+async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) -> bool:
+    """After a committed revocation, mark and cancel its queued runs that no other
+    transaction holds; True when this commit asked for a dispatcher pass."""
+    try:
+        async with AsyncSession(engine) as session, session.begin():
+            await session.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            # The cancel sets no key column, so this is its own lock: it skips only a
+            # row the UPDATE would wait on, which the launch or the reconcile stops.
+            free = await session.scalars(
+                sa.select(Analysis.analysis_id)
+                .where(
+                    _credential_run_match(credential_id),
+                    Analysis.status == AnalysisStatus.QUEUED,
+                )
+                .with_for_update(skip_locked=True, key_share=True)
+            )
+            match = Analysis.analysis_id.in_(free.all())
+            marked = await mark_access_looks(session, runs=match)
+            await session.execute(
+                _credential_analysis_cancellation(credential_id, moment).where(match)
+            )
+        return marked
+    except Exception as exc:  # noqa: BLE001 -- the revocation is committed: never raise
+        logger.warning(
+            "runs on revoked credential %s not cancelled: %s",
+            credential_id,
+            type(exc).__name__,
+        )
+        return False
+
+
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
-    """Commit the revocation on its own connection so the refusal's rollback keeps
-    it, then ask its cleanup; a caller-owned transaction (tests) keeps row and marks."""
+    """Commit the revocation and chat marks on their own connection, which the refusal's
+    rollback keeps, then cancel its runs; a test's own transaction holds all."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         await mark_access_looks(
@@ -1072,31 +1102,17 @@ async def _persist_revocation(
         return
     async with bind.connect() as connection:
         try:
-            async with AsyncSession(
-                bind=connection,
-                expire_on_commit=False,
-                join_transaction_mode="control_fully",
-            ) as revocation:
-                await revocation.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
-                await revocation.execute(
-                    sa.update(UserCredential)
-                    .where(
-                        UserCredential.credential_id == credential_id,
-                        UserCredential.revoked_at.is_(None),
-                    )
-                    .values(revoked_at=moment)
+            await connection.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            await connection.execute(
+                sa.update(UserCredential)
+                .where(
+                    UserCredential.credential_id == credential_id,
+                    UserCredential.revoked_at.is_(None),
                 )
-                marked_runs = await mark_access_looks(
-                    revocation, runs=_credential_run_match(credential_id)
-                )
-                await _mark_chats_on(connection, credential_id)
-                await revocation.execute(
-                    _credential_analysis_cancellation(credential_id, moment)
-                )
-                await revocation.commit()
-            start_gateway_cleanup()
-            if not marked_runs:
-                wake_dispatcher()
+                .values(revoked_at=moment)
+            )
+            await _mark_chats_on(connection, credential_id)
+            await connection.commit()
         except sa.exc.DBAPIError as exc:
             await connection.rollback()
             logger.warning(
@@ -1104,6 +1120,10 @@ async def _persist_revocation(
                 credential_id,
                 type(exc).__name__,
             )
+            return
+    if not await _cut_runs(bind, credential_id, moment):
+        wake_dispatcher()
+    start_gateway_cleanup()
 
 
 class CredentialPreflight:
@@ -2056,16 +2076,16 @@ async def revoke_credential(
     credential.revoked_at = revoked_at
     for job in active_jobs:
         job.cancel_requested_at = job.cancel_requested_at or revoked_at
+    # A Task QA chat spending it stops at its next look, which no status change sets.
+    # Review finding shown invalid: this UPDATE skips a chat that is not live, so it
+    # never waits on a launch, which holds its chat row while `execution` is NULL. A
+    # new holder of a live chat row must lock the registry before it, as revoke does.
     await mark_access_looks(
         session,
         runs=_credential_run_match(credential_id),
         chats=TaskQaSession.credential_id == credential_id,
     )
     await session.execute(_credential_analysis_cancellation(credential_id, revoked_at))
-    # A Task QA chat spending it stops at its next look, which no status change sets.
-    # Review finding shown invalid: this UPDATE skips a chat that is not live, so it
-    # never waits on a launch, which holds its chat row while `execution` is NULL. A
-    # new holder of a live chat row must lock the registry before it, as revoke does.
     wake_dispatcher_on_commit(session.sync_session)
     # The pass drops the login's entries no run holds, and its log contexts.
     request_gateway_cleanup(session)

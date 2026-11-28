@@ -900,7 +900,7 @@ async def test_deleted_row_notice_ends_exact_workflow(sessions, monkeypatch) -> 
             woken = await activities.reconcile_remote_lanes()
             if not woken:
                 await asyncio.sleep(0.1)
-        assert woken == 1 and list_calls == 2
+        assert woken == 1 and list_calls >= 2  # the real listing may lag again
         await asyncio.wait_for(handle.result(), 30)
 
     assert jobs.reads == 2

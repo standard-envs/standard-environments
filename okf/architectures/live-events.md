@@ -1262,22 +1262,30 @@ authorization and durable evidence rules.
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
   awaiting them. The registry has seven unconditional rows and six settings-gated rows;
-  remote-lane reconcile, secret GC and harness release sync are enabled by default, while
+  the remote-lane reconcile is unconditional, secret GC and harness release sync are
+  enabled by default, while
   usage close, WorkOS identity sync, plugin-trigger renewal and review-runner relaunch need
   their settings. The 10 s `batch-status-sweep` row was removed on 2026-11-27. Before this
   change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
-  when it marked a live Task QA chat; now it marks local launched plugin runs before cancellation
-  and asks after commit even with no chat mark. Before this change, probe rejection marked only
-  local chats and asked for a pass only when one was marked; now it also marks launched plugin
-  runs, cancels queued plugin rows and asks after its independent commit even with no chat. A
-  writer cannot mark rows owned by another deployment. Before
-  this change, that deployment had no shared revoked-access pass after the 10 s row was
-  removed; now its `remote-lane-reconcile` marks and wakes its own revoked plugin runs and
-  Task QA chats before scanning providers. The legacy `sweep_batch_status` activity remains
-  callable for histories already open at deploy. Analysis and custom-benchmark delete routes
-  wake every exact workflow concurrently after commit, and the 5 min remote-lane reconcile
-  recovers a failed delete wake and wakes held group heads. A failed wake may take up to five
-  minutes to recover.
+  when it marked a live Task QA chat. It marks local launched plugin runs before cancelling
+  them, and now it asks after commit even with no chat mark. Before this change, probe
+  rejection marked only local chats and asked for a pass only when one was marked, and it
+  stopped no plugin run; now it cancels queued plugin rows and asks after its independent
+  commit even with no chat. It commits the revocation and the chat marks first,
+  then marks and cancels, in a second transaction that cannot undo them, the queued runs no
+  other transaction holds (`FOR NO KEY UPDATE SKIP LOCKED`). A held run stays queued: an
+  unlaunched one is refused at launch, and a launched one waits for its owner's reconcile.
+  Neither cancel is limited to the writer's deployment, but a writer marks and signals only
+  its own. A run cancelled on another deployment gets its `look_at` from the status trigger,
+  and that deployment's next dispatcher pass (nudged every 30 s) wakes it. Before this
+  change a deployment's 10 s row found the chats and inactive people another stack's write
+  had ended; now its `remote-lane-reconcile` marks and wakes its own revoked plugin runs and Task QA chats
+  before scanning providers, once every `reconcile_interval_seconds` (300 s by default).
+  Another deployment's chats, held launched runs and access lost with no write that marks or
+  cancels the row wait up to that long. The legacy `sweep_batch_status` activity remains callable for histories already
+  open at deploy. Analysis and custom-benchmark delete routes wake every exact workflow
+  concurrently after commit, and that reconcile recovers a failed delete wake and wakes held
+  group heads, so a failed wake may take up to five minutes to recover.
   `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
   stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
   (`wake_dispatcher` starts one).

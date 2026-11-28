@@ -844,22 +844,22 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
     session_lock = asyncio.Lock()
 
     async def wake(*, workflow_id: str) -> None:
-        """Model a delayed workflow wake while measuring overlap."""
+        """Count the wake as in flight on entry, so a slow row read cannot hide
+        overlap, then check its row is already deleted."""
         nonlocal active, peak
         session_id = UUID(workflow_id.split("/")[1])
-        async with session_lock:
-            assert (
-                await session.scalar(
-                    sa.select(TaskQaSession.session_id).where(
-                        TaskQaSession.session_id == session_id
-                    )
-                )
-                is None
-            )
         active += 1
         peak = max(peak, active)
         try:
-            await asyncio.sleep(0.15)
+            async with session_lock:
+                assert (
+                    await session.scalar(
+                        sa.select(TaskQaSession.session_id).where(
+                            TaskQaSession.session_id == session_id
+                        )
+                    )
+                    is None
+                )
         finally:
             active -= 1
         woken.append(workflow_id)
@@ -870,7 +870,7 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["outcome"] == "deleted"
-    print(f"benchmark_delete_peak_inflight={peak} items=4 delay_ms=150")
+    print(f"benchmark_delete_peak_inflight={peak} items=4")
     assert set(woken) == {
         f"task-qa/{chat.session_id}/{chat.generation}" for chat in chats
     }

@@ -67,6 +67,10 @@ def test_credentials_guide_explains_what_revoking_a_credential_stops():
         "Revoking a credential cancels queued plugin runs and wakes active plugin "
         "runs and Task QA chats that use it."
     ) in text
+    assert (
+        "Most stop at once; one that cannot be stopped at that moment stops within "
+        "five minutes."
+    ) in text
 
 
 def test_credentials_guide_sends_each_refreshed_sign_in_to_a_separate_login():
