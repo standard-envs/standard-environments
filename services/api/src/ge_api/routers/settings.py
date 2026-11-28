@@ -1369,26 +1369,17 @@ async def list_own_plugin_picks(
     return await _plugin_cards(session, principal, found)
 
 
-def _source_scoped_diagnostics(row: Analysis) -> bool:
-    """Private runs and derived comparisons retain their report source authorization."""
-    return (
-        row.owner_only
-        or row.target_kind in {AnalysisTarget.REFINEMENT, AnalysisTarget.COMPARISON}
-        or row.skill_overlay_id is not None
-    )
-
-
 async def _plugin_run(
     session: AsyncSession, analysis_id: UUID, principal: Admin
 ) -> Analysis:
-    """The plugin run *analysis_id* names; 404 for an upload or a missing one."""
+    """The plugin run *analysis_id* names; 404 for an upload, a missing one, or one
+    whose report the admin may not read, since its files hold what the report read."""
     row = await session.get(Analysis, analysis_id)
     if row is None or row.agent is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
-    if _source_scoped_diagnostics(row):
-        facts = await analysis_facts(session, [row], principal)
-        if row.analysis_id not in facts.readable:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
+    facts = await analysis_facts(session, [row], principal)
+    if row.analysis_id not in facts.readable:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
     return row
 
 
@@ -1403,7 +1394,7 @@ async def list_plugin_runs(
     name: str,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[PluginRunRead]:
-    """Admin diagnostics retain owner/source authorization for private artifacts."""
+    """Admins list only the runs whose report they may read (`analysis_facts`)."""
     base_query = sa.select(Analysis).where(
         Analysis.producer.startswith(f"{name}@", autoescape=True),
         Analysis.agent.is_not(None),
@@ -1428,12 +1419,9 @@ async def list_plugin_runs(
         )
         if not rows:
             break
-        scoped = [row for row in rows if _source_scoped_diagnostics(row)]
-        facts = await analysis_facts(session, scoped, principal) if scoped else None
+        facts = await analysis_facts(session, rows, principal)
         for row in rows:
-            if _source_scoped_diagnostics(row) and (
-                facts is None or row.analysis_id not in facts.readable
-            ):
+            if row.analysis_id not in facts.readable:
                 continue
             result.append(
                 PluginRunRead(

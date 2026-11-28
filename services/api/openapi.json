@@ -55187,7 +55187,7 @@
     },
     "/settings/plugins/{name}/runs": {
       "get": {
-        "description": "Admin diagnostics retain owner/source authorization for private artifacts.",
+        "description": "Admins list only the runs whose report they may read (`analysis_facts`).",
         "operationId": "listPluginRuns",
         "parameters": [
           {

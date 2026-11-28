@@ -2043,8 +2043,9 @@ once the round's revision has moved on, `GET /analyses/{id}` adds the target's d
 uploaded, and `GET /analyses/{id}/files?after=&limit=` returns them a page at a time by path
 (1,000 at most, `next` naming where the following page starts), evidence only to its readers;
 an analysis filed before rows existed is indexed from its manifest on its first read. The
-detail no longer lists files. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
-the newest upload, and the table's
+detail no longer lists files. Leaderboard rows carry `latest_analysis_id`, the ready analysis of the highest revision and then
+the newest upload, skipping an owner-only report because the board is one build for every
+viewer (every dataset leaderboard; a round whose only reports are owner-only links none), and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
 capability group's reports and `results.csv` as a filterable table; images in a report
 render as their alt text, so a published report cannot make a reader's browser fetch a URL,
@@ -2081,7 +2082,35 @@ target, and launch marks its inputs private.
 A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
-for one job of a selection that is not theirs, and nothing is recorded. `GET
+for one job of a selection that is not theirs, and nothing is recorded.
+A report is also refused and hidden over a trial its writer or reader cannot open
+(admin-report-private-trial, 2026-11-28). A write, an upload or a launch (`resolve_target`
+without `shared_read`) gets that same 404 when its target reads such a trial. A run group is
+checked with the group page's own check, `group_trial_data_readable_to`; its writer is the
+group's submitter, who passes it, or an admin, whose check has no purge filter, so it refuses
+only an admin over a group holding a trial they cannot open, and a purge alone refuses no one.
+A round's `member_trial_ids` and every trial of a jobs target's jobs, whatever `trial_ids` it
+names, are checked with `trial_readable_to`. `target_owner_only` stamps the report `owner_only`
+when any of those inputs is private evidence (`trial_evidence_allowed(None)`, and
+`group_holds_private_evidence` for a group's trial-less jobs). Staging stamps it again with the
+same rule over the jobs it recorded (`plugin_inputs.owner_only_inputs`, which calls
+the jobs branch's `reads_private_evidence`), so a trial made owner-only between launch and
+staging is caught. No path clears the stamp, so a later regrade, replacement or purge never
+reopens it. Two gaps remain until ticket `report-input-trials` records each group and round
+report's input trials when it is written: a report whose since-private input the sweep replaces
+reads again, and an upload placed at an older revision is stamped from the current members; and
+a report hides from every reader, its writer included, over a trial it never read, because the
+read checks the group's or round's current members rather than what the report read. Both
+affect group and round reports on both plugin lanes (`cloud-run`, `gcpbatch`). A round report
+stages every trial of its member jobs and the staging stamp covers all of them, but until then
+the read check covers only the round's `member_trial_ids`.
+Every read checks the inputs again for its reader (`analysis_facts`, one statement for each
+target kind on the page). A run group uses `group_trial_evidence_readable_to`, the page check
+without its purge filter, which keeps the group submitter's exemption; a round's members and
+every trial of a jobs report's jobs use `trial_readable_to`. Admins get no exemption. A purge alone hides no
+report. The check reads trial and job rows, not run files, and runs
+before dispatch, so it covers uploads and launches on both plugin lanes (`cloud-run`,
+`gcpbatch`) and reports over runs from every trial lane alike. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
 that read it. The detail read names the run group's dataset or custom benchmark. Every
 `/analyses` read sits behind the private cache boundary (`Cache-Control: private`), since one

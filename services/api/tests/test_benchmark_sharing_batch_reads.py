@@ -105,3 +105,48 @@ async def test_shared_batch_with_trials_bounds_grant_lookups_and_still_withholds
         assert len(statements) == 2
     finally:
         sa.event.remove(engine, "before_cursor_execute", count)
+
+
+async def test_a_share_revoked_while_values_are_calculated_refuses_the_read(
+    session, users, monkeypatch
+):
+    """A share deleted after the first grant lookup and before the second refuses the
+    single and the batched read, so no value calculated under it reaches the reader."""
+    from ge_api.services import run_groups
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    await _shared_job(session, group, tasks[0], rewards=(1.0,), voids=0)
+    principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    calculate = run_groups._calculated_reads
+
+    async def calculate_then_revoke(session, groups, *, principal):
+        """Calculate the values, then delete the reader's share before the recheck."""
+        reads = await calculate(session, groups, principal=principal)
+        await session.execute(
+            sa.delete(CustomBenchmarkShare).where(
+                CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id,
+                CustomBenchmarkShare.user_id == STRANGER,
+            )
+        )
+        await session.flush()
+        return reads
+
+    for read in (
+        lambda: run_groups.read_run_group(session, group.group_id, principal),
+        lambda: read_run_groups(session, [group.group_id], principal),
+    ):
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=STRANGER,
+                granted_by=OWNER,
+                can_edit=False,
+            )
+        )
+        await session.flush()
+        assert await read()
+        monkeypatch.setattr(run_groups, "_calculated_reads", calculate_then_revoke)
+        with pytest.raises(RunGroupNotFound):
+            await read()
+        monkeypatch.setattr(run_groups, "_calculated_reads", calculate)

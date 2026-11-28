@@ -45,6 +45,10 @@ async def _launchable(
 ) -> list[tuple[UUID, UUID]]:
     """The (trial, job) pairs of *trials* in runs a launch by *principal* may name:
     their own, or any an admin reads, as `resolve_target` allows."""
+    # Review finding (admin-report-private-trial, an admin is offered an owner-only
+    # trial) does not hold: each board read refuses a reader who cannot open every
+    # trial it covers (`viewer_reads_all`, `authorize_trial_set`) before this runs, so
+    # an admin is offered only trials their launch accepts.
     owned = (
         job_evidence_allowed(principal)
         if principal.is_admin

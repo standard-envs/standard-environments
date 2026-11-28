@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from test_analyze_board import _boards, _scored
 from test_analyze_board_public import _board, _dataset, _group, _round
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
@@ -238,6 +239,22 @@ async def test_only_the_readers_own_runs_can_be_sent_to_an_analysis(
     assert stranger.json()["launch_trial_ids"] == []
     assert len(submitter.json()["launch_trial_ids"]) == len(trials)
     assert len(admin.json()["launch_job_ids"]) == len(trials)
+
+
+async def test_an_admin_reads_no_new_trials_of_a_board_with_a_trial_they_cannot_open(
+    client, session, users
+) -> None:
+    """A board covering an owner-only trial refuses an admin's read, so no trial the
+    admin's launch would refuse is offered to them."""
+    benchmark, _, trials = await _custom_board(session)
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == trials[0][0]).values(owner_only=True)
+    )
+    await session.commit()
+
+    refused = await _custom(client, benchmark, user=ADMIN)
+
+    assert refused.status_code == 404, refused.text
 
 
 async def test_a_partition_not_built_lists_no_other_partitions_trials(

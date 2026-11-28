@@ -1,0 +1,66 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T10:33:37.723195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md or run-submission.md changed. Searched each note for group_trial_data_readable_to, group_trial_evidence_readable_to, shared_analysis, analysis_facts, resolve_target, target_owner_only and report owner-only/private/purge wording: no matches. The notes were not re-read."
+  details: "Report input privacy: write refusal, owner-only stamp and read check over a report's trials (admin-report-private-trial)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T10:33:37.723195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md or run-submission.md changed. Searched each note for group_trial_data_readable_to, group_trial_evidence_readable_to, shared_analysis, analysis_facts, resolve_target, target_owner_only and report owner-only/private/purge wording: no matches. The notes were not re-read."
+  details: "Report input privacy: write refusal, owner-only stamp and read check over a report's trials (admin-report-private-trial)."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T10:33:37.723195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md or run-submission.md changed. Searched each note for group_trial_data_readable_to, group_trial_evidence_readable_to, shared_analysis, analysis_facts, resolve_target, target_owner_only and report owner-only/private/purge wording: no matches. The notes were not re-read."
+  details: "Report input privacy: write refusal, owner-only stamp and read check over a report's trials (admin-report-private-trial)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T10:33:37.723195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md or run-submission.md changed. Searched each note for group_trial_data_readable_to, group_trial_evidence_readable_to, shared_analysis, analysis_facts, resolve_target, target_owner_only and report owner-only/private/purge wording: no matches. The notes were not re-read."
+  details: "Report input privacy: write refusal, owner-only stamp and read check over a report's trials (admin-report-private-trial)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T10:33:37.723195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md or run-submission.md changed. Searched each note for group_trial_data_readable_to, group_trial_evidence_readable_to, shared_analysis, analysis_facts, resolve_target, target_owner_only and report owner-only/private/purge wording: no matches. The notes were not re-read."
+  details: "Report input privacy: write refusal, owner-only stamp and read check over a report's trials (admin-report-private-trial)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T10:33:38.954913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched the note for the changed predicates and report-privacy wording: no matches. Read task_qa.py:500-516 and task_qa_issues.py:20-33: Task QA authorizes a selected report through analysis_facts.readable, so the note's 'read through the admin's own rights' sentence still holds with the new read check. The rest of the note was not re-read."
+  details: "Report input privacy reaches Task QA through analysis_facts.readable."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T11:28:50.443081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md (shared_analysis predicate name, purge sentence) or visibility.py (NULL submitter coalesce in job_evidence_allowed) changed; searched each note for shared_analysis, group_trial_data_readable_to, group_trial_evidence_readable_to, job_evidence_allowed, trial_evidence_allowed, submitted_by and 'purge alone' with no match; the notes' other text was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T11:28:50.443081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md (shared_analysis predicate name, purge sentence) or visibility.py (NULL submitter coalesce in job_evidence_allowed) changed; searched each note for shared_analysis, group_trial_data_readable_to, group_trial_evidence_readable_to, job_evidence_allowed, trial_evidence_allowed, submitted_by and 'purge alone' with no match; the notes' other text was not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T11:28:50.443081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md (shared_analysis predicate name, purge sentence) or visibility.py (NULL submitter coalesce in job_evidence_allowed) changed; searched each note for shared_analysis, group_trial_data_readable_to, group_trial_evidence_readable_to, job_evidence_allowed, trial_evidence_allowed, submitted_by and 'purge alone' with no match; the notes' other text was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq/admin-report-private-trial"
+  at: "2026-11-28T11:28:50.443081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md (shared_analysis predicate name, purge sentence) or visibility.py (NULL submitter coalesce in job_evidence_allowed) changed; searched each note for shared_analysis, group_trial_data_readable_to, group_trial_evidence_readable_to, job_evidence_allowed, trial_evidence_allowed, submitted_by and 'purge alone' with no match; the notes' other text was not read."
