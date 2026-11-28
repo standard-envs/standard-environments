@@ -32,9 +32,23 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
+from ge_api import testing
 from ge_api.db.migration_retry import MIGRATION_LOCK_TIMEOUT_SECONDS
 from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT, temporary_migrated_database
+
+
+def _restore_autovacuum(database_url: str) -> None:
+    """Restore autovacuum-off and clear stale stats on *database_url* after rebuilds."""
+    testing._disable_autovacuum(sa.engine.make_url(database_url))
+
+
+@pytest.fixture(autouse=True)
+def _restore_suite_autovacuum(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Leave `migrated_database` with autovacuum disabled after round trips."""
+    yield
+    if "migrated_database" in request.fixturenames:
+        _restore_autovacuum(request.getfixturevalue("migrated_database"))
 
 
 def _alembic_config(database_url: str) -> Config:
@@ -179,6 +193,26 @@ def test_migration_round_trips(migrated_database: str) -> None:
     # The real assertion: this is the call that fails with "type already
     # exists" if the enums were not dropped.
     command.upgrade(config, "head")
+    _restore_autovacuum(migrated_database)
+
+    engine = sa.create_engine(sync_url)
+    try:
+        with engine.connect() as connection:
+            rebuilt_without_off = list(
+                connection.scalars(
+                    sa.text(
+                        "SELECT c.relname FROM pg_class c "
+                        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE c.relkind = 'r' AND n.nspname = 'public' "
+                        "AND NOT COALESCE("
+                        "'autovacuum_enabled=false' = ANY(c.reloptions), false) "
+                        "ORDER BY c.relname"
+                    )
+                )
+            )
+    finally:
+        engine.dispose()
+    assert rebuilt_without_off == []
 
 
 def test_stored_page_migration_drops_grant_objects_and_downgrade_restores_them(
