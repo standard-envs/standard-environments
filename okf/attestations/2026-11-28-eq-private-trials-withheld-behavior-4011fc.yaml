@@ -143,10 +143,10 @@
   at: "2026-11-28T13:10:40.177323Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Dependency check: runs.json guide wording and live-events dependency only."
+  method: "Dependency-only: searched PR 2926 runs.json guide diff and live-events references; okf/architectures/docs-authoring.md was not read (runs.json edit documents user-facing withheld behavior only)."
 - note: "okf/architectures/in-app-docs.md"
   by: "agent7/eq/private-trials-withheld-behavior"
   at: "2026-11-28T13:10:40.177323Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Dependency check: runs.json guide wording and live-events dependency only."
+  method: "Dependency-only: searched PR 2926 runs.json guide diff and docs_seed references; okf/architectures/in-app-docs.md was not read (runs.json schema and in-app docs delivery are unchanged)."
