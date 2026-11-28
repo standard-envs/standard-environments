@@ -568,12 +568,8 @@ credential, and the `preferred` flag marks the same one inside the choices.
 The direct OpenRouter gateway (`packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py`)
 used to sort the eligible provider catalog alphabetically and return only
 `models[:512]`, silently dropping every model past that cutoff while still
-reporting `provider_total` and `truncated`. It now retains every eligible row
-up to a documented safety ceiling (`_CATALOG_SAFETY_CEILING`, 8192 as of 2026 --
-well above OpenRouter's real catalog size). `model_catalog.truncated` at the
-*adapter* is therefore always `false`: a ceiling breach fails the whole
-catalog closed (`invalid_response`) rather than serving a silently partial
-one.
+reporting `provider_total` and `truncated`. It now retains every eligible row,
+with no row cap, so `model_catalog.truncated` at the *adapter* is always `false`.
 
 **One bad row costs that row, never the catalog (2026-09-30).** `_normalize`
 validates the envelope whole and each eligible row alone (`_catalog_model`). A

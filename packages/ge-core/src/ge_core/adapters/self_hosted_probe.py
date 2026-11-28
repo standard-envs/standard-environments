@@ -35,6 +35,8 @@ _MAX_BODY = 2 * 1024 * 1024
 #: Each probe read's bound, and the whole bound of a snapshot read as quick.
 PROBE_TIMEOUT_SECONDS = 10.0
 _TIMEOUT = PROBE_TIMEOUT_SECONDS
+#: Codex security review (2026-11-28): 100,000 ids in a 1.59 MiB body each became a
+#: serial gateway reload under the endpoint lock.
 _MAX_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
@@ -413,13 +415,10 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-_MAX_EFFORTS = 16
-
-
 def _efforts(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list):
         return None
-    levels = (_short_ascii(item, lower=True) for item in value[:_MAX_EFFORTS])
+    levels = (_short_ascii(item, lower=True) for item in value)
     return tuple(dict.fromkeys(level for level in levels if level))
 
 

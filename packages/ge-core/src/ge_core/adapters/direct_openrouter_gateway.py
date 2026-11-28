@@ -69,9 +69,6 @@ _DROP_FLOOR = 5
 _DROP_SHARE = 10
 _FRESH = timedelta(seconds=MODEL_LIST_REFRESH_SECONDS)
 _STALE = timedelta(seconds=1800)
-#: Above OpenRouter's real catalog size (low thousands as of 2026, ticket 169).
-#: A breach fails the whole response closed rather than silently truncating.
-_CATALOG_SAFETY_CEILING = 8192
 
 
 @dataclass(frozen=True)
@@ -156,15 +153,14 @@ class _Tolerant(BaseModel):
 _Text = Annotated[str, Field(min_length=1, max_length=4096)]
 _OptionalText = Annotated[str, Field(max_length=4096)]
 _ShortText = Annotated[str, Field(min_length=1, max_length=300)]
-_Items16 = Annotated[list[_Text], Field(max_length=16)]
 
 
 class _Architecture(_Tolerant):
     modality: _Text
     tokenizer: _Text
     instruct_type: _Text | None
-    input_modalities: _Items16
-    output_modalities: _Items16
+    input_modalities: list[_Text]
+    output_modalities: list[_Text]
 
 
 class _Pricing(_Tolerant):
@@ -193,7 +189,7 @@ class _RequestLimits(_Tolerant):
 class _Reasoning(_Tolerant):
     """The provider's advertised per-model reasoning effort choices."""
 
-    supported_efforts: _Items16 = []
+    supported_efforts: list[_Text] = []
     default_effort: _Text | None = None
 
 
@@ -206,7 +202,7 @@ class _ProviderModel(_Tolerant):
     context_length: Annotated[int, Field(ge=1, le=100_000_000)]
     architecture: _Architecture
     pricing: _Pricing
-    supported_parameters: Annotated[list[_Text], Field(max_length=64)]
+    supported_parameters: list[_Text]
     created: int | None = None
     expiration_date: _OptionalText | None = None
     top_provider: _TopProvider | None = None
@@ -223,7 +219,7 @@ class _ProviderModel(_Tolerant):
 class _ProviderResponse(_Tolerant):
     """The envelope only: each row is validated alone, so one bad row costs itself."""
 
-    data: Annotated[list[dict[str, object]], Field(max_length=_CATALOG_SAFETY_CEILING)]
+    data: list[dict[str, object]]
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -365,8 +361,6 @@ def _normalize(
         )
     models.sort(key=lambda model: model.provider_model_id)
     total = len(models)
-    # A ceiling breach already failed closed above via `_ProviderResponse`'s
-    # bound, so nothing reaches here silently partial (ticket 169).
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
         credential_id=credential.credential_id if credential is not None else None,
