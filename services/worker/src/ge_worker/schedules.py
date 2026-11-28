@@ -134,6 +134,10 @@ def housekeeping(
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
         # Its own row, so a provider scan still open at a tick never skips it.
+        # Review note: 300 s accepted as built (2026-11-28). A cancel or revoke stops a
+        # run of its own deployment at once, unless a probe rejection finds its row
+        # locked. Waiting on another deployment's row takes a second copy of the app on
+        # this database, and users reach only one deployment.
         Sweep(
             "local-recovery",
             reconcile,
