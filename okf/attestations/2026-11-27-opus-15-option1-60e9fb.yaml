@@ -124,3 +124,10 @@
   status: pass
   method: "Read the launcher.ts interval bullet's run-list sentence against run_list_rows.py on ced4e64475: _narrows and hold_sql's revoked-key delete. Not re-read: the rest of the note, launcher.ts intervals unchanged by this PR."
   details: "The writer removes only the affected runs' access keys, and a widening write removes none."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-28T18:27:32.744646Z"
+  kind: reread
+  status: pass
+  method: "Read the Isolated-mode dev:db paragraph against scripts/dev_db.py seed_identities (users, grants, store_viewer_keys) and its reseed behaviour; the rest of the runbook was not re-read."
+  details: "The dev seed now stores each dev identity's viewer_keys, and a reseed rewrites them to viewer_run_keys."

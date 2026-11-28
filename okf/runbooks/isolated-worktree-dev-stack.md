@@ -42,14 +42,16 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   runs a worker needs its own name. Pages read REST here by design (section 2a).
 - **Isolated** (experiments, and branches that add a migration): `mise run dev:db` creates
   and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
-  of `DEFAULT_FIXTURES` as `users` rows and one accepted benchmark task
+  of `DEFAULT_FIXTURES` as `users` rows with their `viewer_keys` (Zero's Runs queries
+  join them, and the migration's backfill ran before these users existed) and one
+  accepted benchmark task
   (`dev-seed/hello-world`, listed by the launcher's corpus query), and, when
   `GE_METER__LITELLM_BASE_URL` and `GE_METER__LITELLM_MASTER_KEY` are both in `.env`,
   one fake `dev-seed-model` per gateway provider under that base URL, so a gateway-only
   harness has a model to pick (`scripts/dev_db.py`, loopback `ge_test*` only; it never
   writes `.env`), and prints its URL; storage is local and the vault is the file vault.
   A reseed leaves the identities, the task and any model list already stored as they
-  are. The app's gateway sync replaces a seeded list once the gateway lists models for
+  are, and rewrites each identity's viewer keys to what `viewer_run_keys` gives now. The app's gateway sync replaces a seeded list once the gateway lists models for
   that provider; a provider it lists none for keeps its seeded model.
   The task has no bundle in storage, so this stack covers run setup and not a submitted
   run. It runs its own
