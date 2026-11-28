@@ -145,3 +145,14 @@ async def test_runner_selects_kernel_boot_image_or_refuses_when_missing(
     plain_handle = await h.launch(plain_spec)
     assert plain_handle.status is RunStatus.RUNNING
     assert h.batch.requests[2].boot_image == configured.boot_image
+
+    # Even if CAS cannot re-read task.toml at launch, admitted host_kernel_min holds.
+    unread_handle = await h.launch(
+        h.spec(dataset="frontiercs-2", host_kernel_min="6.12")
+    )
+    assert unread_handle.status is RunStatus.RUNNING
+    assert h.batch.requests[3].boot_image == KERNEL_6_12_IMAGE
+    with pytest.raises(GcpBatchRefused, match="host_kernel_min"):
+        await h_missing.launch(
+            h_missing.spec(dataset="frontiercs-2", host_kernel_min="6.12")
+        )

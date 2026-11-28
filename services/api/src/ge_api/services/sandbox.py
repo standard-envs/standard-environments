@@ -63,7 +63,11 @@ from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBa
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
-from ge_core.gcp_batch.shape import raw_host_kernel_min
+from ge_core.gcp_batch.shape import (
+    InvalidHostKernelMin,
+    parse_host_kernel_min,
+    raw_host_kernel_min,
+)
 from ge_core.harbor.image_sources import (
     EXECUTED_COMPOSE_FILE,
     MAX_IMAGE_REFS,
@@ -565,11 +569,10 @@ async def _resolve_sandbox(
                     _gcpbatch_toml_admission, toml_path
                 )
                 reasons.extend(toml_reasons)
-                host_kernel_min = toml_kwargs.pop("_host_kernel_min", None)
                 kwargs.update(toml_kwargs)
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
                 if kernel_reason := settings.gcpbatch.host_kernel_reason(
-                    host_kernel_min
+                    kwargs.get("host_kernel_min")
                 ):
                     reasons.append(kernel_reason)
             sources, local_refs = await asyncio.to_thread(
@@ -667,8 +670,13 @@ def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, 
     except tomllib.TOMLDecodeError as exc:
         reasons.append(f"task.toml is not valid TOML: {exc}")
     else:
-        if (kernel_min := raw_host_kernel_min(config)) is not None:
-            kwargs["_host_kernel_min"] = kernel_min
+        try:
+            kernel_min = parse_host_kernel_min(raw_host_kernel_min(config))
+        except InvalidHostKernelMin as exc:
+            reasons.append(str(exc))
+        else:
+            if kernel_min is not None:
+                kwargs["host_kernel_min"] = kernel_min
         if config_regrade_reasons(config):
             # Harbor cannot regrade it, so its one phase grades in place.
             kwargs[GRADED_IN_PLACE] = True
@@ -1197,13 +1205,19 @@ async def resolve_run_group_sandboxes(
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     task_gpus: dict[str, dict[str, Any]] = {}
+    task_host_kernels: dict[str, str] = {}
     task_in_place: set[str] = set()
     for task in tasks:
         found = facts.get(id(task))
-        if found is not None and (
-            kernel_reason := settings.gcpbatch.host_kernel_reason(found.host_kernel_min)
-        ):
-            raise JobSubmissionRefused(f"gcpbatch refused at submit: {kernel_reason}")
+        if found is not None:
+            if kernel_reason := settings.gcpbatch.host_kernel_reason(
+                found.host_kernel_min
+            ):
+                raise JobSubmissionRefused(
+                    f"gcpbatch refused at submit: {kernel_reason}"
+                )
+            if (kernel_min := parse_host_kernel_min(found.host_kernel_min)) is not None:
+                task_host_kernels[task.archive_digest or ""] = kernel_min
         if found is not None and found.gpus:
             refused = gpu_reasons(settings.gcpbatch, {**kwargs, **found.gpus})
             if refused:
@@ -1262,9 +1276,11 @@ async def resolve_run_group_sandboxes(
         task_refs.append(list(chosen_refs))
 
     def task_extras(task: StoredRunSubject) -> dict[str, Any]:
-        """The kwargs one task adds to the group's: its GPUs, and grading in place."""
+        """The kwargs one task adds to the group's: its GPUs, kernel floor, in-place."""
         digest = task.archive_digest or ""
         extras = dict(task_gpus.get(digest, {}))
+        if kernel_min := task_host_kernels.get(digest):
+            extras["host_kernel_min"] = kernel_min
         if digest in task_in_place:
             extras[GRADED_IN_PLACE] = True
         return extras

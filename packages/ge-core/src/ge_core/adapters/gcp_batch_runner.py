@@ -118,6 +118,7 @@ from ge_core.gcp_batch.shape import (
     LaunchNeed,
     at_once_of,
     declared_task,
+    parse_host_kernel_min,
     parse_kernel_version,
     run_seconds,
     sized_from_peak,
@@ -294,6 +295,10 @@ def preflight_reasons(
         )
     reasons.extend(_machine_type_reasons(settings, environment_kwargs))
     reasons.extend(_boot_disk_reasons(settings, environment_kwargs))
+    if kernel_reason := settings.host_kernel_reason(
+        environment_kwargs.get("host_kernel_min")
+    ):
+        reasons.append(kernel_reason)
     reasons.extend(gpu_reasons(settings, environment_kwargs))
     return reasons
 
@@ -3098,7 +3103,18 @@ class GcpBatchRunner:
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
         )
-        if reason := s.host_kernel_reason(derived.host_kernel_min):
+        try:
+            admitted_kernel = parse_host_kernel_min(kwargs.get("host_kernel_min"))
+        except InvalidHostKernelMin as exc:
+            raise GcpBatchRefused(str(exc)) from exc
+        host_kernel_min = derived.host_kernel_min
+        if admitted_kernel is not None and (
+            host_kernel_min is None
+            or parse_kernel_version(admitted_kernel)
+            > parse_kernel_version(host_kernel_min)
+        ):
+            host_kernel_min = admitted_kernel
+        if reason := s.host_kernel_reason(host_kernel_min):
             raise GcpBatchRefused(reason)
         return _SubmitShape(
             machine_type=machine_type,
@@ -3109,7 +3125,7 @@ class GcpBatchRunner:
             grader_limits=None if "grader" in gpu_shapes else derived.grader_limits,
             boot_image=s.boot_image_for(
                 str(dataset) if dataset else None,
-                host_kernel_min=derived.host_kernel_min,
+                host_kernel_min=host_kernel_min,
             ),
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,

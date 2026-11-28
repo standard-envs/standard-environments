@@ -133,7 +133,7 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
                 storage=object(),  # type: ignore[arg-type]
             )
     else:
-        env, _ = await resolve_sandbox(
+        env, single_kwargs = await resolve_sandbox(
             SELECTION,
             settings=settings,
             storage=object(),
@@ -149,3 +149,8 @@ async def test_single_and_group_admission_enforce_host_kernel_min(
             storage=object(),  # type: ignore[arg-type]
         )
         assert len(resolved) == 1
+        expected = "6.12" if "host_kernel_min" in toml else None
+        assert single_kwargs.get("host_kernel_min") == expected
+        item = resolved[0]
+        group_kwargs = item[1] if isinstance(item, tuple) else item.environment_kwargs
+        assert group_kwargs.get("host_kernel_min") == expected
