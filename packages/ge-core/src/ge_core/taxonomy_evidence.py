@@ -38,7 +38,7 @@ def _regular_prefix(path: TaskPath, limit: int) -> tuple[bytes, bool]:
     if isinstance(path, ManifestPath):
         if not path.is_file():
             raise FileNotFoundError(path.as_posix())
-        data = path.read_bytes()
+        data = path.read_verified_prefix(limit + 1)
         return data[:limit], len(data) > limit
     flags = os.O_RDONLY | os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):

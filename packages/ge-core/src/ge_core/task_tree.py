@@ -9,7 +9,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from pathlib import PurePath, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, Self, cast
 
 from ge_core.layer_manifest import (
@@ -133,16 +133,18 @@ class LazyFiles(Mapping[str, bytes]):
 
     def __init__(
         self,
-        sources: Mapping[str, tuple[ObjectStorage, LayerEntry]],
+        sources: Mapping[str, tuple[ObjectStorage | Path, LayerEntry]],
         *,
         max_read: int,
         budget: int,
+        verify_on_close: bool = False,
     ) -> None:
         """Files by path from *sources*; none read past *max_read* bytes, and at
         most *budget* bytes of them kept."""
         self._sources = sources
         self._max_read = max_read
         self._budget = budget
+        self.verify_on_close = verify_on_close
         self._kept: OrderedDict[str, bytes] = OrderedDict()
         self._kept_bytes = 0
 
@@ -152,8 +154,8 @@ class LazyFiles(Mapping[str, bytes]):
         if path in self._kept:
             self._kept.move_to_end(path)
             return self._kept[path]
-        storage, entry = self._capped(path)
-        with self._reader(storage, entry) as reader:
+        source, entry = self._capped(path)
+        with self._reader(source, entry) as reader:
             data = _verified(lambda: read_exactly(reader, entry.size or 0), path)
         if len(data) <= self._budget:
             self._kept[path] = data
@@ -174,11 +176,19 @@ class LazyFiles(Mapping[str, bytes]):
     def stream(self, path: str) -> BinaryIO:
         """A forward-only reader of one file, for `open("rb")`; nothing is kept,
         and `FileTooLarge` over the cap as for a whole read."""
-        storage, entry = self._capped(path)
-        stream = _VerifiedStream(self._reader(storage, entry), path, entry.size or 0)
+        source, entry = self._capped(path)
+        reader = self._reader(source, entry)
+        if isinstance(source, Path):
+            return reader
+        stream = _VerifiedStream(
+            reader,
+            path,
+            entry.size or 0,
+            verify_on_close=self.verify_on_close,
+        )
         return io.BufferedReader(stream)
 
-    def _capped(self, path: str) -> tuple[ObjectStorage, LayerEntry]:
+    def _capped(self, path: str) -> tuple[ObjectStorage | Path, LayerEntry]:
         """The file's source, refused with `FileTooLarge` before any transfer when
         the manifest says it is over the cap."""
         storage, entry = self._source(path)
@@ -186,18 +196,24 @@ class LazyFiles(Mapping[str, bytes]):
             raise FileTooLarge(f"{path} is {entry.size} bytes, over {self._max_read}")
         return storage, entry
 
-    def _source(self, path: str) -> tuple[ObjectStorage, LayerEntry]:
+    def _source(self, path: str) -> tuple[ObjectStorage | Path, LayerEntry]:
         """The (store, entry) of a file path; `KeyError` for a directory."""
         storage, entry = self._sources[path]
         if entry.directory or entry.digest is None:
             raise KeyError(path)
         return storage, entry
 
-    @staticmethod
-    def _reader(storage: ObjectStorage, entry: LayerEntry) -> BinaryIO:
-        """The verifying reader of *entry*'s object."""
+    def _reader(self, source: ObjectStorage | Path, entry: LayerEntry) -> BinaryIO:
+        """Read a private snapshot or verify the stored content at its exact size."""
+        if isinstance(source, Path):
+            return source.open("rb")
         assert entry.digest is not None
-        return storage.open_reader(entry.digest, expected_size=entry.size or 0)
+        size = entry.size or 0
+        if self.verify_on_close and source.read_range(entry.digest, size, size):
+            raise StoredTreeCorrupt(
+                f"{entry.path}: stored file exceeds its declared size"
+            )
+        return source.open_reader(entry.digest, expected_size=size)
 
 
 def _verified(read: Callable[[], bytes], path: str) -> bytes:
@@ -212,11 +228,14 @@ class _VerifiedStream(io.RawIOBase):
     """A stored file read forward; a seek only sets where the next read starts,
     and bytes are skipped then, so a tail read never holds the whole file."""
 
-    def __init__(self, reader: BinaryIO, path: str, size: int) -> None:
-        """Read *path*'s *size* bytes forward from *reader*."""
+    def __init__(
+        self, reader: BinaryIO, path: str, size: int, *, verify_on_close: bool
+    ) -> None:
+        """Read forward, optionally verifying unread bytes before closing."""
         self._reader = reader
         self._path = path
         self._size = size
+        self._verify_on_close = verify_on_close
         self._consumed = 0
         self._position = 0
 
@@ -262,9 +281,17 @@ class _VerifiedStream(io.RawIOBase):
 
     def close(self) -> None:
         """Release the stored object's reader."""
-        if not self.closed:
-            self._reader.close()
-        super().close()
+        if self.closed:
+            return
+        try:
+            if self._verify_on_close:
+                while self._read(STREAM_CHUNK_BYTES):
+                    pass
+        finally:
+            try:
+                self._reader.close()
+            finally:
+                super().close()
 
 
 @dataclass(frozen=True)
@@ -558,6 +585,14 @@ class ManifestPath:
                 f"{self._relative} was not fetched by this view; add it to the "
                 "view's file set"
             ) from None
+
+    def read_verified_prefix(self, count: int) -> bytes:
+        """Read a prefix without buffering the full object when possible."""
+        files = self._tree.files
+        if isinstance(files, LazyFiles) and files.verify_on_close:
+            with self.open("rb") as source:
+                return source.read(count)
+        return self.read_bytes()[:count]
 
     def read_text(
         self, encoding: str | None = "utf-8", errors: str | None = None

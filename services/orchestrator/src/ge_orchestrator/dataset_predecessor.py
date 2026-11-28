@@ -18,6 +18,7 @@ from temporalio.exceptions import ApplicationError
 from ge_api.db.tables import CanonicalDatasetPublication, Dataset, DatasetPipelineRun
 from ge_api.services.harbor_dataset_import import (
     DatasetPublisher,
+    DatasetReusePlan,
     HarborDatasetManifestV1,
     ImportLimits,
     ImportReport,
@@ -137,7 +138,7 @@ async def _remember_predecessor(
 
 @dataclass(frozen=True, slots=True)
 class PredecessorCheckingPublisher:
-    """Resolve the run's pin before passing the full import to the publisher."""
+    """Resolve the run's durable predecessor for import and publication."""
 
     publisher: DatasetPublisher
     sessions: SessionScope
@@ -217,7 +218,9 @@ class PredecessorCheckingPublisher:
             raise _invalid()
         return base
 
-    async def _proposal(self, target: HarborDatasetManifestV1) -> _Pin | None:
+    async def _proposal(
+        self, target: HarborDatasetManifestV1
+    ) -> tuple[_Pin, HarborDatasetManifestV1] | None:
         """Select a candidate only when its stored manifest verifies."""
         candidate = await self._candidate(target)
         if candidate is None:
@@ -243,9 +246,11 @@ class PredecessorCheckingPublisher:
             return None
         if base.apps:
             return None
-        return _Pin(row.dataset_id, row.manifest_digest)
+        return _Pin(row.dataset_id, row.manifest_digest), base
 
-    async def _verify_pin(self, pin: _Pin, target: HarborDatasetManifestV1) -> None:
+    async def _verify_pin(
+        self, pin: _Pin, target: HarborDatasetManifestV1
+    ) -> HarborDatasetManifestV1:
         """Reopen this pin without testing any alternative candidate."""
         async with self.sessions() as session:
             result = await session.execute(
@@ -268,22 +273,33 @@ class PredecessorCheckingPublisher:
             raise _invalid("pipeline_reuse_base_missing") from exc
         if base.apps:
             raise _invalid()
+        return base
 
-    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
-        """Record the decision and publish the same validated import."""
+    async def _resolve(
+        self, target: HarborDatasetManifestV1, target_digest: str
+    ) -> HarborDatasetManifestV1 | None:
+        """Use the committed decision and authenticate that exact base."""
+        if target_digest != self.run.manifest_digest:
+            raise _invalid("pipeline_manifest_changed")
         pin = _run_pin(self.run)
+        base = None
         decision = "retained" if self.run.reuse_base_decided else "legacy"
         if (
             not self.run.reuse_base_decided
             and not self.replay
             and self.run.publication_dataset_id is None
         ):
-            proposal = await self._proposal(validated.manifest)
+            proposal = await self._proposal(target)
             pin, decision = await _remember_predecessor(
-                self.sessions, self.run.run_id, validated.manifest_digest, proposal
+                self.sessions,
+                self.run.run_id,
+                target_digest,
+                None if proposal is None else proposal[0],
             )
-        if pin is not None and decision != "recorded":
-            await self._verify_pin(pin, validated.manifest)
+            if decision == "recorded" and proposal is not None:
+                base = proposal[1]
+        if pin is not None and base is None:
+            base = await self._verify_pin(pin, target)
         activity.logger.info(
             "dataset_publish_predecessor run_id=%s decision=%s selection=%s "
             "base_dataset_id=%s base_manifest_digest=%s",
@@ -293,4 +309,20 @@ class PredecessorCheckingPublisher:
             None if pin is None else pin.dataset_id,
             None if pin is None else pin.manifest_digest,
         )
+        return base
+
+    async def prepare_reuse(
+        self,
+        target: HarborDatasetManifestV1,
+        target_digest: str,
+        *,
+        taxonomy_required: bool = False,
+    ) -> DatasetReusePlan:
+        """Resolve after header authentication and before object validation."""
+        base = await self._resolve(target, target_digest)
+        return DatasetReusePlan(base, self.storage, self.publisher, taxonomy_required)
+
+    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
+        """Observe the durable decision on the full import path."""
+        await self._resolve(validated.manifest, validated.manifest_digest)
         return await self.publisher.publish(validated)

@@ -14,7 +14,7 @@ import stat
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -35,15 +35,38 @@ from pydantic import (
 
 from ge_api.services.bundles import (
     BundleError,
+    BundleMetadata,
     TaskComposeRefused,
+    harbor_content_digest,
     harbor_content_digest_from_entries,
     parse_bundle,
 )
 from ge_api.services.image_spec import directory_digest
 from ge_api.settings import DEFAULT_MAX_TASK_BYTES
-from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
+from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+    read_layer_manifest,
+    tree_resources,
+)
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 from ge_core.publish_progress import end_pass, file_done, start_pass
+from ge_core.task_tree import (
+    LazyFiles,
+    ManifestPath,
+    ManifestTree,
+    StoredTreeCorrupt,
+    TaskPath,
+)
+from ge_core.taxonomy_evidence import (
+    TaxonomyEvidenceError,
+    taxonomy_evidence_digest,
+    taxonomy_evidence_from_bundle,
+)
 
 _URI_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _PRIVATE_KEY_RE = re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")
@@ -408,6 +431,15 @@ class ValidatedTaskSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class ValidatedSparseTask:
+    """Semantic results from one authenticated task layer."""
+
+    record: TaskRecord
+    metadata: BundleMetadata
+    taxonomy_digest: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ValidatedComponentSnapshot:
     record: AppRecord
     snapshot: Path
@@ -424,13 +456,24 @@ class ValidatedDatasetImport:
     manifest: HarborDatasetManifestV1
     manifest_bytes: bytes
     manifest_digest: str
-    tasks: tuple[ValidatedTaskSnapshot, ...]
+    tasks: tuple[ValidatedTaskSnapshot | ValidatedSparseTask, ...]
     components: tuple[ValidatedComponentSnapshot, ...]
     objects: tuple[ValidatedObjectSnapshot, ...]
+    sparse: bool = False
 
 
 class DatasetPublisher(Protocol):
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetReusePlan:
+    """A registered run's verified base and the store and publisher it uses."""
+
+    predecessor: HarborDatasetManifestV1 | None
+    storage: ObjectStorage
+    publisher: DatasetPublisher
+    taxonomy_required: bool = False
 
 
 class RejectingDatasetPublisher:
@@ -466,8 +509,8 @@ class _JobCounters:
 
 
 @dataclass(frozen=True, slots=True)
-class _Snapshot:
-    path: Path
+class _Snapshot[T: TaskPath]:
+    path: T
     entries: tuple[LayerEntry, ...]
     resources: TaskResources
 
@@ -556,7 +599,7 @@ class LocalManifestReader:
         snapshot_root: Path,
         limits: ImportLimits,
         job: _JobCounters,
-    ) -> _Snapshot:
+    ) -> _Snapshot[Path]:
         parts = _relative_parts(relative, limits)
         close_parent = len(parts) > 1
         parent_fd = (
@@ -884,6 +927,10 @@ class HarborDatasetImporter:
         limits: ImportLimits,
         secret_canaries: tuple[str, ...] = (),
         snapshot_parent: Path | None = None,
+        prepare_reuse: Callable[
+            [HarborDatasetManifestV1, str], Awaitable[DatasetReusePlan]
+        ]
+        | None = None,
     ) -> None:
         self._principal = principal
         self._reader = reader
@@ -891,6 +938,7 @@ class HarborDatasetImporter:
         self._limits = limits
         self._secret_canaries = tuple(value for value in secret_canaries if value)
         self._snapshot_parent = snapshot_parent
+        self._prepare_reuse = prepare_reuse
 
     async def import_harbor_dataset(
         self,
@@ -945,6 +993,21 @@ class HarborDatasetImporter:
                 )
                 _validate_manifest(manifest, self._limits)
                 name = f"{manifest.dataset.name}@{manifest.dataset.version}"
+                publisher = self._publisher
+                if not dry_run and self._prepare_reuse is not None:
+                    publishing = True
+                    reuse = await self._prepare_reuse(manifest, digest)
+                    publisher = reuse.publisher
+                    if reuse.predecessor is not None:
+                        snapshot_root = await _offload(
+                            lambda: _record(
+                                created, _create_snapshot_root(self._snapshot_parent)
+                            )
+                        )
+                        return await self._publish_sparse(
+                            root_fd, snapshot_root, manifest, raw, digest, reuse
+                        )
+                    publishing = False
                 start_pass("import_object_check", name, files=len(manifest.objects))
                 for record in manifest.objects:
                     await _offload(
@@ -1046,7 +1109,7 @@ class HarborDatasetImporter:
                         )
                 end_pass()
                 publishing = True
-                return await self._publisher.publish(
+                return await publisher.publish(
                     ValidatedDatasetImport(
                         manifest=manifest,
                         manifest_bytes=raw,
@@ -1126,6 +1189,228 @@ class HarborDatasetImporter:
                     snapshot_root = created[0]
                 if snapshot_root is not None:
                     await _offload(lambda: shutil.rmtree(snapshot_root))
+
+    async def _publish_sparse(
+        self,
+        root_fd: int,
+        root: Path,
+        manifest: HarborDatasetManifestV1,
+        raw: bytes,
+        digest: str,
+        reuse: DatasetReusePlan,
+    ) -> ImportReport:
+        """Validate authenticated task layers and stage each new digest once."""
+        assert reuse.predecessor is not None
+        objects = {obj.digest: obj for obj in manifest.objects}
+        base = {
+            obj.digest: (obj.size_bytes, obj.kind) for obj in reuse.predecessor.objects
+        }
+        matching = {
+            obj.digest
+            for obj in manifest.objects
+            if base.get(obj.digest) == (obj.size_bytes, obj.kind)
+        }
+        limits = self._limits
+        staging_limits = replace(
+            limits,
+            max_task_bytes=limits.max_file_bytes,
+            max_job_bytes=limits.max_file_bytes,
+        )
+        staged: dict[str, ValidatedObjectSnapshot] = {}
+        # Evidence and diagnostics are bound directly by the authenticated header.
+        carried = matching & {
+            *(task.validation.evidence_digest for task in manifest.tasks),
+            *(failure.diagnostic_digest for failure in manifest.conversion_failures),
+        }
+
+        async def stage(record: ObjectRecord) -> Path:
+            """Open and authenticate one new-to-base object from the envelope."""
+            item = staged.get(record.digest)
+            if item is None:
+                snapshot = await _offload(
+                    partial(
+                        self._reader.snapshot_object,
+                        root_fd,
+                        record,
+                        root,
+                        staging_limits,
+                        _JobCounters(),
+                    )
+                )
+                item = staged[record.digest] = ValidatedObjectSnapshot(record, snapshot)
+            return item.snapshot
+
+        covered: set[str] = set()
+        tasks: list[ValidatedSparseTask] = []
+        entries_in_job = 0
+        name = f"{manifest.dataset.name}@{manifest.dataset.version}"
+        start_pass("import_snapshot", name, files=len(manifest.objects))
+        try:
+            for task in manifest.tasks:
+                layer = objects[task.bundle_manifest_digest]
+                if layer.size_bytes > min(
+                    MAX_LAYER_MANIFEST_BYTES, limits.max_file_bytes
+                ):
+                    raise _Refusal("resource_limit")
+                if layer.digest in matching:
+                    layer_raw = await read_layer_manifest(
+                        reuse.storage, layer.digest, max_bytes=layer.size_bytes
+                    )
+                    if len(layer_raw) != layer.size_bytes:
+                        raise _Refusal("task_digest_mismatch", kind="task")
+                    carried.add(layer.digest)
+                else:
+                    layer_path = await stage(layer)
+                    layer_raw = await _offload(layer_path.read_bytes)
+                entries, resources = await _offload(
+                    partial(_decode_sparse_layer, task, layer_raw, limits)
+                )
+                entries_in_job += len(entries)
+                if entries_in_job > limits.max_entries_per_job:
+                    raise _Refusal("resource_limit")
+                sources: dict[str, tuple[ObjectStorage | Path, LayerEntry]] = {}
+                covered.add(layer.digest)
+                for entry in entries:
+                    if entry.directory:
+                        continue
+                    record = objects.get(entry.digest or "")
+                    if (
+                        record is None
+                        or record.kind != "blob"
+                        or record.size_bytes != entry.size
+                    ):
+                        raise _Refusal("task_digest_mismatch", kind="task")
+                    covered.add(record.digest)
+                    if record.digest in matching:
+                        sources[entry.path] = (reuse.storage, entry)
+                        carried.add(record.digest)
+                    else:
+                        sources[entry.path] = (await stage(record), entry)
+                tree = ManifestTree(
+                    entries,
+                    LazyFiles(
+                        sources,
+                        max_read=limits.max_file_bytes,
+                        budget=0,
+                        verify_on_close=True,
+                    ),
+                )
+                tasks.append(
+                    await _offload(
+                        partial(
+                            _validate_sparse_view,
+                            task,
+                            _Snapshot(tree.root, entries, resources),
+                            objects,
+                            manifest.dataset,
+                            reuse.taxonomy_required,
+                        )
+                    )
+                )
+            _check_sparse_loose_objects(manifest, covered, limits)
+            for record in manifest.objects:
+                if record.digest in carried:
+                    file_done()
+                else:
+                    await stage(record)
+        except (FileNotFoundError, StoredTreeCorrupt) as exc:
+            raise _Refusal("publication_conflict", kind="storage") from exc
+        end_pass()
+        return await reuse.publisher.publish(
+            ValidatedDatasetImport(
+                manifest,
+                raw,
+                digest,
+                tuple(tasks),
+                (),
+                tuple(staged.values()),
+                sparse=True,
+            )
+        )
+
+
+def taxonomy_evidence_expectation(
+    task: TaskRecord, root: TaskPath, dataset: DatasetRecord
+) -> str:
+    """Derive the evidence digest used by publication for a validated task."""
+    topology = task.topology
+    runtime_shape = [
+        ("environment_type", topology.environment_type),
+        ("verifier_environment_mode", topology.verifier_environment_mode),
+        ("step_count", str(topology.step_count)),
+    ]
+    if topology.dimensions:
+        runtime_shape.append(("dimensions", ",".join(topology.dimensions)))
+    evidence = taxonomy_evidence_from_bundle(
+        root,
+        task_id=task.source_task_id,
+        benchmark_id=dataset.name,
+        title=task.harbor_name,
+        summary=dataset.description or "",
+        source_labels=(
+            ("dataset_name", dataset.name),
+            ("dataset_version", dataset.version),
+        ),
+        declared_tools=task.app_identities,
+        runtime_shape=runtime_shape,
+    )
+    return taxonomy_evidence_digest(evidence)
+
+
+def _validate_sparse_view(
+    task: TaskRecord,
+    snapshot: _Snapshot[ManifestPath],
+    objects: Mapping[str, ObjectRecord],
+    dataset: DatasetRecord,
+    taxonomy_required: bool,
+) -> ValidatedSparseTask:
+    """Consume one view and retain only the semantic results for publication."""
+    metadata = _validate_task_snapshot(task, snapshot, objects, dataset)
+    taxonomy = None
+    if taxonomy_required:
+        try:
+            taxonomy = taxonomy_evidence_expectation(task, snapshot.path, dataset)
+        except TaxonomyEvidenceError as exc:
+            raise _Refusal("taxonomy_report_invalid", kind="task") from exc
+    return ValidatedSparseTask(task, metadata, taxonomy)
+
+
+def _decode_sparse_layer(
+    task: TaskRecord, raw: bytes, limits: ImportLimits
+) -> tuple[tuple[LayerEntry, ...], TaskResources]:
+    """Apply the full scanner's shape and resource checks to a verified layer."""
+    entries = decode_layer_manifest(raw)
+    directories = {entry.path for entry in entries if entry.directory}
+    if len(entries) > limits.max_entries_per_task:
+        raise _Refusal("resource_limit")
+    for entry in entries:
+        _relative_parts(entry.path, limits)
+        parent = entry.path.rpartition("/")[0]
+        if entry.link is not None or (parent and parent not in directories):
+            raise _Refusal("path_forbidden", kind="task")
+    resources = TaskResources(**tree_resources(entries))
+    if resources != task.resources:
+        raise _Refusal("resource_summary_mismatch", kind="task")
+    return entries, resources
+
+
+def _check_sparse_loose_objects(
+    manifest: HarborDatasetManifestV1, covered: set[str], limits: ImportLimits
+) -> None:
+    """Charge loose objects to the same limits as the full importer."""
+    loose = [record for record in manifest.objects if record.digest not in covered]
+    if (
+        any(
+            record.size_bytes > min(limits.max_task_bytes, limits.max_file_bytes)
+            for record in loose
+        )
+        or sum(task.resources.logical_bytes for task in manifest.tasks)
+        + sum(record.size_bytes for record in loose)
+        > limits.max_job_bytes
+        or sum(task.resources.file_count for task in manifest.tasks) + len(loose)
+        > limits.max_files_per_job
+    ):
+        raise _Refusal("resource_limit")
 
 
 def _relative_parts(raw: str, limits: ImportLimits) -> tuple[str, ...]:
@@ -1388,11 +1673,17 @@ def _validate_manifest(
 
 def _validate_task_snapshot(
     task: TaskRecord,
-    snapshot: _Snapshot,
+    snapshot: _Snapshot[Path] | _Snapshot[ManifestPath],
     objects: Mapping[str, ObjectRecord],
-) -> None:
+    dataset: DatasetRecord | None = None,
+) -> BundleMetadata:
+    """Validate the task's metadata, portable layer, Harbor digest and topology."""
     try:
-        metadata = parse_bundle(snapshot.path)
+        metadata = parse_bundle(
+            snapshot.path,
+            dataset=None if dataset is None else dataset.model_dump(mode="python"),
+            dataset_id=None if dataset is None else dataset.name,
+        )
     except TaskComposeRefused as exc:
         reason = f"{task.harbor_name}: {exc}"
         raise _Refusal("task_compose_refused", kind="task", reason=reason) from exc
@@ -1400,7 +1691,11 @@ def _validate_task_snapshot(
         raise _Refusal("task_digest_mismatch", kind="task") from exc
     # snapshot.entries already named every file's digest during the copy;
     # re-opening those same files to hash them again would be a second read.
-    actual_bundle = harbor_content_digest_from_entries(snapshot.path, snapshot.entries)
+    actual_bundle = (
+        harbor_content_digest(snapshot.path)
+        if isinstance(snapshot.path, ManifestPath)
+        else harbor_content_digest_from_entries(snapshot.path, snapshot.entries)
+    )
     layer_bytes = encode_layer_manifest(snapshot.entries)
     actual_layer = digest_bytes(layer_bytes)
     layer_object = objects.get(task.bundle_manifest_digest)
@@ -1412,21 +1707,23 @@ def _validate_task_snapshot(
         or layer_object.size_bytes != len(layer_bytes)
     ):
         raise _Refusal("task_digest_mismatch", kind="task")
-    for entry in snapshot.entries:
-        if entry.directory:
-            continue
-        obj = objects.get(entry.digest or "")
-        if obj is None or obj.kind != "blob" or obj.size_bytes != entry.size:
-            raise _Refusal("task_digest_mismatch", kind="task")
-    if snapshot.resources != task.resources:
-        raise _Refusal("resource_summary_mismatch", kind="task")
+    if isinstance(snapshot.path, Path):
+        for entry in snapshot.entries:
+            if entry.directory:
+                continue
+            obj = objects.get(entry.digest or "")
+            if obj is None or obj.kind != "blob" or obj.size_bytes != entry.size:
+                raise _Refusal("task_digest_mismatch", kind="task")
+        if snapshot.resources != task.resources:
+            raise _Refusal("resource_summary_mismatch", kind="task")
     if _topology(snapshot.path) != task.topology:
         raise _Refusal("task_digest_mismatch", kind="task")
+    return metadata
 
 
 def _validate_component_snapshot(
     app: AppRecord,
-    snapshot: _Snapshot,
+    snapshot: _Snapshot[Path],
     objects: Mapping[str, ObjectRecord],
 ) -> None:
     layer_bytes = encode_layer_manifest(snapshot.entries)
@@ -1464,7 +1761,7 @@ def verifier_environment_mode(
     return "separate" if isinstance(verifier.get("environment"), dict) else "shared"
 
 
-def _topology(root: Path) -> TopologyRecord:
+def _topology(root: TaskPath) -> TopologyRecord:
     raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
     environment_value = raw.get("environment")
     metadata_value = raw.get("metadata")

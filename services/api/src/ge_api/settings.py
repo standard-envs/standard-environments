@@ -146,6 +146,8 @@ class ApiSettings(BaseSettings):
     dataset_import_snapshot_parent: Path = (
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
     )
+    #: Allow registered imports to reuse verified objects from a pinned predecessor.
+    dataset_reuse_predecessor: bool = Field(default=False, exclude=True)
     #: Hidden (`GE_API_DATASET_MAX_TASK_BYTES`): per-task byte limit for dataset
     #: admission and import; the default is the narrowest, 8 GiB.
     dataset_max_task_bytes: int = Field(

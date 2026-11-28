@@ -3256,11 +3256,13 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
 @pytest.mark.parametrize(
     ("activity_name", "replay"), [("publish", False), ("replay", True)]
 )
+@pytest.mark.parametrize("reuse_enabled", [False, True])
 async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     activity_name: str,
     replay: bool,
+    reuse_enabled: bool,
 ) -> None:
     """Keep run-scoped predecessor checks wired through both activities."""
     from unittest.mock import AsyncMock, Mock
@@ -3269,6 +3271,9 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     from ge_orchestrator.dataset_predecessor import PredecessorCheckingPublisher
 
     settings = ApiSettings(dataset_import_snapshot_parent=tmp_path / "snapshots")
+    assert settings.dataset_reuse_predecessor is False
+    if reuse_enabled:
+        settings = settings.model_copy(update={"dataset_reuse_predecessor": True})
     storage = object()
     dataset_id = uuid4()
     run = SimpleNamespace(
@@ -3323,6 +3328,11 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     assert wrapped.run is run
     assert wrapped.storage is storage
     assert wrapped.replay is replay
+    prepare_reuse = importer.call_args.kwargs["prepare_reuse"]
+    if reuse_enabled:
+        assert prepare_reuse.func == wrapped.prepare_reuse
+    else:
+        assert prepare_reuse is None
     requested_settings.clear()
     async with wrapped.sessions():
         pass
