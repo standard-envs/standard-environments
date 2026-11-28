@@ -178,10 +178,8 @@ class DatasetPublishWorkflow:
                 retry_policy=_RETRY_POLICY,
                 result_type=bool,
             ):
-                # A cancel or a finish reached the row before this execution: no stage.
-                # temporalio's CancelledError is not asyncio's, so no handler below
-                # finalizes again. A pre-check worker mid-release runs no check, and
-                # the cancel the API sends after its start still ends it cancelled.
+                # A cancel or a finish reached the row first, so no stage runs.
+                # The CancelledError is temporalio's; the asyncio handler skips it.
                 await _finalize_cancel(request)
                 raise CancelledError("cancel_requested")
             inventory_total = await _activity("dataset_prepare", request, int)
