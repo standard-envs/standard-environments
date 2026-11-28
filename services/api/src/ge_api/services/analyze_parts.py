@@ -12,13 +12,12 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from uuid import UUID
 
-import asyncpg
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array, uuid_array
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
 from ge_api.services.identity import read_principals
 from ge_api.services.lock_order import reach
@@ -423,8 +422,8 @@ class CountedBy:
             tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
         ],
     ) -> None:
-        """Answer one change's unread keys in one account read and one select, asked in
-        halves if asyncpg refuses its binds (`_answered`)."""
+        """Answer one change's unread keys in one account read and one statement per
+        builder, in order (`_answered`)."""
         view = next(iter(missing.values()))
         cache = view._cache
         # A change's views share its jobs, so one bind serves every key.
@@ -455,24 +454,42 @@ class CountedBy:
                 some.setdefault(builder, []).extend((i, o, n) for o, n in families)
         if not keys:
             return
-        # One arm per builder: its keys go in as rows of three array binds however
-        # many saved groups ask, so no count of them meets a column or bind limit.
-        arms: list[sa.Select[tuple[int]]] = []
+        # One execution per builder, in order, on this session's connection: its keys
+        # go in as rows of three array binds, so no count of them meets a column or
+        # bind limit. They are bind parameters, not literals, so every member's
+        # statement is the same statement and the engine keeps one compiled entry for
+        # them; a 1,000-arm union kept 2.9 GB in that cache (2026-11-28).
+        answered: set[int] = set()
         for builder in {*every, *some}:
             principal = None if builder is None else cache.principals[builder]
             counted = sa.and_(jobs, counted_trials(principal))
+            arms: list[sa.Select[tuple[int]]] = []
             if builder in every:
                 listed = sa.func.unnest(
-                    sa.literal(every[builder], sa.ARRAY(sa.Integer))
+                    sa.bindparam(
+                        "every_i", value=every[builder], type_=sa.ARRAY(sa.Integer)
+                    )
                 )
                 arms.append(sa.select(listed).where(sa.exists().where(counted)))
             if builder in some:
                 rows = some[builder]
                 keyed = (
                     sa.func.unnest(
-                        sa.literal([i for i, _, _ in rows], sa.ARRAY(sa.Integer)),
-                        text_array(o for _, o, _ in rows),
-                        text_array(n for _, _, n in rows),
+                        sa.bindparam(
+                            "some_i",
+                            value=[i for i, _, _ in rows],
+                            type_=sa.ARRAY(sa.Integer),
+                        ),
+                        sa.bindparam(
+                            "some_o",
+                            value=[o for _, o, _ in rows],
+                            type_=sa.ARRAY(sa.Text),
+                        ),
+                        sa.bindparam(
+                            "some_n",
+                            value=[n for _, _, n in rows],
+                            type_=sa.ARRAY(sa.Text),
+                        ),
                     )
                     .table_valued(
                         sa.column("i", sa.Integer),
@@ -484,36 +501,21 @@ class CountedBy:
                 ran = _counted_families(counted)
                 on = sa.and_(ran.c.org == keyed.c.org, ran.c.name == keyed.c.name)
                 arms.append(sa.select(keyed.c.i).distinct().join_from(keyed, ran, on))
-        answered = await _answered(session, arms)
+            if arms:
+                answered |= await _answered(session, arms)
         cache.counts.update({key: i in answered for i, key in enumerate(keys)})
 
 
 async def _answered(
     session: AsyncSession, arms: list[sa.Select[tuple[int]]]
 ) -> set[int]:
-    """The key indexes *arms* answer, asked in one union; if asyncpg refuses its binds,
-    each half of the arms is asked alone."""
-    try:
-        return set((await session.scalars(sa.union_all(*arms))).all())
-    except sa.exc.InterfaceError as error:
-        # Sent whole, not counted first; okf/architectures/analyze-board.md ("When a
-        # board is marked") gives why and how many builders asyncpg refuses.
+    """The key indexes these one builder's *arms* answer, in one statement.
 
-        # Review finding answered: one arm cannot pass the limit alone, as its keys bind
-        # as three arrays (`unnest` above) however many families its groups list.
-        if len(arms) == 1 or not _too_many_binds(error):
-            raise
-    half = len(arms) // 2
-    return await _answered(session, arms[:half]) | await _answered(session, arms[half:])
-
-
-def _too_many_binds(error: sa.exc.InterfaceError) -> bool:
-    """Whether asyncpg refused *error*'s statement for its bind count, which it checks
-    before binding, so the transaction and connection stay usable."""
-    cause = error.orig.__cause__ if error.orig is not None else None
-    return type(cause) is asyncpg.exceptions.InterfaceError and str(cause).startswith(
-        "the number of query arguments cannot exceed"
-    )
+    One builder's arms bind its keys as arrays, so their count never meets asyncpg's
+    parameter limit and this needs no refusal handling (2026-11-28: before, all
+    builders' arms were one union and a refusal split it in halves).
+    """
+    return set((await session.scalars(sa.union_all(*arms))).all())
 
 
 def _counted_families(counted: sa.ColumnElement[bool]) -> sa.Subquery:

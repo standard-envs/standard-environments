@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/eq-many-holders-memory"
+  at: "2026-11-28T09:42:38.575211Z"
+  kind: reread
+  status: pass
+  method: "Re-read the marks paragraph at 152-235 against CountedBy._read_change and _answered in analyze_parts.py after the per-builder change, and against the 2026-11-28 isolated measurements (1,000 builders: 3,010 MB and 2,925 MB retained for the union, 65 MB and 56 MB for one statement per builder, 349 s against 115 s, compiled-cache clear 2,919 to 31 MB) and the production read (15 benchmarks, 12 saved groups, 2 dataset groups, max 1 builder per family); no other section of the note was read"
+  details: "the marks paragraph now says one statement per builder on the session the read holds, bind parameters so members share one compiled entry, the measured union cost, and that the halves-on-refusal path is gone"
