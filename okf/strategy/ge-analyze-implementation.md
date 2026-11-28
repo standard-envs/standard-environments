@@ -211,11 +211,17 @@ so it does not undo a later comparison or an analyst's later verdict with the sa
 | None | Unchanged |
 
 `GET /run-groups/{group_id}/verdicts` answers the comparison a readable group sits in, mean reward
-first, and nothing until every job has settled. On every lane a row shows only to a reader of both its
-run groups (`evidence_readable_group_ids`, benchmark shares included), so a reader of one sibling sees
-no number that used the other. The reader must also open every contributing trial and trial-less job
-of both groups (`group_trial_data_readable_to`), so one owner-only trial drops the row; the runs
-table also skips this route for a group whose trial data is withheld. The runs table, Analyze's saved comparison, and Task QA's proposal and
+first, and nothing until every job has settled. Holm adjusts each row's p by its siblings' on the
+same measure, so with two siblings a readable row's `p_holm` can be exactly twice the other's p. On
+every lane a comparison's rows on one measure therefore show only to a reader of every run group in
+that comparison, the baseline and each sibling (`evidence_readable_group_ids`, benchmark shares
+included), who also opens every contributing trial and trial-less job of those groups
+(`group_trial_data_readable_to`). One unreadable sibling or one owner-only trial withholds every row
+of that measure, its readable siblings' rows included. The same check (`_readable` in
+`comparison_verdict_reads.py`) filters an issue's `measured` rows and the rows `issue_context` stages
+for an analysis, since both read through `_by_origin`. Issue state is not withheld: it still moves on
+every sibling's mean reward, an unreadable sibling's included (the table above). The runs table also skips this
+route for a group whose trial data is withheld. The runs table, Analyze's saved comparison, and Task QA's proposal and
 evaluation cards read this route. An issue carries its own rows as `measured` on `GET
 /improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero,
 and the panel reads the list again whenever a live state differs from the listed one, Zero's first

@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T04:47:19.405718Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge-analyze-implementation.md changed. Searched it with rg for Holm, private, readable, viewer and measured-verdict citations; read lines 115-128, 160-172, 244-270, 530-542, 796-803 and 994-1000 against stored_leaderboard.viewer_reads_all and comparison_verdicts._measure_rows. Neither its board Holm rule nor its drain citation changed; the rest of the note was not read."
+  details: "No change: the verdict read rule changed in comparison_verdict_reads.py, which this note does not describe."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T04:47:20.643981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/runs.json changed one sentence of runs-section-0-trial-privacy. Searched it with rg for docs_seed, runs.json and verdict; its authoring rules and seed loader are untouched; the note body was not reread."
+  details: "No change: one guide sentence now states the family rule for withheld verdicts."

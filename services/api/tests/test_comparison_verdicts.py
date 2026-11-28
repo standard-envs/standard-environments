@@ -27,7 +27,10 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.analyses import AnalysisTargetSpec
-from ge_api.services.comparison_verdict_reads import measured_by_issue
+from ge_api.services.comparison_verdict_reads import (
+    measured_by_issue,
+    measured_for_analysis,
+)
 from ge_api.services.comparison_verdicts import (
     _siblings,
     measure_comparison,
@@ -663,6 +666,76 @@ async def test_a_reader_of_both_groups_sees_no_verdict_over_a_trial_hidden_from_
 
     assert read.status_code == 200, read.text
     assert read.json() == []
+
+
+async def test_a_hidden_sibling_withholds_the_readable_siblings_verdicts(
+    client, session, users, fake_catalogs
+) -> None:
+    """Holm adjusts each sibling's p by the others', so a readable sibling's number
+    carries a hidden one's p and the whole family is withheld."""
+    comparison_id, (base, shown, hidden) = await _launched(
+        client, session, fake_catalogs, arms=3
+    )
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await _land_arm(session, shown, [0.7, 0.8, 0.75])
+    trials = await _land_arm(session, hidden, [0.72, 0.82, 0.77])
+    rows = await _verdicts(session, comparison_id)
+    readable = (await _group_of(session, shown[0])).group_id
+    private = (await _group_of(session, hidden[0])).group_id
+    # The hidden sibling's smaller p, doubled, is the shown sibling's adjusted p.
+    assert rows[(readable, "reward")].p_holm == rows[(private, "reward")].p_holm
+    trials[0].owner_only = True
+    await session.commit()
+    route = f"/run-groups/{(await _group_of(session, base[0])).group_id}/verdicts"
+
+    read = await client.get(route, headers=as_user(ADMIN))
+
+    assert read.status_code == 200, read.text
+    assert read.json() == []
+
+
+async def test_an_issue_shows_no_verdict_whose_family_holds_an_unread_sibling(
+    client, session, users, fake_catalogs
+) -> None:
+    """The issue panel's rows come from the same family, so they are withheld too."""
+    comparison_id, (base, shown, hidden) = await _launched(
+        client, session, fake_catalogs, arms=3
+    )
+    issue = await _issue(session, comparison_id, base[0])
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await _land_arm(session, shown, [0.7, 0.8, 0.75])
+    await _land_arm(session, hidden, [0.72, 0.82, 0.77])
+    (await _group_of(session, hidden[0])).submitted_by = OTHER
+    await session.commit()
+
+    measured = await measured_by_issue(session, _principal(), [issue.issue_id])
+
+    assert measured == {}
+
+
+async def test_an_analysis_stages_no_verdict_whose_family_holds_an_unread_sibling(
+    client, session, users, fake_catalogs
+) -> None:
+    """An analysis's own comparisons read through the same family check."""
+    comparison_id, (base, shown, hidden) = await _launched(
+        client, session, fake_catalogs, arms=3
+    )
+    group = await _group_of(session, base[0])
+    report = (await _raised(session, group)).origin_analysis_id
+    session.add(
+        ComparisonOrigin(
+            comparison_id=comparison_id,
+            baseline_group_id=group.group_id,
+            analysis_id=report,
+        )
+    )
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await _land_arm(session, shown, [0.7, 0.8, 0.75])
+    await _land_arm(session, hidden, [0.72, 0.82, 0.77])
+    (await _group_of(session, hidden[0])).submitted_by = OTHER
+    await session.commit()
+
+    assert await measured_for_analysis(session, _principal(), report) == []
 
 
 async def test_an_issue_shows_the_verdict_measured_on_it(
