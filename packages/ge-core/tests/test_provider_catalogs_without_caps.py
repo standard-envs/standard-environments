@@ -3,12 +3,14 @@ a repeated cursor, not a count, stops a looping server."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from uuid import uuid4
 
 import httpx
 
+from ge_core.adapters import provider_http_catalogs
 from ge_core.adapters.provider_http_catalogs import (
     AnthropicModelsCatalog,
     GoogleModelsCatalog,
@@ -226,6 +228,41 @@ async def test_google_refuses_a_repeated_token_after_two_requests() -> None:
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
     assert requests == [None, "same"]
+
+
+def _never_ending(page_for):
+    """A handler that answers every request with `page_for(n)`, a fresh cursor each."""
+    served = {"pages": 0}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Yield to the loop, then serve the next page."""
+        await asyncio.sleep(0)
+        served["pages"] += 1
+        return httpx.Response(200, json=page_for(served["pages"]))
+
+    return handler
+
+
+async def test_anthropic_listing_ends_at_the_listing_deadline(monkeypatch) -> None:
+    """A fresh cursor on every page ends at the one listing deadline, not never."""
+    monkeypatch.setattr(provider_http_catalogs, "_DEADLINE_SECONDS", 0.2)
+    handler = _never_ending(
+        lambda n: _anthropic_page([f"claude-{n}"], has_more=True, last_id=f"c{n}")
+    )
+
+    result = await asyncio.wait_for(_list_anthropic(handler), 5)
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+
+
+async def test_google_listing_ends_at_the_listing_deadline(monkeypatch) -> None:
+    """A fresh token on every page ends at the one listing deadline, not never."""
+    monkeypatch.setattr(provider_http_catalogs, "_DEADLINE_SECONDS", 0.2)
+    handler = _never_ending(lambda n: _google_page([f"gemini-{n}"], f"p{n}"))
+
+    result = await asyncio.wait_for(_list_google(handler), 5)
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
 
 
 async def test_openai_lists_a_catalog_past_the_old_ceiling() -> None:

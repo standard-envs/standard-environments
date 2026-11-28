@@ -19,11 +19,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Cut each longer list to its first 16 levels, then restore the check."""
+    """Restore the check NOT VALID: new writes are bounded, longer lists are kept."""
     op.execute(
         sa.text(
-            "UPDATE endpoint_models SET reasoning_efforts = reasoning_efforts[1:16] "
-            "WHERE cardinality(reasoning_efforts) > 16"
+            f"ALTER TABLE endpoint_models ADD CONSTRAINT {_NAME} "
+            f"CHECK ({_BOUND}) NOT VALID"
         )
     )
-    op.create_check_constraint(op.f(_NAME), "endpoint_models", _BOUND)

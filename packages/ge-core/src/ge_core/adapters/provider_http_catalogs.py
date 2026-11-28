@@ -62,7 +62,8 @@ __all__ = [
 #: The shared model-list window; `GE_API_CATALOG_REFRESH_SECONDS` overrides it.
 DEFAULT_REFRESH_SECONDS = MODEL_LIST_REFRESH_SECONDS
 _TIMEOUT_SECONDS = 10.0
-#: Total deadline per request; httpx's timeout is per-chunk inactivity only.
+#: Total deadline per listing, every page included; httpx's timeout is per-chunk
+#: inactivity only.
 _DEADLINE_SECONDS = 30.0
 #: How long a hand-verified row price (`ProviderPrice.verified_on`) is re-attested
 #: at each listing: a vendor's list price is re-read monthly (the principal's knob).
@@ -294,7 +295,8 @@ class _HttpCatalog:
         self, secret: str, credential_id: UUID | None, kind: CredentialKind
     ) -> ModelCatalog:
         try:
-            models = await self._fetch(secret, kind)
+            async with asyncio.timeout(_DEADLINE_SECONDS):
+                models = await self._fetch(secret, kind)
             if secret and any(
                 contains_secret(asdict(model), secret) for model in models
             ):
@@ -339,16 +341,13 @@ class _HttpCatalog:
         owns_client = self._transport is None
         client = self._transport or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
         try:
-            async with (
-                asyncio.timeout(_DEADLINE_SECONDS),
-                client.stream(
-                    "GET",
-                    url,
-                    headers=dict(headers),
-                    params=dict(params or {}),
-                    follow_redirects=False,
-                ) as response,
-            ):
+            async with client.stream(
+                "GET",
+                url,
+                headers=dict(headers),
+                params=dict(params or {}),
+                follow_redirects=False,
+            ) as response:
                 if response.status_code != 200:
                     raise _status_failure(response.status_code)
                 # Review (PR 2388): endpoints are fixed provider registry entries;
