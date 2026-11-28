@@ -1247,12 +1247,12 @@ since in production they were mostly quotas that reset hours later.
   A run-group slot's regrade names its `task_id` (`_trial_regrade_job`): in a custom
   benchmark's group the newest benchmark member of the root task's `org/name` the run's
   owner may run, when that is newer than the root's version; otherwise, and in a Library
-  dataset's or a comparison's group, the root's own version (`_regrade_versions`). The
-  group row's Regrade line names the newest version only for a custom benchmark's group
-  with no comparison (`run-groups-table.tsx`). That
+  dataset's or a comparison's group, the root's own version (`_regrade_versions`). That
   rule covers slots that kept a trial: a GCP Batch slot whose job failed at grading and
   kept its output but no trial regrades on the slot's own version in every group
-  (`_build_frozen_grading_replacement` on the slot's `task_id`). The
+  (`_build_frozen_grading_replacement` on the slot's `task_id`). The group row's Regrade
+  line names the newest version only for a custom benchmark's group with no comparison
+  (`run-groups-table.tsx`). The
   execution's foreign keys pin `(slot_id, group_id, task_id)` to the slot and `job_id`
   alone to its job (migration `b4d81f3c6e27` dropped the `(job_id, task_id)` pin,
   2026-11-27), so a regrade on a newer version is the slot's next attempt, its execution

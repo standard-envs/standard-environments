@@ -2095,6 +2095,8 @@ class RunGroupResultRecoveryRead(BaseModel):
 
 
 class RunGroupAttemptExecutionRead(BaseModel):
+    """One attempt of a run-group slot in the lineage response."""
+
     slot_id: UUID
     task_id: UUID
     task_ordinal: int = Field(ge=0)

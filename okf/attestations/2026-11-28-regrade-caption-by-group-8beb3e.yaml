@@ -12,13 +12,6 @@
   status: unknown
   method: "Dependency-only: named for one sentence's wording in docs_seed/read-a-trial.json. Searched the note for read-a-trial and for Regrade; the note was not re-read."
   details: "A guide sentence now says which runs Regrade grades on a newer version; no seeding or authoring behaviour changes."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/regrade-caption-by-group"
-  at: "2026-11-28T10:41:31.044604Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
-  details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "claude/regrade-caption-by-group"
   at: "2026-11-28T10:41:31.044604Z"
@@ -47,3 +40,10 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md gained one sentence about the group row's Regrade line. Searched each note for 'Regrade line' and run-groups-table; none was re-read."
   details: "The added sentence describes page wording only; nothing these notes say about run submission changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/regrade-caption-by-group"
+  at: "2026-11-28T12:09:47.155413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the guide sentences in docs_seed/read-a-trial.json and retry-and-rerun.json. Searched the note for both guide names and for Regrade; the note was not re-read."
+  details: "Both sentences now name the run Regrade grades on its own version; no seeding or authoring behaviour changes."

@@ -2076,6 +2076,7 @@ it.each([
 ])("names the version Regrade grades for %s run", async (_kind, group, caption) => {
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
+    /** A JSON response with status 200. */
     const json = (body: unknown) =>
       Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
     if (url.endsWith("/retry-state")) {

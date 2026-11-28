@@ -401,6 +401,40 @@ async def test_a_slot_whose_trial_a_regrade_graded_is_no_longer_failed(
     assert regrade.retry_of_trial_id == trials[1].trial_id
 
 
+async def test_a_trial_regrade_of_a_two_slot_run_holds_neither_slot(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+) -> None:
+    """A trial names no slot, so regrading a trial of a run that covered two slots
+    leaves both of them for Retry failed."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        n_attempts=2,
+        key="regrade-two-slot-run",
+        archive=stored_bundle,
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    before = await _state(client, group_id)
+    standalone = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert standalone.status_code == 202, standalone.text
+
+    after = await _state(client, group_id)
+
+    for state in (before, after):
+        assert state["retryable_count"] == 2
+    assert after["retryable_estimated_usd"] == before["retryable_estimated_usd"]
+
+
 async def test_retry_cancelled_group_leaves_a_slot_a_regrade_holds(
     client,
     session,

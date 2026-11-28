@@ -1198,6 +1198,8 @@ class AttemptExecutionRead:
 
 @dataclass(frozen=True, slots=True)
 class GroupAttemptExecutionRead:
+    """One attempt of a run-group slot, as the lineage read returns it."""
+
     slot_id: UUID
     task_id: UUID
     task_ordinal: int
@@ -2855,6 +2857,11 @@ async def _trial_regrade_job(
         # the whole press (503, rolled back) as it does a launch, and batching waits on
         # a measured slow press (Evidence rule 4).
         own = root.task_id if root is not None else None
+        # Review finding (the member read repeats per slot) stands: one read took 24 ms
+        # at the largest benchmark (330 members, 2026-11-13), a press makes at most its
+        # replacement limit of them, and batching waits on a measured slow press
+        # (Evidence rule 4).
+
         # Named, so an owner's newer version outside the group's benchmark never grades
         # a slot its readers read; a version the owner cannot see is refused as no task.
         chosen = (
