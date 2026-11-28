@@ -185,6 +185,49 @@ async def test_concurrent_publish_attempts_keep_the_committed_winner(
     assert (stored.stage, stored.status) == ("publish", "running")
 
 
+async def test_decision_updates_only_the_requested_run(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """One PostgreSQL update leaves a matching sibling run undecided."""
+    run = await _new_run(session, users["admin"], TARGET)
+    sibling = DatasetPipelineRun(
+        definition_id=run.definition_id,
+        requested_by=run.requested_by,
+        conversion_identity=run.conversion_identity,
+        manifest_digest=run.manifest_digest,
+        status=run.status,
+        stage=run.stage,
+    )
+    session.add(sibling)
+    await session.flush()
+    run_id, sibling_id = run.run_id, sibling.run_id
+    assert run_id != sibling_id
+    connection = (await session.connection()).sync_connection
+    rowcounts: list[int] = []
+
+    def record_update(_connection, cursor, _statement, _parameters, context, _many):
+        """Capture the real cursor's count before SQLAlchemy consumes RETURNING."""
+        if context.isupdate:
+            rowcounts.append(cursor.rowcount)
+
+    scope = session_scope_for(session)
+    sa.event.listen(connection, "after_cursor_execute", record_update)
+    try:
+        result = await _remember_predecessor(scope, run_id, TARGET, None)
+    finally:
+        sa.event.remove(connection, "after_cursor_execute", record_update)
+
+    assert rowcounts == [1]
+    assert result == (None, "recorded")
+    assert (await _persisted_run(scope, run_id)).reuse_base_decided
+    other = await _persisted_run(scope, sibling_id)
+    assert (
+        other.reuse_base_decided,
+        other.reuse_base_dataset_id,
+        other.reuse_base_manifest_digest,
+    ) == (False, None, None)
+
+
 @pytest.mark.parametrize("changed_target", [False, True])
 async def test_conditional_write_cannot_change_a_finished_or_rebound_run(
     session: AsyncSession, users: dict[str, str], changed_target: bool
