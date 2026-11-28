@@ -1679,11 +1679,12 @@ def _validate_task_snapshot(
 ) -> BundleMetadata:
     """Validate the task's metadata, portable layer, Harbor digest and topology."""
     try:
-        metadata = parse_bundle(
-            snapshot.path,
-            dataset=None if dataset is None else dataset.model_dump(mode="python"),
-            dataset_id=None if dataset is None else dataset.name,
-        )
+        if dataset is None:
+            metadata = parse_bundle(snapshot.path)
+        else:
+            metadata = parse_bundle(
+                snapshot.path, dataset=dataset.model_dump(), dataset_id=dataset.name
+            )
     except TaskComposeRefused as exc:
         reason = f"{task.harbor_name}: {exc}"
         raise _Refusal("task_compose_refused", kind="task", reason=reason) from exc
