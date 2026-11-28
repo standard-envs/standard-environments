@@ -399,7 +399,7 @@ class CountedBy:
         session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
     ) -> None:
         """Answer each (view, builder) not yet read: per change, one read of its
-        builders' accounts, then one select of those that count, split if refused."""
+        builders' accounts, then one statement per builder of those that count."""
         changes: dict[
             int, dict[tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy]
         ] = {}
