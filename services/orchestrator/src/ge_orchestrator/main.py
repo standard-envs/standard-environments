@@ -64,10 +64,8 @@ async def run() -> None:
         ],
         activities=[*activities.all(), *images.all()],
         workflow_runner=WORKFLOW_RUNNER,
-        # On SIGTERM a stage gets this long to finish before its cancel; the SDK reports
-        # that cancel as a retryable WorkerShutdown failure, so the run retries at once
-        # on the next worker and is never marked cancelled. The unit's TimeoutStopSec
-        # stays above it.
+        # A stage cut off at shutdown is reported as a retryable WorkerShutdown failure,
+        # never a run cancel; the unit's TimeoutStopSec stays above this grace.
         graceful_shutdown_timeout=SHUTDOWN_GRACE,
     )
     # A publish marks boards and queues a score row per family it adds; like the API

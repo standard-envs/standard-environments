@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import logging
@@ -2866,8 +2867,8 @@ class _StageEntered(Exception):
 async def test_each_long_stage_pulses_while_it_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The five stages the workflow gives a heartbeat timeout heartbeat from their
-    first step, and no other stage claims the pulse."""
+    """The five stages given a heartbeat timeout pulse from their first step, and no
+    other stage claims the pulse."""
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
             dataset_catalog_root=tmp_path
@@ -2885,6 +2886,7 @@ async def test_each_long_stage_pulses_while_it_runs(
     env.on_heartbeat = lambda *details: pulse.set()
 
     async def first_step(request: DatasetWorkflowInput):
+        """Return only after the stage's first pulse."""
         await pulse.wait()
         raise _StageEntered
 
@@ -2897,22 +2899,17 @@ async def test_each_long_stage_pulses_while_it_runs(
             await asyncio.wait_for(env.run(stage, request), timeout=5)
 
 
-async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Attempt 1's worker thread is still writing after its heartbeat timed out while
-    attempt 2 builds and lands the envelope. Each attempt stages in its own
-    directory, so the landed envelope holds attempt 2's files only, attempt 1's
-    staging is removed, and attempt 1 ends in a retryable error whose retry
-    validates the landed envelope."""
+def _curate_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, curate
+) -> tuple[DatasetActivities, SimpleNamespace, AdmissionReport]:
+    """A curate stage over a valid catalog whose curator is *curate*."""
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     report = validate_dataset_admission(catalog_root, definition, mode="full")
-    final_root = tmp_path / "envelopes" / "run-id"
     context = SimpleNamespace(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
-        envelope_root=final_root,
+        envelope_root=tmp_path / "envelopes" / "run-id",
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
         run=SimpleNamespace(source_published_at=None),
     )
@@ -2921,15 +2918,30 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
             dataset_catalog_root=catalog_root
         )
     )
-    output_roots: list[Path] = []
 
     async def load_context(request: DatasetWorkflowInput):
+        """Serve the fixture context."""
         return context
 
     async def record_update(run_id: str, **values: object) -> None:
+        """Drop the run projection write."""
         del run_id, values
 
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    return activities, context, report
+
+
+async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Attempt 2 lands while attempt 1's thread still writes: the envelope holds only
+    attempt 2's files, and attempt 1 ends in a retryable error."""
+    output_roots: list[Path] = []
+
     def curate(source_root, out_root, **kwargs):
+        """Attempt 1 lets attempt 2 land mid-write, then writes on."""
         del source_root, kwargs
         output = Path(out_root)
         output_roots.append(output)
@@ -2940,9 +2952,8 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
             (output / "late-object").write_bytes(b"after the retry landed")
         return envelope
 
-    monkeypatch.setattr(activities, "_context", load_context)
-    monkeypatch.setattr(activities, "_update", record_update)
-    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    activities, context, report = _curate_stage(tmp_path, monkeypatch, curate)
+    final_root = context.envelope_root
 
     with pytest.raises(ApplicationError) as caught:
         await activities.curate(
@@ -2959,3 +2970,92 @@ async def test_a_zombie_curate_attempt_never_writes_into_the_landed_envelope(
     assert not final_root.joinpath("late-object").exists()
     assert not output_roots[0].exists()
     assert sorted(path.name for path in final_root.parent.iterdir()) == ["run-id"]
+
+
+async def test_an_envelope_landing_during_the_check_is_retried_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename landing between curate's root and manifest reads ends in the retryable
+    landed error, never the operator refusal."""
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the fixture envelope."""
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
+    manifest = context.envelope_root / "harbor-dataset-manifest.v1.json"
+    real_is_file = Path.is_file
+    landed: list[bool] = []
+
+    def is_file(path: Path) -> bool:
+        """Land the envelope right after the first manifest read."""
+        found = real_is_file(path)
+        if path == manifest and not landed:
+            landed.append(True)
+            _curated_fixture(context.envelope_root)
+        return found
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert landed == [True]
+    assert caught.value.type == "curation_envelope_landed"
+    assert not caught.value.non_retryable
+
+
+async def test_curate_removes_earlier_attempts_staging_once_the_envelope_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Staging a killed attempt left behind is removed when a later attempt lands."""
+
+    def curate(source_root, out_root, **kwargs):
+        """Curate the fixture envelope."""
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
+    parent = context.envelope_root.parent
+    for left in (".run-id.curating.1", ".run-id.revalidating.1"):
+        parent.joinpath(left, "tasks").mkdir(parents=True)
+        parent.joinpath(left, "tasks", "partial-object").write_bytes(b"partial")
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(env.info, attempt=2)
+
+    result = await env.run(
+        activities.curate,
+        _workflow_input(run_id="run-id", definition_id="definition-id"),
+    )
+
+    assert result.task_total == 1
+    assert sorted(path.name for path in parent.iterdir()) == ["run-id"]
+
+
+async def test_a_dangling_envelope_symlink_is_refused_before_curating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A final path that is a broken symlink needs an operator; no attempt curates."""
+    calls: list[Path] = []
+
+    def curate(source_root, out_root, **kwargs):
+        """Record a curation that should not happen."""
+        del source_root, kwargs
+        calls.append(Path(out_root))
+        return _curated_fixture(Path(out_root))
+
+    activities, context, _ = _curate_stage(tmp_path, monkeypatch, curate)
+    context.envelope_root.parent.mkdir(parents=True)
+    context.envelope_root.symlink_to(tmp_path / "missing")
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            _workflow_input(run_id="run-id", definition_id="definition-id")
+        )
+
+    assert caught.value.type == "incomplete_envelope_requires_operator"
+    assert caught.value.non_retryable
+    assert calls == []

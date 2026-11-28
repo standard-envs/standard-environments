@@ -7,9 +7,12 @@ import ast
 from collections import Counter
 from pathlib import Path
 
+import ge_api.activity_heartbeat
 import ge_worker
 
 ROOT = Path(ge_worker.__file__).parent
+#: Helpers outside the worker package whose timers run inside worker activities.
+SHARED = (Path(ge_api.activity_heartbeat.__file__),)
 
 #: `<path>:<enclosing function>` of each sleep or timed wait, with its reason.
 ALLOWED = {
@@ -56,7 +59,7 @@ ALLOWED = {
         "one deferred cache sweep per worker after a throttled burst"
     ),
     "watchdog.py:LoopWatchdog._stamp_forever": "the worker process's own liveness tick",
-    "activity_heartbeat.py:heartbeating.beat": (
+    "ge_api/activity_heartbeat.py:heartbeating.beat": (
         "Temporal's heartbeat while one activity runs, not a wait for a change"
     ),
     "control_lease.py:_watch": "the control worker's single lease heartbeat",
@@ -131,16 +134,24 @@ def _site_counts(root: Path) -> Counter[str]:
     )
 
 
+def _worker_site_counts() -> Counter[str]:
+    """Timer sites in the worker package and in the shared helpers it runs."""
+    counts = _site_counts(ROOT)
+    for path in SHARED:
+        counts.update(f"ge_api/{path.name}:{function}" for function in _timers(path))
+    return counts
+
+
 def test_every_worker_timer_is_listed_with_its_reason() -> None:
     """Every worker timer is listed with a reason, and no listed timer is gone."""
-    sites = set(_site_counts(ROOT))
+    sites = set(_worker_site_counts())
     assert sorted(sites - ALLOWED.keys()) == [], "a new timer: wait for an event"
     assert sorted(ALLOWED.keys() - sites) == [], "a listed timer is gone: drop it"
 
 
 def test_a_listed_function_holds_one_timer() -> None:
     """A listed entry covers one timer, so a second in that function fails."""
-    crowded = sorted(s for s, n in _site_counts(ROOT).items() if n > 1)
+    crowded = sorted(s for s, n in _worker_site_counts().items() if n > 1)
     assert crowded == [], "a second timer in one function: wait for an event"
 
 

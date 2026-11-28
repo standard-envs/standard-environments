@@ -121,6 +121,7 @@ from .taxonomy_classification import (
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
+_MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,6 +366,8 @@ def _expected_manifest_digest(
     limits: ImportLimits | None = None,
     attempt: int = 1,
 ) -> str:
+    """Recurate in the attempt's own staging to learn the digest a landed manifest
+    must have."""
     attempt_root = context.envelope_root.with_name(
         f".{context.envelope_root.name}.revalidating.{attempt}"
     )
@@ -387,20 +390,40 @@ class _EnvelopeLanded(Exception):
     """Another attempt of this run renamed its envelope into place first."""
 
 
+def _envelope_state(final_root: Path) -> Literal["landed", "partial", "absent"]:
+    """Read the root before its manifest, so a rename landing between the two reads
+    shows as landed and never as a partial root."""
+    present = final_root.exists() or final_root.is_symlink()
+    if (final_root / _MANIFEST_NAME).is_file():
+        return "landed"
+    return "partial" if present else "absent"
+
+
+def _refuse_unless_landed(final_root: Path) -> None:
+    """Raise the outcome for a final path some other writer filled."""
+    if _envelope_state(final_root) == "landed":
+        raise _EnvelopeLanded(final_root.name)
+    raise CurationRefused("incomplete_envelope_requires_operator", final_root.name)
+
+
+def _sweep_earlier_attempts(final_root: Path, attempt: int) -> None:
+    """Remove earlier attempts' staging once the envelope has landed; a zombie still
+    writing there fails, and its rename cannot replace the landed envelope."""
+    for earlier in range(1, attempt):
+        for kind in ("curating", "revalidating"):
+            path = final_root.with_name(f".{final_root.name}.{kind}.{earlier}")
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+
+
 def _curate_atomically(
     context: _Context,
     admission_report: AdmissionReport,
     limits: ImportLimits | None = None,
     attempt: int = 1,
 ) -> CuratedEnvelope:
-    """Build outside the final path so a retry never adopts partial output.
-
-    The staging directory is the attempt's own: an attempt whose heartbeat timed out
-    can still be writing from its worker thread while the retry runs, and a shared
-    directory let the retry delete it mid-write. The atomic rename picks one winner;
-    the loser's staging is removed and its activity retried, and the retry validates
-    the winner's envelope by digest. A dead attempt's staging is never adopted.
-    """
+    """Build in the attempt's own staging, so a timed-out attempt still writing never
+    shares a directory with its retry; the atomic rename picks one envelope."""
     final_root = context.envelope_root
     attempt_root = final_root.with_name(f".{final_root.name}.curating.{attempt}")
     _prepare_attempt_root(attempt_root)
@@ -408,13 +431,13 @@ def _curate_atomically(
         envelope = _curate_candidate(context, admission_report, attempt_root, limits)
         report_path = attempt_root / "admission-report.v1.json"
         _write_admission_report(report_path, admission_report.report_bytes)
-        if final_root.exists() or final_root.is_symlink():
-            raise _EnvelopeLanded(final_root.name)
+        if _envelope_state(final_root) != "absent":
+            _refuse_unless_landed(final_root)
         try:
             os.rename(attempt_root, final_root)
-        except OSError as exc:
-            if final_root.exists() or final_root.is_symlink():
-                raise _EnvelopeLanded(final_root.name) from exc
+        except OSError:
+            if _envelope_state(final_root) != "absent":
+                _refuse_unless_landed(final_root)
             raise
     except BaseException:
         end_pass("stopped")
@@ -476,6 +499,7 @@ def _pulsed[**P, R](
 
     @functools.wraps(body)
     async def pulsed(*args: P.args, **kwargs: P.kwargs) -> R:
+        """Run the stage body with the pulse beating."""
         async with heartbeating():
             return await body(*args, **kwargs)
 
@@ -784,10 +808,10 @@ class DatasetActivities:
         context = await self._context(request)
         attempt = activity.info().attempt if activity.in_activity() else 1
         admission_report = await self._load_admission_report(context, request.run_id)
-        manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
-        # A stat on the envelope disk can stall under load; off the loop, the pulse
-        # keeps beating.
-        if await asyncio.to_thread(manifest_path.is_file):
+        manifest_path = context.envelope_root / _MANIFEST_NAME
+        # Off the loop: a stat on the envelope disk can stall while the pulse must beat.
+        state = await asyncio.to_thread(_envelope_state, context.envelope_root)
+        if state == "landed":
             await self._require_retained_report(context, admission_report)
             try:
                 expected_digest = await asyncio.to_thread(
@@ -818,6 +842,9 @@ class DatasetActivities:
             if manifest_digest != expected_digest:
                 code = "admission_receipt:digest_mismatch"
                 raise ApplicationError(code, type=code, non_retryable=True)
+            await asyncio.to_thread(
+                _sweep_earlier_attempts, context.envelope_root, attempt
+            )
             await self._update(
                 request.run_id,
                 stage="curate",
@@ -830,7 +857,7 @@ class DatasetActivities:
                 task_total=len(tasks),
                 failure_total=len(failures),
             )
-        if await asyncio.to_thread(context.envelope_root.exists):
+        if state == "partial":
             raise ApplicationError(
                 "incomplete_envelope_requires_operator",
                 type="incomplete_envelope_requires_operator",
@@ -845,8 +872,7 @@ class DatasetActivities:
                 attempt,
             )
         except _EnvelopeLanded as exc:
-            # The retry takes the branch above and validates the landed envelope
-            # by digest.
+            # Its retry takes the landed branch above and validates it by digest.
             raise ApplicationError(
                 "curation_envelope_landed",
                 type="curation_envelope_landed",
@@ -854,6 +880,7 @@ class DatasetActivities:
             ) from exc
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
+        await asyncio.to_thread(_sweep_earlier_attempts, context.envelope_root, attempt)
         metrics = envelope.metrics
         failures = len(envelope.manifest.conversion_failures)
         await self._update(

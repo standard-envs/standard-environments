@@ -21,11 +21,8 @@ with workflow.unsafe.imports_passed_through():
     from ge_api.services import dataset_queue
 
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
-# The long stages pulse while they run (ge_api.activity_heartbeat), so a worker that
-# died mid-stage is retried after this instead of holding the attempt until
-# start-to-close (run 711463c3 waited for a 24 h timeout after a host reboot). Ten
-# minutes rides out the network drops seen on the build host; start-to-close stays the
-# backstop.
+# The long stages pulse while they run, so a dead worker's stage retries after this
+# instead of at start-to-close (run 711463c3 held a 24 h timeout after a reboot).
 _HEARTBEAT_TIMEOUT = timedelta(minutes=10)
 PULSED_ACTIVITIES = frozenset(
     {

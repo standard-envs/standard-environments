@@ -201,6 +201,7 @@ covers:
   - "services/worker/src/ge_worker/main.py"
   - "services/worker/src/ge_worker/service.py"
   - "services/worker/src/ge_worker/activity_heartbeat.py"
+  - "services/api/src/ge_api/activity_heartbeat.py"
   - "services/worker/src/ge_worker/phases.py"
   - "services/worker/src/ge_worker/schedules.py"
   - "services/api/src/ge_api/db/tables/runner_preparation.py"
@@ -245,9 +246,13 @@ activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
 beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 5,
 image and runner image 3): its build failures are not typed yet, so an uncapped policy would
 retry a real build failure forever.
-Job and plugin activities share the independent `activity_heartbeat` helper, whose pulses
-repeat the details the last try saved, so a retry never erases a marker a step left; plugin
-imports do not initialize the job service stack.
+Job, plugin and dataset activities share one `heartbeating()` helper in
+`ge_api.activity_heartbeat` (`ge_worker.activity_heartbeat` re-exports it). Its pulses repeat
+the details the last try saved, so a retry never erases a marker a step left; plugin
+imports do not initialize the job service stack. On the dataset orchestrator the five long
+stages pulse under a 10-minute heartbeat timeout, and the worker shuts down with a 30 s grace;
+a stage cut off by shutdown fails as a retryable `WorkerShutdown`, never a cancel
+(`okf/architectures/dataset-loading-pipeline.md`).
 Already scheduled activities retain the timeouts recorded in their history. Launch
 cancellation waits for activity completion while a shield keeps the cancellation
 request on the workflow, even when launch does not heartbeat. A patch marker preserves

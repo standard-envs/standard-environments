@@ -525,6 +525,7 @@ async def test_auto_image_publish_is_off_by_default() -> None:
 def _activity_events(
     history: WorkflowHistory, event_type: EventType.ValueType
 ) -> list[Any]:
+    """The history's events of one type."""
     return [event for event in history.events if event.event_type == event_type]
 
 
@@ -587,6 +588,7 @@ class DeadCurateWorker(SuccessfulActivities):
 
     @activity.defn(name="dataset_curate")
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+        """Hang without a pulse on attempt 1; curate on later attempts."""
         if activity.info().attempt == 1:
             self.calls.append("curate:dead")
             await asyncio.Event().wait()
@@ -597,12 +599,8 @@ class DeadCurateWorker(SuccessfulActivities):
 async def test_a_stage_whose_worker_died_retries_on_its_heartbeat_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The dead attempt is timed out by its heartbeat, not by start-to-close.
-
-    Real dev server, because the time-skipping server keeps time still while an
-    activity runs and records no last failure; the timeout is shrunk to one second
-    so the server's own heartbeat check retires the attempt.
-    """
+    """The dev server times out the dead attempt by its heartbeat (shrunk to 1 s); the
+    time-skipping server keeps time still while an activity runs."""
     temporal_bin = shutil.which("temporal")
     if temporal_bin is None:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
@@ -645,9 +643,8 @@ async def test_a_stage_whose_worker_died_retries_on_its_heartbeat_timeout(
 
 
 async def test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run() -> None:
-    """Core reports the cancel of a stage cut off by shutdown as a retryable
-    WorkerShutdown failure, so the next worker retries it and the run is never
-    marked cancelled (measured on temporalio 1.31.0, server 1.31.2)."""
+    """A stage cut off by shutdown fails as retryable WorkerShutdown, so the next
+    worker retries it and the run is never marked cancelled."""
     temporal_bin = shutil.which("temporal")
     if temporal_bin is None:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
@@ -692,9 +689,8 @@ async def test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run() -
 
 
 async def test_a_history_recorded_before_the_heartbeat_timeout_replays() -> None:
-    """Run 711463c3's history, recorded mid-run without a heartbeat timeout, replays
-    on today's workflow: the option is not part of command matching, so open runs
-    survive the deploy."""
+    """Run 711463c3's history, recorded mid-run without a heartbeat timeout, replays,
+    so runs open at deploy time carry on."""
     from pathlib import Path
 
     from temporalio.worker import Replayer
