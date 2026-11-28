@@ -7,6 +7,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+# The importer loads this module at sparse dispatch, after initializing these helpers.
 from ge_api.services.harbor_dataset_import import (
     DatasetRecord,
     DatasetReusePlan,
@@ -171,6 +172,7 @@ async def publish_sparse(
             raw,
             digest,
             tuple(tasks),
+            # The registered resolver limits sparse reuse to app-free targets and bases.
             (),
             tuple(staged.values()),
             sparse=True,

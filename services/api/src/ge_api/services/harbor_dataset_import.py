@@ -1001,7 +1001,6 @@ class HarborDatasetImporter:
                                 created, _create_snapshot_root(self._snapshot_parent)
                             )
                         )
-                        # Load sparse staging after shared import helpers exist.
                         from ge_api.services.harbor_dataset_import_sparse import (
                             publish_sparse,
                         )
