@@ -417,6 +417,8 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     page = SimpleNamespace(benchmark_id=benchmark_id)
     # A reader right after the save sees the loud group's board marked as
     # updating before a rebuild.
+    # The stored page here exists only because the save above drained the score
+    # queue; the flag below is set after that save, so this read skips the drain.
     session.info["score_projector"] = False  # the harness's drain is no part of a read
     early = await _rounds(client, page, group_id=str(first_id))
     assert early.status_code == 200, early.text
