@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -184,7 +185,10 @@ class PredecessorCheckingPublisher:
             raw = read_exactly(reader, size)
         if self.storage.read_range(digest, size, size):
             raise CorruptObject("predecessor manifest exceeds its recorded size")
-        return verify_stored_manifest(raw, digest, limits)
+        try:
+            return verify_stored_manifest(raw, digest, limits)
+        except ValueError as exc:
+            raise _invalid() from exc
 
     async def _read_base(
         self, row: CanonicalDatasetPublication, task_count: int
@@ -199,7 +203,7 @@ class PredecessorCheckingPublisher:
             base = await asyncio.to_thread(
                 self._read_stored_manifest, digest, size, limits
             )
-        except ValueError as exc:
+        except (CorruptObject, TooLarge) as exc:
             raise _invalid() from exc
         if (
             base.dataset.name != row.name
@@ -222,12 +226,19 @@ class PredecessorCheckingPublisher:
         try:
             base = await self._read_base(row, task_count)
         except Exception as exc:
-            activity.logger.info(
+            invalid = isinstance(exc, ApplicationError) and (
+                exc.type == "pipeline_reuse_base_invalid"
+            )
+            expected = invalid or isinstance(exc, FileNotFoundError)
+            reason = exc.__cause__ if invalid and exc.__cause__ is not None else exc
+            activity.logger.log(
+                logging.INFO if expected else logging.WARNING,
                 "dataset_publish_predecessor_ineligible run_id=%s "
                 "base_dataset_id=%s reason=%s",
                 self.run.run_id,
                 row.dataset_id,
-                type(exc).__name__,
+                type(reason).__name__,
+                exc_info=not expected,
             )
             return None
         if base.apps:

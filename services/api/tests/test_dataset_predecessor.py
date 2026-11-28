@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -407,6 +408,7 @@ async def test_unverified_candidate_records_full_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     failure: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The full target can publish when the candidate cannot be verified."""
     base = _release(canonical_import, "1.0.0")
@@ -445,7 +447,20 @@ async def test_unverified_candidate_records_full_path(
             side_effect=AssertionError("oversized predecessor opened")
         )
         monkeypatch.setattr(storage, "open_reader", blocked_reader)
-    assert (await wrapper.publish(target)).status == "accepted"
+    with caplog.at_level(logging.INFO, logger="temporalio.activity"):
+        assert (await wrapper.publish(target)).status == "accepted"
+    [entry] = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("dataset_publish_predecessor_ineligible ")
+    ]
+    if failure == "io-error":
+        assert entry.levelno == logging.WARNING
+        assert "reason=OSError" in entry.getMessage()
+        assert entry.exc_info and isinstance(entry.exc_info[1], OSError)
+    else:
+        assert entry.levelno == logging.INFO
+        assert not entry.exc_info
     if failure == "oversized":
         blocked_reader.assert_not_called()
     recorded = await _persisted_run(scope, run_id)
