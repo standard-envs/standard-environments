@@ -875,6 +875,11 @@ not apply are under "Reusing a verified predecessor" in the
 - **State:** the line has been in beast's `orchestrator.env` since 2026-11-28. A worker
   process has it only if it started after that edit. This prints 1 for one that does:
   `tr '\0' '\n' < /proc/$(systemctl --user show -p MainPID --value ge-dataset-orchestrator)/environ | grep -c '^GE_API_DATASET_REUSE_PREDECESSOR=true$'`
+- **Code it needs:** the carried-object SHA-256 check shipped in `fa36fa6292` (#2962).
+  Remove the line before releasing a commit older than that.
+- **First use:** as of 2026-11-28 no publish had run on beast with reuse on. The first one
+  that reuses a predecessor has its time per stage, and whether its published task digests
+  equal the bundle's, recorded in issue #2910.
 - **Turn it on or off:** add or remove the line. Then, with no `DatasetPublishWorkflow` or
   `DatasetImagesWorkflow` open, run `systemctl --user restart ge-dataset-orchestrator.service`
   and run the check above. A restart fails an open activity of either type, as described
