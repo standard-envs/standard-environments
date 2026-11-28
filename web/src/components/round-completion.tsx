@@ -365,8 +365,16 @@ function CompleteRoundAction({
     setReplanning(false);
     setState({ step: "launching" });
     const groupIds: string[] = [];
+    let plan: CompletionPlan;
     try {
-      const plan = await fetchPlan(judge);
+      plan = await fetchPlan(judge);
+    } catch (error) {
+      // A plan read that fails is the same failure the confirm's retry covers, so the
+      // picks stay for it.
+      setState({ step: "failed", message: errorMessage(error) });
+      return;
+    }
+    try {
       if (plan.kind !== "ready") {
         dropPicks(plan);
         setState(planned(plan));
