@@ -247,26 +247,22 @@ async def _hidden_trials(
     return {trial_id: job_id for trial_id, job_id in rows.all()}
 
 
-def _hidden_job(
-    job_ids: Sequence[UUID], trial_ids: Sequence[UUID], hidden: Mapping[UUID, UUID]
-) -> UUID | None:
-    """The job of the first hidden trial a report over *job_ids* reads: among its
-    *trial_ids* when it names some, else among every trial of those jobs."""
-    if trial_ids:
-        return next((hidden[t] for t in trial_ids if t in hidden), None)
+def _hidden_job(job_ids: Sequence[UUID], hidden: Mapping[UUID, UUID]) -> UUID | None:
+    """The first of *job_ids* holding a hidden trial, whatever trials a report over
+    them names: every trial of one job shares that job's privacy."""
     holding = set(hidden.values())
     return next((j for j in job_ids if j in holding), None)
 
 
 async def reads_private_evidence(
-    session: AsyncSession, job_ids: Sequence[UUID], trial_ids: Sequence[UUID] = ()
+    session: AsyncSession, job_ids: Sequence[UUID]
 ) -> bool:
-    """Whether a report over *job_ids*, reading only *trial_ids* when it names some,
-    reads a private job or trial: the stamp rule at launch and at staging."""
+    """Whether a report over *job_ids* reads a private job or trial: the stamp rule at
+    launch and at staging."""
     from ge_api.services.visibility import job_evidence_allowed, trial_evidence_allowed
 
     hidden = await _hidden_trials(session, job_ids, trial_evidence_allowed(None))
-    if _hidden_job(job_ids, trial_ids, hidden) is not None:
+    if _hidden_job(job_ids, hidden) is not None:
         return True
     private = sa.exists().where(
         JobSubmission.job_id.in_(job_ids), ~job_evidence_allowed(None)
@@ -277,7 +273,6 @@ async def reads_private_evidence(
 async def target_owner_only(
     session: AsyncSession,
     target: CompletedRound | RunGroup | list[JobSubmission] | list[Analysis],
-    trial_ids: Sequence[UUID] = (),
 ) -> bool:
     """Propagate private execution provenance into retained derived reports: a report
     over any private trial or job its target reads is its writer's alone."""
@@ -293,7 +288,7 @@ async def target_owner_only(
     if any(row.owner_only for row in target if isinstance(row, Analysis)):
         return True
     jobs = [row.job_id for row in target if isinstance(row, JobSubmission)]
-    return await reads_private_evidence(session, jobs, trial_ids)
+    return await reads_private_evidence(session, jobs)
 
 
 async def resolve_target(
@@ -391,7 +386,7 @@ async def resolve_target(
         hidden = await _hidden_trials(
             session, spec.job_ids, trial_readable_to(principal)
         )
-        refused = _hidden_job(spec.job_ids, spec.trial_ids, hidden)
+        refused = _hidden_job(spec.job_ids, hidden)
         if refused is not None:
             raise AnalysisTargetMissing(f"no job {refused}")
     return [found[job_id] for job_id in spec.job_ids]
@@ -517,7 +512,7 @@ async def store_analysis(
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
-        owner_only=await target_owner_only(session, target, spec.trial_ids),
+        owner_only=await target_owner_only(session, target),
         target_kind=spec.kind,
         group_id=spec.group_id,
         manifest_digest=streamed.manifest.digest,
@@ -732,12 +727,7 @@ async def analysis_facts(
         | {
             r.analysis_id
             for r in job_reports
-            if _hidden_job(
-                job_ids.get(r.analysis_id, []),
-                trial_ids.get(r.analysis_id, []),
-                hidden_trials,
-            )
-            is not None
+            if _hidden_job(job_ids.get(r.analysis_id, []), hidden_trials) is not None
         }
     )
 

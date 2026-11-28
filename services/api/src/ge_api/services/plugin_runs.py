@@ -1116,7 +1116,7 @@ async def launch_plugin_run(
     first, *later = picks
 
     analysis = Analysis(
-        owner_only=await target_owner_only(session, target, spec.trial_ids)
+        owner_only=await target_owner_only(session, target)
         or overlay_id is not None
         or (previous is not None and previous.owner_only)
         or spec.kind == AnalysisTarget.REFINEMENT,

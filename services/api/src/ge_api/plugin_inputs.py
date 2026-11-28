@@ -606,17 +606,13 @@ def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
 
 async def owner_only_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool:
     """Retain private execution provenance even after source jobs are deleted: the
-    launch's stamp rule over the jobs and trials *recorded* read."""
-
-    def ids(prefix: str) -> list[UUID]:
-        """The ids of *recorded*'s `<prefix><id>` routes, without their sub-routes."""
-        return [
-            UUID(route.removeprefix(prefix))
-            for route in recorded
-            if route.startswith(prefix) and route.count("/") == 2
-        ]
-
-    return await reads_private_evidence(session, ids("/jobs/"), ids("/trials/"))
+    launch's stamp rule over the jobs *recorded* read."""
+    jobs = [
+        UUID(route.removeprefix("/jobs/"))
+        for route in recorded
+        if route.startswith("/jobs/") and route.count("/") == 2
+    ]
+    return await reads_private_evidence(session, jobs)
 
 
 async def public_inputs(

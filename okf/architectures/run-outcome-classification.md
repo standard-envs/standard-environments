@@ -2088,11 +2088,11 @@ without `shared_read`) gets that same 404 when its target reads such a trial. A 
 checked with the group page's own check, `group_trial_data_readable_to`; its writer is the
 group's submitter, who passes it, or an admin, whose check has no purge filter, so it refuses
 only an admin over a group holding a trial they cannot open, and a purge alone refuses no one.
-A round's `member_trial_ids` and a jobs target's trials (only its `trial_ids` when it names
-some) are checked with `trial_readable_to`. `target_owner_only` stamps the report `owner_only`
+A round's `member_trial_ids` and every trial of a jobs target's jobs, whatever `trial_ids` it
+names, are checked with `trial_readable_to`. `target_owner_only` stamps the report `owner_only`
 when any of those inputs is private evidence (`trial_evidence_allowed(None)`, and
 `group_holds_private_evidence` for a group's trial-less jobs). Staging stamps it again with the
-same rule over the jobs and trials it recorded (`plugin_inputs.owner_only_inputs`, which calls
+same rule over the jobs it recorded (`plugin_inputs.owner_only_inputs`, which calls
 the jobs branch's `reads_private_evidence`), so a trial made owner-only between launch and
 staging is caught. No path clears the stamp, so a later regrade, replacement or purge never
 reopens it. Two gaps remain until ticket `report-input-trials` records each group and round
@@ -2100,11 +2100,13 @@ report's input trials when it is written: a report whose since-private input the
 reads again, and an upload placed at an older revision is stamped from the current members; and
 a report hides from every reader, its writer included, over a trial it never read, because the
 read checks the group's or round's current members rather than what the report read. Both
-affect group and round reports on both plugin lanes (`cloud-run`, `gcpbatch`).
+affect group and round reports on both plugin lanes (`cloud-run`, `gcpbatch`). A round report
+stages every trial of its member jobs and the staging stamp covers all of them, but until then
+the read check covers only the round's `member_trial_ids`.
 Every read checks the inputs again for its reader (`analysis_facts`, one statement for each
 target kind on the page). A run group uses `group_trial_evidence_readable_to`, the page check
-without its purge filter, which keeps the group submitter's exemption; a round's members and a
-jobs report's trials use `trial_readable_to`. Admins get no exemption. A purge alone hides no
+without its purge filter, which keeps the group submitter's exemption; a round's members and
+every trial of a jobs report's jobs use `trial_readable_to`. Admins get no exemption. A purge alone hides no
 report. The check reads trial and job rows, not run files, and runs
 before dispatch, so it covers uploads and launches on both plugin lanes (`cloud-run`,
 `gcpbatch`) and reports over runs from every trial lane alike. `GET
