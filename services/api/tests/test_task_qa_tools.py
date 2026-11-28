@@ -642,3 +642,68 @@ async def test_a_retained_file_is_withheld_when_credentials_cannot_be_masked(
     assert error.value.status_code == 503
     assert not tools.turn.evidence
     assert "the task" not in str(error.value.detail)
+
+
+async def test_the_tool_dispatch_reauthorizes_an_attach_before_serving_it(
+    session, users, tmp_path
+):
+    """The dispatcher re-asks access on every call: a report deleted after the attach
+    never reaches its handler, so a turn cannot be served from it."""
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+    from test_plugin_inputs import _batch_trial
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.db.tables import Analysis, AnalysisJob
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_core.ports.identity import Principal, Role
+
+    _, job, _ = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
+    report = Analysis(
+        target_kind="jobs",
+        producer="run-analysis@0.1.0",
+        submitted_by=RUNNER,
+        status="ready",
+        manifest_digest="sha256:" + "a" * 64,
+        file_count=1,
+        unpacked_bytes=1,
+        public_inputs=True,
+    )
+    session.add(report)
+    await session.flush()
+    session.add(AnalysisJob(analysis_id=report.analysis_id, job_id=job.job_id))
+    conversation = TaskQaSession(
+        owner_id=RUNNER, benchmark_id=None, plugin_version="1", model="fixture"
+    )
+    session.add(conversation)
+    await session.commit()
+    turn = SimpleNamespace(
+        context={
+            "job_ids": [str(job.job_id)],
+            "task_ids": [str(job.task_id)],
+            "analysis_ids": [str(report.analysis_id)],
+            "analysis_manifests": {str(report.analysis_id): report.manifest_digest},
+        },
+        context_revision=1,
+        evidence=[],
+    )
+    tools = QaTools(
+        session,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        conversation,
+        turn,
+        SimpleNamespace(services=SimpleNamespace(storage=None)),
+    )
+    served = AsyncMock(return_value={"items": []})
+    tools.analysis_files = served
+    args = {"analysis_id": str(report.analysis_id)}
+    assert await tools.call("analysis_files", args) == {"items": []}
+    served.assert_awaited_once()
+    # The report is deleted after the attach: the dispatcher refuses before dispatch.
+    await session.delete(report)
+    await session.commit()
+    with pytest.raises(HTTPException) as refused:
+        await tools.call("analysis_files", args)
+    assert refused.value.status_code == 404
+    served.assert_awaited_once()
