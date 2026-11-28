@@ -178,3 +178,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the dependent notes for membership changes, archive, grants and comparison definitions. The new read refreshes the recipient task table with existing REST rows. It changes neither score or board marking nor benchmark construction or the RandomBench task selection. These dependent notes were not reread in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent8-revocation-detail-refetch"
+  at: "2026-11-28T01:34:25.265530Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides against the Shared with me seed paragraph and the retained recovery contract already recorded in prompt-workspaces.md. The seed and its assertion describe the existing downgrade outcome in the same paragraph, with its block, route targets and import behavior preserved."
+  details: "The Evaluations guide names the return to the committed prompt tree when the viewer loses Edit during retained recovery."

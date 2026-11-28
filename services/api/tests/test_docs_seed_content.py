@@ -188,6 +188,15 @@ def test_tasks_guide_explains_shared_benchmark_drafts_after_archive_and_refusal(
     assert "task list also updates when tasks are added, removed, or replaced" in text
 
 
+def test_tasks_guide_explains_prompt_recovery_after_downgrade():
+    """The guide explains what opens when a downgrade closes retained recovery."""
+    text = _inline(_block("tasks", "tasks-my-benchmarks-p")["content"])
+    assert (
+        "If you had retained instruction recovery open in Prompts, "
+        "the workspace closes it and shows the committed prompt tree."
+    ) in text
+
+
 def _table(slug: str, block_id: str) -> dict[str, str]:
     """A seeded table's body rows: each first cell to the rest of its row."""
     rows = _block(slug, block_id)["content"]["rows"][1:]

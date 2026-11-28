@@ -4,6 +4,7 @@ import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "@/components/prompts-workspace.test-support";
+import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { DRAFT, REVISION, TASK } from "@/data/prompt-workspaces.test-support";
 import { focusManager, QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -2582,7 +2583,7 @@ it("withdraws prompt editing while keeping the published prompt readable", /** O
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("shows committed prompts after Edit-to-View withdraws recovery", /** A retained draft cannot keep the View recipient behind the old recovery screen. */ async () => {
+it.each(["settled", "pending"] as const)("shows committed prompts after Edit-to-View withdraws recovery (%s listing)", /** A retained draft cannot keep the View recipient behind the old recovery screen. */ async (listingState) => {
   serve([member(1)]);
   const prompts = createPromptWorkspaceTestFixture();
   prompts.reset();
@@ -2599,8 +2600,18 @@ it("shows committed prompts after Edit-to-View withdraws recovery", /** A retain
   const editable = customBenchmark({ ownerId: "another-account", taskCount: 1, hasPrompts: true, canEdit: true, canShare: false });
   const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(editable);
   let hasEdit = true;
+  let holdEditListing = false;
+  let editListingStarted = false;
+  const pendingListing = Promise.withResolvers<void>();
   const fetchPrompt = vi.mocked(fetch).getMockImplementation()!;
-  vi.stubGlobal("fetch", vi.fn(/** Retained reads require Edit and the exact previous draft identity. */ async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal("fetch", vi.fn(/** Hold a captured Edit listing and check the exact retained file identity. */ async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (holdEditListing && String(input).endsWith("/prompts") && (init?.method ?? "GET") === "GET") {
+      holdEditListing = false;
+      const editListing = await fetchPrompt(input, init);
+      editListingStarted = true;
+      await pendingListing.promise;
+      return editListing;
+    }
     if (!String(input).endsWith(`/prompts/files/${retainedPath}`)) return fetchPrompt(input, init);
     const headers = new Headers(init?.headers);
     return hasEdit && headers.get("X-Prompt-Draft-Id") === DRAFT && headers.get("X-Prompt-Revision-Id") === REVISION
@@ -2615,18 +2626,33 @@ it("shows committed prompts after Edit-to-View withdraws recovery", /** A retain
   fireEvent.change(editor, { target: { value: "Unsaved retained changes" } });
   expect(within(screen.getByRole("region", recovery)).getByText("unsaved")).toBeVisible();
   expect(screen.queryByRole("checkbox", { name: SKILL })).not.toBeInTheDocument();
-  await waitFor(/** Settle the first listing and file reads before the grant changes. */ () => expect(client.isFetching()).toBe(0));
+  await waitFor(/** Settle the opening reads before starting the held refresh. */ () => expect(client.isFetching()).toBe(0));
+  const recipient = identityStore.PRESETS.contributor.userId;
+  const listingQuery = { queryKey: promptWorkspaceKeys.listing(recipient, BENCHMARK_ID), exact: true };
+  if (listingState === "pending") {
+    onTestFinished(/** Release the deferred read even if an earlier assertion fails. */ () => pendingListing.resolve());
+    holdEditListing = true;
+    await act(/** Start a normal listing refresh while the grant is still Edit. */ async () => { void client.refetchQueries(listingQuery); });
+    await waitFor(/** Confirm that the pre-downgrade response was captured. */ () => expect(editListingStarted).toBe(true));
+  }
 
   hasEdit = false;
   prompts.state.listing = committed;
   detail.mockResolvedValue({ ...editable, canEdit: false });
   await act(/** Notify the actual recipient while Prompts stays mounted. */ async () => {
-    emitChange([`comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`]);
+    emitChange([`comparison_definition:${BENCHMARK_ID}:${recipient}`]);
   });
 
   expect(await screen.findByText(/Your access changed to View/)).toBeVisible();
-  await waitFor(/** The committed tree reappears even though recovery had a dirty buffer. */ () =>
-    expect(screen.queryByRole("checkbox", { name: SKILL }), "DOWNGRADE_SHOWS_COMMITTED_PROMPT_TREE").toBeVisible());
+  if (listingState === "pending") {
+    expect(client.isFetching(listingQuery)).toBe(1);
+    await act(/** Deliver the captured Edit listing after the downgrade has rendered. */ async () => pendingListing.resolve());
+  }
+  await waitFor(/** The committed tree must replace the retained listing. */ () => {
+    const checkbox = screen.queryByRole("checkbox", { name: SKILL });
+    expect(checkbox !== null, "DOWNGRADE_SHOWS_COMMITTED_PROMPT_TREE").toBe(true);
+    expect(checkbox).toBeVisible();
+  });
   expect(screen.queryByRole("region", recovery)).not.toBeInTheDocument();
   const committedEditor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
   expect(committedEditor).toHaveAttribute("readonly");
