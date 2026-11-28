@@ -186,8 +186,7 @@ async def blocked_by(evidence, waiter, holder):
     """Observe PostgreSQL's real blocking graph with a bounded polling window."""
     async with evidence.factory() as observer:
         # Postgres sends a client no event when a backend starts waiting on a lock, so
-        # this reads pg_blocking_pids in a bounded window. The two race tests saw the
-        # block within 0.03 s in 12 of 12 reads; 100 tries span at least 1 s.
+        # this reads pg_blocking_pids in a bounded window.
         for _ in range(100):
             blockers = await observer.scalar(
                 sa.text("SELECT pg_blocking_pids(:pid)"), {"pid": waiter}
