@@ -22,7 +22,7 @@ async def _asked(session, group_id: UUID) -> int:
 
 
 async def _row(session, group_id: UUID) -> RunGroupSummary:
-    """The group's stored row as committed work left it."""
+    """The group's stored row, reloaded after pending writes are flushed."""
     await session.flush()
     row = await session.get(RunGroupSummary, group_id, populate_existing=True)
     assert row is not None
