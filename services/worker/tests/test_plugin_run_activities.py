@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -79,6 +80,7 @@ from ge_worker.plugin_runs import (
     PluginRunUnavailable,
     Seen,
 )
+from ge_worker.service import JobService
 
 ADMIN = "plugin-admin"
 LAUNCHER = "plugin-launcher"
@@ -1443,6 +1445,54 @@ async def test_revoking_the_credential_stops_a_run_already_executing(
     await activities.poll(str(analysis_id), launched.execution)
 
     assert jobs.cancelled == [EXECUTION]
+
+
+@pytest.mark.parametrize("starts", ["before the read", "between read and write"])
+async def test_recovery_stops_a_revoked_run_whose_execution_is_or_turns_live(
+    sessions, store, tmp_path, starts: str
+) -> None:
+    """Recovery cuts a revoked run its revoke's cancel skipped, at the next pass when
+    the execution is recorded after a read, and the poll then stops it."""
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+        assert row is not None
+        deployment = row.deployment
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = sessions
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment=deployment))
+
+    async def revoke_without_its_cancel() -> None:
+        """Commit the revocation alone, as when its cancel skips a locked row."""
+        async with sessions() as session, session.begin():
+            await session.execute(
+                sa.update(UserCredential).values(revoked_at=datetime.now(UTC))
+            )
+
+    started = jobs.run
+
+    async def run_as_recovery_passes(env, **options):  # noqa: ANN001, ANN003, ANN202
+        """Revoke and run a whole recovery pass before the execution is recorded."""
+        await revoke_without_its_cancel()
+        assert await service.mark_revoked_runs() == ([], [])
+        return await started(env, **options)
+
+    if starts == "between read and write":
+        jobs.run = run_as_recovery_passes  # type: ignore[method-assign]
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    if starts == "before the read":
+        await revoke_without_its_cancel()
+    assert jobs.cancelled == []
+
+    assert await service.mark_revoked_runs() == ([analysis_id], [])
+    seen = await activities.poll(str(analysis_id), launched.execution)
+
+    assert (seen.state, jobs.cancelled) == (ExecutionState.CANCELLED, [EXECUTION])
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+    assert analysis is not None and analysis.status == AnalysisStatus.CANCELLED
 
 
 @pytest.mark.parametrize("deleted", [ADMIN, LAUNCHER])
