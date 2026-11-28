@@ -1,5 +1,5 @@
-import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
@@ -20,6 +20,7 @@ import {
   type BenchmarkSource,
   type RunGroup,
   type RunGroupLane,
+  type RunGroupOperatorRetryState,
   type RunGroupPage,
 } from "./run-groups-client";
 
@@ -218,15 +219,19 @@ export function useStoredNewerVersions(
       withheldIds: matched.filter((row) => isStoredRowWithheld(row.summary)).map((row) => row.groupId),
     };
   }, [active, rows, wanted]);
-  const fallback = useQueries({
-    queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
-    combine: (results) =>
+  const combine = useCallback(
+    (results: readonly UseQueryResult<RunGroupOperatorRetryState>[]) =>
       new Map(
         withheldIds.map((groupId, index) => [
           groupId,
           results[index]?.data?.newerVersionTaskIds ?? [],
         ] as const),
       ),
+    [withheldIds],
+  );
+  const fallback = useQueries({
+    queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
+    combine,
   });
   useLiveReads(
     withheldIds.map((groupId) => ({

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign, CampaignComparisonRow, CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
+import { useStoredNewerVersions } from "@/data/run-groups-hooks";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
@@ -1409,6 +1410,26 @@ describe("joining", () => {
     expect(read).not.toHaveBeenCalled();
     expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the returned newer-versions Map referentially identical across unchanged renders", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    zero.groups = [{ groupId: "g1", summary: { group_id: "g1", trial_data_visible: false } }];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    /** Wrap the hook with the test query client provider. */
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const groupIds = ["g1"];
+    const view = renderHook(
+      () => useStoredNewerVersions(identityStore.PRESETS.contributor.userId, "cb-1", groupIds, true),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(view.result.current.get("g1")).toEqual(["t2"]));
+    const first = view.result.current;
+    view.rerender();
+    expect(view.result.current).toBe(first);
   });
 
   it("waits for every give-back and rereads the board when one is refused", async () => {
