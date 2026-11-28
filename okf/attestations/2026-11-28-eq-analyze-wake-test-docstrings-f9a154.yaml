@@ -1,0 +1,18 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-28T02:23:44.908296Z"
+  kind: reread
+  status: pass
+  method: "Reread the Model summary and open editor wake paragraph against useModelGroupSummary and the settings subscription. The adjacent note explains the existing comparison definition helper."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-28T02:23:45.951492Z"
+  kind: reread
+  status: pass
+  method: "Reread the saved comparison audience and Model setup sections against the benchmark branch of modelDefinitionSubject and Analyze's use of it. The note sits beside the existing recipient-scope docstring."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-11-28T02:23:46.944955Z"
+  kind: reread
+  status: pass
+  method: "Reread the public and personal Model setup rules against modelDefinitionSubject's dataset audience branch. Confirmed the owner-only public subject and viewer-scoped personal subject still match the docstring."
