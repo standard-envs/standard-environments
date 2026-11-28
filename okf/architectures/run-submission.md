@@ -4812,6 +4812,9 @@ an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` strea
 folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
 and returns 404 until the run has kept a file. Each is admin-only, returns 404 for an upload
 or a path that leaves the folder, and reads the CAS bucket with the API's own account.
+Each also checks the run's report with `analysis_facts`, for every target kind: a run whose report the admin may not read (another user's owner-only run, or
+one that read a trial the admin cannot open) is left out of the list, and its files and
+archive return 404, because they hold what the report read.
 A conversational plugin has no runs, so the same panel lists its conversations instead
 (`GET /settings/plugins/{name}/conversations`, admin-only), each with the traces its checkpoints kept.
 Before keeping either, it matches the run's own credential values literally (an API key

@@ -1521,6 +1521,33 @@ async def test_admins_download_a_runs_kept_files_as_one_zip(
     assert (stranger.status_code, nothing.status_code) == (403, 404)
 
 
+async def test_an_admin_refused_a_report_is_refused_its_runs_files(
+    client, session, users, run_files
+) -> None:
+    """A run's kept files hold what its report read, so an admin the report refuses
+    neither lists the run nor reads its files or archive."""
+    await _set_up(client)
+    job, _trials = await _two_model_job(session)
+    launched = await _launch(client, job_ids=[job.job_id])
+    assert launched.status_code == 201, launched.text
+    analysis_id = launched.json()["analysis_id"]
+    await run_files.write(f"plugin-runs/{analysis_id}/result.json", b"{}")
+    await _make_private(session, job.job_id)
+    base = f"/settings/plugins/runs/{analysis_id}"
+
+    report = await client.get(f"/analyses/{analysis_id}", headers=as_user(ADMIN))
+    listed = await client.get(
+        "/settings/plugins/run-analysis/runs", headers=as_user(ADMIN)
+    )
+    files = await client.get(f"{base}/files", headers=as_user(ADMIN))
+    one = await client.get(f"{base}/files/result.json", headers=as_user(ADMIN))
+    archive = await client.get(f"{base}/archive", headers=as_user(ADMIN))
+
+    assert report.status_code == 404, report.text
+    assert analysis_id not in [run["analysis_id"] for run in listed.json()]
+    assert (files.status_code, one.status_code, archive.status_code) == (404, 404, 404)
+
+
 def test_the_zip_streams_a_large_file_in_pieces(tmp_path) -> None:
     """Principal (2026-09-30): no part of the app holds a file whole; a 3 MiB trace
     leaves in pieces of at most about the 1 MiB read, and still unzips intact."""
