@@ -55,7 +55,11 @@ from ge_api.db.tables import (
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
-from ge_api.services.benchmark_access import launch_access, may_read_shared_group
+from ge_api.services.benchmark_access import (
+    launch_access,
+    may_read_shared_group,
+    slot_version_readable,
+)
 from ge_api.services.campaign_cells import LIVE_STATUSES
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -1426,6 +1430,9 @@ async def list_run_group_attempt_execution_history(
             # The retry's own rules, so lineage names a reason only for slots it reruns.
             _cancel_stopped_clause(group).label("cancel_stopped"),
             _regrade_holds_slot().label("held"),
+            slot_version_readable(
+                principal, JobSubmission.task_id, RunGroupAttemptExecution.task_id
+            ).label("version_readable"),
         )
         .join(
             RunGroupAttemptSlot,
@@ -1477,7 +1484,7 @@ async def list_run_group_attempt_execution_history(
                 sample_ordinal=sample_ordinal,
                 attempt_number=execution.attempt_number,
                 job_id=execution.job_id,
-                job_task_id=source.task_id,
+                job_task_id=source.task_id if version_readable else None,
                 predecessor_job_id=execution.predecessor_job_id,
                 status=source.status,
                 reason_code=execution.reason_code,
@@ -1522,6 +1529,7 @@ async def list_run_group_attempt_execution_history(
                 current_job_id,
                 cancel_stopped,
                 held,
+                version_readable,
             ) in zip(first_rows, page_rows, strict=True)
         ),
         total,

@@ -83,8 +83,8 @@ const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
-/** A job's page under the task it ran (the slot's where none is sent); a job whose
- * version was deleted names no task, so the Runs list finds it by id. */
+/** A job's page under the task it ran (the slot's where none is sent); a job naming no
+ * task (deleted, or hidden from this reader) is found by id on the Runs list. */
 function jobHref(jobId: string, jobTaskId: string | null | undefined, slotTaskId: string): string {
   return jobTaskId === null
     ? `/runs?q=${encodeURIComponent(jobId)}`

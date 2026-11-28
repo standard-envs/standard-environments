@@ -225,20 +225,38 @@ def same_task_step(
     )
 
 
+def slot_version_readable(
+    principal: Principal | None,
+    job_task_id: Any,
+    slot_task_id: Any,
+    *,
+    benchmark_id: Any | None = None,
+) -> sa.ColumnElement[bool]:
+    """Whether the version a slot's job ran is the slot's own or one *principal* can
+    view; *benchmark_id* is a stored row's benchmark audience."""
+    viewable = (
+        sa.select(1)
+        .where(
+            Task.task_id == job_task_id,
+            visible_to(principal, benchmark_id=benchmark_id),
+        )
+        .correlate_except(Task)
+        .exists()
+    )
+    return sa.or_(job_task_id.is_not_distinct_from(slot_task_id), viewable)
+
+
 def _in_shared_run(
-    principal: Principal, shared: Any, job_id: Any
+    principal: Principal | None, shared: Any, job_id: Any
 ) -> sa.ColumnElement[bool]:
     """Whether a run in `shared` launched this job or holds it as a replacement; on
     a version other than its slot's, the principal must also see that version."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
     ran = aliased(JobSubmission)
     readable = sa.select(shared.c.group_id)
-    readable_version = (
-        sa.select(1)
-        .where(Task.task_id == ran.task_id, visible_to(principal))
-        .correlate(ran)
-        .exists()
-    )
+    # Review finding (no benchmark context here) shown invalid: `shared_job`'s walk
+    # passes it in `readable_task`, and every regrade onto another version names the
+    # job or trial it came from, so the walk reaches that slot's own run.
     return sa.or_(
         sa.select(1)
         .where(member.job_id == job_id, member.group_id.in_(readable))
@@ -250,9 +268,7 @@ def _in_shared_run(
         .where(
             execution.job_id == job_id,
             execution.group_id.in_(readable),
-            sa.or_(
-                ran.task_id.is_not_distinct_from(execution.task_id), readable_version
-            ),
+            slot_version_readable(principal, ran.task_id, execution.task_id),
         )
         .correlate_except(execution, ran)
         .exists(),

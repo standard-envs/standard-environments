@@ -325,13 +325,14 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
             "trial_data_visible": False,
             "root_error": None,
             "root_error_trial_id": None,
-            # Review finding (withheld children keep task and job ids) shown
-            # invalid: the ids name what the group ran, not its trials' scores;
-            # Analyze groups rows by child task ids, `campaigns.py` reads a child's
-            # `job_id`, and `get_job` checks the reader's own access (`_readable_job`).
+            # Review finding (withheld children keep task and job ids) shown invalid:
+            # they name what the group ran, not scores (Analyze groups by task id,
+            # `campaigns.py` reads `job_id`, `get_job` checks access, `_readable_job`);
+            # `current_job_task_id` goes: it may name a version the reader cannot view.
             "children": [
                 child.model_copy(
                     update={
+                        "current_job_task_id": None,
                         "status": None,
                         "stage": None,
                         "phase": None,

@@ -86,6 +86,7 @@ from ge_api.schemas import (
 from ge_api.services.benchmark_access import (
     benchmark_evaluation_access,
     shared_group,
+    slot_version_readable,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -112,6 +113,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
+    _group_list_audience,
     _hidden_job_group_ids,
     _hidden_shared_group_ids,
     _hidden_trial_ids,
@@ -2296,6 +2298,31 @@ async def _calculated_reads(
         session,
         {row.group_id: (row.region, row.machine_type) for row in quota_paced_rows},
     )
+    # A job on another version than its slot's names it only to a reader who can view
+    # it; a stored row's reader is its group's list audience, one branch per audience.
+    audiences: dict[UUID | None, tuple[Principal | None, list[UUID]]] = {}
+    if principal is None:
+        for group in groups:
+            audience, benchmark_id = _group_list_audience(group)
+            audiences.setdefault(benchmark_id, (audience, []))[1].append(group.group_id)
+    version_readable = (
+        slot_version_readable(principal, JobSubmission.task_id, current_jobs.c.task_id)
+        if principal is not None
+        else sa.or_(
+            *(
+                sa.and_(
+                    current_jobs.c.group_id.in_(ids),
+                    slot_version_readable(
+                        audience,
+                        JobSubmission.task_id,
+                        current_jobs.c.task_id,
+                        benchmark_id=benchmark_id,
+                    ),
+                )
+                for benchmark_id, (audience, ids) in audiences.items()
+            )
+        )
+    )
     children = await session.execute(
         sa.select(
             current_jobs.c.group_id,
@@ -2306,7 +2333,9 @@ async def _calculated_reads(
             DraftRevision.sequence,
             representative_jobs.c.job_id.label("representative_job_id"),
             current_jobs.c.job_id.label("current_job_id"),
-            JobSubmission.task_id.label("current_job_task_id"),
+            sa.case((version_readable, JobSubmission.task_id)).label(
+                "current_job_task_id"
+            ),
             JobSubmission.status,
             JobSubmission.terminal_status,
             JobSubmission.last_error,

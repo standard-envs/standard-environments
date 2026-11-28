@@ -3749,6 +3749,18 @@ slot's Regrade), and deleting that version clears it on the job; lineage then re
 execution with no `job_task_id`. The runs table opens a job that names no task from the Runs
 list, found by job id, because a task page refuses another task's job.
 
+A job on a task other than its slot's names it only to a reader who can view that version, on
+Docker, GKE and GCP Batch alike (`benchmark_access.slot_version_readable`, the rule
+`shared_job` walks with, 2026-11-28). The group's REST detail checks the reader for a child's
+`current_job_task_id`, and the execution lineage for its `job_task_id`. A stored row is read
+with no principal, so it checks the group's list audience (`_group_list_audience`): an
+operator for a dataset group, the benchmark's own audience for a custom one. An owner-only
+row is checked the same way, so its submitter can get no id there for a version of theirs the
+benchmark cannot show. A withheld row drops `current_job_task_id` and keeps
+`current_job_id`. Each check is a column of the statement that already reads the jobs, one
+branch per benchmark for a stored batch, so the statement count does not change
+(`test_run_group_summaries.py`).
+
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience
 context. Owner-only groups need no check because only their submitter reads them. Dataset

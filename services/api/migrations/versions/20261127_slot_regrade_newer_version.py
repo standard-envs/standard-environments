@@ -17,7 +17,7 @@ _TABLE = "run_group_attempt_executions"
 _PINNED = "fk_run_group_attempt_executions_job_id_task_id"
 _JOB = "fk_run_group_attempt_executions_job_id"
 #: The `job_submissions` columns the group summary ask watched before this revision,
-#: copied from `fcc1fa9bc54b`, which a migration may not import.
+#: copied from `c17a6f4b92de`, which a migration may not import.
 _ASKED_BEFORE = (
     "status",
     "terminal_status",
@@ -34,6 +34,7 @@ _ASKED_BEFORE = (
     "purged_at",
     "output_dir",
     "retained_output_ref",
+    "submitted_by",
 )
 #: The registry's `job_submissions` columns from this revision on, read by its tests:
 #: a group row now lists the task its job ran, which deleting that version clears.

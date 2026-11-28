@@ -75,3 +75,10 @@
   status: pass
   method: "Round 3 (2026-11-27): read only the changed sentences, against _operator_retry_reason, RunGroupAttemptExecutionRead and run-groups-client.ts (lineage job_task_id), run_audience_keys and benchmark_access.shared_job (a cross-version slot job's keys), and the tests that cover them. The rest of both notes was not re-read."
   details: "run-submission.md: lineage names no retry reason for a slot a regrade holds and reads a deleted version's execution with no job_task_id. custom-benchmarks.md: a slot job on another task than its slot's gets no benchmark key from the slot, so the Runs list and sync ask shared_job per reader."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T09:08:15.536800Z"
+  kind: reread
+  status: pass
+  method: "Round 4 (2026-11-28): wrote the paragraph on which reader gets a cross-version job's task id from slot_version_readable (benchmark_access.py), the children query in _run_group_reads, list_run_group_attempt_execution_history, withhold_trial_derived_data and _group_list_audience, against the cases in test_run_group_summaries.py. The rest of the note was not re-read."
+  details: "A child's current_job_task_id and a lineage job_task_id are null for a reader who cannot view that version; a stored row checks its group's list audience; a withheld row drops the child's id and keeps current_job_id."
