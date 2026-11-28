@@ -691,7 +691,7 @@ it("resets the report file panel when the viewed Model row's evidence changes", 
     ],
   }));
   await act(/** Deliver the changed evidence page for this setup. */ async () => emitChange([RECIPIENT_DEFINITION]));
-  await waitFor(/** Wait for the new evidence to reach the table. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+  await waitFor(/** Wait for the refreshed page to show the sibling's new name. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
   await screen.findByRole("link", { name: "Open complete SE Analyze report" });
   expect(screen.getByRole("button", { name: /Report files/ })).toHaveAttribute("aria-expanded", "false");
 });
