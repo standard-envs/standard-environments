@@ -10,7 +10,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from harbor_dataset_test_support import insert_reviewed_binding_for
 from run_groups_api_support import USER
 from test_analyses_api import GZIP, _report
 from test_analysis_input_privacy import (
@@ -653,40 +652,111 @@ async def test_a_follow_up_hides_once_its_previous_report_reads_a_private_run(
     assert await _readers(client, follow_up_id) == {USER}
 
 
-async def test_deleting_a_round_report_closes_its_follow_up_to_its_launcher(
+async def test_deleting_predecessor_clears_follow_up_link_and_keeps_access_unchanged(
     client,
     session,
     users,
-    two_publications,  # noqa: F811 (the imported fixture)
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A follow-up of a public round report is open to all; once that report is deleted
-    and the link goes, only the follow-up's launcher and the admins read it."""
-    # The delete checks deferred constraints, which refuse an app no component binds.
-    for name, dataset_id in two_publications.items():
-        await insert_reviewed_binding_for(session, ADMIN, dataset_id, f"app-{name[0]}")
-    round_id, _job_id = await _round(session, two_publications["alpha"])
-    group_id, _group_job = await _shared_group(session)
-    source = await _publish(client, f"round={round_id}", USER, tmp_path)
-    follow_up = await _publish(client, f"group_id={group_id}", USER, tmp_path)
-    assert source.status_code == follow_up.status_code == 201, follow_up.text
-    source_id = UUID(source.json()["analysis_id"])
-    follow_up_id = follow_up.json()["analysis_id"]
-    previous = await session.get(Analysis, source_id)
-    assert previous is not None and previous.public_inputs
-    # A launch copies a round predecessor's `public_inputs` onto its follow-up.
+    """An admissible RUN_GROUP -> RUN_GROUP follow-up created through launch_plugin_run
+    is born public_inputs=False; deleting its predecessor clears the link, keeps the
+    report, and leaves launcher/admin 200 and another signed-in reader 404 unchanged."""
+    from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
+    from ge_api.db.tables import PluginSettings, UserCredential, UserPluginPick
+    from ge_api.services import plugin_runs
+    from ge_api.services.bundles import archive_dir
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.run_plugins import DEFAULT_ROLE
+
+    async def admit(session, **_):  # noqa: ANN001, ANN202
+        """Admit every model for the selected credential in this launch test."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+
+    first_group, _first_job = await _shared_group(session)
+    second_group, _second_job = await _shared_group(session)
+    source_dir = tmp_path / "source-report"
+    source_dir.mkdir()
+    (source_dir / "SUMMARY.md").write_text("# Summary\n")
+    (source_dir / "recommendations.json").write_text('{"suggestions": []}\n')
+    source = await client.post(
+        f"/analyses?group_id={first_group}&producer=run-analysis@0.19.0",
+        content=archive_dir(source_dir),
+        headers={**as_user(USER), **GZIP},
+    )
+    assert source.status_code == 201, source.text
+    source_id = source.json()["analysis_id"]
+
+    cred = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="agy-followup-test",
+        secret_ref=f"file:{uuid4().hex}",
+        fingerprint=f"fp-{uuid4().hex}",
+        hint="auth.json",
+    )
+    session.add(cred)
+    await session.flush()
+    session.add(
+        PluginSettings(
+            plugin="run-analysis",
+            launch=PluginLaunch.EVERYONE,
+            updated_by=ADMIN,
+        )
+    )
+    await session.flush()
+    session.add(
+        UserPluginPick(
+            user_id=USER,
+            plugin="run-analysis",
+            role=DEFAULT_ROLE,
+            agent="antigravity-cli",
+            model="gemini-4-argon",
+            credential_id=cred.credential_id,
+        )
+    )
+    await session.commit()
+
+    launched = await client.post(
+        "/analyses/launch",
+        json={"group_id": str(second_group), "previous_analysis_id": source_id},
+        headers=as_user(USER),
+    )
+    assert launched.status_code == 201, launched.text
+    follow_up_id = launched.json()["analysis_id"]
+
+    # Finish the follow-up so deleting its predecessor is allowed.
+    source_row = await session.get(Analysis, UUID(source_id))
+    assert source_row is not None
     await session.execute(
         sa.update(Analysis)
         .where(Analysis.analysis_id == UUID(follow_up_id))
-        .values(previous_analysis_id=source_id, public_inputs=previous.public_inputs)
+        .values(
+            status=AnalysisStatus.READY,
+            manifest_digest=source_row.manifest_digest,
+            file_count=1,
+            unpacked_bytes=16,
+        )
     )
     await session.commit()
-    assert await _readers(client, follow_up_id) == set(EVERYONE)
+
+    before_row = await session.get(Analysis, UUID(follow_up_id), populate_existing=True)
+    assert before_row is not None
+    assert before_row.previous_analysis_id == UUID(source_id)
+    assert before_row.public_inputs is False
+
+    for actor, expected in ((USER, 200), (ADMIN, 200), (STRANGER, 404)):
+        read = await client.get(f"/analyses/{follow_up_id}", headers=as_user(actor))
+        assert read.status_code == expected, (actor, read.status_code, read.text)
 
     preview = await client.post(
         f"/analyses/{source_id}/delete/preview", headers=as_user(USER)
     )
     assert preview.status_code == 200, preview.text
+    assert preview.json()["cleared_followups"] == 1
     deleted = await client.post(
         f"/analyses/{source_id}/delete",
         json={"preview_token": preview.json()["preview_token"]},
@@ -694,7 +764,15 @@ async def test_deleting_a_round_report_closes_its_follow_up_to_its_launcher(
     )
     assert deleted.status_code == 200, deleted.text
 
-    assert await _readers(client, follow_up_id) == {USER, ADMIN}
+    after_row = await session.get(Analysis, UUID(follow_up_id), populate_existing=True)
+    assert after_row is not None
+    assert after_row.status == AnalysisStatus.READY
+    assert after_row.previous_analysis_id is None
+    assert after_row.public_inputs is False
+
+    for actor, expected in ((USER, 200), (ADMIN, 200), (STRANGER, 404)):
+        read = await client.get(f"/analyses/{follow_up_id}", headers=as_user(actor))
+        assert read.status_code == expected, (actor, read.status_code, read.text)
 
 
 async def _recorded(session, analysis_id: UUID) -> set[UUID]:

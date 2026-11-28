@@ -266,6 +266,9 @@ async def delete_analysis(
         for row in plan.ordered
         if row.round_id is not None and row.status == AnalysisStatus.READY
     }
+    # Review (PR 2950, 2026-11-28), not valid: 0 follow-ups / 0 cross-benchmark in
+    # prod, UI launches within one benchmark, and every launch follow-up is born
+    # public_inputs=False so deleting its predecessor removes no reader.
     benchmark_owners = await benchmark_analysis_owners(session, deleted)
     try:
         # The predecessor key is deferred; checked here, a violation is refused before
@@ -273,8 +276,8 @@ async def delete_analysis(
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
         # Predecessor deletion clears links across authors, as confirmation discloses;
         # finished follow-ups retain their owner and report.
-        # With the link gone nothing checks the copied recommendations against their
-        # source, so each follow-up closes to its launcher and the admins.
+        # Launch already writes False on every follow-up; written again so a row of
+        # another shape fails closed.
         await session.execute(
             sa.update(Analysis)
             .where(Analysis.previous_analysis_id.in_(deleted))
