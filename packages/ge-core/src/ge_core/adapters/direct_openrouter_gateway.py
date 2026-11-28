@@ -153,15 +153,14 @@ class _Tolerant(BaseModel):
 _Text = Annotated[str, Field(min_length=1, max_length=4096)]
 _OptionalText = Annotated[str, Field(max_length=4096)]
 _ShortText = Annotated[str, Field(min_length=1, max_length=300)]
-_Items16 = Annotated[list[_Text], Field(max_length=16)]
 
 
 class _Architecture(_Tolerant):
     modality: _Text
     tokenizer: _Text
     instruct_type: _Text | None
-    input_modalities: _Items16
-    output_modalities: _Items16
+    input_modalities: list[_Text]
+    output_modalities: list[_Text]
 
 
 class _Pricing(_Tolerant):
@@ -190,7 +189,7 @@ class _RequestLimits(_Tolerant):
 class _Reasoning(_Tolerant):
     """The provider's advertised per-model reasoning effort choices."""
 
-    supported_efforts: _Items16 = []
+    supported_efforts: list[_Text] = []
     default_effort: _Text | None = None
 
 

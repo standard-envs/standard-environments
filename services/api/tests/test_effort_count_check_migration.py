@@ -79,7 +79,6 @@ def test_the_effort_count_check_is_dropped_and_kept_unvalidated_on_rollback(
 
             command.downgrade(config, PARENT)
 
-            assert _validated(engine) is False
             with engine.begin() as connection:
                 kept = connection.scalar(
                     sa.select(EndpointModel.reasoning_efforts).where(
@@ -87,6 +86,7 @@ def test_the_effort_count_check_is_dropped_and_kept_unvalidated_on_rollback(
                     )
                 )
             assert kept == LEVELS
+            assert _validated(engine) is False
             with (
                 pytest.raises(sa.exc.IntegrityError, match=CHECK_NAME),
                 engine.begin() as connection,

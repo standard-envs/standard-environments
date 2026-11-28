@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -232,6 +233,27 @@ async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
     assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
     assert result.exit_status is None
     assert await pid_dead(int(pidfile.read_text()))
+
+
+async def test_a_chatty_run_past_the_timeout_is_killed_and_reaped(tmp_path) -> None:
+    """A CLI still writing at the timeout is killed with its child and reaped promptly,
+    not left to the 5 s pipe drain and wait bounds."""
+    pidfile = tmp_path / "cli.pid"
+    childfile = tmp_path / "child.pid"
+    script = (
+        f"echo $$ > {pidfile}; sleep 30 & echo $! > {childfile}; "
+        "while :; do head -c 20000000 /dev/zero; done"
+    )
+    started = time.monotonic()
+
+    with pytest.raises(TimeoutError):
+        await cli_listing._run(
+            ["/bin/sh", "-c", script], env={}, cwd=tmp_path, timeout=0.5
+        )
+
+    assert time.monotonic() - started < 4
+    assert await pid_dead(int(pidfile.read_text()))
+    assert await pid_dead(int(childfile.read_text()))
 
 
 async def test_a_listing_past_the_old_byte_cap_and_model_ceiling_lists_whole(

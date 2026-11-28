@@ -410,6 +410,22 @@ async def test_a_catalog_past_the_old_8192_ceiling_lists_whole() -> None:
     assert len(catalog.models) == 8193
 
 
+async def test_a_model_stating_seventeen_efforts_and_modalities_lists() -> None:
+    """No undated cap (Code rule 12): 17 efforts and 17 output modalities, one past
+    the old sixteen, still list."""
+    row = _minimal_row("vendor/wide-model")
+    row["architecture"]["output_modalities"] = ["text"] + [f"m{n}" for n in range(16)]
+    row["supported_parameters"] = ["reasoning_effort"]
+    row["reasoning"] = {"supported_efforts": [f"level-{n}" for n in range(17)]}
+
+    catalog = await _list_models(json.dumps({"data": [row]}).encode())
+
+    assert catalog.freshness is _gateway_module().CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "vendor/wide-model"
+    ]
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
