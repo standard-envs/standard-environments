@@ -953,6 +953,9 @@ def _benchmark_analyses_filter(
         ),
         sa.and_(
             Analysis.target_kind == AnalysisTarget.JOBS,
+            # Review (PR 2954), not valid: Codex asked to bound scans when one
+            # contributor's report spans a published dataset and a private custom
+            # benchmark. 0/290 prod analyses (0/42 jobs) do, so no cap goes here.
             sa.exists().where(
                 AnalysisJob.analysis_id == Analysis.analysis_id,
                 AnalysisJob.job_id.in_(sa.select(credited.c.job_id)),

@@ -653,6 +653,8 @@ function conversationRow(row: PluginConversation): KeptRow {
   };
 }
 
+// Review (PR 2961), not valid: this is a page size, not a cap — every older run or
+// conversation is reached via Load more, and 50 matches the server default.
 const PLUGIN_RUNS_PAGE = 50;
 
 /** A plugin's recent work, each row opening to the files it kept, downloadable one by

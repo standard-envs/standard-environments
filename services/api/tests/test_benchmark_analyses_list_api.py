@@ -145,6 +145,7 @@ async def _analysis(
     target_kind: AnalysisTarget,
     submitted_by: str,
     created_at: datetime,
+    analysis_id: UUID | None = None,
     group_id: UUID | None = None,
     round_id: UUID | None = None,
     round_revision: int | None = None,
@@ -156,6 +157,7 @@ async def _analysis(
 ) -> Analysis:
     """Insert a stored READY analysis row directly with explicit timestamp."""
     row = Analysis(
+        analysis_id=analysis_id or uuid4(),
         target_kind=target_kind,
         round_id=round_id,
         round_revision=round_revision,
@@ -700,3 +702,207 @@ async def test_analysis_create_and_delete_notify_benchmark_analyses_subject(
                 writer, group_row, owner, group_preview.preview_token, None
             )
             assert subject in await _sent(writer, heard)
+
+
+async def test_cursor_paging_breaks_tied_timestamps_by_analysis_id(
+    client, session, users
+) -> None:
+    """Reports sharing one created_at on both sides of a cursor page in strict
+    descending (created_at, analysis_id) order with no gaps or duplicates."""
+    benchmark = await _custom_benchmark(session, OWNER)
+    group = await _run_group(session, OWNER, custom_benchmark_id=benchmark.benchmark_id)
+    tied = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+    ids = sorted([uuid4(), uuid4(), uuid4()])
+    for analysis_id in ids:
+        await _analysis(
+            session,
+            analysis_id=analysis_id,
+            target_kind=AnalysisTarget.RUN_GROUP,
+            submitted_by=OWNER,
+            group_id=group.group_id,
+            created_at=tied,
+        )
+    await session.commit()
+
+    page1 = await client.get(
+        f"/analyses?custom_benchmark_id={benchmark.benchmark_id}&limit=2",
+        headers=as_user(OWNER),
+    )
+    assert page1.status_code == 200, page1.text
+    rows1 = page1.json()
+    assert [row["analysis_id"] for row in rows1] == [str(ids[2]), str(ids[1])]
+
+    cursor = f"{rows1[-1]['created_at']}|{rows1[-1]['analysis_id']}"
+    page2 = await client.get(
+        f"/analyses?custom_benchmark_id={benchmark.benchmark_id}&limit=2&cursor={cursor}",
+        headers=as_user(OWNER),
+    )
+    assert page2.status_code == 200, page2.text
+    rows2 = page2.json()
+    assert [row["analysis_id"] for row in rows2] == [str(ids[0])]
+    assert [row["analysis_id"] for row in rows1 + rows2] == [
+        str(ids[2]),
+        str(ids[1]),
+        str(ids[0]),
+    ]
+
+
+async def test_launch_finish_and_round_report_notify_benchmark_analyses(
+    isolated_engine, tmp_path, monkeypatch
+) -> None:
+    """Launching a plugin run, filing its finished report, and storing a round report
+    each emit `benchmark_analyses:<owner_id>` on PG live_changes."""
+    import io
+    import tarfile
+    from types import SimpleNamespace
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_dataset_reads_api import _bind_app_component, _member, _publication
+    from test_live_changes import _heard, _sent
+
+    from ge_api.analysis_targets import PluginLaunch
+    from ge_api.db.tables import PluginSettings, UserCredential
+    from ge_api.services import plugin_runs
+    from ge_api.services.analyses import store_analysis, target_spec
+    from ge_api.services.plugin_results import file_plugin_result
+    from ge_api.settings import ApiSettings
+    from ge_api.testing import seed_dev_users
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.plugin_exec import PluginResult
+    from ge_core.ports.identity import Principal, Role
+
+    async def admit(session, **_):  # noqa: ANN001, ANN202
+        """Admit every model for the selected credential in this listener test."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    storage = LocalFileStorage(tmp_path / "cas")
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    api_settings = ApiSettings()
+    services = SimpleNamespace(
+        storage=storage,
+        secrets=None,
+        settings=SimpleNamespace(secrets=SimpleNamespace(live_probe=False)),
+    )
+
+    async def _body():
+        """Async chunk iterator of a minimal valid `.tar.gz` report archive."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            payload = b"# Summary\n\nAll clear.\n"
+            info = tarfile.TarInfo("SUMMARY.md")
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+        yield buf.getvalue()
+
+    async with factory() as writer:
+        await seed_dev_users(writer)
+        benchmark = await _custom_benchmark(writer, OWNER, share_with=SHARE_READER)
+        group = await _run_group(
+            writer, OWNER, custom_benchmark_id=benchmark.benchmark_id
+        )
+        cred = UserCredential(
+            user_id=ADMIN,
+            provider=CredentialProvider.ANTIGRAVITY,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            label="agy-test",
+            secret_ref=f"file:{uuid4().hex}",
+            fingerprint=f"fp-{uuid4().hex}",
+            hint="auth.json",
+        )
+        writer.add(cred)
+        await writer.flush()
+        writer.add(
+            PluginSettings(
+                plugin="run-analysis",
+                launch=PluginLaunch.ADMINS,
+                agent="antigravity-cli",
+                model="gemini-4-argon",
+                credential_id=cred.credential_id,
+                updated_by=ADMIN,
+            )
+        )
+        dataset_id = await _publication(
+            writer,
+            name="test-org/listener-ds",
+            org="test-org",
+            version="1.0",
+            seed="a",
+            task_count=1,
+        )
+        await _member(writer, dataset_id, ordinal=0, seed="a")
+        await _bind_app_component(writer, dataset_id)
+        completed_round = CompletedRound(
+            dataset_id=dataset_id,
+            config_digest="sha256:" + "2" * 64,
+            round_pool="attested",
+            round_number=1,
+            member_trial_ids=[uuid4()],
+            membership_digest=DIGEST,
+            revision=1,
+            completed_at=datetime(2026, 11, 24, 12, 0, tzinfo=UTC),
+        )
+        writer.add(completed_round)
+        await writer.commit()
+
+        bm_subject = f"benchmark_analyses:{benchmark.benchmark_id}"
+        ds_subject = f"benchmark_analyses:{dataset_id}"
+        async with _heard(isolated_engine) as heard:
+            # 1. Launching a plugin run emits benchmark_analyses:<benchmark_id>.
+            launched = await plugin_runs.launch_plugin_run(
+                writer,
+                services,  # type: ignore[arg-type]
+                api_settings,
+                target_spec(round_id=None, group_id=group.group_id, job_ids=[]),
+                admin,
+                "run-analysis",
+                catalogs=None,
+            )
+            assert bm_subject in await _sent(writer, heard)
+
+            # 2. Filing the finished result emits benchmark_analyses:<benchmark_id>.
+            summary_bytes = b"# Summary\n\nFinished.\n"
+            summary_obj = await storage.put_bytes(
+                summary_bytes, content_type="text/markdown"
+            )
+            layer_bytes = encode_layer_manifest(
+                [
+                    LayerEntry(
+                        path="SUMMARY.md",
+                        size=len(summary_bytes),
+                        digest=summary_obj.digest,
+                    )
+                ]
+            )
+            layer_obj = await storage.put_bytes(layer_bytes, content_type=CONTENT_TYPE)
+            filed = await file_plugin_result(
+                writer,
+                storage,
+                launched.analysis_id,
+                state=ExecutionState.SUCCEEDED,
+                message=None,
+                result=PluginResult(exit_code=0, report=layer_obj.digest),
+            )
+            assert filed is not None and filed.status == "ready"
+            assert bm_subject in await _sent(writer, heard)
+
+            # 3. Storing a round report emits benchmark_analyses:<dataset_id>.
+            await store_analysis(
+                writer,
+                storage,
+                target_spec(
+                    round_id=completed_round.round_id, group_id=None, job_ids=[]
+                ),
+                _body(),
+                principal=admin,
+                producer="test@1.0",
+                model=None,
+                revision=None,
+                key_prefix="ge_",
+            )
+            assert ds_subject in await _sent(writer, heard)
