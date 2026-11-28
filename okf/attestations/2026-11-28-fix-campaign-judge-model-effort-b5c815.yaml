@@ -1,0 +1,26 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaign-judge-model-effort"
+  at: "2026-11-28T18:29:58.993212Z"
+  kind: reread
+  status: pass
+  method: "Re-read _judge_model, _judge_key, same_judge and same_judge_selectors in services/api/src/ge_api/services/evaluation_config.py and the judge tests in test_evaluation_config.py; the edited sentences were written from them."
+  details: "Campaigns compare a judge by model and level only; the model reads as <provider>/<slug> under the provider row's Harbor prefix; unresolved selectors keep their backend."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-campaign-judge-model-effort"
+  at: "2026-11-28T18:29:58.993212Z"
+  kind: reread
+  status: pass
+  method: "Re-read _judge_model, _judge_key, same_judge and same_judge_selectors in services/api/src/ge_api/services/evaluation_config.py and the judge tests in test_evaluation_config.py; the edited sentences were written from them."
+  details: "Campaigns compare a judge by model and level only; the model reads as <provider>/<slug> under the provider row's Harbor prefix; unresolved selectors keep their backend."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-campaign-judge-model-effort"
+  at: "2026-11-28T18:30:54.216559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md links it. Searched the body for same_judge, _judge_key and 'backend, model'; it covers rubric grading and judge batching, not how campaigns compare judges. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-campaign-judge-model-effort"
+  at: "2026-11-28T18:30:55.634201Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/campaigns.json changed. Searched the body for campaigns.json and judge; it covers how guides are authored and seeded, and this diff edits one sentence of guide text with no change to seeding or anchors. Not re-read."
