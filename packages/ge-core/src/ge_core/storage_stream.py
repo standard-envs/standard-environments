@@ -8,13 +8,13 @@ import base64
 import contextvars
 import hashlib
 import io
-from collections.abc import AsyncGenerator, Callable, Coroutine
+from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from functools import partial
 from typing import IO, TYPE_CHECKING, Any
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.thread_work import joined, shielded_thread
 
 if TYPE_CHECKING:
     from ge_core.layer_manifest import LayerEntry
@@ -232,26 +232,14 @@ async def run_blocking[R](
     )
 
 
-async def _to_completion[T](call: Coroutine[Any, Any, T]) -> T:
-    """Await an off-loop call and, when cancelled, wait for it to finish first."""
-    task = asyncio.create_task(call)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():  # Each further cancel waits again, never returns early.
-            with suppress(BaseException):
-                await asyncio.shield(task)
-        raise
-
-
 async def run_blocking_to_completion[T](operation: Callable[[], T]) -> T:
     """Run one blocking call off-loop and wait for it when cancelled."""
-    return await _to_completion(asyncio.to_thread(operation))
+    return await shielded_thread(operation)
 
 
 async def run_pooled_to_completion[T](operation: Callable[[], T]) -> T:
     """`run_blocking_to_completion` on the storage pool, for reads from a store."""
-    return await _to_completion(run_blocking(operation))
+    return await joined(asyncio.create_task(run_blocking(operation)))
 
 
 async def stored_chunks(

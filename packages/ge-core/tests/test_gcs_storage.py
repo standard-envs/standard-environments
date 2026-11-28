@@ -1824,27 +1824,78 @@ async def test_object_generations_refuses_an_unconfirmed_inventory(damage: str) 
     assert transport.batches == [keys[:100], keys[100:]]
 
 
+async def test_object_generations_retries_a_provider_error_like_all_exist() -> None:
+    """A 503 retries its batch, as the presence check does, and the lookup completes."""
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    transport = PresenceBatchTransport(
+        sizes=dict.fromkeys(keys, "8"),
+        generations=dict.fromkeys(keys, "42"),
+        statuses={keys[-1]: [503]},
+    )
+
+    found = await _presence_store(transport).object_generations(
+        dict.fromkeys(digests, 8)
+    )
+
+    assert found == dict.fromkeys(digests, 42)
+    assert transport.batches == [keys[:100], keys[100:], keys[100:]]
+
+
+async def test_repeated_cancel_waits_for_the_generation_lookup_in_flight() -> None:
+    """No cancel returns while a metadata request is still running."""
+    adapter = _presence_store(PresenceBatchTransport())
+    running, release = threading.Event(), threading.Event()
+    finished: list[bool] = []
+
+    def batch(*_args: object, **_kwargs: object) -> dict[str, int]:
+        """Hold the metadata request until the test lets it end."""
+        running.set()
+        assert release.wait(timeout=10)
+        finished.append(True)
+        return {}
+
+    with patch.object(adapter, "_object_metadata_batch", side_effect=batch):
+        task = asyncio.create_task(adapter.object_generations({digest_of(b"a"): 1}))
+        try:
+            assert await asyncio.to_thread(running.wait, 5)
+            for _ in range(2):
+                task.cancel()
+                done, _pending = await asyncio.wait({task}, timeout=0.2)
+                assert not done, "returned while the metadata request was running"
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert finished == [True]
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 @pytest.mark.parametrize(
-    ("status", "error"),
+    ("status", "error", "attempts"),
     [
-        (HTTPStatus.FORBIDDEN, Forbidden),
-        (HTTPStatus.SERVICE_UNAVAILABLE, ServiceUnavailable),
+        (HTTPStatus.FORBIDDEN, Forbidden, 1),
+        (HTTPStatus.SERVICE_UNAVAILABLE, ServiceUnavailable, 4),
     ],
 )
 async def test_object_generations_propagates_a_failed_batch_with_an_absence(
-    status, error
+    status, error, attempts
 ) -> None:
-    """A missing object cannot mask a separate provider failure."""
+    """A missing object cannot mask a provider failure that outlasts its retries."""
     digests = _presence_digests()[:2]
     missing, failed = map(key_for, digests)
     transport = PresenceBatchTransport(
         sizes={},
         generations={},
-        statuses={missing: [HTTPStatus.NOT_FOUND], failed: [status]},
+        statuses={
+            missing: [HTTPStatus.NOT_FOUND] * attempts,
+            failed: [status] * attempts,
+        },
     )
     with pytest.raises(error):
         await _presence_store(transport).object_generations(dict.fromkeys(digests, 8))
-    assert transport.batches == [[missing, failed]]
+    assert transport.batches == [[missing, failed]] * attempts
 
 
 def test_generation_reader_verifies_a_good_object_pinned_on_every_range() -> None:

@@ -16,7 +16,6 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
-from contextlib import suppress
 from datetime import timedelta
 from itertools import batched
 from pathlib import Path
@@ -73,6 +72,7 @@ from ge_core.storage_stream import (
     run_blocking,
     validate_upload_chunk,
 )
+from ge_core.thread_work import joined
 
 _logger = logging.getLogger(__name__)
 #: What one staging delete did; only a refusal is worth a warning.
@@ -396,13 +396,8 @@ class GcsStorage:
         raise AssertionError("unreachable retry state")
 
     async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
-        task = asyncio.create_task(operation)
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            with suppress(BaseException):
-                await task
-            raise
+        """Await *operation*; a cancel, however often repeated, waits for its end."""
+        return await joined(asyncio.create_task(operation))
 
     def _discard_upload(self, digest: str, task: asyncio.Task[bool]) -> None:
         if self._uploads.get(digest) is task:
@@ -1242,15 +1237,14 @@ class GcsStorage:
         """Check live metadata once per exact-key batch without downloading objects."""
         generations: dict[str, int] = {}
         for group in batched(expected_sizes, _GCS_BATCH_SIZE):
-            async with self._operations:
-                result = await self._finish_on_cancel(
-                    run_blocking(
-                        self._object_metadata_batch,
-                        group,
-                        expected_sizes,
-                        include_generation=True,
-                    )
+            result = await self._finish_on_cancel(
+                self._call(
+                    self._object_metadata_batch,
+                    group,
+                    expected_sizes,
+                    include_generation=True,
                 )
+            )
             if result is None:
                 return None
             generations.update(result)
