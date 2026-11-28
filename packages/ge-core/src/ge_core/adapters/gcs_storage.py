@@ -1181,11 +1181,14 @@ class GcsStorage:
             raise OSError("incomplete or invalid GCS presence batch response") from exc
         if len(responses) != len(keys):
             raise OSError("incomplete GCS presence batch response")
-        if any(response.status_code == 404 for response in responses):
+        missing = any(response.status_code == 404 for response in responses)
+        if missing and not include_generation:
             return None
-        sizes_match = True
+        inventory_matches = not missing
         generations: dict[str, int] = {}
         for digest, key, response in zip(digests, keys, responses, strict=True):
+            if response.status_code == 404:
+                continue
             if response.status_code != 200:
                 raise from_http_response(response)
             try:
@@ -1205,7 +1208,7 @@ class GcsStorage:
             except ValueError as exc:
                 raise OSError("invalid size in GCS presence batch response") from exc
             if stored_size != expected_sizes[digest]:
-                sizes_match = False
+                inventory_matches = False
             if include_generation:
                 generation = metadata.get("generation")
                 if (
@@ -1217,7 +1220,7 @@ class GcsStorage:
                 ):
                     raise OSError("missing or invalid generation in GCS metadata")
                 generations[digest] = int(generation)
-        return generations if sizes_match else None
+        return generations if inventory_matches else None
 
     async def all_exist(
         self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None

@@ -29,7 +29,7 @@ from gcs_test_support import (
     key_for,
     native_gcs_module,
 )
-from google.api_core.exceptions import Forbidden
+from google.api_core.exceptions import Forbidden, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import RefreshError
 from google.cloud.storage import Client
@@ -1800,6 +1800,29 @@ async def test_object_generations_checks_exact_live_metadata() -> None:
     generations[keys[-1]] = "0"
     with pytest.raises(OSError, match="generation"):
         await adapter.object_generations(sizes)
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (HTTPStatus.FORBIDDEN, Forbidden),
+        (HTTPStatus.SERVICE_UNAVAILABLE, ServiceUnavailable),
+    ],
+)
+async def test_object_generations_propagates_a_failed_batch_with_an_absence(
+    status, error
+) -> None:
+    """A missing object cannot mask a separate provider failure."""
+    digests = _presence_digests()[:2]
+    missing, failed = map(key_for, digests)
+    transport = PresenceBatchTransport(
+        sizes={},
+        generations={},
+        statuses={missing: [HTTPStatus.NOT_FOUND], failed: [status]},
+    )
+    with pytest.raises(error):
+        await _presence_store(transport).object_generations(dict.fromkeys(digests, 8))
+    assert transport.batches == [[missing, failed]]
 
 
 def test_generation_reader_refuses_precondition_failure_without_retry() -> None:

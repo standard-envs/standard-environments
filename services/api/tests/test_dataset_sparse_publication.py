@@ -22,7 +22,7 @@ from harbor_dataset_test_support import (
     write_private_app_fixture,
 )
 from harbor_dataset_test_support import publisher_factory as publisher_factory
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from test_dataset_predecessor import _new_run
 from test_harbor_dataset_publish_statements import _accepted_report
 
@@ -355,7 +355,7 @@ async def test_sparse_publication_reuses_only_proven_live_generations(
 
 
 async def test_concurrent_generation_proofs_insert_one_empty_object_row(
-    migrated_database: str, tmp_path: Path
+    isolated_engine: AsyncEngine, tmp_path: Path
 ) -> None:
     """Two cold checks can verify the same generation and commit one proof."""
     barrier = asyncio.Barrier(2)
@@ -374,27 +374,23 @@ async def test_concurrent_generation_proofs_insert_one_empty_object_row(
     stored = await first.put_bytes(b"")
     sizes = {stored.digest: 0}
     carried = frozenset(sizes)
-    engine = create_async_engine(migrated_database)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     proof = DatasetCasGenerationProof
-    try:
-        async with asyncio.timeout(10):
-            results = await asyncio.gather(
-                verify_carried_generations(first, sessions.begin, sizes, carried),
-                verify_carried_generations(second, sessions.begin, sizes, carried),
+    async with asyncio.timeout(10):
+        results = await asyncio.gather(
+            verify_carried_generations(first, sessions.begin, sizes, carried),
+            verify_carried_generations(second, sessions.begin, sizes, carried),
+        )
+    assert results == [True, True]
+    assert first.generation_reads == second.generation_reads == [(stored.digest, 0)]
+    async with sessions() as session:
+        counts = await session.execute(
+            sa.select(proof.generation, proof.size_bytes).where(
+                proof.namespace == first.generation_namespace,
+                proof.digest == stored.digest,
             )
-        assert results == [True, True]
-        assert first.generation_reads == second.generation_reads == [(stored.digest, 0)]
-        async with sessions() as session:
-            counts = await session.execute(
-                sa.select(proof.generation, proof.size_bytes).where(
-                    proof.namespace == first.generation_namespace,
-                    proof.digest == stored.digest,
-                )
-            )
-            assert counts.all() == [(1, 0)]
-    finally:
-        await engine.dispose()
+        )
+        assert counts.all() == [(1, 0)]
 
 
 @pytest.mark.parametrize("operation", ["publish", "replay", "license_update"])
