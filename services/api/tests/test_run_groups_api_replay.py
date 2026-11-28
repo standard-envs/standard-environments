@@ -2990,5 +2990,5 @@ async def test_run_group_list_batches_target_reads(
     assert len(target_reads) == 1, target_reads
     assert "run_group_targets.harness" in target_reads[0]
     assert "job_submissions.harbor_job_config" in target_reads[0]
-    assert len(statements) <= 10, statements
+    assert len(statements) == 10, statements
     assert not any("jobs.harbor_payload," in sql for sql in statements)

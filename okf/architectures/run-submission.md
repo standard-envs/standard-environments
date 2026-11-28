@@ -3717,8 +3717,11 @@ unpurged external replacement regrade with one query against the least-privilege
 context. Owner-only groups need no check because only their submitter reads them. Dataset
 groups use an identity-free operator context; public custom benchmarks use a contributor
 with no grants; private custom benchmarks use only that benchmark's read-share context.
-Each context still excludes owner-only trial evidence and private skill-job evidence. A
-private benchmark share reaches only its current members and shared run lineage. If any
+Each context still excludes owner-only trial evidence and private skill-job evidence. In the
+two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a source trial
+whose job was purged is unreadable and withholds its benchmark group's whole shared row, on
+every lane. The dataset operator context is an admin and skips that purge check. A private
+benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
 outcomes and counts, trial errors and ids, usage, costs, retained metrics, Harbor aggregates,

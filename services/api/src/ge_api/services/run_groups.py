@@ -2825,6 +2825,10 @@ async def _with_trial_access(
             )
         reads[index] = read.model_copy(update={"trial_data_visible": visible})
         if not visible:
+            # Review finding (withheld targets keep effort and judge) shown invalid: a
+            # target's `reasoning_effort` and `judge` are the group's launch request,
+            # set before any trial runs and computed from no trial, the same reason a
+            # withheld read keeps child task and job ids.
             reads[index] = withhold_trial_derived_data(reads[index])
     return reads
 

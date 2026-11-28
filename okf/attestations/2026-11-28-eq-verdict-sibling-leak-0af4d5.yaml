@@ -68,3 +68,59 @@
   status: pass
   method: "Read the stored run-group rows paragraph's last three sentences (Both reads calculate ...) against run_groups.read_run_group and read_run_groups (lines 1509-1565: _calculated_reads, then _evidence_readable_groups, then _with_trial_access) and test_a_hidden_regrade_beside_the_grant_lookup_never_reaches_the_reader in test_run_group_visibility.py; the rest of the note was not reread for this stamp."
   details: "Both group reads calculate values before the grant lookup, so a hidden regrade committed between them withholds the read; the note names the reverse race left out and why."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:26.273756Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the purge sentence for shared group rows. Searched each with rg -i for _unpurged, purged_at and trial_visible_to and found no match; the note bodies were not read."
+  details: "No change: none of these notes describes which audiences apply the purge check to a shared run group row."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:26.273756Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the purge sentence for shared group rows. Searched each with rg -i for _unpurged, purged_at and trial_visible_to and found no match; the note bodies were not read."
+  details: "No change: none of these notes describes which audiences apply the purge check to a shared run group row."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:26.273756Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the purge sentence for shared group rows. Searched each with rg -i for _unpurged, purged_at and trial_visible_to and found no match; the note bodies were not read."
+  details: "No change: none of these notes describes which audiences apply the purge check to a shared run group row."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:26.273756Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the purge sentence for shared group rows. Searched each with rg -i for _unpurged, purged_at and trial_visible_to and found no match; the note bodies were not read."
+  details: "No change: none of these notes describes which audiences apply the purge check to a shared run group row."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:27.637884Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the purge sentence for shared group rows. Searched it with rg -i for _unpurged, purged_at and trial_visible_to; the one match (line 1719) says a draft's runs leave a round through purged_at, which round membership decides with job_evidence_allowed(None), never NULL. The rest was not read."
+  details: "No change: round membership is not the shared group row the new sentence covers, and the is_not(True) fix leaves the None audience's answer unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:28.999177Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/runs.json changed one sentence of runs-section-0-trial-privacy. Searched it with rg -i for runs.json, trial-privacy and own access and found no match; its authoring rules and seed loader are untouched and the body was not reread."
+  details: "No change: the guide now says the group page and expansion use the reader's own access, not the submitter's."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:30.346478Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/visibility.py changed. Searched it with rg -i for job_evidence_allowed, trial_evidence_allowed, submitted_by, owner_only, private and deleted; its body covers the removed Skill2Env conversion and its private task rows, and no line describes the job-evidence predicate or a deleted submitter. The rest was not read."
+  details: "No change: trial_evidence_allowed now treats a private job whose submitter was deleted as foreign (is_not(True)), which this note does not describe."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T07:55:31.694821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because tests/test_run_groups_api_replay.py changed. Searched it with rg -i for run_groups_api_replay, statements, target_reads and run_group_targets; it cites that file only for its credential-retry tests. The rest was not read."
+  details: "No change: the edited assertion is the target-batching test's statement count (now == 10), not a credential-retry test."
