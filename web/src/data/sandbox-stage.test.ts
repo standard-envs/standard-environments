@@ -27,7 +27,6 @@ async function readStage(client: string, stage: unknown) {
     target_count: 1,
     n_attempts: 1,
     planned_trial_count: 1,
-    // Same note as `synced` in campaign-board.test.tsx: #2871's client needs this flag.
     trial_data_visible: true,
     submitted_by: "dev-contributor",
     created_at: "2026-10-01T12:00:00Z",

@@ -169,8 +169,6 @@ function community(groupIds: readonly string[]): Campaign {
 function synced(moved: Record<string, readonly string[]>): void {
   zero.groups = Object.entries(moved).map(([groupId, ids]) => ({
     groupId,
-    // Review finding shown invalid: this branch's API writes no `trial_data_visible` and its
-    // reader ignores it, but #2871's reader requires it and #2871 takes no further push.
     summary: { group_id: groupId, trial_data_visible: true, newer_version_task_ids: [...ids] },
   }));
 }
