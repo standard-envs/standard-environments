@@ -269,7 +269,7 @@ async def test_a_held_phase_boundary_is_due_at_its_preparation_deadline(
 
 
 async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
-    isolated_engine, tmp_path
+    isolated_engine, tmp_path, monkeypatch
 ):
     """A deadline that passes mid-look is stored as the due time and asks for a pass,
     whose look fails the run."""
@@ -297,18 +297,29 @@ async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
         """The worker's own wait for an absent runner pool, deadline included."""
         return service._wait_for_selected_runner_policy(job)
 
+    # On a held clock the look starts a second before the deadline and ends after it;
+    # the deadline is already past for the database, which times the wake.
+    expiry = datetime.now(UTC) - timedelta(minutes=1)
+    started = expiry - RUNNER_PREPARATION_DEADLINE
+    clock = [expiry - timedelta(seconds=1)]
+
+    class Clock(datetime):
+        """The worker's clock, moved only by this test."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """The instant the test holds."""
+            return clock[0]
+
     async def slow_status(_, handle, *, session=None):
         """The production placement look, answering after the deadline has passed."""
         current = await harness.runner.status(handle)
-        left = expiry - datetime.now(UTC)
-        await asyncio.sleep(max(left.total_seconds(), 0) + 0.05)
+        clock[0] = expiry + timedelta(seconds=1)
         return current
 
+    monkeypatch.setattr("ge_worker.service.datetime", Clock)
     service._prepare_runner_image = no_selected_pool
     service._runner_status = slow_status
-    # The look starts a second before the deadline and ends after it.
-    started = datetime.now(UTC) - RUNNER_PREPARATION_DEADLINE + timedelta(seconds=1)
-    expiry = started + RUNNER_PREPARATION_DEADLINE
     async with factory() as session:
         row = await persisted_job(session, job_id)
         row.external_ref = held.external_ref
@@ -321,7 +332,7 @@ async def test_a_look_that_straddles_its_preparation_deadline_still_fails_at_it(
     async with _passes() as asked:
         assert await service.poll_once(job_id, "owner", arm=True)
     assert asked == ["pass"]
-    assert datetime.now(UTC) > expiry
+    assert clock[0] > expiry
     async with factory() as reader:
         row = await persisted_job(reader, job_id)
         assert row.placement_held_at is not None
