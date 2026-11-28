@@ -945,25 +945,3 @@ async def test_a_jobs_new_submitter_asks(client, session, users) -> None:
     job.submitted_by = STRANGER
 
     assert await _asked(session, group_id) == 1
-
-
-async def test_pause_on_purged_dataset_group_stores_shared_projection(
-    client, session, users
-) -> None:
-    """Pausing a dataset group when its submitter's read is redacted stores the
-    ask worker's shared projection rather than flagging redacted fields visible."""
-    group_id, job_id = await _launched(client, session, "pause-redacted-shared")
-    job = await session.get(JobSubmission, job_id)
-    assert job is not None
-    job.purged_at = datetime.now(UTC)
-    await session.flush()
-
-    paused = await client.post(f"/run-groups/{group_id}/pause", headers=as_user(USER))
-    assert paused.status_code == 200, paused.text
-    assert paused.json()["trial_data_visible"] is False
-    assert paused.json()["progress"]["queued_count"] is None
-
-    row = await _row(session, group_id)
-    assert row.trial_data_visible is True
-    assert row.summary["progress"]["queued_count"] == 2
-    assert row.detail["children"][0]["status"] == "pending"

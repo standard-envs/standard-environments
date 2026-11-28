@@ -38,7 +38,6 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
 )
-from ge_api.services import owned_run_deletion
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
@@ -720,45 +719,6 @@ async def test_the_list_costs_a_quiet_campaign_group_its_selection_only(
     )
     assert quiet_with - quiet_without == QUIET_STATEMENTS
     assert with_list - without_list <= ADDED_STATEMENTS
-
-
-async def test_purging_failed_campaign_job_withholds_stored_list_keeps_retry(
-    client, session, users, fake_catalogs, tmp_path, monkeypatch
-) -> None:
-    """Purging a failed campaign job drops the stored `newer_version_task_ids` field
-    for the owner while `GET /run-groups/{id}/retry-state` keeps returning it."""
-    started, group_id, *_rest, pushed = await _failed_with_a_fix(
-        client, session, fake_catalogs, tmp_path
-    )
-    assert (await _summary(session, group_id))[FIELD] == [str(pushed)]
-    job_id = await session.scalar(
-        sa.select(RunGroupAttemptExecution.job_id).where(
-            RunGroupAttemptExecution.group_id == group_id
-        )
-    )
-    assert job_id is not None
-
-    async def no_outputs(*_args, **_kwargs) -> int:
-        """Keep external deletion hermetic while executing DB deletion."""
-        return 0
-
-    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", no_outputs)
-    monkeypatch.setattr(owned_run_deletion, "_purge_local", no_outputs)
-    preview = await owned_run_deletion.preview_owned_deletion(session, USER, [job_id])
-    deleted = await owned_run_deletion.delete_owned_runs(
-        session,
-        USER,
-        preview["preview_token"],
-        live_relay_store=no_outputs,
-        data_root=tmp_path,
-    )
-    assert deleted["deleted_job_ids"] == [job_id]
-    assert not deleted["failed_job_ids"]
-
-    summary = await _summary(session, group_id)
-    assert summary["trial_data_visible"] is False
-    assert FIELD not in summary
-    assert await _newer_ids(client, started["group_id"]) == [str(pushed)]
 
 
 #: The list's statements in one pass over a failed campaign group, measured 2026-11-14

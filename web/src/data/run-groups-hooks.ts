@@ -1,8 +1,7 @@
-import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { useIdentity } from "@/lib/identity";
-import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
@@ -14,7 +13,6 @@ import {
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
-  isStoredRowWithheld,
   sourceKey,
   storedNewerVersions,
   type BenchmarkSource,
@@ -23,34 +21,28 @@ import {
   type RunGroupPage,
 } from "./run-groups-client";
 
-/** One page of stored rows, with a REST page when Zero cannot serve it or a controller
- *  has a withheld row. REST reads again on the viewer's and active groups' events. */
+/** One page of a source's run groups: the replica's stored rows paged here once they arrive,
+ *  else REST re-read on the viewer's own changes and on each listed group still working. */
 export function useRunGroups(
   devUserId: string,
   source: BenchmarkSource,
   page: { readonly limit: number; readonly offset: number },
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
   const query = runGroupsQuery(devUserId, source, page);
-  const { capabilities } = useIdentity();
   const rows = useZeroRunGroupList(source, true);
   const stored = useStoredRunGroupPage(rows, page);
-  const needsControllerRead = stored?.items.some(
-    /** A controller can ask REST to resolve a withheld shared row for this reader. */
-    (group) => !group.trialDataVisible && (group.submittedBy === devUserId || capabilities.isAdmin),
-  );
-  const viaRest = rows !== ZERO_PENDING && (stored === undefined || needsControllerRead === true);
+  // REST answers only when the replica will not: a connected one still answering is waited for.
+  const viaRest = stored === undefined && rows !== ZERO_PENDING;
   const groups = useQuery({ ...query, enabled: viaRest });
   const rest = viaRest ? groups.data?.items ?? [] : [];
-  // The viewer's own groups start and change under `user_runs`; every listed row keeps
-  // its `run_group` subscription while on the page regardless of visibility.
+  // The viewer's own groups start and change under `user_runs`; a listed group that is
+  // still working changes under its own subject, whoever launched it.
   useLiveSubjects(viaRest ? [
     liveSubject.userRuns(devUserId),
-    ...rest.map((group) => liveSubject.runGroup(group.groupId)),
+    ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
-  if (stored !== undefined && (!viaRest || groups.data === undefined)) {
-    return { data: stored, error: viaRest ? groups.error : null };
-  }
+  if (stored !== undefined) return { data: stored, error: null };
   // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
   return { data: groups.data, error: groups.error };
 }
@@ -118,12 +110,8 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** One run group, re-read whenever it changes while `enabled`. */
-export function useRunGroup(
-  devUserId: string,
-  groupId?: string,
-  { enabled = true }: { readonly enabled?: boolean } = {},
-) {
+/** One run group, re-read whenever it changes. */
+export function useRunGroup(devUserId: string, groupId?: string) {
   const queryKey = ["run-group", devUserId, groupId];
   useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
   const group = useQuery({
@@ -132,7 +120,7 @@ export function useRunGroup(
       if (!groupId) throw new Error("run group ID is required");
       return fetchRunGroup(groupId, signal);
     },
-    enabled: Boolean(groupId) && enabled,
+    enabled: Boolean(groupId),
   });
   useReadWhenStockoutsLapse(group.data ? [group.data] : [], group.dataUpdatedAt, queryKey);
   return group;
@@ -196,60 +184,26 @@ export function useRunGroupRetryState(
   return useQuery({ ...query, enabled });
 }
 
-/** Newer task versions for *groupIds*, read from synced rows or owner retry state when
- *  withheld (`trial_data_visible: false`) and woken by `run_group_retry` live events. */
+/** The newer task versions each of a custom benchmark's *groupIds* stores in its synced row;
+ *  empty while the replica has not delivered them, and read only while `enabled`. */
 export function useStoredNewerVersions(
-  devUserId: string,
   customBenchmarkId: string | null,
   groupIds: readonly string[],
   enabled: boolean,
 ): ReadonlyMap<string, readonly string[]> {
-  const active = enabled && customBenchmarkId !== null && groupIds.length > 0;
+  // Review finding shown invalid (no REST fallback): the banner reads synced rows, so it is
+  // absent until the replica delivers them; pressing the button fetches fresh retry state
+  // (okf/architectures/campaigns.md).
   const rows = useZeroOwnRunGroupList(
     { kind: "custom", id: customBenchmarkId ?? "" },
-    active,
+    enabled && customBenchmarkId !== null && groupIds.length > 0,
   );
   const wanted = groupIds.join(",");
-  const { stored, withheldIds } = useMemo(() => {
-    const mine = new Set(wanted ? wanted.split(",") : []);
-    const matched = active && Array.isArray(rows) ? rows.filter((row) => mine.has(row.groupId)) : [];
-    return {
-      stored: matched,
-      withheldIds: matched.filter((row) => isStoredRowWithheld(row.summary)).map((row) => row.groupId),
-    };
-  }, [active, rows, wanted]);
-  // Review finding (per-group retry-state fan-out / 400-subject stream limit) shown invalid:
-  // production holds 586 run groups (3 private-skill / 12 trials, 0 own-evidence refusals, max
-  // 73 groups per campaign), visible rows make 0 REST calls, and a cap needs a real incident.
-  const fallback = useQueries({
-    queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
-    combine: /** Map each withheld group's newer-version task ids by group id. */ (results) =>
-      new Map(
-        withheldIds.map((groupId, index) => {
-          const result = results[index];
-          return [
-            groupId,
-            result && !result.isError ? (result.data?.newerVersionTaskIds ?? []) : [],
-          ] as const;
-        }),
-      ),
-  });
-  useLiveReads(
-    withheldIds.map((groupId) => ({
-      subjects: [liveSubject.runGroupRetry(groupId)],
-      queryKey: runGroupRetryStateKey(devUserId, groupId),
-    })),
-  );
-  return useMemo(
-    () =>
-      new Map(
-        stored.map((row) => [
-          row.groupId,
-          fallback.get(row.groupId) ?? storedNewerVersions(row.summary),
-        ]),
-      ),
-    [stored, fallback],
-  );
+  return useMemo(() => {
+    const mine = new Set(wanted.split(","));
+    const stored = Array.isArray(rows) ? rows.filter((row) => mine.has(row.groupId)) : [];
+    return new Map(stored.map((row) => [row.groupId, storedNewerVersions(row.summary)]));
+  }, [rows, wanted]);
 }
 
 /** Read lane labels on open and refresh readiness for visible pickers. */

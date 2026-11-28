@@ -312,7 +312,6 @@ const lineagePageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   next_cursor: z.string().nullable(),
-  trial_data_visible: z.boolean().optional().default(true),
 });
 
 const operatorRetryWireSchema = z.object({
@@ -644,7 +643,6 @@ export interface RunGroupLineagePage {
   readonly total: number;
   readonly limit: number;
   readonly nextCursor: string | null;
-  readonly trialDataVisible: boolean;
 }
 
 export interface RunGroupOperatorRetryResult {
@@ -964,12 +962,6 @@ const storedNewerSchema = z.object({
   newer_version_task_ids: newerVersionTaskIdsWireSchema,
 });
 
-/** Whether a stored campaign group row withholds trial data for its group. */
-export function isStoredRowWithheld(summary: unknown): boolean {
-  const stored = storedNewerSchema.safeParse(summary);
-  return stored.success && !stored.data.trial_data_visible;
-}
-
 /** The newer task versions a stored group row names; none when it stores none. */
 export function storedNewerVersions(summary: unknown): readonly string[] {
   const stored = storedNewerSchema.safeParse(summary);
@@ -1154,7 +1146,6 @@ export async function fetchRunGroupLineage(
     total: wire.total,
     limit: wire.limit,
     nextCursor: wire.next_cursor,
-    trialDataVisible: wire.trial_data_visible,
   };
 }
 

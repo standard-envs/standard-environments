@@ -1,17 +1,14 @@
 """Shared evidence authorization stays bounded and fresh for batched reads."""
 
-import uuid
-
 import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group
-from test_group_void_rerun import _shared_job, _slots
+from test_group_void_rerun import _shared_job
 
-from ge_api.db.tables import JobSubmission, RunGroupJob, Trial
+from ge_api.db.tables import Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.run_groups import RunGroupNotFound, read_run_groups
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 
 async def test_shared_batch_authorization_is_bounded_and_fresh(session, users):
@@ -153,79 +150,3 @@ async def test_a_share_revoked_while_values_are_calculated_refuses_the_read(
         with pytest.raises(RunGroupNotFound):
             await read()
         monkeypatch.setattr(run_groups, "_calculated_reads", calculate)
-
-
-async def test_owner_batch_with_trialless_job_still_checks_job_visibility(
-    session, users
-):
-    """An owner group holding a trial-less job still runs `_hidden_jobs`."""
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _group(session, benchmark, tasks)
-    job = JobSubmission(
-        job_id=uuid.uuid4(),
-        kind="harbor_run",
-        submitted_by=OWNER,
-        task_id=tasks[0].task_id,
-        status=RunStatus.RUNNING,
-        harbor_job_config={},
-    )
-    session.add(job)
-    await session.flush()
-    session.add(
-        RunGroupJob(
-            group_id=group.group_id, task_id=tasks[0].task_id, job_id=job.job_id
-        )
-    )
-    await _slots(session, group, tasks[0], job, 1)
-    await session.flush()
-    statements = []
-
-    def count(_conn, _cursor, statement, *_args):
-        """Record actual grant SQL issued when checking a trial-less owner group."""
-        if "custom_benchmark_shares" in statement:
-            statements.append(statement)
-
-    engine = session.bind.sync_engine
-    sa.event.listen(engine, "before_cursor_execute", count)
-    try:
-        reads = await read_run_groups(
-            session, [group.group_id], Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-        )
-        assert [read.trial_data_visible for read in reads] == [True]
-        assert len(statements) == 2
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", count)
-
-
-async def test_owner_batch_with_foreign_private_trialless_job_is_withheld(
-    session, users
-):
-    """An owner group holding a foreign owner_only trial-less job is withheld."""
-    from test_custom_benchmark_rounds_api import STRANGER
-
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _group(session, benchmark, tasks)
-    foreign_job = JobSubmission(
-        job_id=uuid.uuid4(),
-        kind="harbor_run",
-        submitted_by=STRANGER,
-        task_id=tasks[0].task_id,
-        status=RunStatus.RUNNING,
-        harbor_job_config={"owner_only": True},
-    )
-    session.add(foreign_job)
-    await session.flush()
-    session.add(
-        RunGroupJob(
-            group_id=group.group_id, task_id=tasks[0].task_id, job_id=foreign_job.job_id
-        )
-    )
-    await _slots(session, group, tasks[0], foreign_job, 1)
-    await session.flush()
-
-    reads = await read_run_groups(
-        session, [group.group_id], Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    )
-    assert [(read.trial_data_visible, read.retained_metrics) for read in reads] == [
-        (False, None)
-    ]
