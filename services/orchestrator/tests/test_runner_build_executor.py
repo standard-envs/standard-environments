@@ -17,6 +17,7 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from ge_core.config import RunnerCloudBuildSettings
+from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
 from ge_core.harbor.pin import HarborPin
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
@@ -449,7 +450,9 @@ async def test_accepted_foreign_topic_is_checkpointed_and_cancelled(
 def git(cwd, *args):
     """Run actual local Git against disposable cache repositories without user hooks."""
     return subprocess.check_output(
-        ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, text=True
+        ["git", *GIT_NO_AUTO_MAINTENANCE, "-c", "core.hooksPath=/dev/null", *args],
+        cwd=cwd,
+        text=True,
     ).strip()
 
 
