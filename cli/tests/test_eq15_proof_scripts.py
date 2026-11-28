@@ -13,7 +13,7 @@ from ge_api import testing
 from scripts import eq15_explain_projection as explain
 from scripts import time_score_write as timing
 
-#: PR 15's migration, whose triggers the timing's before side takes off.
+#: PR 15's migration, the one the timing's before side undoes.
 PR_15 = "5a1c0e15b7d2"
 
 

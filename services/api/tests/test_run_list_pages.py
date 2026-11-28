@@ -287,7 +287,7 @@ async def test_a_page_is_read_live_and_logged_until_a_build_finishes(
     names that it was; a finished build is read from the rows with no such line."""
     await _runs(session, 2)
     await _stored(session)
-    # `_stored` answers asks as the pass does, which records the build; drop it too.
+    # `_stored` runs the pass, which records the build in `RunListState`; drop that too.
     await session.execute(sa.delete(RunListRow))
     await session.execute(sa.delete(RunListState))
     principal, filters = VIEWERS["operator"], RunFilters()

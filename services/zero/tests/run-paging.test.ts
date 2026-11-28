@@ -94,10 +94,10 @@ async function active(delegate: QueryDelegate, context: object = ctx) {
   return rows.map(row => row.jobId as string);
 }
 
-/** Account `w` holds its own, benchmark and live-share keys as rows. */
+/** Account `w` holds its `user:` key, benchmark keys and live-share keys as rows. */
 const opened = {userId: 'w'};
 
-/** A replica where `w` holds the keys `store_viewer_keys` writes and submitted run 3, *running* in flight, and the database to hold or give back runs on. */
+/** A replica where `w` holds the keys `store_viewer_keys` writes and is run 3's submitter, with *running* in flight; returns the database a test holds or gives back runs on. */
 function heldReplica(running: number[] = []): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   const delegate = replica(running, {}, [], db);

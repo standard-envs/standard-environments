@@ -73,8 +73,8 @@ def local_test_url(database_url: str) -> URL:
 
 
 async def seed_identities(session: AsyncSession) -> None:
-    """Write each dev identity as a `users` row with its grants and viewer keys, so what
-    reads `users` or `viewer_keys` knows it; rows already there stay as they are."""
+    """Write each dev identity's `users` row and grants, keeping any already there, and
+    store its viewer keys, so Zero's authorize and Runs queries know it."""
     await session.execute(
         insert(User)
         .values(

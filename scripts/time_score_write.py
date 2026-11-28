@@ -38,8 +38,8 @@ def _config() -> Any:
 
 
 def _before() -> str:
-    """The revision PR 15's migration follows, so the before side takes off only its
-    triggers and keeps every later column the timed write reads."""
+    """The revision PR 15's migration follows, so the before side undoes only that
+    migration and keeps every later column the timed write reads."""
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(_config())
