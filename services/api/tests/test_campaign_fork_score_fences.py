@@ -74,7 +74,15 @@ async def _wrong_trial(session, job):
 
 
 async def _starting_gap(
-    client, api_app, sessions, fake_catalogs, monkeypatch, tmp_path, *, returned=True
+    client,
+    api_app,
+    sessions,
+    fake_catalogs,
+    monkeypatch,
+    tmp_path,
+    *,
+    returned=True,
+    publish_holder=False,
 ):
     """Land a matching score after a real start's adoption and before activation."""
     async with sessions() as seed:
@@ -121,6 +129,16 @@ async def _starting_gap(
             await _register_fork_return(client, monkeypatch, fork.task_id, defer=False)
             assert await seed.get(TaskRunReturn, fork.task_id) is not None
         assert not (await seed.scalars(sa.select(CampaignFollowAsk))).all()
+
+    holder_id = None
+    if publish_holder:
+        # Publish before the campaign opens: publishing queues the member families,
+        # so a later publish runs a fenced drain that carries the original score.
+        holder = await _create(
+            client, {**BODY, "tasks": _versions([parent])}, user=ADMIN
+        )
+        holder_id = UUID(holder["benchmark_id"])
+        await _publish(client, str(holder_id))
 
     claim_launch_bind = campaigns._claim_launch_bind
     landed = {}
@@ -212,6 +230,7 @@ async def _starting_gap(
         original=original,
         replacement_id=landed["replacement_id"],
         dataset=UUID(dataset),
+        holder_id=holder_id,
     )
 
 
@@ -229,12 +248,9 @@ async def test_unpublish_defers_an_unfenced_library_score(
         monkeypatch,
         tmp_path,
         returned=returned,
+        publish_holder=True,
     )
-    holder = await _create(
-        client, {**BODY, "tasks": _versions([scene.parent])}, user=ADMIN
-    )
-    holder_id = UUID(holder["benchmark_id"])
-    await _publish(client, str(holder_id))
+    holder_id = scene.holder_id
     parent_family = (scene.parent.org, scene.parent.name)
     source = "returned-fork" if returned else "direct Library"
     stale = f"stale {source} score after unpublish"
