@@ -1822,6 +1822,9 @@ def execute(
             command = ["related", "--run", *sources]
         reader_paths = [path.removeprefix("web/") for path in readers]
         opener_paths = [path.removeprefix("web/") for path in openers]
+        # A test file passed to `related` runs even when no source leads to it: vitest
+        # counts every given path as affected, with or without `vi.mock`. So these
+        # test paths need no second `vitest run`.
         run(
             [
                 *("pnpm", "--dir", "web", "exec", "vitest"),
