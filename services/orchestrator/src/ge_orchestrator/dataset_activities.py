@@ -10,7 +10,7 @@ import os
 import shutil
 import stat
 import tomllib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
     User,
 )
+from ge_api.db.tables.dataset_pipelines import DATASET_PIPELINE_STAGES
 from ge_api.services.dataset_admission import (
     AdmissionReport,
     AdmissionReportCorrupt,
@@ -123,19 +124,18 @@ from .taxonomy_classification import (
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
 
-#: The stages a run moves through, in the workflow's order (the `stage_closed` list).
-STAGE_ORDER = (
-    "queued",
-    "prepare",
-    "convert",
-    "curate",
-    "classify",
-    "publish",
-    "verify",
-    "replay",
-    "cleanup",
-    "complete",
-)
+
+def _run_write_rule(values: Mapping[str, object]) -> sa.ColumnElement[bool] | None:
+    """A run's state machine: its stage moves forward or stays, the first terminal write
+    wins, and only facts land on a finished run (None: facts alone, always written)."""
+    if values.keys().isdisjoint({"stage", "status", "finished_at"}):
+        return None
+    rule: sa.ColumnElement[bool] = DatasetPipelineRun.finished_at.is_(None)
+    if "stage" in values:
+        stage = DATASET_PIPELINE_STAGES.index(str(values["stage"]))
+        reached = DATASET_PIPELINE_STAGES[: stage + 1]
+        rule = sa.and_(rule, DatasetPipelineRun.stage.in_(reached))
+    return rule
 
 
 @dataclass(frozen=True, slots=True)
@@ -639,8 +639,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
-        """Write the run's projection. A stage or status write that does not finish
-        the run fails on a finished run or one past its stage; facts always land."""
+        """Write the run's projection under `_run_write_rule`; a refused terminal write
+        is a no-op, and any other refused write fails non-retryably with its reason."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -652,26 +652,22 @@ class DatasetActivities:
             )
         this_run = DatasetPipelineRun.run_id == UUID(run_id)
         statement = sa.update(DatasetPipelineRun).where(this_run)
-        moves_run = not values.keys().isdisjoint({"stage", "status"})
-        guarded = moves_run and "finished_at" not in values
-        if guarded:
-            # A finished run keeps its stage and status: a late attempt cannot move them
-            # back. Facts alone, such as the publication link, land as they always did.
-            statement = statement.where(DatasetPipelineRun.finished_at.is_(None))
-            if "stage" in values:
-                # A stage write repeats the run's stage or moves it forward, never back.
-                reached = STAGE_ORDER[: STAGE_ORDER.index(str(values["stage"])) + 1]
-                statement = statement.where(DatasetPipelineRun.stage.in_(reached))
+        rule = _run_write_rule(values)
+        if rule is not None:
+            statement = statement.where(rule)
         async with session_scope(self._settings) as session:
             result = await session.execute(statement.values(**values))
             if getattr(result, "rowcount", None) != 1:
                 finished = None
-                if guarded:
+                if rule is not None:
                     finished = await session.scalar(
                         sa.select(DatasetPipelineRun.finished_at.is_not(None)).where(
                             this_run
                         )
                     )
+                if finished and "finished_at" in values:
+                    # The run's first terminal write already landed, maybe this one's.
+                    return
                 code = {
                     None: "pipeline_run_missing",
                     True: "pipeline_run_finished",

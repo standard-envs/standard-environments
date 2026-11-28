@@ -881,9 +881,13 @@ warns about a pending commit with no unit (the case a deferral lands as the unit
 an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. Workflows
 the worker registers are classified in `test_beast_release_defer.py`.
 
-A dataset run's stage only moves forward. Do not `temporal workflow reset` a
-`DatasetPublishWorkflow` to an earlier event: the replayed stages write stages the run has
-passed, fail with `pipeline_run_stage_passed`, and the run fails. Start a new run instead.
+A dataset run's stage only moves forward, and its first terminal write (succeeded, failed
+or cancelled) is final. Do not `temporal workflow reset` a `DatasetPublishWorkflow`.
+- On an open run, a replayed stage earlier than the stored one fails with
+  `pipeline_run_stage_passed`, and the run is marked failed.
+- On a finished run, every replayed stage fails with `pipeline_run_finished`. The workflow
+  fails, but the run keeps its result.
+Start a new run instead.
 
 Two live attempts of `dataset_classify` on one run can both pay Jev for the batch in flight.
 That needs attempt 1 to time out on heartbeat while its process lives. Attempt 2 then starts

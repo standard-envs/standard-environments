@@ -19,3 +19,17 @@
   status: pass
   method: "Dependency-only (T44): searched the body for stage, _update, dataset_pipeline_runs and pipeline_run_; its dataset passage (heartbeat timeout, shutdown grace) defers run projection to dataset-loading-pipeline.md and names no stage write, so the stage-order guard changes nothing it states."
   details: "No change: the dataset stage-order guard is described in dataset-loading-pipeline.md."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T07:07:08.565073Z"
+  kind: reread
+  status: pass
+  method: "T44 review round: rewrote the run-write sentences in 'A stalled stage' as one state machine and read them against dataset_activities.py _run_write_rule and _update, ge_api/db/tables/dataset_pipelines.py DATASET_PIPELINE_STAGES, and the run_table tests (late earlier stage, same-stage retry, first write, failed-run forward write, cancel after cleanup, failure after success, retried cleanup, cancel during publish). The rest of the note was not re-read."
+  details: "Run writes follow one rule: stage forward or same, first terminal write wins with later ones a no-op, facts always land."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T07:07:09.753762Z"
+  kind: reread
+  status: pass
+  method: "T44 review round: rewrote the workflow-reset paragraph in 'Beast's dataset worker' and read it against dataset_activities.py _run_write_rule and _update (pipeline_run_stage_passed on open runs, pipeline_run_finished on finished ones, terminal no-op) and dataset_workflow.py's mark_failed handler. The rest of the note was not re-read."
+  details: "A reset fails an open run on stage order and fails the workflow but keeps a finished run's result."

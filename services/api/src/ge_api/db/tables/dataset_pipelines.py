@@ -11,6 +11,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check
 
+#: A run's stages in the order its workflow runs them; a stage write never moves back.
+DATASET_PIPELINE_STAGES = (
+    "queued",
+    "prepare",
+    "convert",
+    "curate",
+    "classify",
+    "publish",
+    "verify",
+    "replay",
+    "cleanup",
+    "complete",
+)
+
 
 class DatasetPipelineDefinition(Base):
     """One logical catalog row, independent of a worker's checkout path."""
@@ -99,9 +113,7 @@ class DatasetPipelineRun(Base):
             name="status_closed",
         ),
         sa.CheckConstraint(
-            "stage IN ('queued','prepare','convert','curate','classify','publish',"
-            "'verify',"
-            "'replay','cleanup','complete')",
+            f"stage IN ({','.join(repr(stage) for stage in DATASET_PIPELINE_STAGES)})",
             name="stage_closed",
         ),
         digest_check("conversion_identity"),

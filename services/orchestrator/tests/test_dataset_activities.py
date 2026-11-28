@@ -7,7 +7,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import subprocess
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -43,7 +42,6 @@ from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Role
 from ge_core.publish_progress import end_pass, start_pass
 from ge_orchestrator.dataset_activities import (
-    STAGE_ORDER,
     DatasetActivities,
     _approved_source_published_at,
     _contained,
@@ -3004,6 +3002,7 @@ def run_table(monkeypatch: pytest.MonkeyPatch):
     sessions there, and hand back a reader for the stored row."""
     table = DatasetPipelineRun.__table__
     names = ("run_id", "stage", "status", "finished_at", "task_total")
+    names += ("publication_dataset_id", "error_code", "error_detail")
     copy = sa.Table(
         table.name, sa.MetaData(), *(sa.Column(n, table.c[n].type) for n in names)
     )
@@ -3086,97 +3085,117 @@ async def test_the_first_write_on_a_new_run_lands(
     assert (stored()["stage"], stored()["status"]) == ("prepare", kept)
 
 
-def test_the_stage_order_is_the_tables_closed_stage_list() -> None:
-    """The guard's order and the table's allowed stages name the same stages in the
-    same order, so a stage added to one alone fails here."""
-    (closed,) = (
-        constraint
-        for constraint in DatasetPipelineRun.__table__.constraints
-        if isinstance(constraint, sa.CheckConstraint)
-        and str(constraint.name).endswith("stage_closed")
-    )
-    assert tuple(re.findall(r"'([a-z]+)'", str(closed.sqltext))) == STAGE_ORDER
-
-
-class _OneRunSession:
-    """Applies run updates to one stored row, as the table would under their filter."""
-
-    def __init__(self, row: dict[str, object]) -> None:
-        """Hold the stored row."""
-        self.row = row
-
-    async def execute(self, statement):
-        """Update the row unless the update skips finished runs and this one is."""
-        compiled = statement.compile()
-        if "finished_at IS NULL" in str(compiled) and self.row["finished_at"]:
-            return SimpleNamespace(rowcount=0)
-        self.row.update({k: v for k, v in compiled.params.items() if k in self.row})
-        return SimpleNamespace(rowcount=1)
-
-    async def scalar(self, statement):
-        """Whether the stored run is finished."""
-        del statement
-        return self.row["finished_at"] is not None
-
-
-async def test_a_late_stage_write_never_moves_a_finished_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_late_stage_write_never_moves_a_finished_run(run_table) -> None:
     """Once cleanup finishes a run, a stage write a late attempt sends fails
     non-retryably and the run keeps its complete stage and succeeded status."""
     run_id = uuid4()
-    row: dict[str, object] = {
-        "run_id": run_id,
-        "stage": "replay",
-        "status": "running",
-        "finished_at": None,
-    }
-
-    @asynccontextmanager
-    async def one_run_session(settings):
-        """Yield a session over the one stored run."""
-        del settings
-        yield _OneRunSession(row)
-
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.session_scope", one_run_session
+    stored = run_table(
+        run_id=run_id, stage="replay", status="running", finished_at=None
     )
     activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
     request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
     await activities.cleanup(request)
-    assert (row["stage"], row["status"]) == ("complete", "succeeded")
+    assert (stored()["stage"], stored()["status"]) == ("complete", "succeeded")
 
     with pytest.raises(ApplicationError) as caught:
         await activities._update(str(run_id), stage="curate", task_total=1)
 
     assert caught.value.type == "pipeline_run_finished"
     assert caught.value.non_retryable
-    assert (row["stage"], row["status"]) == ("complete", "succeeded")
+    assert (stored()["stage"], stored()["status"]) == ("complete", "succeeded")
+
+
+async def test_a_late_forward_write_never_moves_a_failed_run(run_table) -> None:
+    """A failed run keeps the stage it failed in, so a late attempt's forward stage
+    write passes the stage order; the finished-run guard still refuses it."""
+    run_id = uuid4()
+    stored = run_table(
+        run_id=run_id, stage="classify", status="running", finished_at=None
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    await activities.mark_failed(
+        DatasetFailureInput(
+            run_id=str(run_id),
+            definition_id=str(uuid4()),
+            error_code="classify_failed",
+            error_detail="failed",
+        )
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._update(str(run_id), stage="publish")
+
+    assert caught.value.type == "pipeline_run_finished"
+    assert (stored()["stage"], stored()["status"]) == ("classify", "failed")
+
+
+async def test_a_cancel_after_cleanup_leaves_the_run_succeeded(run_table) -> None:
+    """The first terminal write wins: a cancel finalized after cleanup does nothing."""
+    run_id = uuid4()
+    stored = run_table(
+        run_id=run_id, stage="replay", status="running", finished_at=None
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    await activities.cleanup(
+        _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+    )
+    finished = stored()["finished_at"]
+
+    await activities.mark_cancelled(DatasetCancellationInput(run_id=str(run_id)))
+
+    assert (stored()["status"], stored()["finished_at"]) == ("succeeded", finished)
+
+
+async def test_a_failure_marked_after_success_leaves_the_run_succeeded(
+    run_table,
+) -> None:
+    """A reset that replays a succeeded run ends in mark_failed, which leaves the run's
+    result and its error fields as they were."""
+    run_id = uuid4()
+    stored = run_table(
+        run_id=run_id, stage="replay", status="running", finished_at=None
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    await activities.cleanup(
+        _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+    )
+
+    await activities.mark_failed(
+        DatasetFailureInput(
+            run_id=str(run_id),
+            definition_id=str(uuid4()),
+            error_code="pipeline_run_finished",
+        )
+    )
+
+    assert (stored()["status"], stored()["error_code"]) == ("succeeded", None)
+
+
+async def test_a_retried_cleanup_is_a_no_op(run_table) -> None:
+    """A cleanup retried after its write landed succeeds and keeps the first write."""
+    run_id = uuid4()
+    stored = run_table(
+        run_id=run_id, stage="replay", status="running", finished_at=None
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+    await activities.cleanup(request)
+    finished = stored()["finished_at"]
+
+    await activities.cleanup(request)
+
+    assert (stored()["status"], stored()["finished_at"]) == ("succeeded", finished)
 
 
 async def test_a_cancel_during_publish_keeps_the_publication_link(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, run_table
 ) -> None:
     """A cancel finalized while publish commits leaves the run cancelled and still
     linked to the publication it made: a write of facts alone is not refused."""
     run_id = uuid4()
     dataset_id = uuid4()
-    row: dict[str, object] = {
-        "run_id": run_id,
-        "stage": "classify",
-        "status": "running",
-        "finished_at": None,
-        "publication_dataset_id": None,
-    }
-
-    @asynccontextmanager
-    async def one_run_session(settings):
-        """Yield a session over the one stored run."""
-        del settings
-        yield _OneRunSession(row)
-
-    monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.session_scope", one_run_session
+    stored = run_table(
+        run_id=run_id, stage="classify", status="running", finished_at=None
     )
     activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
 
@@ -3197,8 +3216,8 @@ async def test_a_cancel_during_publish_keeps_the_publication_link(
 
     await activities.publish(request)
 
-    assert (row["stage"], row["status"]) == ("complete", "cancelled")
-    assert row["publication_dataset_id"] == dataset_id
+    assert (stored()["stage"], stored()["status"]) == ("complete", "cancelled")
+    assert stored()["publication_dataset_id"] == dataset_id
 
 
 def _landable_fixture(out_root: Path) -> SimpleNamespace:
