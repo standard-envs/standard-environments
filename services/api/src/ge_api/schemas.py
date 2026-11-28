@@ -2128,13 +2128,10 @@ class RunGroupAttemptExecutionRead(BaseModel):
 
 
 class RunGroupLineagePage(BaseModel):
-    """A page of lineage, with no execution data when trial evidence is withheld."""
-
     items: list[RunGroupAttemptExecutionRead]
     total: int = Field(ge=0)
     limit: int = Field(ge=1)
     next_cursor: str | None
-    trial_data_visible: bool = True
 
 
 class AgentRetryRequest(BaseModel):

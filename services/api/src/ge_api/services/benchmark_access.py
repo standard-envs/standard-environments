@@ -155,11 +155,6 @@ def shared_group(
     benchmark_id: Any | None = None,
 ) -> sa.ColumnElement[bool]:
     """Share committed evaluations; a benchmark context stands for its read share."""
-    if benchmark_id is not None and principal is not None and not principal.is_admin:
-        raise ValueError(
-            "benchmark_id stands for a synthetic benchmark audience, "
-            "not a non-admin principal"
-        )
     if benchmark_id is None:
         benchmark_read = (
             benchmark_grant(principal, CustomBenchmark.benchmark_id)

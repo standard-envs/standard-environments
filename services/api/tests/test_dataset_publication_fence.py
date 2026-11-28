@@ -327,13 +327,33 @@ async def test_cancel_lock_timeout_returns_existing_cancel_error(
         """Raise PostgreSQL's lock-timeout code for a run update."""
         rendered = str(statement)
         statements.append(rendered)
-        if rendered.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS"):
+        if (
+            rendered.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS")
+            and "finished_at" in rendered.lower().split("where", 1)[0]
+        ):
             raise DBAPIError(rendered, args, LockTimeout(), False)
         return await real_execute(statement, *args, **kwargs)
 
     monkeypatch.setattr(session, "execute", timeout_on_run_update)
 
-    with pytest.raises(PipelineCancellationDispatchFailed):
-        await request_cancel(session, object(), run_id=run.run_id)  # type: ignore[arg-type]
+    class ClosedWorkflow:
+        """Represent a workflow whose cancellation closed its execution."""
 
-    assert "SET LOCAL lock_timeout = '30s'" in statements
+        async def cancel(self, *, workflow_id: str) -> None:
+            """Accept the cancellation for the supplied execution."""
+            assert workflow_id == run.workflow_id
+
+        async def closed_status(self, *, workflow_id: str) -> str:
+            """Report a terminal execution status after accepting cancellation."""
+            assert workflow_id == run.workflow_id
+            return "terminated"
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, ClosedWorkflow(), run_id=run.run_id)
+
+    assert statements.count("SET LOCAL lock_timeout = '30s'") == 2
+    assert any(
+        statement.lstrip().upper().startswith("UPDATE DATASET_PIPELINE_RUNS")
+        and "finished_at" in statement.lower().split("where", 1)[0]
+        for statement in statements
+    )

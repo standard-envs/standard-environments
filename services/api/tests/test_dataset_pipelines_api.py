@@ -387,6 +387,11 @@ class CancellingWorkflowClient:
         if self.fail_cancel:
             raise RuntimeError("temporal unavailable")
 
+    async def closed_status(self, *, workflow_id: str) -> str | None:
+        """The cancelled execution is still running, so its worker finishes the run."""
+        del workflow_id
+        return None
+
 
 async def test_cancel_persists_intent_before_temporal_and_reissues_safely(
     session, users

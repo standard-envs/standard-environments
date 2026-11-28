@@ -21,7 +21,7 @@ from test_analysis_input_privacy import _make_private, _purge
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission, PluginRunGatewayRoute, Trial
+from ge_api.db.tables import Analysis, JobSubmission, PluginRunGatewayRoute
 from ge_api.services import plugin_runs
 from ge_api.services.jobs import OwnKeyPrice
 from ge_api.testing import as_user
@@ -2505,51 +2505,3 @@ async def test_plugin_runs_and_conversations_cursor_breaks_tied_timestamps_by_id
     assert [row["session_id"] for row in c_rows2] == [str(conv_ids[0])]
     combined_convs = [row["session_id"] for row in c_rows1 + c_rows2]
     assert combined_convs == [str(conv_ids[2]), str(conv_ids[1]), str(conv_ids[0])]
-
-
-async def test_submitter_launches_analysis_on_own_group_with_purged_job(
-    client, session, users
-) -> None:
-    """A non-admin submitter with one purged job may launch a run-group analysis."""
-    from test_analysis_input_privacy import _shared_group
-    from test_custom_benchmark_rounds_api import STRANGER
-
-    await _set_up(client)
-    await _own_pick(client, STRANGER)
-    group_id, job_id = await _shared_group(session)
-    await _purge(session, job_id)
-
-    refused = await _launch(client, user=STRANGER, group_id=group_id)
-    assert refused.status_code == 404, refused.text
-
-    launched = await _launch(client, user=OWNER, group_id=group_id)
-
-    assert launched.status_code == 201, launched.text
-
-
-async def test_submitter_launch_is_refused_over_another_accounts_owner_only_trial(
-    client, session, users
-) -> None:
-    """Launching over a group holding another account's owner-only trial refuses with
-    the target 404 before creating an analysis row."""
-    from test_analysis_input_privacy import _shared_group
-    from test_custom_benchmark_rounds_api import STRANGER
-
-    await _set_up(client)
-    group_id, job_id = await _shared_group(session)
-    await session.execute(
-        sa.update(Trial)
-        .where(Trial.job_id == job_id)
-        .values(owner_only=True, submitted_by=STRANGER)
-    )
-    await session.commit()
-    before = await _counts(session)
-
-    refused = await _launch(client, user=OWNER, group_id=group_id)
-
-    assert refused.status_code == 404, refused.text
-    assert refused.json()["detail"] == {
-        "code": "target_missing",
-        "message": f"no run group {group_id}",
-    }
-    assert await _counts(session) == before

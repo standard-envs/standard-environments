@@ -91,6 +91,7 @@ const errorWireSchema = z.object({
       reasons: z.array(z.string()).optional(),
       status: z.string().optional(),
       detail: z.string().optional(),
+      run_id: z.string().uuid().nullable().optional(),
     }),
   ]),
 });
@@ -183,8 +184,10 @@ function requestError(payload: unknown, status: number): DatasetPipelineRequestE
     return new DatasetPipelineRequestError(detail, status);
   }
   const reasons = detail.reasons ?? [];
-  const message =
+  const summary =
     reasons.length > 0 ? reasons.join("; ") : detail.code.replaceAll("_", " ");
+  // A refused or failed start names the run it concerns, so the page can point at it.
+  const message = detail.run_id ? `${summary}: run ${detail.run_id}` : summary;
   return new DatasetPipelineRequestError(message, status, detail.code, reasons);
 }
 

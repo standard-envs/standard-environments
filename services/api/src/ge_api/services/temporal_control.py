@@ -279,6 +279,15 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 raise PipelineWorkflowMissing(workflow_id) from exc
             raise
 
+    async def closed_status(self, *, workflow_id: str) -> str | None:
+        """One describe of the execution: its close status in lower case, or None while
+        it runs."""
+        client = await self._client()
+        status = (await client.get_workflow_handle(workflow_id).describe()).status
+        if status is None or status is WorkflowExecutionStatus.RUNNING:
+            return None
+        return status.name.lower()
+
     async def wake_workflow(self, *, workflow_id: str) -> None:
         """Signal a deleted row's workflow; reconcile retries a failed wake."""
         # polling-allowed: retry TemporalDatasetWorkflowClient.wake_workflow bounded

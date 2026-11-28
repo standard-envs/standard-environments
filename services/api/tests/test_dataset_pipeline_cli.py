@@ -8,7 +8,10 @@ from uuid import UUID
 import pytest
 
 from ge_api import cli
-from ge_api.services.dataset_pipelines import PipelineWorkflowDispatchFailed
+from ge_api.services.dataset_pipelines import (
+    PipelineRunActive,
+    PipelineWorkflowDispatchFailed,
+)
 
 
 def test_dataset_pipeline_operator_commands_have_explicit_inputs() -> None:
@@ -91,4 +94,45 @@ async def test_pipeline_start_exits_five_on_a_dispatch_failure(
     assert (
         "dispatch failed: run_id=00000000-0000-0000-0000-0000000000aa: "
         "temporal unreachable"
+    ) in capsys.readouterr().err
+
+
+async def test_pipeline_start_exits_six_naming_the_unfinished_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A start refused for the definition's unfinished run exits 6 and prints its id."""
+
+    @asynccontextmanager
+    async def scope():
+        """Yield a placeholder session."""
+        yield object()
+
+    async def operator(as_user: str) -> SimpleNamespace:
+        """Name the operator the start runs as."""
+        del as_user
+        return SimpleNamespace(user_id="u1")
+
+    async def admin(session: object, user_id: str) -> SimpleNamespace:
+        """Return an admin row for the operator."""
+        del session, user_id
+        return SimpleNamespace(is_admin=True, user_id="u1")
+
+    async def active(*args: object, **kwargs: object) -> None:
+        """Refuse the start as a definition holding an unfinished run would."""
+        del args, kwargs
+        raise PipelineRunActive(UUID("00000000-0000-0000-0000-0000000000bb"))
+
+    monkeypatch.setattr(cli, "_pipeline_operator", operator)
+    monkeypatch.setattr(cli, "_ensure_user", admin)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(temporal=None))
+    monkeypatch.setattr(cli, "TemporalDatasetWorkflowClient", lambda settings: object())
+    monkeypatch.setattr(cli, "start_run", active)
+    args = cli.build_parser().parse_args(
+        ["dataset-pipeline-start", "00000000-0000-0000-0000-000000000001"]
+    )
+
+    assert await cli._run_dataset_pipeline_start(args) == 6
+    assert (
+        "dataset pipeline run active: run_id=00000000-0000-0000-0000-0000000000bb"
     ) in capsys.readouterr().err

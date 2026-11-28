@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Read the Execution and evidence integrity sparse-publication paragraph and searched for dataset_pipeline_runs, run_id, publisher and cancellation; the paragraph\u2019s object verification claims are unchanged. The run-bound commit fence changes relational ordering, not the sparse-object verification model; the rest of this note was not re-read."
   details: "Dataset publication now holds its run row through commit; sparse-object verification claims are unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T21:34:45.374032Z"
+  kind: reread
+  status: pass
+  method: "Reread the Stage 5 publish row, Publication commit fence paragraph and Stage 5 cancel bullet against _require_run_unfinished, publisher commit transactions, request_cancel, _write_cancel_run and the row-lock race and timeout tests. Confirmed a late publish cannot commit after the API finishes the run row; if the publisher takes FOR SHARE first, the cancel write is bounded to 30 seconds. The rest of this note was not re-read."
+  details: "The cancel bullet now states the publication fence and bounded wait; the note describes the merged run-start and finish behavior."
