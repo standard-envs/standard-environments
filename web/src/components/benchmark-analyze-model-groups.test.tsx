@@ -626,6 +626,27 @@ it.each(["settled", "building"] as const)("retains the selected report file thro
   expect(within(nav).getByRole("button", { name: "Summary" })).toHaveAttribute("aria-current", "page");
 });
 
+/** Build a savable setup matching the model, harness and task versions of the report row. */
+function reportRowSettings(row: ReturnType<typeof modelPage>["items"][number]) {
+  const { model_provider, model_name, reasoning_effort, harness, harness_version } = row.configuration;
+  const model = { model_provider, model_name, reasoning_effort };
+  const harness_versions = { [harness]: [harness_version] };
+  const task_versions = [...new Set(row.evidence.map(/** Use the observed task versions. */ (item) => item.task_version))];
+  const evidenceByTask = new Map(row.evidence.map(/** Key each family once. */ (item) => [item.task_id, item] as const));
+  const tasks = [...evidenceByTask.values()].map(/** Name each family's visible version. */ (item) => {
+    const [org, task_name] = item.task_name.split("/");
+    return { task_id: item.task_id, task_name, org, versions: [item.task_version] };
+  });
+  return {
+    ...settings(), task_count: tasks.length, task_ids: [...evidenceByTask.keys()], tasks,
+    task_versions, harness_versions, models: [model],
+    groups: [{
+      group_id: row.model_group_id, name: row.model_group_name, ...model, harness_versions,
+      task_version_from: Math.min(...task_versions), task_version_to: Math.max(...task_versions),
+    }],
+  };
+}
+
 it("retains the selected report file when a Model setup reorders the same evidence", /** The same jobs and trials in another order still name the same report. */ async () => {
   const original = modelPage();
   const [early, late] = original.items;
@@ -634,14 +655,7 @@ it("retains the selected report file when a Model setup reorders the same eviden
     task_id: "08888888-8888-4888-8888-888888888888", task_name: "code-review-team/ge-d03-llm-judge" };
   const evidence = [first, second];
   const jobIds = evidence.map((item) => item.job_id), trialIds = evidence.map((item) => item.trial_id);
-  const tasks = evidence.map(/** Name the two saved task families. */ (item) => ({
-    task_id: item.task_id, task_name: item.task_name, org: "code-review-team", versions: [item.task_version],
-  }));
-  const setup = settings();
-  let summary = {
-    ...setup, task_count: 2, task_ids: tasks.map(/** Keep the initial task order. */ (task) => task.task_id), tasks,
-    groups: [{ ...setup.groups[0]!, group_id: late.model_group_id, name: late.model_group_name }],
-  };
+  let summary = reportRowSettings({ ...late, evidence });
   let page = { ...original, total: 1, items: [{ ...late, task_count: 2, covered_tasks: 2, completed_rounds: 1, evidence }] };
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve both versions of the saved task order. */ async (path) => {
     if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: SETUP } };
@@ -660,7 +674,7 @@ it("retains the selected report file when a Model setup reorders the same eviden
   onTestFinished(/** Restore the shared analysis reader. */ () => { analyses.mockImplementation(read); });
   const href = await openModelReportFile();
 
-  summary = { ...summary, version: "v2", task_ids: summary.task_ids.slice().reverse(), tasks: tasks.slice().reverse() };
+  summary = { ...summary, version: "v2", task_ids: summary.task_ids.slice().reverse(), tasks: summary.tasks.slice().reverse() };
   page = { ...page, revision: "sha256:reordered-evidence", items: [{ ...page.items[0]!, evidence: evidence.slice().reverse() }] };
   await act(/** A settings save published the same task families in a different order. */ async () => emitChange([RECIPIENT_DEFINITION]));
   await waitFor(() => expect(analyses).toHaveBeenCalledWith(expect.objectContaining({ kind: "jobs", jobIds: jobIds.slice().reverse() }), expect.anything()));
@@ -706,9 +720,8 @@ it("dismisses an open Model report when its group is removed from the settled pa
 it("keeps a Model report closed when the only group is removed and restored", /** An empty saved setup ends the old report selection. */ async () => {
   const original = modelPage();
   const only = original.items[1]!;
-  const setup = settings();
-  const groups = [{ ...setup.groups[0]!, group_id: only.model_group_id, name: only.model_group_name }];
-  let summary = { ...setup, groups };
+  const setup = reportRowSettings(only);
+  let summary = setup;
   let page = { ...original, items: [only], total: 1 };
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve the current saved setup and its stored page. */ async (path) => {
     if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: SETUP } };
@@ -724,7 +737,7 @@ it("keeps a Model report closed when the only group is removed and restored", /*
   expect(await screen.findByText(/No model groups are saved for this benchmark yet/)).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Late window" })).not.toBeInTheDocument();
 
-  summary = { ...summary, version: "restored", groups };
+  summary = { ...setup, version: "restored" };
   page = { ...page, revision: "sha256:restored-model" };
   await act(/** The settings API saved the group again with its previous id. */ async () => emitChange([RECIPIENT_DEFINITION]));
   await waitFor(() => expect(shownModelRow("Late window")).toBeInTheDocument());

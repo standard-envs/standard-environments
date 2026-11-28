@@ -82,3 +82,9 @@
   kind: reread
   status: pass
   method: "Read the file selection rule against the sorted copies in the panel key, the unchanged report query, and the settled-empty-setup dismissal."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-28T01:14:42.343516Z"
+  kind: reread
+  status: pass
+  method: "Read the seeded Analyze paragraph and its content assertions against the existing empty-setup dismissal and evidence-order retention rules in the Model report."
