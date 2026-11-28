@@ -1671,6 +1671,8 @@ async def read_run_group_cohort(
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
             readable_member,
+            # A member shows the group finished fully graded, which is trial-derived.
+            group_trial_data_readable_to(principal),
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest

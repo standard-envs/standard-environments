@@ -3743,7 +3743,11 @@ shared run. One job that fails withholds the group, as an unreadable trial would
 row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns a
 comparison's rows on one measure only when the reader may open every group in that comparison and
 every contributing trial, since each row's Holm-adjusted p carries its siblings'; one unreadable
-sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)). An expanded replica row
+sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)).
+`GET /run-groups/{id}/cohort` lists a member only when the reader can open every contributing
+trial, since membership shows that the group finished and was fully graded; a withheld anchor
+answers 409, as an ungraded one does; the group's own submitter still finds it in the cohort.
+An expanded replica row
 whose REST re-read fails drops the earlier read and shows the error, so an old visibility
 marker no longer keeps lineage on screen.
 `CALCULATION_VERSION` 6 refills the existing rows, so a withheld row stored before the badges

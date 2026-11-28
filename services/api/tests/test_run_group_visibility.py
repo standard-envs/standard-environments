@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from run_group_summary_support import _row
 from run_groups_api_support import USER
+from run_groups_api_support import _benchmark as _task_set
+from test_analyses_api import GZIP, _report
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     STRANGER,
@@ -22,6 +25,7 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_group_void_rerun import _api_trial, _group_with_voids, _shared_job, _slots
 from test_run_audience_keys import READER
+from test_run_groups_cohort_api import _finished_groups, _private_benchmark
 
 from ge_api.db.tables import (
     GcpZoneStockout,
@@ -632,3 +636,90 @@ async def test_a_recalculated_list_row_masks_what_its_stored_row_masks(
     assert stored["trial_data_visible"] is False
     assert stored["attempts"]["scored_count"] is None
     assert recalculated == stored
+
+
+async def test_a_withheld_groups_analyses_stay_hidden_from_its_shared_reader(
+    client, session, users, tmp_path: Path
+) -> None:
+    """An analysis is derived from the group's trials, so a shared reader who may not
+    open one of them lists and opens none of the group's analyses."""
+    benchmark, tasks = await _custom_benchmark(session, count=1)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    _job, trials, _voids, _slots = await _shared_job(
+        session, group, tasks[0], rewards=(0.5,), voids=0
+    )
+    published = await client.post(
+        f"/analyses?group_id={group.group_id}&producer=run-analysis",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(USER), **GZIP},
+    )
+    assert published.status_code == 201, published.text
+    url = f"/analyses/{published.json()['analysis_id']}"
+    listing = f"/analyses?group_id={group.group_id}"
+    reader = as_user(READER)
+    assert (await client.get(url, headers=reader)).status_code == 200
+    assert len((await client.get(listing, headers=reader)).json()) == 1
+
+    trials[0].owner_only = True
+    trials[0].submitted_by = STRANGER
+    await session.flush()
+
+    for path in (url, f"{url}/files/content?path=SUMMARY.md"):
+        assert (await client.get(path, headers=reader)).status_code == 404
+    assert (await client.get(listing, headers=reader)).json() == []
+    assert (await client.get(url, headers=as_user(USER))).status_code == 200
+
+
+async def test_a_cohort_lists_no_group_whose_trials_its_reader_cannot_open(
+    client, session, users
+) -> None:
+    """A cohort member tells its reader that the group finished fully graded, so a
+    group holding a trial that reader may not open stays out of the cohort."""
+    _, tasks = await _task_set(session, count=1)
+    benchmark_id = await _private_benchmark(
+        session, tasks, owner="dev-admin", name="Withheld cohort"
+    )
+    published = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user("dev-admin")
+    )
+    assert published.status_code == 200, published.text
+    groups = await _finished_groups(
+        client, session, benchmark_id, tasks, (USER, "dev-admin"), key="withheld"
+    )
+    mine, theirs = groups[USER], groups["dev-admin"]
+    reader = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    async def members() -> set[str]:
+        """The group ids USER's cohort lists."""
+        cohort = await client.get(f"/run-groups/{mine}/cohort", headers=as_user(USER))
+        assert cohort.status_code == 200, cohort.text
+        return {member["group_id"] for member in cohort.json()["members"]}
+
+    async def readable() -> bool:
+        """Whether USER may open every trial behind the other account's group."""
+        query = sa.select(group_trial_data_readable_to(reader)).where(
+            RunGroup.group_id == UUID(theirs)
+        )
+        return bool(await session.scalar(query))
+
+    assert await readable() is True
+    assert await members() == {mine, theirs}
+
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.submitted_by == "dev-admin")
+        .values(owner_only=True)
+    )
+    await session.commit()
+
+    assert await readable() is False
+    assert await members() == {mine}
+    through_theirs = f"/run-groups/{theirs}/cohort"
+    assert (await client.get(through_theirs, headers=as_user(USER))).status_code == 409
+    owner = await client.get(through_theirs, headers=as_user("dev-admin"))
+    assert owner.status_code == 200, owner.text
+    assert theirs in {member["group_id"] for member in owner.json()["members"]}

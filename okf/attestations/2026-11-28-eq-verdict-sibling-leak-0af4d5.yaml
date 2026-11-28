@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts; the one match (line 35) is the review-document scrub fallback for trial routes, unrelated to group reads. The rest was not read."
   details: "No change: nothing in this note describes run group list reads."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T06:29:41.110974Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group analyses paragraph (POST /analyses?group_id=, recipient reads) against shared_analysis, analysis_facts.readable, readable_analyses, list_analyses, resolve_target for comparison sources, and sync_reads._analysis_grants; the rest of the note was not reread for this stamp."
+  details: "A run group's report now reaches a benchmark recipient only while group_trial_data_readable_to holds, across list, detail, file, comparison-source and Zero reads."

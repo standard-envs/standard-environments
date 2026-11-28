@@ -344,12 +344,18 @@ async def may_read_shared_group(
 
 
 def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
-    """A report is shared only through its group or all of its named execution jobs."""
+    """A report is shared through its group while the reader can open the group's
+    trials, or when every execution job it names is shared with them."""
     from ge_api.db.tables import Analysis, AnalysisJob
+    from ge_api.services.run_group_visibility import group_trial_data_readable_to
 
     group = (
         sa.select(1)
-        .where(RunGroup.group_id == Analysis.group_id, shared_group(principal))
+        .where(
+            RunGroup.group_id == Analysis.group_id,
+            shared_group(principal),
+            group_trial_data_readable_to(principal),
+        )
         .correlate_except(RunGroup)
         .exists()
     )
