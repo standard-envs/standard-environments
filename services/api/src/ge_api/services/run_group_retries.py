@@ -1192,7 +1192,7 @@ class GroupAttemptExecutionRead:
     sample_ordinal: int
     attempt_number: int
     job_id: UUID
-    job_task_id: UUID
+    job_task_id: UUID | None
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
@@ -1557,7 +1557,7 @@ def _operator_retry_reason(
 ) -> SystemErrorKind | None:
     """The reason an operator retry would rerun this execution under, if it would;
     *cancel_stopped* and *held* are its candidate clauses read for this row."""
-    if is_current and cancel_stopped:
+    if is_current and cancel_stopped and not held:
         # The slots `_operator_retry_candidates` reruns after a group cancel.
         cancelled_reason = _operator_retry_classification(source).reason
         return (

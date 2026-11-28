@@ -209,9 +209,17 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     # services/run_list_rows.py writes these keys to `run_list_keys`, and rewrites a
     # run's keys after any commit that changes a row or column its `ASK_TABLES` lists.
     walk = run_lineage() if lineage is None else lineage
+    # A slot job on another task than its slot's gives no benchmark key: its live check
+    # (`run_live_checks`) has `shared_job` ask each reader about that version.
+    executed = (
+        sa.select(RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
+        .where(
+            JobSubmission.task_id.is_not_distinct_from(RunGroupAttemptExecution.task_id)
+        )
+    )
     member = sa.union(
-        sa.select(RunGroupJob.job_id, RunGroupJob.group_id),
-        sa.select(RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id),
+        sa.select(RunGroupJob.job_id, RunGroupJob.group_id), executed
     ).subquery("run_membership")
     # The runs a job counts in: its own, and those its task-keeping lineage reaches.
     held_by = sa.union(

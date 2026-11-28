@@ -8,7 +8,12 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, schedule_automatic_run_group_retries
+from run_groups_api_support import (
+    USER,
+    _comparison,
+    _versioned_codex_launch,
+    schedule_automatic_run_group_retries,
+)
 from test_run_groups_api_regrade import (  # noqa: F401  (stored_bundle is a fixture)
     _fail,
     _group,
@@ -28,6 +33,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    Task,
     Trial,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -403,8 +409,8 @@ async def test_retry_cancelled_group_leaves_a_slot_a_regrade_holds(
     stored_bundle,  # noqa: F811
     bundle_storage,
 ) -> None:
-    """A trial-page regrade outlives the group's cancel, so Retry cancelled group
-    reruns only the other failure, never the agent whose trial is being graded."""
+    """A trial-page regrade outlives the group's cancel, so Retry cancelled group and
+    the lineage's retry reasons take only the other failure, never the held slot."""
     group_id, tasks, jobs = await _group(
         client, session, count=2, key="regrade-held-cancel", archive=stored_bundle
     )
@@ -421,6 +427,13 @@ async def test_retry_cancelled_group_leaves_a_slot_a_regrade_holds(
         f"/run-groups/{group_id}/cancel", headers=as_user(USER)
     )
     assert cancelled.status_code == 202, cancelled.text
+    lineage = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+    assert lineage.status_code == 200, lineage.text
+    items = lineage.json()["items"]
+    assert {i["job_id"]: i["operator_retry_reason"] for i in items} == {
+        str(jobs[0].job_id): None,
+        str(jobs[1].job_id): "platform_failure",
+    }
 
     reopened = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -583,6 +596,119 @@ async def test_lineage_names_no_retry_reason_for_a_slot_a_regrade_holds(
         "capacity_unavailable"
     ]
     assert [i["operator_retry_reason"] for i in after.json()["items"]] == [None]
+
+
+async def test_lineage_keeps_an_execution_whose_version_was_deleted(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+) -> None:
+    """Deleting the newer private version a slot's regrade ran clears that job's task,
+    and the lineage keeps the execution with no `job_task_id`."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="lineage-deleted",
+        archive=stored_bundle,
+        benchmark=True,
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    fixed = await _next_version(session, tasks[0], "lineage-fixed")
+    fixed.contributor_id = USER
+    fixed.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    pressed = await _regrade(client, group_id, "lineage-deleted-regrade")
+    assert pressed.status_code == 202, pressed.text
+    regrade_id = UUID(pressed.json()["replacement_job_ids"][0])
+    regrade = await session.get(JobSubmission, regrade_id)
+    regrade.status = regrade.terminal_status = RunStatus.FAILED
+    regrade.finished_at = datetime.now(UTC)
+    source_id, slot_task_id = jobs[0].job_id, tasks[0].task_id
+    delete = f"/tasks/{fixed.task_id}/delete"
+    await session.commit()
+    preview = await client.post(f"{delete}/preview", headers=as_user(USER))
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        delete,
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(USER),
+    )
+    assert deleted.status_code == 200, deleted.text
+    session.expire_all()
+
+    lineage = await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
+
+    assert lineage.status_code == 200, lineage.text
+    ran = {item["job_id"]: item["job_task_id"] for item in lineage.json()["items"]}
+    assert ran == {str(source_id): str(slot_task_id), str(regrade_id): None}
+
+
+async def test_a_compared_runs_regrade_keeps_its_slot_task(
+    client,
+    session,
+    users,
+    fake_catalogs,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+) -> None:
+    """A comparison on a custom benchmark whose member gained a newer version grades
+    the version the sibling ran, so the compared runs stay on one task list."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=1
+    )
+    task_id = UUID(request("seed")["selection"]["task_ids"][0])
+    task = await session.get(Task, task_id)
+    task.archive_digest = stored_bundle
+    mine = CustomBenchmark(
+        owner_id=USER,
+        name="compared-regrade-benchmark",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(mine)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=mine.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    body = _comparison(
+        request,
+        "compared-regrade",
+        {"harness_versions": {"codex": "0.156.1"}},
+        {"harness_versions": {"codex": "0.154.0"}},
+    )
+    del body["dataset_id"]
+    body["custom_benchmark_id"] = str(mine.benchmark_id)
+    body["selection"] = {"mode": "all"}
+    created = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(USER)
+    )
+    assert created.status_code == 202, created.text
+    sibling = created.json()["groups"][0]
+    job = await session.get(JobSubmission, UUID(sibling["children"][0]["job_id"]))
+    _fail(job, stage="grader", reason="grader_transport")
+    await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    newer = await _next_version(session, task, "compared-regrade-fix")
+    await session.flush()
+
+    pressed = await _regrade(client, sibling["group_id"], "compared-regrade-press")
+
+    assert pressed.status_code == 202, pressed.text
+    (replacement_id,) = pressed.json()["replacement_job_ids"]
+    replacement = await session.get(JobSubmission, UUID(replacement_id))
+    assert replacement.task_id == task_id != newer.task_id
 
 
 async def test_a_failed_task_page_regrade_hands_its_slot_to_the_retry_decision(

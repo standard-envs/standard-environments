@@ -62,6 +62,8 @@ it("reads one retained run-group lineage page", async () => {
             sample_ordinal: 2,
             attempt_number: 1,
             job_id: replacementJobId,
+            // The version this job ran was deleted, which clears its task.
+            job_task_id: null,
             predecessor_job_id: JOB_ID,
             status: "pending",
             reason_code: "rate_limit",
@@ -99,6 +101,7 @@ it("reads one retained run-group lineage page", async () => {
     sampleOrdinal: 2,
     attemptNumber: 1,
     jobId: replacementJobId,
+    jobTaskId: TASK_ID,
     predecessorJobId: JOB_ID,
     status: "pending",
     reasonCode: "rate_limit",

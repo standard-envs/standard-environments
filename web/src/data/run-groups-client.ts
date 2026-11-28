@@ -289,7 +289,7 @@ export const lineageWireSchema = z.object({
   sample_ordinal: z.number().int().nonnegative(),
   attempt_number: z.number().int().nonnegative(),
   job_id: z.string().uuid(),
-  job_task_id: z.string().uuid().optional(),
+  job_task_id: z.string().uuid().nullable().optional(),
   predecessor_job_id: z.string().uuid().nullable(),
   status: runStatusSchema,
   reason_code: z.enum(RUN_GROUP_RETRY_REASONS).nullable(),
@@ -615,7 +615,8 @@ export interface RunGroupAttemptExecution {
   readonly sampleOrdinal: number;
   readonly attemptNumber: number;
   readonly jobId: string;
-  /** The task `jobId` ran; a regrade on a newer version differs from `taskId`. */
+  /** The task `jobId` ran (a newer-version regrade's differs from `taskId`), or
+   * the slot's own once that version is deleted. */
   readonly jobTaskId?: string;
   readonly predecessorJobId: string | null;
   readonly status: RunStatus;

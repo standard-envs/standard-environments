@@ -13,15 +13,38 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    RunListAsk,
+    RunListKey,
     Task,
     TaskShare,
 )
+from ge_api.services import run_list_rows as stored
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import read_run_group_attempt_execution_history
-from ge_api.testing import as_user, write_bundle
+from ge_api.services.sync_reads import RunListSelection, readable_run_lists
+from ge_api.testing import as_user, worker_sessions, write_bundle
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+
+
+async def _reads(client, session, job_id: UUID, reader: Principal) -> tuple:
+    """A job read's status, and whether the Runs list and sync give *reader* it."""
+    await session.commit()
+    await stored.drain_run_asks(worker_sessions(session))
+    # A waiting ask would have the list read live, past the stored keys under test.
+    assert await session.scalar(sa.select(RunListAsk.job_id).limit(1)) is None
+    point = await client.get(f"/jobs/{job_id}", headers=as_user(reader.user_id))
+    listed = await client.get("/runs", headers=as_user(reader.user_id))
+    keys, resources = await readable_run_lists(session, reader, [RunListSelection()])
+    held = sa.select(RunListKey.job_id).where(
+        RunListKey.job_id == job_id, RunListKey.key.in_(keys)
+    )
+    synced = await session.scalar(held.limit(1)) is not None or any(
+        r.kind == "run_extra" and r.id == job_id for r in resources
+    )
+    rows = [row["job_id"] for row in listed.json()["items"]]
+    return point.status_code, str(job_id) in rows, synced
 
 
 @pytest.mark.parametrize("edit", [False, True])
@@ -163,7 +186,7 @@ async def test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private(
     client, session, users, bundle_storage, tmp_path
 ):
     """Once a slot regrade's newer version leaves the benchmark, a reader of the shared
-    run reads that job only with their own access to the version."""
+    run reads, lists and syncs that job only with their own access to the version."""
     owner = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
     parent = await _shared_parent(session, bundle_storage, tmp_path, edit=False)
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -220,19 +243,21 @@ async def test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private(
             predecessor_job_id=source.job_id,
         )
     )
-    await session.flush()
-    path = f"/jobs/{regrade.job_id}"
+    await stored.record_built_shape(session)
+    reader = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
 
-    hidden = await client.get(path, headers=as_user(STRANGER))
-    own_version = await client.get(f"/jobs/{source.job_id}", headers=as_user(STRANGER))
+    hidden = await _reads(client, session, regrade.job_id, reader)
+    own_version = await _reads(client, session, source.job_id, reader)
     session.add(
         TaskShare(
             task_id=left.task_id, user_id=STRANGER, granted_by=FORKER, can_edit=False
         )
     )
     left.visibility = TaskVisibility.SHARED
-    await session.flush()
-    shared = await client.get(path, headers=as_user(STRANGER))
+    shared = await _reads(client, session, regrade.job_id, reader)
 
-    assert (hidden.status_code, own_version.status_code) == (404, 200), hidden.text
-    assert shared.status_code == 200, shared.text
+    assert (hidden, own_version, shared) == (
+        (404, False, False),
+        (200, True, True),
+        (200, True, True),
+    )

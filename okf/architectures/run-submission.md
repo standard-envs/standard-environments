@@ -1588,7 +1588,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   it follows a racing cancel's stamps) before it creates replacements,
   and puts all three back if none was created. A failed or cancelled slot the cancel
   stamped before that reopen, or one cancelled before it with no stamp (a fail-fast
-  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`, which lineage selects as a column, so it names a reason only for slots the retry reruns). So a retry
+  sibling), stays retryable on the reopened group (`_cancel_stopped_clause`, which lineage selects as a column, so it names a reason only for slots the retry reruns, never one a regrade holds). So a retry
   that `max_replacements` cut short leaves the rest for the next one, and a stamped job
   the worker seals after the reopen stays retryable too; an unstamped failure stays
   with Retry failed and the scheduler, as on any group. Regrade
@@ -3739,7 +3739,8 @@ asks too: a draft runs in its base task's slot, so deleting the draft removes th
 the group stays, and the stored child drops its draft revision label. Since migration
 `b4d81f3c6e27` (2026-11-27) a `job_submissions` update asks when `task_id` moves too: a stored
 child names the task its current job ran (`current_job_task_id`, a newer version after a
-slot's Regrade), and deleting that version clears it on the job.
+slot's Regrade), and deleting that version clears it on the job; lineage then reads that
+execution with no `job_task_id`, and the runs table links it under the slot's task.
 
 Before storing a shared row, `store_run_group` checks every source trial and every successful,
 unpurged external replacement regrade with one query against the least-privileged audience

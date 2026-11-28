@@ -24996,9 +24996,16 @@
             "type": "integer"
           },
           "job_task_id": {
-            "format": "uuid",
-            "title": "Job Task Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Task Id"
           },
           "next_attempt_at": {
             "anyOf": [

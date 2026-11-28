@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: named for test_run_groups_api_replay.py, whose one change adds current_job_task_id to an expected child. Searched the body for current_job_task_id and current_job_id (neither occurs) and checked the Run-group read batching section against the diff. The cited sources and tests were not otherwise read."
   details: "The ADR decides which credential a retry keeps; listing the task a child's current job ran changes no credential selection, binding or retry authority. No note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T05:45:43.038139Z"
+  kind: reread
+  status: pass
+  method: "Round 3 (2026-11-27): read only the changed sentences, against _operator_retry_reason, RunGroupAttemptExecutionRead and run-groups-client.ts (lineage job_task_id), run_audience_keys and benchmark_access.shared_job (a cross-version slot job's keys), and the tests that cover them. The rest of both notes was not re-read."
+  details: "run-submission.md: lineage names no retry reason for a slot a regrade holds and reads a deleted version's execution with no job_task_id. custom-benchmarks.md: a slot job on another task than its slot's gets no benchmark key from the slot, so the Runs list and sync ask shared_job per reader."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/worktree-regrade-latest-version"
+  at: "2026-11-28T05:45:43.038139Z"
+  kind: reread
+  status: pass
+  method: "Round 3 (2026-11-27): read only the changed sentences, against _operator_retry_reason, RunGroupAttemptExecutionRead and run-groups-client.ts (lineage job_task_id), run_audience_keys and benchmark_access.shared_job (a cross-version slot job's keys), and the tests that cover them. The rest of both notes was not re-read."
+  details: "run-submission.md: lineage names no retry reason for a slot a regrade holds and reads a deleted version's execution with no job_task_id. custom-benchmarks.md: a slot job on another task than its slot's gets no benchmark key from the slot, so the Runs list and sync ask shared_job per reader."

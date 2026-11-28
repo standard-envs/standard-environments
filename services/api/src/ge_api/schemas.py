@@ -2101,8 +2101,9 @@ class RunGroupAttemptExecutionRead(BaseModel):
     sample_ordinal: int = Field(ge=0)
     attempt_number: int = Field(ge=0)
     job_id: UUID
-    #: The task `job_id` ran; a regrade on a newer version differs from `task_id`.
-    job_task_id: UUID
+    #: The task `job_id` ran (a newer-version regrade's differs from `task_id`);
+    #: None once that version is deleted.
+    job_task_id: UUID | None
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
