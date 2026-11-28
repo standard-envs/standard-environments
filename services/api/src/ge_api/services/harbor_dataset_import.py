@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import errno
 import hashlib
 import json
@@ -51,6 +50,7 @@ from ge_core.layer_manifest import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.publish_progress import end_pass, file_done, start_pass
+from ge_core.storage_stream import run_blocking_to_completion
 from ge_core.task_tree import (
     ManifestPath,
     TaskPath,
@@ -454,6 +454,7 @@ class ValidatedDatasetImport:
     components: tuple[ValidatedComponentSnapshot, ...]
     objects: tuple[ValidatedObjectSnapshot, ...]
     sparse: bool = False
+    carried_digests: frozenset[str] = frozenset()
 
 
 class DatasetPublisher(Protocol):
@@ -902,17 +903,6 @@ def _record(created: list[Path], root: Path) -> Path:
     return root
 
 
-async def _offload[T](operation: Callable[[], T]) -> T:
-    task = asyncio.create_task(asyncio.to_thread(operation))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        if not task.done():
-            with contextlib.suppress(BaseException):
-                await asyncio.shield(task)
-        raise
-
-
 class HarborDatasetImporter:
     def __init__(
         self,
@@ -944,6 +934,7 @@ class HarborDatasetImporter:
         *,
         dry_run: bool = False,
     ) -> ImportReport:
+        """Validate the pinned manifest and publish it, unless this is a dry run."""
         if not self._principal.is_admin:
             raise PermissionError("dataset import requires an admin principal")
         digest = ""
@@ -959,10 +950,10 @@ class HarborDatasetImporter:
         publishing = False
         try:
             async with budget:
-                root_fd = await _offload(
+                root_fd = await run_blocking_to_completion(
                     lambda: self._reader.open_root(manifest_location.root)
                 )
-                raw = await _offload(
+                raw = await run_blocking_to_completion(
                     lambda: self._reader.read_manifest(
                         root_fd, manifest_location.manifest, self._limits
                     )
@@ -996,7 +987,7 @@ class HarborDatasetImporter:
                     reuse = await self._prepare_reuse(manifest, digest)
                     publisher = reuse.publisher
                     if reuse.predecessor is not None:
-                        snapshot_root = await _offload(
+                        snapshot_root = await run_blocking_to_completion(
                             lambda: _record(
                                 created, _create_snapshot_root(self._snapshot_parent)
                             )
@@ -1018,12 +1009,12 @@ class HarborDatasetImporter:
                     publishing = False
                 start_pass("import_object_check", name, files=len(manifest.objects))
                 for record in manifest.objects:
-                    await _offload(
+                    await run_blocking_to_completion(
                         partial(self._reader.read_object, root_fd, record, self._limits)
                     )
                     file_done()
                 start_pass("import_snapshot", name, files=tree_file_total(manifest))
-                snapshot_root = await _offload(
+                snapshot_root = await run_blocking_to_completion(
                     lambda: _record(
                         created, _create_snapshot_root(self._snapshot_parent)
                     )
@@ -1035,7 +1026,7 @@ class HarborDatasetImporter:
                 covered_digests: set[str] = set()
                 objects = {item.digest: item for item in manifest.objects}
                 for task in manifest.tasks:
-                    snapshot = await _offload(
+                    snapshot = await run_blocking_to_completion(
                         partial(
                             self._reader.snapshot_tree,
                             root_fd,
@@ -1045,7 +1036,7 @@ class HarborDatasetImporter:
                             job,
                         )
                     )
-                    await _offload(
+                    await run_blocking_to_completion(
                         partial(_validate_task_snapshot, task, snapshot, objects)
                     )
                     validated_tasks.append(
@@ -1058,7 +1049,7 @@ class HarborDatasetImporter:
                         if entry.digest is not None
                     )
                 for app in manifest.apps:
-                    snapshot = await _offload(
+                    snapshot = await run_blocking_to_completion(
                         partial(
                             self._reader.snapshot_tree,
                             root_fd,
@@ -1068,7 +1059,7 @@ class HarborDatasetImporter:
                             job,
                         )
                     )
-                    await _offload(
+                    await run_blocking_to_completion(
                         partial(_validate_component_snapshot, app, snapshot, objects)
                     )
                     validated_components.append(
@@ -1091,7 +1082,7 @@ class HarborDatasetImporter:
                         app_total,
                         (),
                     )
-                object_root = await _offload(
+                object_root = await run_blocking_to_completion(
                     lambda: Path(tempfile.mkdtemp(prefix="objects-", dir=snapshot_root))
                 )
                 loose = sum(
@@ -1100,7 +1091,7 @@ class HarborDatasetImporter:
                 start_pass("import_object_copy", name, files=loose)
                 for record in manifest.objects:
                     if record.digest not in covered_digests:
-                        object_snapshot = await _offload(
+                        object_snapshot = await run_blocking_to_completion(
                             partial(
                                 self._reader.snapshot_object,
                                 root_fd,
@@ -1191,12 +1182,14 @@ class HarborDatasetImporter:
             end_pass("stopped")  # a pass still running here did not finish
             try:
                 if root_fd is not None:
-                    await _offload(lambda: os.close(root_fd))
+                    await run_blocking_to_completion(lambda: os.close(root_fd))
             finally:
                 if snapshot_root is None and created:
                     snapshot_root = created[0]
                 if snapshot_root is not None:
-                    await _offload(lambda: shutil.rmtree(snapshot_root))
+                    await run_blocking_to_completion(
+                        lambda: shutil.rmtree(snapshot_root)
+                    )
 
 
 def taxonomy_evidence_expectation(

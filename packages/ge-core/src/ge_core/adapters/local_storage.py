@@ -52,6 +52,7 @@ from ge_core.layer_manifest import (
     selected_entries,
 )
 from ge_core.ports.storage import (
+    ObjectFileIdentity,
     StagedObject,
     StoredObject,
     enforce_materialisation_logical_size,
@@ -676,6 +677,33 @@ class LocalFileStorage:
     ) -> bool:
         """Check the whole declared set in one filesystem work item."""
         return await asyncio.to_thread(self._all_exist_sync, digests, expected_sizes)
+
+    def _object_identities_sync(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, ObjectFileIdentity] | None:
+        """Read local inode, size and change times for each carried file."""
+        identities: dict[str, ObjectFileIdentity] = {}
+        for digest, size in expected_sizes.items():
+            try:
+                metadata = self._path_for(digest).lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                return None
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != size:
+                return None
+            identities[digest] = (
+                metadata.st_dev,
+                metadata.st_ino,
+                metadata.st_size,
+                metadata.st_mtime_ns,
+                metadata.st_ctime_ns,
+            )
+        return identities
+
+    async def object_identities(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, ObjectFileIdentity] | None:
+        """Read the carried inventory's identities in one filesystem pass."""
+        return await asyncio.to_thread(self._object_identities_sync, expected_sizes)
 
     def _stat_sync(self, digest: str) -> int:
         path = self._path_for(digest)

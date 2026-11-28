@@ -455,8 +455,9 @@ def test_duplicate_model_ids_are_an_invalid_response(parse: Any, payload: Any) -
     assert refused.value.reason is CatalogUnavailableReason.INVALID_RESPONSE
 
 
-@pytest.mark.parametrize("count", (511, 512, 513))
+@pytest.mark.parametrize("count", (511, 512, 513, 5000))
 def test_model_lists_are_truncated_at_five_hundred_and_twelve(count: int) -> None:
+    """A server listing more than 512 models keeps the first 512 by id."""
     ids = [f"m{index:04d}" for index in range(count)]
     ollama = parse_ollama(
         json.dumps({"models": [{"model": value} for value in ids]}).encode()
@@ -885,6 +886,23 @@ async def test_unsloth_studio_loaded_status_states_its_effort_levels() -> None:
     # Studio states the tiers but no default; none is invented.
     assert gguf.default_effort is None
     assert by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"].efforts is None
+
+
+async def test_unsloth_studio_states_more_effort_levels_than_the_old_sixteen() -> None:
+    """No undated cap (Code rule 12): 17 stated effort levels all list."""
+    levels = [f"level-{index}" for index in range(17)]
+    status = {**UNSLOTH_STUDIO_STATUS_LOADED, "reasoning_effort_levels": levels}
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, status),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    by_id = {model.model_id: model for model in result.models}
+
+    assert by_id["unsloth/Qwen3.8-Flash-Next-GGUF"].efforts == tuple(levels)
 
 
 async def test_a_bare_llama_server_is_named_llamacpp_once_props_answers() -> None:

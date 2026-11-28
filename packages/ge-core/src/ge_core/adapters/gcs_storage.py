@@ -16,7 +16,6 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
-from contextlib import suppress
 from datetime import timedelta
 from itertools import batched
 from pathlib import Path
@@ -73,6 +72,7 @@ from ge_core.storage_stream import (
     run_blocking,
     validate_upload_chunk,
 )
+from ge_core.thread_work import joined
 
 _logger = logging.getLogger(__name__)
 #: What one staging delete did; only a refusal is worth a warning.
@@ -396,13 +396,8 @@ class GcsStorage:
         raise AssertionError("unreachable retry state")
 
     async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
-        task = asyncio.create_task(operation)
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            with suppress(BaseException):
-                await task
-            raise
+        """Await *operation*; a cancel, however often repeated, waits for its end."""
+        return await joined(asyncio.create_task(operation))
 
     def _discard_upload(self, digest: str, task: asyncio.Task[bool]) -> None:
         if self._uploads.get(digest) is task:
@@ -962,6 +957,43 @@ class GcsStorage:
         )
         return cast("BinaryIO", reader)
 
+    @property
+    def generation_namespace(self) -> str:
+        """Name the globally unique bucket and the CAS key scheme in it."""
+        return f"gcs://{self._bucket.name}/sha256"
+
+    def open_generation_reader(
+        self,
+        digest: str,
+        *,
+        expected_size: int,
+        generation: int,
+        chunk_bytes: int = STREAM_CHUNK_BYTES,
+    ) -> BinaryIO:
+        """Verify raw bytes only while the requested generation is live."""
+        blob = self._bucket.blob(_key_for(digest))
+
+        def fetch(start: int, end: int) -> bytes:
+            """Make one conditional request and propagate transport errors."""
+            try:
+                return blob.download_as_bytes(
+                    start=start,
+                    end=end,
+                    raw_download=True,
+                    if_generation_match=generation,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+            except (NotFound, PreconditionFailed, RequestRangeNotSatisfiable) as exc:
+                raise CorruptObject("live GCS generation unavailable") from exc
+
+        return cast(
+            "BinaryIO",
+            VerifyingReader(
+                fetch, digest=digest, size=expected_size, chunk_bytes=chunk_bytes
+            ),
+        )
+
     async def put_stream(
         self,
         reader: IO[bytes],
@@ -1119,12 +1151,18 @@ class GcsStorage:
         except NotFound:
             return False
 
-    def _all_exist_batch(
-        self, digests: tuple[str, ...], expected_sizes: Mapping[str, int] | None
-    ) -> bool:
+    def _object_metadata_batch(
+        self,
+        digests: tuple[str, ...],
+        expected_sizes: Mapping[str, int] | None,
+        *,
+        include_generation: bool = False,
+    ) -> dict[str, int] | None:
         """Check exact-key metadata for one batch of digests."""
         keys = tuple(map(_key_for, digests))
         fields = "name" if expected_sizes is None else "name,size"
+        if include_generation:
+            fields = "name,size,generation"
         batch = self._client.batch()
         for key in keys:
             batch.api_request(
@@ -1139,10 +1177,14 @@ class GcsStorage:
             raise OSError("incomplete or invalid GCS presence batch response") from exc
         if len(responses) != len(keys):
             raise OSError("incomplete GCS presence batch response")
-        if any(response.status_code == 404 for response in responses):
-            return False
-        sizes_match = True
+        missing = any(response.status_code == 404 for response in responses)
+        if missing and not include_generation:
+            return None
+        inventory_matches = not missing
+        generations: dict[str, int] = {}
         for digest, key, response in zip(digests, keys, responses, strict=True):
+            if response.status_code == 404:
+                continue
             if response.status_code != 200:
                 raise from_http_response(response)
             try:
@@ -1162,18 +1204,51 @@ class GcsStorage:
             except ValueError as exc:
                 raise OSError("invalid size in GCS presence batch response") from exc
             if stored_size != expected_sizes[digest]:
-                sizes_match = False
-        return sizes_match
+                inventory_matches = False
+            if include_generation:
+                generation = metadata.get("generation")
+                if (
+                    not isinstance(generation, str)
+                    or len(generation) > 19
+                    or not generation.isascii()
+                    or not generation.isdecimal()
+                    or not 0 < int(generation) < 2**63
+                ):
+                    raise OSError("missing or invalid generation in GCS metadata")
+                generations[digest] = int(generation)
+        return generations if inventory_matches else None
 
     async def all_exist(
         self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
     ) -> bool:
         """Confirm the set with GCS metadata batches and no object downloads."""
         for group in batched(digests, _GCS_BATCH_SIZE):
-            if not await self._call(self._all_exist_batch, group, expected_sizes):
+            if (
+                await self._call(self._object_metadata_batch, group, expected_sizes)
+                is None
+            ):
                 return False
             file_done(len(group))
         return True
+
+    async def object_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int] | None:
+        """Check live metadata once per exact-key batch without downloading objects."""
+        generations: dict[str, int] = {}
+        for group in batched(expected_sizes, _GCS_BATCH_SIZE):
+            result = await self._finish_on_cancel(
+                self._call(
+                    self._object_metadata_batch,
+                    group,
+                    expected_sizes,
+                    include_generation=True,
+                )
+            )
+            if result is None:
+                return None
+            generations.update(result)
+        return generations
 
     async def stat(self, digest: str) -> int:
         blob = self._bucket.blob(_key_for(digest))

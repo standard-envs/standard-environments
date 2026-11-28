@@ -62,14 +62,12 @@ __all__ = [
 #: The shared model-list window; `GE_API_CATALOG_REFRESH_SECONDS` overrides it.
 DEFAULT_REFRESH_SECONDS = MODEL_LIST_REFRESH_SECONDS
 _TIMEOUT_SECONDS = 10.0
-#: Total deadline per request; httpx's timeout is per-chunk inactivity only.
+#: Total deadline per listing, every page included; httpx's timeout is per-chunk
+#: inactivity only.
 _DEADLINE_SECONDS = 30.0
-#: Above any real catalog size; a breach fails closed rather than truncating.
-_SAFETY_CEILING = 4096
 #: How long a hand-verified row price (`ProviderPrice.verified_on`) is re-attested
 #: at each listing: a vendor's list price is re-read monthly (the principal's knob).
 STATIC_PRICE_MAX_AGE = timedelta(days=30)
-_MAX_PAGES = 20
 
 
 def normalize_context_windows(raw: object) -> tuple[int, ...]:
@@ -297,7 +295,8 @@ class _HttpCatalog:
         self, secret: str, credential_id: UUID | None, kind: CredentialKind
     ) -> ModelCatalog:
         try:
-            models = await self._fetch(secret, kind)
+            async with asyncio.timeout(_DEADLINE_SECONDS):
+                models = await self._fetch(secret, kind)
             if secret and any(
                 contains_secret(asdict(model), secret) for model in models
             ):
@@ -342,16 +341,13 @@ class _HttpCatalog:
         owns_client = self._transport is None
         client = self._transport or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
         try:
-            async with (
-                asyncio.timeout(_DEADLINE_SECONDS),
-                client.stream(
-                    "GET",
-                    url,
-                    headers=dict(headers),
-                    params=dict(params or {}),
-                    follow_redirects=False,
-                ) as response,
-            ):
+            async with client.stream(
+                "GET",
+                url,
+                headers=dict(headers),
+                params=dict(params or {}),
+                follow_redirects=False,
+            ) as response:
                 if response.status_code != 200:
                     raise _status_failure(response.status_code)
                 # Review (PR 2388): endpoints are fixed provider registry entries;
@@ -448,7 +444,8 @@ class AnthropicModelsCatalog(_UpstreamListingCatalog):
             if kind is CredentialKind.OAUTH_SUBSCRIPTION
             else {"x-api-key": secret}
         )
-        for _ in range(_MAX_PAGES):
+        sent: set[str] = set()  # a server that repeats a cursor is looping
+        while True:
             params = {"limit": "1000"} | ({"after_id": after_id} if after_id else {})
             body = await self._get(
                 self.ENDPOINT,
@@ -473,14 +470,12 @@ class AnthropicModelsCatalog(_UpstreamListingCatalog):
                 model = self._model(model_id, str(item.get("display_name") or model_id))
                 if model is not None:
                     models.append(model)
-                if len(models) > _SAFETY_CEILING:
-                    raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
             if not document.get("has_more"):
                 return tuple(models)
             after_id = document.get("last_id")
-            if not isinstance(after_id, str) or not after_id:
+            if not isinstance(after_id, str) or not after_id or after_id in sent:
                 raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+            sent.add(after_id)
 
 
 def openai_shaped_model_ids(document: object) -> list[str]:
@@ -523,8 +518,6 @@ class GrokModelsCatalog(_HttpCatalog):
         data = document.get("data") if isinstance(document, dict) else None
         if not isinstance(data, list):
             raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        if len(data) > _SAFETY_CEILING:
-            raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         models: list[CatalogModel] = []
         for item in data:
             model_id = item.get("id") if isinstance(item, dict) else None
@@ -687,8 +680,6 @@ class OpenAIModelsCatalog(_UpstreamListingCatalog):
             model = self._model(model_id, model_id)
             if model is not None:
                 models.append(model)
-            if len(models) > _SAFETY_CEILING:
-                raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         return tuple(models)
 
 
@@ -760,8 +751,6 @@ class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
                     default_effort=default_effort,
                 )
             )
-            if len(models) > _SAFETY_CEILING:
-                raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         return tuple(models)
 
 
@@ -777,7 +766,8 @@ class GoogleModelsCatalog(_HttpCatalog):
         del kind  # this row admits API keys only, so no OAuth reaches here
         models: list[CatalogModel] = []
         token: str | None = None
-        for _ in range(_MAX_PAGES):
+        sent: set[str] = set()  # a server that repeats a token is looping
+        while True:
             params = {"pageSize": "1000"} | ({"pageToken": token} if token else {})
             body = await self._get(
                 self.ENDPOINT, headers={"x-goog-api-key": secret}, params=params
@@ -801,14 +791,12 @@ class GoogleModelsCatalog(_HttpCatalog):
                 model = self._model(model_id, str(item.get("displayName") or model_id))
                 if model is not None:
                     models.append(model)
-                if len(models) > _SAFETY_CEILING:
-                    raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
             token = document.get("nextPageToken")
             if not token:
                 return tuple(models)
-            if not isinstance(token, str):
+            if not isinstance(token, str) or token in sent:
                 raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+            sent.add(token)
 
 
 class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
