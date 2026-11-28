@@ -1245,11 +1245,12 @@ it("withholds the stockout and quota pacing badges with trial data", () => {
   const quota_paced = { metric: "CPUS", headroom: 8, limit: 24, wave_size: 2, group_size: 4,
     quota_console_url: null };
   const now = Date.parse("2026-11-06T15:06:00Z");
+  /** The same stored group with its trial data shown or withheld. */
   const row = (visible: boolean) =>
     fromStoredSummary({ ...storedSummary(stockout), quota_paced, trial_data_visible: visible }, now);
 
-  expect(row(true)?.stockout).not.toBeNull();
-  expect(row(true)?.quotaPaced).not.toBeNull();
+  expect(row(true)?.stockout).toMatchObject({ machineType: "n2-standard-4", region: "us-central1" });
+  expect(row(true)?.quotaPaced).toMatchObject({ metric: "CPUS", headroom: 8, limit: 24, waveSize: 2, groupSize: 4 });
   expect(row(false)?.stockout).toBeNull();
   expect(row(false)?.quotaPaced).toBeNull();
 });
@@ -1375,6 +1376,7 @@ it("fails closed on a markerless REST group response", () => {
 
 /** The API's withheld group, with every attempt and progress count null, parses and maps to nulls. */
 it("accepts the null attempt and progress counts of a withheld API group", () => {
+  /** Each named count set to null, as the API sends a withheld group. */
   const nullCounts = (names: readonly string[]) =>
     Object.fromEntries(names.map((name) => [name, null]));
   const wire = groupWire({

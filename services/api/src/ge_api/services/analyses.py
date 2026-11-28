@@ -32,7 +32,6 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import MAX_MANIFEST_BYTES
 from ge_api.services.benchmark_access import (
     may_read_shared_group,
-    shared_analysis,
     shared_job,
 )
 from ge_api.services.bundle_stream import (
@@ -40,6 +39,7 @@ from ge_api.services.bundle_stream import (
     UploadRefused,
     store_streamed_bundle,
 )
+from ge_api.services.run_group_visibility import shared_analysis
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns

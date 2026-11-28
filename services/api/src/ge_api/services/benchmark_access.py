@@ -343,42 +343,6 @@ async def may_read_shared_group(
     )
 
 
-def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
-    """A report is shared through its group while the reader can open the group's
-    trials, or when every execution job it names is shared with them."""
-    from ge_api.db.tables import Analysis, AnalysisJob
-    from ge_api.services.run_group_visibility import group_trial_data_readable_to
-
-    group = (
-        sa.select(1)
-        .where(
-            RunGroup.group_id == Analysis.group_id,
-            shared_group(principal),
-            group_trial_data_readable_to(principal),
-        )
-        .correlate_except(RunGroup)
-        .exists()
-    )
-    named = (
-        sa.select(1)
-        .where(AnalysisJob.analysis_id == Analysis.analysis_id)
-        .correlate_except(AnalysisJob)
-        .exists()
-    )
-    foreign = (
-        sa.select(1)
-        .where(
-            AnalysisJob.analysis_id == Analysis.analysis_id,
-            ~shared_job(principal, AnalysisJob.job_id),
-        )
-        .correlate_except(AnalysisJob)
-        .exists()
-    )
-    return sa.and_(
-        Analysis.owner_only.is_(False), sa.or_(group, sa.and_(named, ~foreign))
-    )
-
-
 async def may_save_private_task(
     session: AsyncSession, task: Task, principal: Principal
 ) -> bool:
