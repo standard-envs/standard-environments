@@ -9,7 +9,12 @@ import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { effortLabel } from "@/lib/effort-label";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, isConvertedRound, type ConvertedRound } from "@/data/campaigns-client";
+import {
+  CAMPAIGN_LAUNCH_TASKS,
+  CampaignHeldError,
+  isConvertedRound,
+  type ConvertedRound,
+} from "@/data/campaigns-client";
 import { useStartCampaign } from "@/data/campaigns-hooks";
 import {
   type CompletionJudge,
@@ -26,14 +31,25 @@ import {
   fetchRoundGap,
 } from "@/data/dataset-client";
 import { queryKeys, usePickerRoster } from "@/data/hooks";
-import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
-import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
+import {
+  customBenchmarkSource,
+  datasetSource,
+  submitRunGroupBody,
+} from "@/data/run-groups-client";
+import {
+  judgeConfigurationRefusal,
+  judgeSelectionEnvironment,
+} from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
 import { CONVERT_OWN_ROUTE, CONVERT_SELF_HOSTED } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
-import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import {
+  frozenSuffix,
+  judgesText,
+  optionsText,
+} from "@/lib/leaderboard-format";
 import { configurationModelLabel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 /** A round's model identity as a panel shows it; a progress read adds its routes. */
@@ -41,8 +57,14 @@ type RoundConfiguration = LeaderboardConfiguration &
   Partial<Pick<DatasetLeaderboardProgressConfiguration, "credentialSource">>;
 
 /** Each contributor with their task count, largest share first, as the API orders them. */
-export function contributorsText(contributors: readonly DatasetLeaderboardContributor[]): string {
-  return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
+export function contributorsText(
+  contributors: readonly DatasetLeaderboardContributor[],
+): string {
+  return (
+    contributors
+      .map((share) => `${share.name} · ${share.taskCount}`)
+      .join(", ") || "—"
+  );
 }
 
 type CompletionPlan = {
@@ -72,7 +94,11 @@ type CompleteRoundState =
       readonly groupIds: readonly string[];
       readonly regradeFailures: readonly string[];
     }
-  | { readonly step: "refused" | "failed"; readonly message: string; readonly campaignId?: string };
+  | {
+      readonly step: "refused" | "failed";
+      readonly message: string;
+      readonly campaignId?: string;
+    };
 
 /** "N task(s)" for a confirm or success line. */
 function taskCount(count: number): string {
@@ -87,7 +113,10 @@ function requestTaskCount(request: Readonly<Record<string, unknown>>): number {
 
 /** What a completion started: re-runs plus accepted regrades, never the plan's count. */
 function launchedText(plan: CompletionPlan, regradeFailures: number): string {
-  const reruns = plan.requests.reduce((sum, request) => sum + requestTaskCount(request), 0);
+  const reruns = plan.requests.reduce(
+    (sum, request) => sum + requestTaskCount(request),
+    0,
+  );
   const regrades = plan.regrades.length - regradeFailures;
   const parts = [
     reruns ? `${reruns} re-run${reruns === 1 ? "" : "s"}` : null,
@@ -101,7 +130,9 @@ function launchedText(plan: CompletionPlan, regradeFailures: number): string {
 /** The plan's pre-filled cap as field text; blank means every task at once. */
 function planCap(plan: CompletionPlan): string {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
-  return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
+  return typeof run?.max_concurrency === "number"
+    ? String(run.max_concurrency)
+    : "";
 }
 
 /** The credential the plan's agent runs on, or "" for no agent credential (the owner's keys or a self-hosted model). */
@@ -114,14 +145,21 @@ function planCredential(plan: CompletionPlan): string {
 
 /** Whether a plan runs a self-hosted model, which the owner's keys do not pay for. */
 function planSelfHosted(plan: CompletionPlan): boolean {
-  const run = plan.requests[0]?.run as { targets?: { provider_model_id?: string }[] } | undefined;
-  return run?.targets?.some((target) => isSelfHostedAlias(target.provider_model_id ?? "")) ?? false;
+  const run = plan.requests[0]?.run as
+    { targets?: { provider_model_id?: string }[] } | undefined;
+  return (
+    run?.targets?.some((target) =>
+      isSelfHostedAlias(target.provider_model_id ?? ""),
+    ) ?? false
+  );
 }
 
 /** Whether a plan spends the owner's keys: a gateway run naming no credential, on no self-hosted model. */
 function planOnOwnerKeys(plan: CompletionPlan): boolean {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
-  return run?.gateway === "litellm" && !run.credential_id && !planSelfHosted(plan);
+  return (
+    run?.gateway === "litellm" && !run.credential_id && !planSelfHosted(plan)
+  );
 }
 
 /** The confirm sentence's closing: nothing for a convert or a self-hosted plan, else who pays. */
@@ -136,8 +174,10 @@ function payerSuffix(plan: CompletionPlan | null, converting: boolean): string {
 /** Why a plan cannot become a campaign, or null when it can. */
 function convertRefusal(plan: CompletionPlan | null): string | null {
   if (plan === null) return null;
-  if (plan.campaignId) return "Join that campaign instead: one round fills one campaign.";
-  if (!plan.requests[0]?.run) return "Every missing task only needs a regrade, so complete this round instead.";
+  if (plan.campaignId)
+    return "Join that campaign instead: one round fills one campaign.";
+  if (!plan.requests[0]?.run)
+    return "Every missing task only needs a regrade, so complete this round instead.";
   if (planSelfHosted(plan)) return CONVERT_SELF_HOSTED;
   if (planOnOwnerKeys(plan)) return CONVERT_OWN_ROUTE;
   return null;
@@ -160,7 +200,10 @@ function withRunFields(
   request: Record<string, unknown>,
   changed: Record<string, number | null>,
 ): Record<string, unknown> {
-  return { ...request, run: { ...(request.run as Record<string, unknown>), ...changed } };
+  return {
+    ...request,
+    run: { ...(request.run as Record<string, unknown>), ...changed },
+  };
 }
 
 /** Holds a launch while the plan's credential has no model list at the plan's CLI release:
@@ -193,7 +236,13 @@ function CredentialListingHold({
   const [fresh, setFresh] = useState(false);
   useEffect(() => {
     let open = true;
-    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion, false, credentialId);
+    const queryKey = queryKeys.agentModels(
+      devUserId,
+      harness,
+      harnessVersion,
+      false,
+      credentialId,
+    );
     void queryClient
       .refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
       .finally(() => {
@@ -210,7 +259,8 @@ function CredentialListingHold({
   // carries each on its choice and says nothing about a credential it does not offer.
   const catalog =
     choices.length > 0
-      ? choices.find((choice) => choice.credentialId === credentialId)?.modelCatalog
+      ? choices.find((choice) => choice.credentialId === credentialId)
+          ?.modelCatalog
       : row?.modelCatalog;
   const listing = Boolean(catalog?.userListed) && catalog?.reason === "listing";
   const stalled = listing && Boolean(row?.listingWait?.stalled);
@@ -224,7 +274,13 @@ function CredentialListingHold({
     onCleared(held ? null : id);
     return () => onCleared(null);
   }, [held, id, onCleared]);
-  if (reading) return <p role="status" className="text-faint">{`Checking this credential's ${harness} models…`}</p>;
+  if (reading)
+    return (
+      <p
+        role="status"
+        className="text-faint"
+      >{`Checking this credential's ${harness} models…`}</p>
+    );
   if (!listing) return null;
   return (
     <p role="status" className="text-warn">
@@ -268,7 +324,10 @@ function CompleteRoundAction({
   }, [holding]);
   // Which action opened the confirm: its plan, judge and version are the same for both.
   const [mode, setMode] = useState<"complete" | "convert">("complete");
-  const converting = convertible && mode === "convert" && isConvertedRound(target) ? target : null;
+  const converting =
+    convertible && mode === "convert" && isConvertedRound(target)
+      ? target
+      : null;
   const [cap, setCap] = useState("");
   const [choosingJudge, setChoosingJudge] = useState(false);
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
@@ -294,9 +353,15 @@ function CompleteRoundAction({
   /** The step a plan opens; a refusal only the round's judge route causes keeps the
    * confirm open, so the caller can pick a judge they can run. */
   const planned = (completion: RoundCompletion): CompleteRoundState => {
-    if (completion.kind === "ready") return { step: "confirm", plan: completion };
-    if (completion.judgeReplaceable) return { step: "confirm", plan: null, refusal: completion.reason };
-    return { step: "refused", message: completion.reason, campaignId: completion.campaignId };
+    if (completion.kind === "ready")
+      return { step: "confirm", plan: completion };
+    if (completion.judgeReplaceable)
+      return { step: "confirm", plan: null, refusal: completion.reason };
+    return {
+      step: "refused",
+      message: completion.reason,
+      campaignId: completion.campaignId,
+    };
   };
   /** Pre-set the cap from a ready plan when untouched, or always with `all`. */
   const prefill = (completion: RoundCompletion, all = false) => {
@@ -312,19 +377,22 @@ function CompleteRoundAction({
     setJudge(null);
     setChoosingJudge(false);
   };
-  /** Read the first plan, on the round's default CLI version, and open the confirm or
-   * say why it cannot open; a pick a refused launch left behind is dropped. */
+  /** Read the plan on the picks the panel holds, and open the confirm or say why it
+   * cannot open; `open` clears a pick a refused launch left behind before this runs. */
   const prepare = async (chosen: CompletionJudge | null) => {
     planRead.current += 1;
     setState({ step: "preparing" });
     edited.current = { cap: false };
-    setHarnessVersion(null);
-    setAgentCredential(null);
     try {
-      const completion = await fetchPlan(chosen, null, null);
+      const completion = await fetchPlan(
+        chosen,
+        harnessVersion,
+        agentCredential,
+      );
       prefill(completion);
       dropPicks(completion);
-      if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
+      if (completion.kind === "refused" && completion.judgeReplaceable)
+        setChoosingJudge(true);
       setState(planned(completion));
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
@@ -348,8 +416,8 @@ function CompleteRoundAction({
       setState(planned(completion));
     } catch (error) {
       if (read !== planRead.current) return;
-      setHarnessVersion(null);
-      setAgentCredential(null);
+      // The picks stay for the retry the failed step's own button makes; leaving the
+      // step drops them (`cancel`), so a pick that throws cannot trap the next plan.
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
       if (read === planRead.current) setReplanning(false);
@@ -384,7 +452,9 @@ function CompleteRoundAction({
       const changed: Record<string, number | null> = {};
       if (limit !== fieldNumber(planCap(plan))) changed.max_concurrency = limit;
       for (const request of plan.requests) {
-        const body = Object.keys(changed).length ? withRunFields(request, changed) : request;
+        const body = Object.keys(changed).length
+          ? withRunFields(request, changed)
+          : request;
         groupIds.push((await submitRunGroupBody(body)).groupId);
       }
       // A regrade the server refuses (no retained evidence) is named, not hidden.
@@ -394,10 +464,17 @@ function CompleteRoundAction({
         try {
           // The plan regrades only a task whose round is on its latest version.
           await retryTrialGrading(regrade.trialId, {
-            ...(judge ? { env: { ...judge.env }, judgeCredentialId: judge.credentialId ?? undefined } : {}),
+            ...(judge
+              ? {
+                  env: { ...judge.env },
+                  judgeCredentialId: judge.credentialId ?? undefined,
+                }
+              : {}),
           });
         } catch (error) {
-          regradeFailures.push(`${taskName(named, regrade.taskId)}: ${errorMessage(error)}`);
+          regradeFailures.push(
+            `${taskName(named, regrade.taskId)}: ${errorMessage(error)}`,
+          );
         }
       }
       setState({ step: "launched", plan, groupIds, regradeFailures });
@@ -405,14 +482,19 @@ function CompleteRoundAction({
       const launched = groupIds.length
         ? ` (${groupIds.length} of ${confirmed.requests.length} groups launched)`
         : "";
-      setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
+      setState({
+        step: "failed",
+        message: `${errorMessage(error)}${launched}`,
+      });
     }
   };
-  /** Close the confirm or a launch's status, dropping any re-plan still answering and the
-   * version and credential picks. */
+  /** Close the confirm, a launch's status or a failed plan, dropping any re-plan still
+   * answering and every pick, as a fresh open would. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
+    setJudge(null);
+    setChoosingJudge(false);
     setHarnessVersion(null);
     setAgentCredential(null);
     setState({ step: "idle" });
@@ -429,12 +511,17 @@ function CompleteRoundAction({
     const regraded = new Set(plan?.regrades.map((regrade) => regrade.taskId));
     const credentialId = plan ? planCredential(plan) : "";
     const release = plan?.harnessVersion ?? shown.harnessVersion;
-    const holdId = credentialId && release ? `${shown.harness}@${release}:${credentialId}` : null;
+    const holdId =
+      credentialId && release
+        ? `${shown.harness}@${release}:${credentialId}`
+        : null;
     const listing = holdId !== null && cleared !== holdId;
     return (
       <section
         role="group"
-        aria-label={converting ? "Convert round to campaign" : "Confirm round completion"}
+        aria-label={
+          converting ? "Convert round to campaign" : "Confirm round completion"
+        }
         className="mt-2 grid gap-3 rounded-[var(--radius)] border border-border p-3"
       >
         <p>
@@ -469,10 +556,14 @@ function CompleteRoundAction({
               }}
             >
               {versions.map((version) => (
-                <option key={version} value={version}>{version}</option>
+                <option key={version} value={version}>
+                  {version}
+                </option>
               ))}
             </select>
-            <span className="text-faint">Any version this group admits fills the round.</span>
+            <span className="text-faint">
+              Any version this group admits fills the round.
+            </span>
           </label>
         ) : null}
         {agentChoices.length > 1 && plan ? (
@@ -483,10 +574,14 @@ function CompleteRoundAction({
               className="input"
               value={planCredential(plan)}
               disabled={replanning}
-              onChange={/** Re-plan the round's work on this key or sign-in. */ (event) => {
-                setAgentCredential(event.target.value);
-                void replan(judge, harnessVersion, event.target.value);
-              }}
+              onChange={
+                /** Re-plan the round's work on this key or sign-in. */ (
+                  event,
+                ) => {
+                  setAgentCredential(event.target.value);
+                  void replan(judge, harnessVersion, event.target.value);
+                }
+              }
             >
               {agentChoices.map((choice) => (
                 <option key={choice.id} value={choice.id}>
@@ -494,7 +589,10 @@ function CompleteRoundAction({
                 </option>
               ))}
             </select>
-            <span className="text-faint">The agent runs on this key or sign-in; any of them fills the round.</span>
+            <span className="text-faint">
+              The agent runs on this key or sign-in; any of them fills the
+              round.
+            </span>
           </label>
         ) : null}
         {holdId !== null && release ? (
@@ -513,7 +611,9 @@ function CompleteRoundAction({
             {converting
               ? "A campaign already holds some of this round's tasks."
               : "A campaign is running some of this round's tasks, so they are left out."}{" "}
-            <Link className="underline" href={`/campaigns/${plan.campaignId}`}>Open campaign</Link>
+            <Link className="underline" href={`/campaigns/${plan.campaignId}`}>
+              Open campaign
+            </Link>
           </p>
         ) : null}
         <ul aria-label="Tasks to complete" className="grid gap-1">
@@ -524,7 +624,9 @@ function CompleteRoundAction({
                   {regraded.has(task.taskId) ? "regrade" : "re-run"}
                 </Chip>
               ) : null}
-              <Link className="underline" href={`/tasks/${task.taskId}`}>{task.name}</Link>
+              <Link className="underline" href={`/tasks/${task.taskId}`}>
+                {task.name}
+              </Link>
             </li>
           ))}
         </ul>
@@ -544,7 +646,10 @@ function CompleteRoundAction({
             {`Keep the round's judge (${judgesText(configuration.judges)})`}
           </label>
           {state.refusal ? (
-            <p role="alert" className="text-err">{`${state.refusal}, or choose another judge.`}</p>
+            <p
+              role="alert"
+              className="text-err"
+            >{`${state.refusal}, or choose another judge.`}</p>
           ) : null}
           <label className="flex items-center gap-2">
             <input
@@ -558,13 +663,22 @@ function CompleteRoundAction({
           {choosingJudge ? (
             <CompletionJudgePicker
               devUserId={identity.userId}
-              onChange={/** Show the picker's refusal, and re-plan on a new usable judge. */ (chosen, refusal) => {
-                setJudgeRefusal(refusal);
-                if (refusal === null && chosen && JSON.stringify(chosen) !== JSON.stringify(judge)) {
-                  setJudge(chosen);
-                  void replan(chosen);
+              onChange={
+                /** Show the picker's refusal, and re-plan on a new usable judge. */ (
+                  chosen,
+                  refusal,
+                ) => {
+                  setJudgeRefusal(refusal);
+                  if (
+                    refusal === null &&
+                    chosen &&
+                    JSON.stringify(chosen) !== JSON.stringify(judge)
+                  ) {
+                    setJudge(chosen);
+                    void replan(chosen);
+                  }
                 }
-              }}
+              }
             />
           ) : null}
         </fieldset>
@@ -572,51 +686,63 @@ function CompleteRoundAction({
           <ConvertRound
             target={converting}
             plan={plan}
-            blocked={replanning || listing || (choosingJudge && (judge === null || judgeRefusal !== null))}
+            blocked={
+              replanning ||
+              listing ||
+              (choosingJudge && (judge === null || judgeRefusal !== null))
+            }
             onCancel={cancel}
           />
         ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          {plan?.requests.length ? (
-            <label className="flex items-center gap-1">
-              At most
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={cap}
-                placeholder="all"
-                aria-label="Tasks at a time"
-                className="input w-16"
-                onChange={(event) => {
-                  edited.current.cap = true;
-                  setCap(event.target.value);
-                }}
-              />
-              at a time
-            </label>
-          ) : null}
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={
-              plan === null ||
-              replanning ||
-              listing ||
-              capRefusal !== null ||
-              (choosingJudge && (judge === null || judgeRefusal !== null))
-            }
-            onClick={() => plan && void launch(plan, limit)}
-          >
-            {`Launch ${tasks}`}
-          </Button>
-          <Button size="sm" onClick={cancel}>
-            Cancel
-          </Button>
-        </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {plan?.requests.length ? (
+              <label className="flex items-center gap-1">
+                At most
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={cap}
+                  placeholder="all"
+                  aria-label="Tasks at a time"
+                  className="input w-16"
+                  onChange={(event) => {
+                    edited.current.cap = true;
+                    setCap(event.target.value);
+                  }}
+                />
+                at a time
+              </label>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={
+                plan === null ||
+                replanning ||
+                listing ||
+                capRefusal !== null ||
+                (choosingJudge && (judge === null || judgeRefusal !== null))
+              }
+              onClick={() => plan && void launch(plan, limit)}
+            >
+              {`Launch ${tasks}`}
+            </Button>
+            <Button size="sm" onClick={cancel}>
+              Cancel
+            </Button>
+          </div>
         )}
-        {choosingJudge && judgeRefusal ? <p role="alert" className="text-err">{judgeRefusal}</p> : null}
-        {capRefusal && !converting ? <p role="alert" className="text-err">{capRefusal}</p> : null}
+        {choosingJudge && judgeRefusal ? (
+          <p role="alert" className="text-err">
+            {judgeRefusal}
+          </p>
+        ) : null}
+        {capRefusal && !converting ? (
+          <p role="alert" className="text-err">
+            {capRefusal}
+          </p>
+        ) : null}
       </section>
     );
   }
@@ -635,7 +761,11 @@ function CompleteRoundAction({
           </Button>
         </div>
         {state.regradeFailures.map((failure) => (
-          <p key={failure} role="alert" className="text-err">{`Regrade refused for ${failure}`}</p>
+          <p
+            key={failure}
+            role="alert"
+            className="text-err"
+          >{`Regrade refused for ${failure}`}</p>
         ))}
       </div>
     );
@@ -644,11 +774,23 @@ function CompleteRoundAction({
   /** Open the confirm for `next`: both actions read the same plan. */
   const open = (next: "complete" | "convert") => {
     setMode(next);
+    if (state.step !== "failed") {
+      // Each new plan starts from the round's defaults, so a stale or refused pick
+      // cannot stick; only the retry of a failed plan keeps what that plan was sent with.
+      setJudge(null);
+      setChoosingJudge(false);
+      setHarnessVersion(null);
+      setAgentCredential(null);
+    }
     void prepare(judge);
   };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Button variant="primary" disabled={busy} onClick={() => open("complete")}>
+      <Button
+        variant="primary"
+        disabled={busy}
+        onClick={() => open("complete")}
+      >
         {state.step === "preparing" && mode === "complete"
           ? "Preparing…"
           : state.step === "launching"
@@ -657,7 +799,9 @@ function CompleteRoundAction({
       </Button>
       {convertible && isConvertedRound(target) ? (
         <Button disabled={busy} onClick={() => open("convert")}>
-          {state.step === "preparing" && mode === "convert" ? "Preparing…" : "Convert to Campaign"}
+          {state.step === "preparing" && mode === "convert"
+            ? "Preparing…"
+            : "Convert to Campaign"}
         </Button>
       ) : null}
       {state.step === "refused" || state.step === "failed" ? (
@@ -666,7 +810,12 @@ function CompleteRoundAction({
           {state.step === "refused" && state.campaignId ? (
             <>
               {" "}
-              <Link className="underline" href={`/campaigns/${state.campaignId}`}>Open campaign</Link>
+              <Link
+                className="underline"
+                href={`/campaigns/${state.campaignId}`}
+              >
+                Open campaign
+              </Link>
             </>
           ) : null}
         </p>
@@ -705,7 +854,10 @@ function ConvertRound({
   // Untouched, the field follows the plan's cap, so a re-plan's new default shows.
   const [cap, setCap] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const [stopped, setStopped] = useState<{ readonly message: string; readonly campaignId?: string } | null>(null);
+  const [stopped, setStopped] = useState<{
+    readonly message: string;
+    readonly campaignId?: string;
+  } | null>(null);
   // One key per open confirm, so a second click replays the first start.
   const key = useRef(`convert:${crypto.randomUUID()}`);
   const run = plan?.requests[0]?.run as Record<string, unknown> | undefined;
@@ -716,7 +868,10 @@ function ConvertRound({
   const capRefusal = capRefusalFor(limit);
   const refusal = convertRefusal(plan);
   const countRefusal =
-    pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > most
+    pledged === null ||
+    !Number.isSafeInteger(pledged) ||
+    pledged < 1 ||
+    pledged > most
       ? `Enter a whole number from 1 to ${most}.`
       : null;
   /** Start the campaign as one launch; the server claims `pledged` of the round's missing
@@ -731,7 +886,11 @@ function ConvertRound({
           source:
             target.kind === "dataset"
               ? datasetSource(target.datasetId)
-              : customBenchmarkSource(target.kind === "standard" ? target.benchmarkId : target.ownerId),
+              : customBenchmarkSource(
+                  target.kind === "standard"
+                    ? target.benchmarkId
+                    : target.ownerId,
+                ),
         },
         fromOrdinal: 0,
         toOrdinal: most - 1,
@@ -742,16 +901,20 @@ function ConvertRound({
         // `RunGroupLaunchRequest` reads as no cap, as Complete this round sends it.
         run: {
           wire: capChanged
-            ? (withRunFields(plan.requests[0]!, { max_concurrency: limit }).run as Record<string, unknown>)
+            ? (withRunFields(plan.requests[0]!, { max_concurrency: limit })
+                .run as Record<string, unknown>)
             : run,
         },
         ...(runNow ? { runImmediately: true } : {}),
       });
-      if (stop) setStopped({ message: stop.message, campaignId: stop.campaignId });
+      if (stop)
+        setStopped({ message: stop.message, campaignId: stop.campaignId });
     } catch (cause) {
       setStopped({
         message: errorMessage(cause),
-        ...(cause instanceof CampaignHeldError && cause.campaignId ? { campaignId: cause.campaignId } : {}),
+        ...(cause instanceof CampaignHeldError && cause.campaignId
+          ? { campaignId: cause.campaignId }
+          : {}),
       });
     } finally {
       setStarting(false);
@@ -759,7 +922,11 @@ function ConvertRound({
   };
   return (
     <div className="grid gap-2">
-      {refusal ? <p role="alert" className="text-err">{refusal}</p> : null}
+      {refusal ? (
+        <p role="alert" className="text-err">
+          {refusal}
+        </p>
+      ) : null}
       {plan && !refusal ? (
         <>
           <label className="flex flex-wrap items-center gap-1">
@@ -772,7 +939,11 @@ function ConvertRound({
               value={count ?? String(most)}
               aria-label="Tasks to pledge"
               className="input w-20"
-              onChange={/** Keep the typed count; `countRefusal` judges it. */ (event) => setCount(event.target.value)}
+              onChange={
+                /** Keep the typed count; `countRefusal` judges it. */ (
+                  event,
+                ) => setCount(event.target.value)
+              }
             />
             {`of the ${taskCount(missing)} this round is missing`}
           </label>
@@ -789,7 +960,10 @@ function ConvertRound({
               placeholder="all"
               aria-label="Tasks at a time"
               className="input w-16"
-              onChange={/** Keep the typed cap; `capRefusal` judges it. */ (event) => setCap(event.target.value)}
+              onChange={
+                /** Keep the typed cap; `capRefusal` judges it. */ (event) =>
+                  setCap(event.target.value)
+              }
             />
             at a time
           </label>
@@ -800,26 +974,56 @@ function ConvertRound({
           variant="primary"
           size="sm"
           disabled={
-            plan === null || refusal !== null || countRefusal !== null || capRefusal !== null || blocked || starting
+            plan === null ||
+            refusal !== null ||
+            countRefusal !== null ||
+            capRefusal !== null ||
+            blocked ||
+            starting
           }
-          onClick={/** Start the converted campaign with this pledge. */ () => void start()}
+          onClick={
+            /** Start the converted campaign with this pledge. */ () =>
+              void start()
+          }
         >
           {starting ? "Starting…" : "Start campaign"}
         </Button>
         {/* Review finding shown invalid: a hidden toggle keeps its press, as the old checkbox in
             the same condition did, and Start campaign is disabled whenever it is hidden. */}
-        {plan && !refusal ? <RunNowToggle size="sm" pressed={runNow} disabled={starting} onChange={setRunNow} /> : null}
-        <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
+        {plan && !refusal ? (
+          <RunNowToggle
+            size="sm"
+            pressed={runNow}
+            disabled={starting}
+            onChange={setRunNow}
+          />
+        ) : null}
+        <Button size="sm" disabled={starting} onClick={onCancel}>
+          Cancel
+        </Button>
       </div>
-      {plan && !refusal && countRefusal ? <p role="alert" className="text-err">{countRefusal}</p> : null}
-      {plan && !refusal && capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
+      {plan && !refusal && countRefusal ? (
+        <p role="alert" className="text-err">
+          {countRefusal}
+        </p>
+      ) : null}
+      {plan && !refusal && capRefusal ? (
+        <p role="alert" className="text-err">
+          {capRefusal}
+        </p>
+      ) : null}
       {stopped ? (
         <p role="alert" className="text-err">
           {stopped.message}
           {stopped.campaignId ? (
             <>
               {" "}
-              <Link className="underline" href={`/campaigns/${stopped.campaignId}`}>Open campaign</Link>
+              <Link
+                className="underline"
+                href={`/campaigns/${stopped.campaignId}`}
+              >
+                Open campaign
+              </Link>
             </>
           ) : null}
         </p>
@@ -829,7 +1033,10 @@ function ConvertRound({
 }
 
 /** A missing task's name from the listed tasks, or its id when off the list. */
-function taskName(tasks: readonly DatasetLeaderboardMissingTask[], taskId: string): string {
+function taskName(
+  tasks: readonly DatasetLeaderboardMissingTask[],
+  taskId: string,
+): string {
   return tasks.find((task) => task.taskId === taskId)?.name ?? taskId;
 }
 
@@ -900,22 +1107,39 @@ function errorMessage(error: unknown): string {
 }
 
 /** The round's credential routes; the agent's only when every trial used the same one. */
-function routesText(configuration: DatasetLeaderboardProgress["configuration"]): string {
+function routesText(
+  configuration: DatasetLeaderboardProgress["configuration"],
+): string {
   const judge = configuration.judges[0];
-  const provider = judge?.credentialProvider ? ` (${judge.credentialProvider})` : "";
+  const provider = judge?.credentialProvider
+    ? ` (${judge.credentialProvider})`
+    : "";
   return [
-    configuration.credentialSource ? `Credential route: ${configuration.credentialSource}` : "",
-    judge?.credentialSource ? `Judge route: ${judge.credentialSource}${provider}` : "",
-  ].filter(Boolean).join(" · ");
+    configuration.credentialSource
+      ? `Credential route: ${configuration.credentialSource}`
+      : "",
+    judge?.credentialSource
+      ? `Judge route: ${judge.credentialSource}${provider}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** The round's model, harness, reasoning and number on one line. */
-function setupLine(configuration: RoundConfiguration, roundNumber: number): string {
-  return `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}`
-    + (configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : "")
-    + frozenSuffix(configuration)
-    + ` · ${configuration.harness} ${configuration.harnessVersion}`
-    + ` · ${effortLabel(configuration)} · round #${roundNumber}`;
+function setupLine(
+  configuration: RoundConfiguration,
+  roundNumber: number,
+): string {
+  return (
+    `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}` +
+    (configuration.modelQuantization
+      ? ` · ${configuration.modelQuantization}`
+      : "") +
+    frozenSuffix(configuration) +
+    ` · ${configuration.harness} ${configuration.harnessVersion}` +
+    ` · ${effortLabel(configuration)} · round #${roundNumber}`
+  );
 }
 
 /** One page of missing tasks with its pager. */
@@ -947,14 +1171,27 @@ function MissingTaskList({
           </li>
         ))}
       </ul>
-      <nav aria-label="Missing task pages" className="mt-3 flex items-center gap-2 text-faint">
+      <nav
+        aria-label="Missing task pages"
+        className="mt-3 flex items-center gap-2 text-faint"
+      >
         <span>
-          {shown === 0 ? `0 of ${total} missing tasks` : `${first}–${last} of ${total} missing tasks`}
+          {shown === 0
+            ? `0 of ${total} missing tasks`
+            : `${first}–${last} of ${total} missing tasks`}
         </span>
-        <Button size="sm" disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - limit))}>
+        <Button
+          size="sm"
+          disabled={offset === 0}
+          onClick={() => onOffsetChange(Math.max(0, offset - limit))}
+        >
           Previous missing tasks
         </Button>
-        <Button size="sm" disabled={shown === 0 || last >= total} onClick={() => onOffsetChange(offset + limit)}>
+        <Button
+          size="sm"
+          disabled={shown === 0 || last >= total}
+          onClick={() => onOffsetChange(offset + limit)}
+        >
           Next missing tasks
         </Button>
       </nav>
@@ -974,19 +1211,34 @@ function RoundPager({
   onOffsetChange: (offset: number) => void;
   heldGone?: boolean;
 }) {
-  const prevOffset = heldGone ? Math.min(offset - 1, Math.max(0, total - 1)) : Math.max(0, offset - 1);
+  const prevOffset = heldGone
+    ? Math.min(offset - 1, Math.max(0, total - 1))
+    : Math.max(0, offset - 1);
   const nextDisabled = heldGone ? offset >= total : offset + 1 >= total;
   const nextOffset = heldGone ? offset : offset + 1;
   const shownOffset = total > 0 ? Math.min(offset, total - 1) : 0;
   return (
-    <nav aria-label="Incomplete round pages" className="mt-3 flex items-center justify-end gap-2 text-faint">
+    <nav
+      aria-label="Incomplete round pages"
+      className="mt-3 flex items-center justify-end gap-2 text-faint"
+    >
       <span>
-        {total === 0 ? "0 incomplete rounds" : `${shownOffset + 1} of ${total} incomplete rounds`}
+        {total === 0
+          ? "0 incomplete rounds"
+          : `${shownOffset + 1} of ${total} incomplete rounds`}
       </span>
-      <Button size="sm" disabled={offset === 0 || total === 0} onClick={() => onOffsetChange(prevOffset)}>
+      <Button
+        size="sm"
+        disabled={offset === 0 || total === 0}
+        onClick={() => onOffsetChange(prevOffset)}
+      >
         Previous incomplete round
       </Button>
-      <Button size="sm" disabled={nextDisabled} onClick={() => onOffsetChange(nextOffset)}>
+      <Button
+        size="sm"
+        disabled={nextDisabled}
+        onClick={() => onOffsetChange(nextOffset)}
+      >
         Next incomplete round
       </Button>
     </nav>
@@ -995,7 +1247,11 @@ function RoundPager({
 
 /** The round a panel shows while its Complete-round action holds `held` (`onBusyChange`):
  *  the live copy when a re-read still lists that round, else the copy held at opening. */
-export function heldRound<Round>(rounds: readonly Round[], held: Round | null, identity: (round: Round) => string) {
+export function heldRound<Round>(
+  rounds: readonly Round[],
+  held: Round | null,
+  identity: (round: Round) => string,
+) {
   if (held === null) return null;
   const heldKey = identity(held);
   const index = rounds.findIndex((round) => identity(round) === heldKey);
@@ -1003,27 +1259,48 @@ export function heldRound<Round>(rounds: readonly Round[], held: Round | null, i
 }
 
 /** `heldRound` over this panel's own hold, preserving its last live index while held. */
-function useHeldRound<Round>(rounds: readonly Round[], identity: (round: Round) => string) {
-  const [held, setHeld] = useState<{ round: Round; index: number } | null>(null);
-  const matched = held === null ? null : heldRound(rounds, held.round, identity);
-  if (held !== null && matched !== null && matched.index >= 0 && matched.index !== held.index) {
+function useHeldRound<Round>(
+  rounds: readonly Round[],
+  identity: (round: Round) => string,
+) {
+  const [held, setHeld] = useState<{ round: Round; index: number } | null>(
+    null,
+  );
+  const matched =
+    held === null ? null : heldRound(rounds, held.round, identity);
+  if (
+    held !== null &&
+    matched !== null &&
+    matched.index >= 0 &&
+    matched.index !== held.index
+  ) {
     setHeld({ round: matched.round, index: matched.index });
   }
-  const resolved = matched === null || held === null ? null : {
-    ...matched,
-    vacated: matched.index >= 0 ? matched.index : held.index,
-  };
+  const resolved =
+    matched === null || held === null
+      ? null
+      : {
+          ...matched,
+          vacated: matched.index >= 0 ? matched.index : held.index,
+        };
   return {
     held: resolved,
     /** Hold a round and its current list index, or release. */
-    hold: (round: Round | null, index = 0) => setHeld(round === null ? null : { round, index }),
+    hold: (round: Round | null, index = 0) =>
+      setHeld(round === null ? null : { round, index }),
   };
 }
 
 /** Keys the action by a Library round's identity: the action stays mounted when its round moves
  *  and remounts for another round; a round sent with no key is told apart by its position. */
-export function progressActionKey(progress: DatasetLeaderboardProgress, offset: number): string {
-  return JSON.stringify([progress.configuration.digest, progress.roundKey ?? offset]);
+export function progressActionKey(
+  progress: DatasetLeaderboardProgress,
+  offset: number,
+): string {
+  return JSON.stringify([
+    progress.configuration.digest,
+    progress.roundKey ?? offset,
+  ]);
 }
 
 /** One public incomplete round: its setup, routes, missing tasks and the action to finish it. */
@@ -1054,13 +1331,22 @@ export function IncompleteRoundProgress({
   return (
     <section aria-label="Incomplete benchmark round">
       <h3 className="mb-2 text-faint">
-        {incompleteRoundOffset === 0 ? "Closest incomplete round" : "Incomplete round"}
+        {incompleteRoundOffset === 0
+          ? "Closest incomplete round"
+          : "Incomplete round"}
       </h3>
       <p>
-        {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
-        {progress.olderVersionTaskCount > 0 ? ` · ${progress.olderVersionTaskCount} counted from an older task version` : ""}
+        {progress.coveredTaskCount}/{progress.taskCount} tasks complete ·{" "}
+        {missingCount} remaining
+        {progress.olderVersionTaskCount > 0
+          ? ` · ${progress.olderVersionTaskCount} counted from an older task version`
+          : ""}
       </p>
-      {progress.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {progress.scoreSoFar.toFixed(4)}</p> : null}
+      {progress.scoreSoFar != null ? (
+        <p className="mt-1 text-muted">
+          Mean so far {progress.scoreSoFar.toFixed(4)}
+        </p>
+      ) : null}
       <CompleteRoundAction
         key={progressActionKey(progress, incompleteRoundOffset)}
         onBusyChange={onBusyChange}
@@ -1074,11 +1360,15 @@ export function IncompleteRoundProgress({
         configuration={configuration}
         missingTaskTotal={progress.missingTaskTotal}
         missingTasks={progress.missingTasks}
-        runsHref={(groupId) => `/benchmarks/${datasetId}?view=runs&group=${groupId}`}
+        runsHref={(groupId) =>
+          `/benchmarks/${datasetId}?view=runs&group=${groupId}`
+        }
         convertible
       />
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
-      <p className="mt-1 text-faint">{setupLine(configuration, progress.roundNumber)}</p>
+      <p className="mt-1 text-faint">
+        {setupLine(configuration, progress.roundNumber)}
+      </p>
       {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
       <p className="mt-1 text-faint">
         {`Judge: ${judgesText(configuration.judges)} · Options: ${optionsText(configuration.agentOptions)}`}
@@ -1114,7 +1404,10 @@ export interface RoundRow {
   readonly next_round_score?: number | null;
   readonly task_count: number;
   readonly mean_score: number | null;
-  readonly evidence: readonly { readonly round_number: number; readonly score: number }[];
+  readonly evidence: readonly {
+    readonly round_number: number;
+    readonly score: number;
+  }[];
 }
 
 /** One row's partly covered next round, and the completion target that fills it. */
@@ -1140,28 +1433,40 @@ export function incompleteRowRounds<Row extends RoundRow>(
   return rows
     .flatMap((row) => {
       const roundNumber = row.completed_rounds + 1;
-      const covered = row.completed_rounds ? row.next_round_covered_tasks : row.covered_tasks;
+      const covered = row.completed_rounds
+        ? row.next_round_covered_tasks
+        : row.covered_tasks;
       if (covered <= 0 || covered >= row.task_count) return [];
-      const scores = row.evidence.filter((item) => item.round_number === roundNumber).map((item) => item.score);
+      const scores = row.evidence
+        .filter((item) => item.round_number === roundNumber)
+        .map((item) => item.score);
       const target = targetFor(row, roundNumber);
       // Split pages have no inline evidence, so their stored aggregate supplies the mean.
-      const nextMean = row.next_round_score ?? (scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null);
-      return [{
-        key: JSON.stringify(target),
-        target,
-        label: labelFor(row),
-        configuration: row.configuration,
-        roundNumber,
-        coveredTaskCount: covered,
-        taskCount: row.task_count,
-        // A row with no complete round has a mean over its first attempts; a later
-        // round's mean uses only that round's grades.
-        scoreSoFar: row.completed_rounds === 0
-          ? row.mean_score
-          : nextMean,
-      }];
+      const nextMean =
+        row.next_round_score ??
+        (scores.length
+          ? scores.reduce((sum, score) => sum + score, 0) / scores.length
+          : null);
+      return [
+        {
+          key: JSON.stringify(target),
+          target,
+          label: labelFor(row),
+          configuration: row.configuration,
+          roundNumber,
+          coveredTaskCount: covered,
+          taskCount: row.task_count,
+          // A row with no complete round has a mean over its first attempts; a later
+          // round's mean uses only that round's grades.
+          scoreSoFar: row.completed_rounds === 0 ? row.mean_score : nextMean,
+        },
+      ];
     })
-    .sort((left, right) => right.coveredTaskCount - left.coveredTaskCount || left.roundNumber - right.roundNumber);
+    .sort(
+      (left, right) =>
+        right.coveredTaskCount - left.coveredTaskCount ||
+        left.roundNumber - right.roundNumber,
+    );
 }
 
 /** The incomplete rounds of a page whose rows are scored live by the server: the
@@ -1200,9 +1505,14 @@ export function RowRoundProgress({
         {round.label ? ` · ${round.label}` : ""}
       </h3>
       <p>
-        {round.coveredTaskCount}/{round.taskCount} tasks complete · {missingCount} remaining
+        {round.coveredTaskCount}/{round.taskCount} tasks complete ·{" "}
+        {missingCount} remaining
       </p>
-      {round.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {round.scoreSoFar.toFixed(4)}</p> : null}
+      {round.scoreSoFar != null ? (
+        <p className="mt-1 text-muted">
+          Mean so far {round.scoreSoFar.toFixed(4)}
+        </p>
+      ) : null}
       {canLaunch ? (
         <CompleteRoundAction
           key={`action:${round.key}`}
@@ -1220,17 +1530,26 @@ export function RowRoundProgress({
             const paged = pagedWhileHeld.current;
             pagedWhileHeld.current = false;
             if (!paged && heldGone && held) {
-              setPosition({ key: roundsKey, offset: Math.min(held.vacated, Math.max(0, rounds.length - 1)) });
+              setPosition({
+                key: roundsKey,
+                offset: Math.min(held.vacated, Math.max(0, rounds.length - 1)),
+              });
             }
             hold(null);
           }}
         />
       ) : null}
-      <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>
+      <p className="mt-1 text-faint">
+        {setupLine(round.configuration, round.roundNumber)}
+      </p>
       <p className="mt-1 text-faint">
         {`Judge: ${judgesText(round.configuration.judges)} · Options: ${optionsText(round.configuration.agentOptions)}`}
       </p>
-      <RoundGapDetails key={`gap:${round.key}`} target={round.target} missingCount={missingCount} />
+      <RoundGapDetails
+        key={`gap:${round.key}`}
+        target={round.target}
+        missingCount={missingCount}
+      />
       <RoundPager
         offset={offset}
         total={rounds.length}
@@ -1262,19 +1581,25 @@ function RoundGapDetails({
   >(null);
   // The page rebuilds `target` on every render; reading by its value keeps one read.
   const targetKey = JSON.stringify(target);
-  const stable = useMemo(() => JSON.parse(targetKey) as RowRound["target"], [targetKey]);
+  const stable = useMemo(
+    () => JSON.parse(targetKey) as RowRound["target"],
+    [targetKey],
+  );
   useEffect(() => {
     if (!opened) return;
     let current = true;
     fetchRoundGap(stable, missingOffset).then(
       (answer) => {
         if (!current) return;
-        setRead("refused" in answer
-          ? { offset: missingOffset, message: answer.refused }
-          : { offset: missingOffset, progress: answer });
+        setRead(
+          "refused" in answer
+            ? { offset: missingOffset, message: answer.refused }
+            : { offset: missingOffset, progress: answer },
+        );
       },
       (error: unknown) => {
-        if (current) setRead({ offset: missingOffset, message: errorMessage(error) });
+        if (current)
+          setRead({ offset: missingOffset, message: errorMessage(error) });
       },
     );
     return () => {
@@ -1282,16 +1607,26 @@ function RoundGapDetails({
     };
   }, [opened, missingOffset, stable]);
   const settled = read !== null && read.offset === missingOffset ? read : null;
-  const routes = settled && "progress" in settled ? routesText(settled.progress.configuration) : "";
+  const routes =
+    settled && "progress" in settled
+      ? routesText(settled.progress.configuration)
+      : "";
   return (
-    <details className="mt-2" onToggle={(event) => setOpened(event.currentTarget.open)}>
+    <details
+      className="mt-2"
+      onToggle={(event) => setOpened(event.currentTarget.open)}
+    >
       <summary className="cursor-pointer text-accent">
         {missingCount} missing task{missingCount === 1 ? "" : "s"}
       </summary>
       {!opened ? null : settled === null ? (
-        <p role="status" className="mt-2 text-faint">Loading missing tasks…</p>
+        <p role="status" className="mt-2 text-faint">
+          Loading missing tasks…
+        </p>
       ) : "message" in settled ? (
-        <p role="alert" className="mt-2 text-err">{settled.message}</p>
+        <p role="alert" className="mt-2 text-err">
+          {settled.message}
+        </p>
       ) : (
         <>
           <p className="mt-2 text-faint">{`Contributors: ${contributorsText(settled.progress.contributors)}`}</p>
