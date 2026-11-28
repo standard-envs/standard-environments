@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/agent2-2920-followup"
+  at: "2026-11-28T14:55:53.581113Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _cut_runs, skip locked, key_share, NO KEY UPDATE, KEY SHARE and wake_dispatcher: no hit in six notes; the six hits in run-submission.md are about run deletion, batch calls, judging, job purge and campaigns, not the revocation's run cut. The notes were not re-read."
+  details: "Named only because credentials.py changed, by a two-line comment at the revocation's run select; no behavior changed."

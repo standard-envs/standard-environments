@@ -1051,6 +1051,8 @@ async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) 
             await session.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
             # The cancel sets no key column, so this is its own lock: it skips only a
             # row the UPDATE would wait on, which the launch or the reconcile stops.
+            # Review finding shown invalid: `key_share` without `read` compiles to
+            # FOR NO KEY UPDATE, so SKIP LOCKED skips a row an ordinary UPDATE holds.
             free = await session.scalars(
                 sa.select(Analysis.analysis_id)
                 .where(
