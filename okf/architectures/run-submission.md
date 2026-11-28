@@ -3891,10 +3891,13 @@ The migration backfills existing accounts that can sign in (`can_sign_in`, as th
 writer resolves them), and identity, role, task,
 benchmark-share, publication and membership writes refresh affected viewer keys in
 their transaction. Triggers on access-narrowing writes acquire the worker's advisory lock,
-snapshot each reached run's exact old `run_list_keys` in `run_list_holds.keys`, and delete
-those keys in the same transaction. The hold and snapshot stay server-only; Zero publishes
-neither. Once the delete reaches Zero, the query hides the run from every viewer until
-the consumer rewrites its row and keys, floors revoked old keys, writes the `live:` pairs
+snapshot each reached run's access keys in `run_list_holds.keys`, and delete those keys in
+the same transaction. Access keys are the ones a reader reaches a run through, the
+`audience:`, `user:`, `bench:`, `bench_owner:` and `live:` prefixes (`hold_sql`'s `_REACH`
+and share-part prefixes). Filter keys such as `dataset:` and `cb:` stay, so a filtered list
+finds the run again once the pass restores its access keys. The hold and snapshot stay
+server-only; Zero publishes neither. Once the delete reaches Zero, the query hides the run
+from every viewer until the consumer rewrites its row and keys, floors revoked old keys, writes the `live:` pairs
 of a run live before or after, and clears the hold in one commit. This keeps a replica
 from serving a stale row while a key rebuild waits. Until 2026-11-27 that commit also
 rebuilt every account holding one of the run's old keys.

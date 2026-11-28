@@ -131,3 +131,10 @@
   status: pass
   method: "Read the Isolated-mode dev:db paragraph against scripts/dev_db.py seed_identities (users, grants, store_viewer_keys) and its reseed behaviour; the rest of the runbook was not re-read."
   details: "The dev seed now stores each dev identity's viewer_keys, and a reseed rewrites them to viewer_run_keys."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus-15-option1"
+  at: "2026-11-28T18:30:28.203748Z"
+  kind: reread
+  status: pass
+  method: "Read the run-access migration paragraphs (viewer_keys, holds, lock order) against run_list_rows.hold_sql, _REACH, PARTS share_part and the dataset:/cb: key writers in run_list_rows and run_visibility; the rest of the note was not re-read."
+  details: "Holds snapshot and delete only access keys (audience:, user:, bench:, bench_owner:, live:); filter keys such as dataset: and cb: stay."
