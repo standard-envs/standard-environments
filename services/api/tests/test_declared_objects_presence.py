@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import NoReturn
+from unittest.mock import AsyncMock
 
 import pytest
 from harbor_dataset_test_support import (
@@ -107,6 +108,7 @@ async def test_failed_presence_leaves_no_publication_rows(
     publisher_factory: PublisherFactory,
     session: AsyncSession,
     failure: OSError,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An inconclusive batch stops before the publication transaction."""
 
@@ -119,10 +121,15 @@ async def test_failed_presence_leaves_no_publication_rows(
             raise failure
 
     storage = BrokenStore(valid_storage())
+    publisher = publisher_factory(storage)
+    write = AsyncMock(wraps=publisher._publish_locked)
+    monkeypatch.setattr(publisher, "_publish_locked", write)
+
     with pytest.raises(type(failure)) as raised:
-        await publisher_factory(storage).publish(canonical_import)
+        await publisher.publish(canonical_import)
 
     assert raised.value is failure
+    write.assert_not_awaited()
     assert storage.calls
     assert await canonical_publication_count(session) == 0
     assert await imported_task_count(session) == 0

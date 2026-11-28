@@ -1471,8 +1471,7 @@ def curate_dataset(
                     )
                 except _Unconvertible as exc:
                     failures.append(_record_failure(store, root, member, exc))
-                    # A failed member counts too, so `tasks` reaches its total. The
-                    # orchestrator's curation progress test fails without this call.
+                    # A failed member counts too, so `tasks` reaches its total.
                     task_done()
                     continue
                 tasks.append(record)

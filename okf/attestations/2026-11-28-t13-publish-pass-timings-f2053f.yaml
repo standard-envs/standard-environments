@@ -1,0 +1,20 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t13-publish-pass-timings"
+  at: "2026-11-28T04:00:46.825272Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS call and retry paragraphs against the storage port, LocalFileStorage.all_exist and GcsStorage.all_exist. Other run-submission sections were not re-read."
+  details: "Dataset CAS presence uses its own bulk query. Run submission retains its existing storage contracts."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/t13-publish-pass-timings"
+  at: "2026-11-28T04:00:48.076675Z"
+  kind: reread
+  status: pass
+  method: "Read TM-28 against PostgresDatasetPublisher.publish and _publish_locked and the dataset worker admin check. Other threats were not re-read."
+  details: "Dataset publication still checks CAS before indexing and retains the task identity and admin checks."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t13-publish-pass-timings"
+  at: "2026-11-28T04:00:49.241440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for DatasetPublishWorkflow, upload_seconds and declared-object verification. Read the dataset queue paragraph. The worker timings and bulk reads change no workflow contract. The rest of the note was not re-read."

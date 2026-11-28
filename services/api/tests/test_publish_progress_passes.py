@@ -34,11 +34,12 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
 )
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
+from ge_core import publish_progress
 from ge_core.publish_progress import end_pass, start_pass
 
 LOGGER = "ge_core.publish_progress"
 _LAST_LINE = re.compile(
-    r"stage=(\w+) state=(done|stopped) files=(\d+)/(\d+) elapsed_s=\d+$"
+    r"stage=(\w+) state=(done|stopped) files=(\d+)/(\d+) elapsed_s=\d+\.\d{3}$"
 )
 
 
@@ -124,7 +125,10 @@ async def test_every_pass_of_a_publication_ends_with_all_its_files_counted(
     ended: Callable[[], list[tuple[str, ...]]],
 ) -> None:
     """Five passes, each done at its total; tasks and components both count."""
-    report = await _import(canonical_app_fixture, publisher_factory(valid_storage()))
+    with publish_progress.record_run("canonical-publish-run") as elapsed:
+        report = await _import(
+            canonical_app_fixture, publisher_factory(valid_storage())
+        )
 
     assert report.status == "accepted"
     assert [stage for stage, *_ in ended()] == [
@@ -135,6 +139,7 @@ async def test_every_pass_of_a_publication_ends_with_all_its_files_counted(
         "declared_objects_check",
     ]
     assert all(state == "done" and a == b for _, state, a, b in ended())
+    assert set(elapsed) == {stage for stage, *_ in ended()}
     totals = {stage: int(total) for stage, _, _, total in ended()}
     declared = len(_manifest(canonical_app_fixture)["objects"])
     trees = _tree_files(canonical_app_fixture)

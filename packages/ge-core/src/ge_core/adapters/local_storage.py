@@ -651,11 +651,17 @@ class LocalFileStorage:
     async def exists(self, digest: str) -> bool:
         return await asyncio.to_thread(self._path_for(digest).exists)
 
+    def _all_exist_sync(self, digests: Sequence[str]) -> bool:
+        """Count each confirmed object during the filesystem pass."""
+        for digest in digests:
+            if not self._path_for(digest).is_file():
+                return False
+            file_done()
+        return True
+
     async def all_exist(self, digests: Sequence[str]) -> bool:
         """Check the whole declared set in one filesystem work item."""
-        return await asyncio.to_thread(
-            lambda: all(self._path_for(digest).is_file() for digest in digests)
-        )
+        return await asyncio.to_thread(self._all_exist_sync, digests)
 
     def _stat_sync(self, digest: str) -> int:
         path = self._path_for(digest)

@@ -1156,6 +1156,7 @@ class GcsStorage:
         for group in batched(digests, _GCS_BATCH_SIZE):
             if not await self._call(self._all_exist_batch, group):
                 return False
+            file_done(len(group))
         return True
 
     async def stat(self, digest: str) -> int:
