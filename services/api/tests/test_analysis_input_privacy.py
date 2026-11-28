@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_analyses_api import GZIP, _report
+from test_analyses_api import GZIP, _job, _report
 from test_custom_benchmark_rounds_api import ADMIN, STRANGER
 from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 from test_custom_benchmark_rounds_api import _group as _custom_group
@@ -264,6 +264,28 @@ async def test_a_report_whose_run_turns_private_hides_from_who_cannot_open_it(
 
     for analysis_id in published:
         assert await _readers(client, analysis_id) == {USER}
+
+
+async def test_a_private_run_whose_submitter_was_deleted_still_hides_its_report(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A run with no trials that turns private hides its report from an admin, also
+    once deleting its submitter's account nulls the run's `submitted_by`."""
+    job_id = (await _job(session, USER)).job_id
+    published = await _publish(client, f"job_id={job_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    assert ADMIN in await _readers(client, analysis_id)
+
+    await _make_private(session, job_id)
+    assert ADMIN not in await _readers(client, analysis_id)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .values(submitted_by=None)
+    )
+    await session.commit()
+    assert ADMIN not in await _readers(client, analysis_id)
 
 
 async def test_a_purge_after_publish_hides_no_report_from_its_readers(

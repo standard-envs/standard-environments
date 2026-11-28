@@ -254,6 +254,22 @@ def _hidden_job(
     return next((j for j in job_ids if j in holding), None)
 
 
+async def reads_private_evidence(
+    session: AsyncSession, job_ids: Sequence[UUID], trial_ids: Sequence[UUID] = ()
+) -> bool:
+    """Whether a report over *job_ids*, reading only *trial_ids* when it names some,
+    reads a private job or trial: the stamp rule at launch and at staging."""
+    from ge_api.services.visibility import job_evidence_allowed, trial_evidence_allowed
+
+    hidden = await _hidden_trials(session, job_ids, trial_evidence_allowed(None))
+    if _hidden_job(job_ids, trial_ids, hidden) is not None:
+        return True
+    private = sa.exists().where(
+        JobSubmission.job_id.in_(job_ids), ~job_evidence_allowed(None)
+    )
+    return bool(job_ids) and bool(await session.scalar(sa.select(private)))
+
+
 async def target_owner_only(
     session: AsyncSession,
     target: CompletedRound | RunGroup | list[JobSubmission] | list[Analysis],
@@ -261,23 +277,19 @@ async def target_owner_only(
 ) -> bool:
     """Propagate private execution provenance into retained derived reports: a report
     over any private trial or job its target reads is its writer's alone."""
-    from ge_api.services.visibility import private_job, trial_evidence_allowed
+    from ge_api.services.visibility import trial_evidence_allowed
 
     if isinstance(target, RunGroup):
         return bool(target.owner_only) or await group_holds_private_evidence(
             session, target.group_id
         )
-    private = trial_evidence_allowed(None)
     if isinstance(target, CompletedRound):
+        private = trial_evidence_allowed(None)
         return bool(await _rounds_reading_hidden(session, [target.round_id], private))
-    if any(
-        private_job(row) if isinstance(row, JobSubmission) else row.owner_only
-        for row in target
-    ):
+    if any(row.owner_only for row in target if isinstance(row, Analysis)):
         return True
     jobs = [row.job_id for row in target if isinstance(row, JobSubmission)]
-    hidden = await _hidden_trials(session, jobs, private)
-    return _hidden_job(jobs, trial_ids, hidden) is not None
+    return await reads_private_evidence(session, jobs, trial_ids)
 
 
 async def resolve_target(
@@ -333,7 +345,8 @@ async def resolve_target(
             or (shared_read and await may_read_shared_group(session, group, principal))
         ):
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
-        # A writer reads the group as its page does: a purged group has nothing to read.
+        # The page's check: the submitter passes and an admin's has no purge filter, so
+        # this refuses only an admin over a group holding a trial they cannot open.
         if not shared_read and not await _readable_groups(
             session, [group.group_id], group_trial_data_readable_to(principal)
         ):

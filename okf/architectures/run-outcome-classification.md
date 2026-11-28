@@ -2085,12 +2085,22 @@ for one job of a selection that is not theirs, and nothing is recorded.
 A report is also refused and hidden over a trial its writer or reader cannot open
 (admin-report-private-trial, 2026-11-28). A write, an upload or a launch (`resolve_target`
 without `shared_read`) gets that same 404 when its target reads such a trial. A run group is
-checked with the group page's own check, `group_trial_data_readable_to`, so a non-admin is also
-refused a group whose runs were purged. A round's `member_trial_ids` and a jobs target's trials
-(only its `trial_ids` when it names some) are checked with `trial_readable_to`. `target_owner_only`
-stamps the report `owner_only` when any of those inputs is private evidence
-(`trial_evidence_allowed(None)`, and `group_holds_private_evidence` for a group's trial-less
-jobs). No path clears the stamp, so a later regrade, replacement or purge never reopens it.
+checked with the group page's own check, `group_trial_data_readable_to`; its writer is the
+group's submitter, who passes it, or an admin, whose check has no purge filter, so it refuses
+only an admin over a group holding a trial they cannot open, and a purge alone refuses no one.
+A round's `member_trial_ids` and a jobs target's trials (only its `trial_ids` when it names
+some) are checked with `trial_readable_to`. `target_owner_only` stamps the report `owner_only`
+when any of those inputs is private evidence (`trial_evidence_allowed(None)`, and
+`group_holds_private_evidence` for a group's trial-less jobs). Staging stamps it again with the
+same rule over the jobs and trials it recorded (`plugin_inputs.owner_only_inputs`, which calls
+the jobs branch's `reads_private_evidence`), so a trial made owner-only between launch and
+staging is caught. No path clears the stamp, so a later regrade, replacement or purge never
+reopens it. Two gaps remain until ticket `report-input-trials` records each group and round
+report's input trials when it is written: a report whose since-private input the sweep replaces
+reads again, and an upload placed at an older revision is stamped from the current members; and
+a report hides from every reader, its writer included, over a trial it never read, because the
+read checks the group's or round's current members rather than what the report read. Both
+affect group and round reports on both plugin lanes (`cloud-run`, `gcpbatch`).
 Every read checks the inputs again for its reader (`analysis_facts`, one statement for each
 target kind on the page). A run group uses `group_trial_evidence_readable_to`, the page check
 without its purge filter, which keeps the group submitter's exemption; a round's members and a
