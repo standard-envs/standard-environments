@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -391,7 +392,7 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
     assert [ordinal for ordinal, _ in observations[0][2]] == [0, 1]
 
 
-@pytest.mark.parametrize("unavailable", [False, True], ids=["extra-byte", "io-error"])
+@pytest.mark.parametrize("failure", ["extra-byte", "io-error", "oversized"])
 async def test_unverified_candidate_records_full_path(
     session: AsyncSession,
     users: dict[str, str],
@@ -399,7 +400,7 @@ async def test_unverified_candidate_records_full_path(
     publisher_factory: PublisherFactory,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    unavailable: bool,
+    failure: str,
 ) -> None:
     """The full target can publish when the candidate cannot be verified."""
     base = _release(canonical_import, "1.0.0")
@@ -409,25 +410,38 @@ async def test_unverified_candidate_records_full_path(
     run = await _new_run(session, users["admin"], target.manifest_digest)
     run_id = run.run_id
     scope = session_scope_for(session)
+    limits = ImportLimits()
     wrapper = PredecessorCheckingPublisher(
-        publisher_factory(storage), scope, storage, ImportLimits(), run
+        publisher_factory(storage), scope, storage, limits, run
     )
 
     stored_size = len(base.manifest_bytes)
-    if not unavailable:
+    if failure == "extra-byte":
         storage._path_for(base.manifest_digest).write_bytes(base.manifest_bytes + b"x")
     real_stat = storage.stat
 
     async def recorded_size(digest: str) -> int:
-        """Keep the predecessor metadata size at its original byte length."""
+        """Report the predecessor size for the current storage failure."""
         if digest != base.manifest_digest:
             return await real_stat(digest)
-        if unavailable:
+        if failure == "io-error":
             raise OSError(errno.EIO, "injected manifest stat failure")
+        if failure == "oversized":
+            return (
+                limits.for_curated_dataset(len(base.manifest.tasks)).max_manifest_bytes
+                + 1
+            )
         return stored_size
 
     monkeypatch.setattr(storage, "stat", recorded_size)
+    if failure == "oversized":
+        blocked_reader = Mock(
+            side_effect=AssertionError("oversized predecessor opened")
+        )
+        monkeypatch.setattr(storage, "open_reader", blocked_reader)
     assert (await wrapper.publish(target)).status == "accepted"
+    if failure == "oversized":
+        blocked_reader.assert_not_called()
     recorded = await _persisted_run(scope, run_id)
     assert (
         recorded.reuse_base_decided,

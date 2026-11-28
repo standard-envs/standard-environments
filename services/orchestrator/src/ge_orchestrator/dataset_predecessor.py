@@ -6,7 +6,7 @@ import asyncio
 import io
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import cast
 from uuid import UUID
 
@@ -25,7 +25,7 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.services.harbor_dataset_publish import SessionScope
 from ge_core.ports.storage import ObjectStorage
-from ge_core.storage_stream import CorruptObject, read_exactly
+from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 
 _RELEASE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 _Release = tuple[tuple[int, str], ...]
@@ -175,14 +175,15 @@ class PredecessorCheckingPublisher:
             session.expunge(candidate)
             return candidate, task_count
 
-    def _read_stored_manifest(self, digest: str, size: int) -> HarborDatasetManifestV1:
+    def _read_stored_manifest(
+        self, digest: str, size: int, limits: ImportLimits
+    ) -> HarborDatasetManifestV1:
         """Verify the recorded stream and reject bytes past its reported end."""
         source = self.storage.open_reader(digest, expected_size=size)
         with io.BufferedReader(cast(io.RawIOBase, source)) as reader:
             raw = read_exactly(reader, size)
         if self.storage.read_range(digest, size, size):
             raise CorruptObject("predecessor manifest exceeds its recorded size")
-        limits = replace(self.limits, max_manifest_bytes=size)
         return verify_stored_manifest(raw, digest, limits)
 
     async def _read_base(
@@ -190,9 +191,14 @@ class PredecessorCheckingPublisher:
     ) -> HarborDatasetManifestV1:
         """Authenticate the stored manifest against the publication metadata."""
         digest = row.manifest_digest
+        limits = self.limits.for_curated_dataset(task_count)
         try:
             size = await self.storage.stat(digest)
-            base = await asyncio.to_thread(self._read_stored_manifest, digest, size)
+            if size > limits.max_manifest_bytes:
+                raise TooLarge("predecessor manifest exceeds its admission allowance")
+            base = await asyncio.to_thread(
+                self._read_stored_manifest, digest, size, limits
+            )
         except ValueError as exc:
             raise _invalid() from exc
         if (
