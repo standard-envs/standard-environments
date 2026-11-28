@@ -112,7 +112,6 @@ async def test_reconcile_marks_a_reaped_local_runtime_for_the_dispatcher(
     runner.job_dir(row.job_id).mkdir(parents=True)
     (runner.job_dir(row.job_id) / "exit_code").write_text("0\n")
     service = _service(session, runner)
-    monkeypatch.setattr(service, "reconcile_remote_lanes", AsyncMock())
     monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[]))
     activities = JobActivities(
         service, SimpleNamespace(), TemporalSettings(), host_queue=None
@@ -126,7 +125,7 @@ async def test_reconcile_marks_a_reaped_local_runtime_for_the_dispatcher(
         return len(ids)
 
     monkeypatch.setattr(activities, "_wake", record_wake)
-    await activities.reconcile_remote_lanes()
+    await activities.recover_local()
 
     assert await _look_at(session, row.job_id) is not None
     assert woken == [row.job_id]

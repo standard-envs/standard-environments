@@ -730,19 +730,23 @@ launched one is cancelled by its owner's reconcile, and a failure there is logge
 undoing the revocation. A writer cannot wake another deployment's workflows. A run it cancels
 there gets a `look_at` from the status trigger, and that deployment's next dispatcher pass
 (nudged every 30 s) wakes it. Its Task QA chats, and plugin runs no write cancelled or
-marked, wait for the shared `reconcile_remote_lanes` (300 s by default), which now runs
-`mark_revoked_runs` for its own deployment before the provider scan and signals them.
-The legacy `sweep_batch_status` activity remains callable for already-open histories and uses
-the same local recovery helper; no registry row starts it. Analysis deletion and benchmark
-deletion signal exact PluginRun or Task QA workflows after commit, concurrently; the
-benchmark-deletion service returns every cascaded Task QA workflow id to its route. The next
-activity read sees a missing row and ends that workflow. If a signal fails, the shared
-reconcile's open-workflow-versus-row check signals it within five minutes. Held heads are
-selected and woken by that reconcile, one oldest row per group (five minutes by default,
-including when provider scans are disabled).
-Until `zombie-fence` provides a post-reap event, that same shared reconcile's `exited` step
-marks and wakes local rows whose last runtime member was reaped; it runs only where the worker
-serves both `control` and `host`. Production serves no local runner on the control plane. Batch
+marked, wait for the `local-recovery` row (`JobActivities.recover_local`), which runs
+`mark_revoked_runs` for its own deployment, then the `exited`, `deleted` and `held` steps,
+and signals what they find. It is its own `HousekeepingWorkflow` child beside
+`remote-lane-reconcile`, which only publishes and scans providers, so a scan that is slow,
+failing or disabled holds none of those steps back. It runs every
+`reconcile_interval_seconds` (300 s by default and when set to 0, never under 60 s); a run
+still open at a tick is not started again until it ends, within its activity's 30-minute
+limit and heartbeat timeout. The legacy `sweep_batch_status` activity remains callable for
+already-open histories and calls the same method; no registry row starts it. Analysis
+deletion and benchmark deletion signal exact PluginRun or Task QA workflows after commit,
+concurrently; the benchmark-deletion service returns every cascaded Task QA workflow id to
+its route. The next activity read sees a missing row and ends that workflow. If a signal
+fails, `local-recovery`'s open-workflow-versus-row check signals it at its next run. Its
+`held` step wakes one oldest held row per group.
+Until `zombie-fence` provides a post-reap event, its `exited` step marks and wakes local
+rows whose last runtime member was reaped; it runs only where the worker serves both
+`control` and `host`. Production serves no local runner on the control plane. Batch
 status changes with no message are still found by the remote-lane reconcile
 (`two-vm-gcp-batch.md`, State changes arrive as events).
 
@@ -773,7 +777,7 @@ Local supervisor and surviving-runtime exits set their row's `look_at` from kern
 (`watch_supervisors`), and a `host` worker adopts every running local row once at start
 (`wake_exited_beside`), adopting each row off the event loop after its read session closes.
 `_local_runners` is empty when `host` is not in `WorkerSettings.serves`. Until ticket
-`zombie-fence` provides a post-reap event, the shared reconcile and legacy history's
+`zombie-fence` provides a post-reap event, the `local-recovery` row's and legacy history's
 `mark_exited_supervisors` step wake rows whose supervisor is dead, re-waking on every pass a
 row whose runtime is still live under an armed waiter. `live-events.md` item 9 describes the
 waiters, startup adoption, staged publication recovery and this step in full.
@@ -950,8 +954,8 @@ and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refr
 the reconcile's execution listing, a status or generation change on the session row, or a
 supported write that ends its access (tombstone, credential revoke or probe rejection, plugin
 settings save, role change) sets `look_at` and asks the owning dispatcher after commit. The
-credential writer marks only its deployment's rows; each deployment's shared reconcile also
-marks and wakes its own rows when another stack revokes their credential. The removed
+credential writer marks only its deployment's rows; each deployment's `local-recovery` row
+also marks and wakes its own rows when another stack revokes their credential. The removed
 batch-status row is not part of this path; the legacy activity remains for already-open
 histories. It stops revoked runtimes and cleans its secret; late generations cannot update
 their replacement. Native checkpoints allow a new generation after the ten-minute idle

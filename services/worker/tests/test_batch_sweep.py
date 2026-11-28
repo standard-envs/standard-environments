@@ -452,101 +452,52 @@ async def _housekeeping_line(
     return line
 
 
-async def test_remote_reconcile_wakes_oldest_held_group_heads(
+async def test_local_recovery_wakes_oldest_held_group_heads(
     session: AsyncSession,
-    batch: SimpleNamespace,
     held: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The five-minute deployment reconcile wakes only one held row per group."""
-    from ge_worker import runner_build_events
-
-    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
-    monkeypatch.setattr(
-        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
-    )
-    service = _service(session, {"gcpbatch": batch.runner})
-    reconcile_remote_lanes = service.reconcile_remote_lanes
-    order: list[str] = []
-
-    async def reconcile() -> None:
-        """Record the remote reconcile before held rows are examined."""
-        order.append("reconcile")
-        await reconcile_remote_lanes()
-
-    async def heads() -> list[UUID]:
-        """Return the actual oldest held rows selected by the shared service."""
-        order.append("held")
-        return await JobService.held_heads(service)
-
-    monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
-    monkeypatch.setattr(service, "held_heads", heads)
+    """The deployment's local recovery wakes only one held row per group."""
     client = _Client()
-    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    activities = JobActivities(
+        _service(session), client, TemporalSettings(), host_queue=None
+    )
     _ticking(monkeypatch)
 
-    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
+    line = await _housekeeping_line(activities, "recover_local", caplog)
 
-    assert order == ["held", "reconcile"]
-    assert client.signals == [
-        job_workflow_id(held.first.job_id),
-        job_workflow_id(held.alone.job_id),
-    ]
-    steps = (
-        "revoked",
-        "exited",
-        "deleted",
-        "held",
-        "wake",
-        "publish",
-        "lane_rows",
-        "lane_reconcile",
-        "batch_rows",
-        "batch_list",
-        "batch_marks",
-        "cloud_run",
-        "refinements",
+    # The head order follows two random ids, a group's and a job's.
+    assert sorted(client.signals) == sorted(
+        [job_workflow_id(held.first.job_id), job_workflow_id(held.alone.job_id)]
     )
-    counts = "lanes=1 active=6 known=6 live=2 listed=2 due=2 deleted=0 held=2 woken=2"
-    assert re.fullmatch(_timed("reconcile_remote_lanes", "2", counts, steps), line), (
-        line
-    )
+    steps = ("revoked", "exited", "deleted", "held", "wake")
+    counts = "held=2 deleted=0 woken=2"
+    assert re.fullmatch(_timed("recover_local", "2", counts, steps), line), line
 
 
-async def test_remote_reconcile_counts_the_deleted_rows_it_woke(
+async def test_local_recovery_counts_the_deleted_rows_it_woke(
     session: AsyncSession,
-    batch: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The reconcile's line counts the deleted rows its local recovery woke."""
-    from ge_worker import runner_build_events
-
-    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
-    monkeypatch.setattr(
-        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
-    )
+    """The recovery's line counts the deleted rows it woke."""
     activities = JobActivities(
-        _service(session, {"gcpbatch": batch.runner}),
-        _Client(),
-        TemporalSettings(),
-        host_queue=None,
+        _service(session), _Client(), TemporalSettings(), host_queue=None
     )
     monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=2))
 
-    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
+    line = await _housekeeping_line(activities, "recover_local", caplog)
 
     assert "result=2 " in line and " deleted=2 " in line, line
 
 
-async def test_remote_reconcile_counts_held_preparation_wakes(
+async def test_local_recovery_counts_held_preparation_wakes(
     session: AsyncSession,
-    batch: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Successful held-preparation wakes add to the shared pass tally."""
+    """Successful held-preparation wakes add to the recovery's tally."""
     row = _ungrouped(
         wait_reason="runner_image",
         runner_image_workflow_id="preparation-run-1",
@@ -554,46 +505,24 @@ async def test_remote_reconcile_counts_held_preparation_wakes(
     )
     session.add(row)
     await session.flush()
-    from ge_worker import runner_build_events
-
-    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
-    monkeypatch.setattr(
-        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
-    )
-    service = _service(session, {"gcpbatch": batch.runner})
+    service = _service(session)
     monkeypatch.setattr(service, "held_heads", AsyncMock(return_value=[row.job_id]))
     activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
     _ticking(monkeypatch)
 
-    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
+    line = await _housekeeping_line(activities, "recover_local", caplog)
 
-    steps = (
-        "revoked",
-        "exited",
-        "deleted",
-        "held",
-        "wake",
-        "publish",
-        "lane_rows",
-        "lane_reconcile",
-        "batch_rows",
-        "batch_list",
-        "batch_marks",
-        "cloud_run",
-        "refinements",
-    )
-    counts = "lanes=1 active=3 known=3 live=2 listed=2 due=2 deleted=0 held=1 woken=1"
-    assert re.fullmatch(_timed("reconcile_remote_lanes", "1", counts, steps), line), (
-        line
-    )
+    steps = ("revoked", "exited", "deleted", "held", "wake")
+    counts = "held=1 deleted=0 woken=1"
+    assert re.fullmatch(_timed("recover_local", "1", counts, steps), line), line
 
 
-async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure(
+async def test_local_recovery_wakes_a_deleted_workflow_after_signal_failure(
     session: AsyncSession,
     held: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One reconcile pass wakes a deleted-row workflow after its delete signal fails."""
+    """One recovery pass wakes a deleted-row workflow after its delete signal fails."""
     from temporalio.service import RPCError
 
     analysis_id = uuid4()
@@ -627,10 +556,6 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
     service = _service(session)
     order: list[str] = []
 
-    async def reconcile() -> None:
-        """Record the provider scan after local deleted-row recovery."""
-        order.append("reconcile")
-
     async def heads() -> list[UUID]:
         """Record the held-row step after deleted-row recovery."""
         order.append("held")
@@ -640,14 +565,13 @@ async def test_remote_reconcile_recovers_a_deleted_workflow_after_signal_failure
         """Record the recovered deleted-row signal."""
         order.append("deleted")
 
-    monkeypatch.setattr(service, "reconcile_remote_lanes", reconcile)
     monkeypatch.setattr(service, "held_heads", heads)
     client.during[workflow_id] = lambda: signaled(workflow_id)
     activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
 
-    await activities.housekeeping("reconcile_remote_lanes")
+    await activities.housekeeping("recover_local")
 
-    assert order == ["deleted", "held", "reconcile"]
+    assert order == ["deleted", "held"]
     assert client.signals == [workflow_id]
 
 
@@ -746,24 +670,9 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
 
     line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
 
-    steps: tuple[str, ...] = (
-        "revoked",
-        "exited",
-        "deleted",
-        "held",
-        "wake",
-        "publish",
-        "lane_rows",
-        "lane_reconcile",
-        "batch_rows",
-    )
-    steps += (
-        "batch_list",
-        "batch_marks",
-        "cloud_run",
-        "refinements",
-    )
-    counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2 deleted=0 held=0 woken=0"
-    assert re.fullmatch(_timed("reconcile_remote_lanes", "0", counts, steps), line), (
-        line
-    )
+    steps: tuple[str, ...] = ("publish", "lane_rows", "lane_reconcile", "batch_rows")
+    steps += ("batch_list", "batch_marks", "cloud_run", "refinements")
+    counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2"
+    assert re.fullmatch(
+        _timed("reconcile_remote_lanes", "None", counts, steps), line
+    ), line

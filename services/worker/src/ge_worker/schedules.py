@@ -133,17 +133,26 @@ def housekeeping(
             Kind.OUTSIDE_SYSTEM,
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
-    ]
-    rows.append(
+        # Its own row, so a provider scan still open at a tick never skips it.
         Sweep(
-            "remote-lane-reconcile",
+            "local-recovery",
             reconcile,
-            "reconcile_remote_lanes",
+            "recover_local",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "Re-sends deleted-workflow wakes, recovers local exits and held heads, "
-            "and scans providers when enabled.",
+            "Re-sends revoke and delete wakes our own writes owe; local exits and held "
+            "heads send no message.",
+        ),
+    ]
+    if settings.reconcile_interval_seconds > 0:
+        rows.append(
+            Sweep(
+                "remote-lane-reconcile",
+                reconcile,
+                "reconcile_remote_lanes",
+                Kind.OUTSIDE_SYSTEM,
+                "Batch and Cloud Run send no message when a run's end event is lost.",
+            )
         )
-    )
     if settings.plugin_trigger_project:
         # A lease keepalive (Code rule 11): Gmail's watch lasts 7 days, renewed daily.
         rows.append(

@@ -7604,9 +7604,15 @@ class JobService:
                     .values(look_at=sa.func.now())
                 )
             if credential_runs:
+                # The status again: a report filed since the read above stays filed.
                 await session.execute(
                     sa.update(Analysis)
-                    .where(Analysis.analysis_id.in_(credential_runs))
+                    .where(
+                        Analysis.analysis_id.in_(credential_runs),
+                        Analysis.status.in_(
+                            (AnalysisStatus.QUEUED, AnalysisStatus.CANCELLED)
+                        ),
+                    )
                     .values(
                         status=AnalysisStatus.CANCELLED,
                         ended_at=sa.func.coalesce(Analysis.ended_at, sa.func.now()),

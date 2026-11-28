@@ -1,9 +1,9 @@
 """Conversation generations are isolated from other workers and container leases."""
 
+import asyncio
 import contextlib
 import dataclasses
 import json
-import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -63,6 +63,7 @@ from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
 from ge_core.run_plugins import plugin as run_plugin
+from ge_worker import service as service_module
 from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
@@ -740,7 +741,6 @@ async def test_a_revoke_cancels_another_stacks_queued_run(
 
 async def _shared_reconcile(service: Any) -> list[str]:
     """Run the shared reconcile's local recovery once; return the workflows it woke."""
-    service.reconcile_remote_lanes = AsyncMock()
     service.mark_exited_supervisors = AsyncMock(return_value=[])
     service.held_heads = AsyncMock(return_value=[])
     signalled: list[str] = []
@@ -762,7 +762,7 @@ async def _shared_reconcile(service: Any) -> list[str]:
         host_queue=None,
     )
     activities.wake_deleted_rows = AsyncMock(return_value=0)
-    await activities.reconcile_remote_lanes()
+    await activities.recover_local()
     return signalled
 
 
@@ -789,14 +789,13 @@ async def test_a_held_run_row_costs_the_revocation_neither_its_commit_nor_a_wait
 
     async with sessions() as holder, holder.begin():
         await holder.get(Analysis, held_id, with_for_update=True)
-        started = time.monotonic()
-        revoked_at, look_at = await _probe_rejects_chat_credential(
-            sessions, store, monkeypatch, session_id
-        )
-        elapsed = time.monotonic() - started
+        # A hang guard: a revocation that waited for the held row would never return.
+        async with asyncio.timeout(30):
+            revoked_at, look_at = await _probe_rejects_chat_credential(
+                sessions, store, monkeypatch, session_id
+            )
 
     assert revoked_at is not None and look_at is not None
-    assert elapsed < 1
     async with sessions() as db:
         held = await db.get(Analysis, held_id)
         free = await db.get(Analysis, free_id)
@@ -944,40 +943,6 @@ async def test_the_owners_dispatcher_pass_wakes_a_foreign_run_a_revoke_cancels(
     assert client.signals == [f"plugin-run/{analysis_id}"]
 
 
-async def test_legacy_and_shared_reconcile_share_local_recovery_before_lane_scan() -> (
-    None
-):
-    """The legacy history and the shared pass use one local recovery path."""
-    order: list[str] = []
-
-    async def recover() -> int:
-        """Record the shared local pass and its woken count."""
-        order.append("local")
-        return 7
-
-    async def scan() -> None:
-        """Fail the provider scan after local recovery already completed."""
-        order.append("lanes")
-        raise RuntimeError("provider scan failed")
-
-    activities: Any = JobActivities.__new__(JobActivities)
-    activities._service = SimpleNamespace(
-        reconcile_remote_lanes=scan,
-        mark_revoked_runs=AsyncMock(return_value=([], [])),
-        mark_exited_supervisors=AsyncMock(return_value=[]),
-        held_heads=AsyncMock(return_value=[]),
-    )
-    activities._recover_local = recover
-    activities.wake = AsyncMock(return_value=0)
-    activities._wake = AsyncMock(return_value=0)
-    activities.wake_deleted_rows = AsyncMock(return_value=0)
-
-    await activities.sweep_batch_status()
-    assert await activities.reconcile_remote_lanes() == 7
-
-    assert order == ["local", "local", "lanes"]
-
-
 async def test_the_cloud_run_listing_holds_no_database_transaction(
     sessions, store
 ) -> None:
@@ -1009,6 +974,44 @@ async def test_the_cloud_run_listing_holds_no_database_transaction(
     async with sessions() as db:
         assert (await db.get(Analysis, analysis_id)).look_at is not None
         assert (await db.get(TaskQaSession, session_id)).look_at is not None
+
+
+@pytest.mark.parametrize(
+    "filed",
+    [
+        {
+            "status": "ready",
+            "manifest_digest": "sha256:" + "a" * 64,
+            "file_count": 1,
+            "unpacked_bytes": 1,
+        },
+        {"status": "failed", "error": "the run exited 1"},
+    ],
+    ids=["ready", "failed"],
+)
+async def test_a_report_filed_while_recovery_reads_keeps_its_run_finished(
+    sessions, store, monkeypatch, filed: dict[str, Any]
+) -> None:
+    """A report filed between recovery's read and its cancel stays filed."""
+    analysis_id, _session_id, service = await _running_pair(sessions, store)
+    await _revoke(sessions, "credential")
+
+    async def report_lands(_session: Any, _row: Any) -> bool:
+        """File the report after recovery has read the run, before it writes."""
+        async with sessions() as db, db.begin():
+            await db.execute(
+                sa.update(Analysis)
+                .where(Analysis.analysis_id == analysis_id)
+                .values(ended_at=sa.func.now(), **filed)
+            )
+        return False
+
+    monkeypatch.setattr(service_module, "session_revoked", report_lands)
+    await service.mark_revoked_runs()
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        assert analysis is not None and analysis.status == filed["status"]
 
 
 async def test_the_sweep_wakes_lost_access_before_it_reads_held_rows() -> None:

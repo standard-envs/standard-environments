@@ -683,6 +683,9 @@ async def confirm_delete_analysis(
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
+    # Review finding shown invalid: no incident asks for a fan-out cap (rule 12). On
+    # 2026-11-28 production had deleted no analysis and held at most 19 chats on a
+    # benchmark; the wakes run together, each ending at its own one-shot deadline.
     await asyncio.gather(
         *(
             wake_workflow(workflow_id=plugin_run_workflow_id(deleted_id))

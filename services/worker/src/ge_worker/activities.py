@@ -114,7 +114,7 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 _ACTIVITY_SWEEPS = frozenset(
     {
         "reconcile_orphans",
-        "reconcile_remote_lanes",
+        "recover_local",
         "sweep_batch_status",
         "wake_dispatcher",
     }
@@ -828,9 +828,9 @@ class JobActivities:
 
     async def sweep_batch_status(self) -> int:
         """Keep this removed child callable while a pre-deploy history is open."""
-        return await self._recover_local()
+        return await self.recover_local()
 
-    async def _recover_local(self) -> int:
+    async def recover_local(self) -> int:
         """Recover revoked, exited, deleted and held rows for this deployment."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
@@ -855,15 +855,6 @@ class JobActivities:
         pass_count("held", len(heads))
         with pass_lap("wake"):
             return woken + await self._wake(heads)
-
-    async def reconcile_remote_lanes(self) -> int:
-        """Run deployment recovery and return the number of workflows woken."""
-        woken = await self._recover_local()
-        try:
-            await self._service.reconcile_remote_lanes()
-        except Exception:  # noqa: BLE001 -- a lane outage must not skip local recovery
-            logger.exception("remote lane reconcile failed")
-        return woken
 
     async def wake_deleted_rows(self) -> int:
         """Recover open plugin and Task QA workflows whose deleted row left no \

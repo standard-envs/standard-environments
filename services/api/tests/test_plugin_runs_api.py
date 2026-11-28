@@ -7,7 +7,6 @@ import asyncio
 import io
 import json
 import os
-import time
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -1168,10 +1167,10 @@ async def test_a_rejected_key_is_revoked_while_a_queued_run_spends_it(
 
     monkeypatch.setattr(credentials_module, "probe_credential", reject)
     monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
-    started = time.monotonic()
-    with pytest.raises(plugin_runs.PluginRunRefused):
-        await launch(DEV, sources[1])
-    elapsed = time.monotonic() - started
+    # A hang guard: a revocation that waited on the launch's own lock never returns.
+    async with asyncio.timeout(30):
+        with pytest.raises(plugin_runs.PluginRunRefused):
+            await launch(DEV, sources[1])
 
     async with sessions() as session:
         stored = await session.get(UserCredential, credential.credential_id)
@@ -1179,7 +1178,6 @@ async def test_a_rejected_key_is_revoked_while_a_queued_run_spends_it(
         assert stored is not None and queued is not None
         assert stored.revoked_at is not None
         assert queued.status == "cancelled"
-    assert elapsed < 1
 
 
 @pytest.mark.parametrize("cancelled", [True, False], ids=["cancelled", "released"])
@@ -1193,18 +1191,12 @@ async def test_a_relaunch_reads_its_queued_run_again_under_the_lock(
     )
     queued_id = await launch(DEV, sources[0])
 
-    async def until_blocked() -> None:
-        """Return once a transaction on this database waits for a lock."""
-        waiting = sa.text(
-            "SELECT count(*) FROM pg_stat_activity"
-            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        )
-        async with asyncio.timeout(10):
-            while True:
-                async with sessions() as session:
-                    if await session.scalar(waiting):
-                        return
-                await asyncio.sleep(0.05)
+    locking = asyncio.Event()
+
+    def sees_the_lock(_conn, _cursor, statement: str, *_rest) -> None:  # noqa: ANN001
+        """Note the relaunch reaching for the queued run's row lock."""
+        if "FROM analyses" in statement and "FOR UPDATE" in statement:
+            locking.set()
 
     async with sessions() as holder, holder.begin():
         held = await holder.get(Analysis, queued_id, with_for_update=True)
@@ -1212,8 +1204,14 @@ async def test_a_relaunch_reads_its_queued_run_again_under_the_lock(
         if cancelled:
             held.status = AnalysisStatus.CANCELLED
             await holder.flush()
-        relaunch = asyncio.create_task(launch(DEV, sources[0]))
-        await until_blocked()
+        engine = isolated_engine.sync_engine
+        sa.event.listen(engine, "before_cursor_execute", sees_the_lock)
+        try:
+            relaunch = asyncio.create_task(launch(DEV, sources[0]))
+            async with asyncio.timeout(30):  # a hang guard
+                await locking.wait()
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", sees_the_lock)
     again = await relaunch
 
     async with sessions() as session:

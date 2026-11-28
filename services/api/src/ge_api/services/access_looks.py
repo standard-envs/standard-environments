@@ -71,9 +71,8 @@ async def mark_access_looks(
     runs: sa.ColumnElement[bool] | None = None,
     chats: sa.ColumnElement[bool] | None = None,
 ) -> bool:
-    """Set `look_at` on the live runs and chats matching *runs* and *chats*, in the
-    caller's transaction, and ask for a dispatcher pass when it commits. Return whether
-    any row was marked."""
+    """Set `look_at` on live runs and chats matching *runs* and *chats*, in the caller's
+    transaction, with a dispatcher pass on commit; True when any row was marked."""
     # Review finding shown invalid: no lock timeout, as only short transactions lock a
     # chat row and a bound would be a cap with no incident.
     marked = 0

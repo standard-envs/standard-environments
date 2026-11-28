@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -840,26 +840,18 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
     session.add_all(chats)
     await session.commit()
     woken: list[str] = []
+    open_at_wake: list[bool] = []
     active = peak = 0
-    session_lock = asyncio.Lock()
 
     async def wake(*, workflow_id: str) -> None:
-        """Count the wake as in flight on entry, so a slow row read cannot hide
-        overlap, then check its row is already deleted."""
+        """Record the open transaction and the wakes in flight, then yield once."""
         nonlocal active, peak
-        session_id = UUID(workflow_id.split("/")[1])
+        # Read before any await: a query here would open a transaction of its own.
+        open_at_wake.append(session.in_transaction())
         active += 1
         peak = max(peak, active)
         try:
-            async with session_lock:
-                assert (
-                    await session.scalar(
-                        sa.select(TaskQaSession.session_id).where(
-                            TaskQaSession.session_id == session_id
-                        )
-                    )
-                    is None
-                )
+            await asyncio.sleep(0)
         finally:
             active -= 1
         woken.append(workflow_id)
@@ -870,6 +862,7 @@ async def test_benchmark_cascade_wakes_the_deleted_task_qa_generation(
 
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["outcome"] == "deleted"
+    assert open_at_wake == [False] * len(chats)
     print(f"benchmark_delete_peak_inflight={peak} items=4")
     assert set(woken) == {
         f"task-qa/{chat.session_id}/{chat.generation}" for chat in chats

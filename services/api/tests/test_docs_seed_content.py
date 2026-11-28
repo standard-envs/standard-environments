@@ -68,8 +68,8 @@ def test_credentials_guide_explains_what_revoking_a_credential_stops():
         "runs and Task QA chats that use it."
     ) in text
     assert (
-        "Most stop at once; one that cannot be stopped at that moment stops within "
-        "five minutes."
+        "Most stop at once; one that cannot be stopped at that moment is stopped "
+        "by the next recovery check, which runs every five minutes by default."
     ) in text
 
 

@@ -150,12 +150,12 @@ async def test_deleted_analyses_wake_their_exact_workflows_after_commit(
     comparison = await _comparison(session, row)
     await session.commit()
     woken: list[str] = []
-    wake_check = asyncio.Lock()
+    open_at_wake: list[bool] = []
 
     async def wake(*, workflow_id: str) -> None:
-        """Check the row is gone before its workflow receives the wake."""
-        async with wake_check:
-            assert not await _exists(session, UUID(workflow_id.split("/")[1]))
+        """Record whether the delete's transaction is still open at this wake."""
+        # Read before any await: a query here would open a transaction of its own.
+        open_at_wake.append(session.in_transaction())
         woken.append(workflow_id)
 
     api_app.state.workflow_waker = wake
@@ -163,10 +163,13 @@ async def test_deleted_analyses_wake_their_exact_workflows_after_commit(
     confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
 
     assert confirm.status_code == 200, confirm.text
+    assert open_at_wake == [False, False]
     assert set(woken) == {
         plugin_run_workflow_id(row.analysis_id),
         plugin_run_workflow_id(comparison.analysis_id),
     }
+    for analysis in (row, comparison):
+        assert not await _exists(session, analysis.analysis_id)
 
 
 async def test_analysis_delete_wakes_all_rows_concurrently(

@@ -1029,7 +1029,7 @@ async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> bo
         return False
 
 
-def _credential_run_match(credential_id: UUID) -> Any:
+def _credential_run_match(credential_id: UUID) -> sa.ColumnElement[bool]:
     """Match runs spending *credential_id* directly or through a later role."""
     return sa.or_(
         Analysis.credential_id == credential_id,
@@ -1041,7 +1041,9 @@ def _credential_run_match(credential_id: UUID) -> Any:
     )
 
 
-def _credential_analysis_cancellation(credential_id: UUID, revoked_at: datetime) -> Any:
+def _credential_analysis_cancellation(
+    credential_id: UUID, revoked_at: datetime
+) -> sa.Update:
     """Cancel every queued run spending *credential_id* in any role: a revocation
     never narrows by deployment."""
     return (
@@ -1121,6 +1123,9 @@ async def _persist_revocation(
                 type(exc).__name__,
             )
             return
+    # Review finding shown invalid: no admission lock, so a revoke commits without
+    # waiting for a submission. A run queued after `_cut_runs` reads is refused at
+    # launch and cancelled by its owner's recovery, as for any queued revoked run.
     if not await _cut_runs(bind, credential_id, moment):
         wake_dispatcher()
     start_gateway_cleanup()
