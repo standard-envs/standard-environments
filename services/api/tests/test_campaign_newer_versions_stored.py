@@ -8,6 +8,7 @@ from itertools import product
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from run_group_summary_support import _asked
 from run_groups_api_support import USER
 from test_campaigns_api import ADMIN, _cells, _other_run, _range
 from test_campaigns_custom_api import (
@@ -20,7 +21,7 @@ from test_campaigns_custom_api import (
 )
 from test_group_void_rerun import _api_trial
 from test_round_completion_api import OTHER
-from test_run_group_summaries import _asked, _launched, _set_state
+from test_run_group_summaries import _launched, _set_state
 
 from ge_api.db.tables import (
     CampaignTask,
