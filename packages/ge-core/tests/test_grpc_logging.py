@@ -22,7 +22,7 @@ PROBE = (
     "sys.meta_path.insert(0, _Watch())\n"
     "import {package}\n"
     "import grpc\n"
-    "print(os.environ.get('GRPC_VERBOSITY'), seen[0] if seen else 'grpc-not-loaded')\n"
+    "print(os.environ.get('GRPC_VERBOSITY'), seen[0])\n"
 )
 
 
@@ -43,7 +43,7 @@ def _import_only(package: str, **env: str) -> str:
 @pytest.mark.parametrize("package", SERVICES)
 def test_the_package_sets_error_verbosity_before_grpc_loads(package: str) -> None:
     """The worker logged fork_posix info lines on each subprocess (2026-09-28)."""
-    assert _import_only(package) in {"ERROR ERROR", "ERROR grpc-not-loaded"}
+    assert _import_only(package) == "ERROR ERROR"
 
 
 @pytest.mark.parametrize("package", SERVICES)
@@ -59,7 +59,4 @@ def test_a_preloaded_grpc_is_not_accepted(package: str, tmp_path: Path) -> None:
 @pytest.mark.parametrize("package", SERVICES)
 def test_an_exported_verbosity_still_wins(package: str) -> None:
     """A GRPC_VERBOSITY the operator exported is not overwritten."""
-    assert _import_only(package, GRPC_VERBOSITY="DEBUG") in {
-        "DEBUG DEBUG",
-        "DEBUG grpc-not-loaded",
-    }
+    assert _import_only(package, GRPC_VERBOSITY="DEBUG") == "DEBUG DEBUG"
