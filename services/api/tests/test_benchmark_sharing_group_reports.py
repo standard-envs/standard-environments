@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from test_analyses_api import GZIP, _report
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group
 from test_group_void_rerun import _shared_job
+from test_sync_reads import _token, sync_enabled  # noqa: F401 (fixture)
 
 from ge_api.db.tables import Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -21,10 +22,14 @@ from ge_core.ports.identity import Principal, Role
 
 
 async def test_a_trial_hidden_from_a_share_reader_hides_the_groups_report(
-    client, session, users, tmp_path
+    client,
+    session,
+    users,
+    tmp_path,
+    sync_enabled,  # noqa: F811
 ):
     """A trial the reader cannot open hides the group's report from their list, detail,
-    file and comparison-source reads; the owner still reads it throughout."""
+    file, comparison-source and Zero grant reads; the owner reads it throughout."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _group(session, benchmark, tasks)
     trial = (await _shared_job(session, group, tasks[0], rewards=(1.0,), voids=0))[1][0]
@@ -51,10 +56,19 @@ async def test_a_trial_hidden_from_a_share_reader_hides_the_groups_report(
     )
 
     async def assert_reader_sees(user: str, visible: bool) -> None:
-        """*user*'s four reads of the report all show it, or all leave it out."""
+        """*user*'s five reads of the report all show it, or all leave it out."""
         for path in reads:
             response = await client.get(path, headers=as_user(user))
             assert response.status_code == (200 if visible else 404), response.text
+        granted = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {await _token(client, user)}"},
+            json={"resources": [{"kind": "analysis", "id": report_id}]},
+        )
+        assert granted.status_code == 200, granted.text
+        assert [
+            row["id"] for row in granted.json()["allowed"] if row["kind"] == "analysis"
+        ] == ([report_id] if visible else [])
         listed = await client.get(
             f"/analyses?group_id={group.group_id}", headers=as_user(user)
         )
