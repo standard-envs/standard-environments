@@ -861,6 +861,11 @@ are dropped. See [Skill2Env](../architectures/skill2env-authoring.md#removal-202
 
 ## Beast's dataset worker
 
+`GE_API_DATASET_REUSE_PREDECESSOR` is registered off in both deployment types.
+It takes effect on the dataset worker and uses the verified predecessor already pinned
+to the run. Operator rollout follows the one-file publication comparison in the dataset
+loading pipeline.
+
 Dataset publish, image builds, catalog sync and the submit-time registry probe run on
 beast's orchestrator, natively, because image builds need beast's docker. It runs from
 `~/ge-release`, a worktree of beast's checkout pinned to the release commit
