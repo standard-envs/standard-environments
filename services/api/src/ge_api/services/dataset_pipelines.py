@@ -291,8 +291,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
-    """Insert a queued run and start its workflow. A lost start reply resolves by the
-    same start once more, which attaches to an execution the first one made."""
+    """Insert a queued run and start its workflow. A lost start reply is answered by the
+    same start once more, which attaches, starts the execution, or finds it closed."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)

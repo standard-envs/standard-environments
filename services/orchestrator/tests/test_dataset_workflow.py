@@ -601,8 +601,8 @@ async def test_a_cancel_sent_straight_after_the_start_runs_no_stage() -> None:
 
 
 async def test_one_run_id_gets_one_execution_however_often_it_is_started() -> None:
-    """A second start attaches to the running execution, and after it closed a start
-    reruns nothing and says so: the id keeps its one execution."""
+    """A second start attaches to the running execution; once it closed, a start reruns
+    nothing and says so, and a cancel is accepted and runs nothing."""
     activities = BlockingActivities()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"dataset-one-execution-test-{uuid4()}"
@@ -632,6 +632,8 @@ async def test_one_run_id_gets_one_execution_however_often_it_is_started() -> No
                 await control.start(
                     run_id=run_id, definition_id=uuid4(), definition=_definition()
                 )
+            # A cancel of the closed execution is accepted and runs nothing.
+            await control.cancel(workflow_id=workflow_id)
             last = (await env.client.get_workflow_handle(workflow_id).describe()).run_id
 
     assert again == workflow_id

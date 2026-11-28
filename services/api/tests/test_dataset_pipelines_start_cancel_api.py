@@ -598,10 +598,13 @@ async def test_a_worker_start_landing_during_the_cancels_start_gets_the_cancel(
     """The late start lands and the worker starts the run while the cancel's own start
     is in flight: the cancel still reaches that execution, and the run stays open."""
     run_id = await _orphaned_queued_run(session, users)
+
+    async def worker_starts(started: UUID) -> None:
+        """The worker picks up the execution and starts the run."""
+        await _worker_starts(session, started)
+
     client = ScriptedClient(
-        starts=[None],
-        cancels=[_missing(), None],
-        on_start=lambda started: _worker_starts(session, started),
+        starts=[None], cancels=[_missing(), None], on_start=worker_starts
     )
 
     returned = await request_cancel(session, client, run_id=run_id)
@@ -735,11 +738,25 @@ async def test_a_cancel_whose_start_reply_is_lost_still_sends_the_cancel(
     """The cancel's start may have landed though its reply was lost, so the cancel is
     sent anyway and reaches that execution, even on a worker with no row check."""
     run_id = await _orphaned_queued_run(session, users)
-    client = ScriptedClient(starts=[_lost()], cancels=[_missing(), None])
+    started: list[UUID] = []
+    cancelled: list[UUID] = []
+
+    async def lands(run: UUID) -> None:
+        """The start makes the execution in Temporal, then its reply is lost."""
+        started.append(run)
+
+    async def names(run: UUID) -> None:
+        """Record which run's execution each cancel names."""
+        cancelled.append(run)
+
+    client = ScriptedClient(
+        starts=[_lost()], cancels=[_missing(), None], on_start=lands, on_cancel=names
+    )
 
     returned = await request_cancel(session, client, run_id=run_id)
 
     assert client.calls == ["cancel", "start", "cancel"]
+    assert (started, cancelled) == ([run_id], [run_id, run_id])
     assert (returned.status, returned.error_code, returned.finished_at) == (
         "cancel_requested",
         None,
