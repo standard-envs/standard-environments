@@ -336,9 +336,19 @@ def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
-def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
-    """A recorded judge as campaigns compare it: backend, model and level, where a
-    record with no level reads as the level a judge naming none runs at now."""
+def _judge_model(backend: object, model: object) -> object:
+    """The bare model id a judge record names: a routed or saved-key judge with no
+    model of its own names it in its selector, after the route's prefix."""
+    if isinstance(backend, str) and model in (None, "", TASK_DEFAULT):
+        model = api_judge_model_fill(backend, None) or model
+    return model.rsplit("/", 1)[-1] if isinstance(model, str) else model
+
+
+def _judge_key(judge: Mapping[str, object]) -> tuple[object, object]:
+    """A recorded judge as campaigns compare it: its model and level, where a record
+    with no level reads as the level a judge naming none runs at now."""
+    # Principal ruling (2026-11-28): one judge is one model at one level; the CLI
+    # or API-key route that reached it (its backend) does not make it another judge.
     backend, model, effort = (
         judge.get(name) for name in ("backend", "model", "effort")
     )
@@ -349,11 +359,12 @@ def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
         # Runs before 2026-11-10 named no judge level; every launch since fills one.
         named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}
         effort = (with_default_judge_effort(named) or {}).get(selector, effort)
-    return backend, model, effort
+    return _judge_model(backend, model), effort
 
 
 def same_judge(env: Mapping[str, str], recorded: object) -> bool:
-    """Whether a trial's `recorded` judge is the one `env` selects, level included."""
+    """Whether a trial's `recorded` judge is the one `env` selects: the same model at
+    the same level, by whichever route."""
     return isinstance(recorded, Mapping) and _judge_key(recorded) == _judge_key(
         judge_identity(env)
     )
