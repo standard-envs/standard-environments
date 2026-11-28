@@ -470,6 +470,10 @@ const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
         const idSet = new Set(idsSnap.ids);
         const byId = new Set(rowsSnap.rows.map((row) => row.groupId));
         const allPresent = idsSnap.ids.length > 0 && idsSnap.ids.every((groupId) => byId.has(groupId));
+        // Reviewed 2026-11-28 (PR 2934): asymmetric updates between the two views fail safe:
+        // a new id without a row or a dropped row emits [] -> REST; a dropped id is filtered out
+        // by `idSet`; a new row before its id keeps the prior complete list until `idsView` fires
+        // in the same synchronous `applyDiffs` poke (or next poke), never exposing unlisted rows.
         listener(allPresent ? rowsSnap.rows.filter((row) => idSet.has(row.groupId)) : [], "complete");
       };
       const stopRows = rowsView.addListener(/** Track `forSource` summary rows and readiness. */ (rows, resultType) => {
@@ -496,6 +500,8 @@ const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow
 /** Every stored group row of a source once both `forSource` and `idsForSource` are server-complete
  *  and every listed group id has a summary row; REST answers otherwise. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  // Reviewed 2026-11-28 (PR 2934): `emptyIsAnswer` stays off as on main so an empty source
+  // or incomplete summary list (emitted as [] complete) falls back to REST.
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { read: "runGroups.forSource" });
 }
 

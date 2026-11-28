@@ -16,7 +16,7 @@ const MISSING = "5d0c1e2f-0000-4000-8000-000000000003";
 const SOURCE = { kind: "custom", id: BENCHMARK } as const;
 
 type Listener = (rows: unknown, resultType: string) => void;
-type Materialized = { name: string; listener?: Listener };
+type Materialized = { name: string; listener?: Listener; destroy: ReturnType<typeof vi.fn> };
 
 const sync = vi.hoisted(() => ({
   views: [] as Materialized[],
@@ -46,14 +46,15 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
     };
     /** Record every materialized view so the test can drive each subscription independently. */
     materialize(query: unknown) {
-      const entry: Materialized = { name: queryName(query) };
+      const destroy = vi.fn();
+      const entry: Materialized = { name: queryName(query), destroy };
       sync.views.push(entry);
       return {
         addListener: (listener: Listener) => {
           entry.listener = listener;
           return vi.fn();
         },
-        destroy: vi.fn(),
+        destroy,
       };
     }
     /** Release the fake replica. */
@@ -228,4 +229,6 @@ it("never treats the list as complete before idsForSource is server-complete, th
   await waitFor(() => expect(view.result.current.data?.items.map((g) => g.groupId)).toEqual([WITHHELD, SAFE]));
   expect(fetchSpy).not.toHaveBeenCalled();
   view.unmount();
+  expect(sync.views).toHaveLength(2);
+  for (const child of sync.views) expect(child.destroy).toHaveBeenCalledTimes(1);
 });
