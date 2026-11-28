@@ -278,7 +278,7 @@ runner-image task queue. Production installs that worker as `ge-runner-image-bui
 on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
 from the VM's metadata identity. Macs serve local development only; production
 services, credentials and release automation must work with every Mac offline.
-Dataset publish and replay use the predecessor decision stored on the run row. The default-off `GE_API_DATASET_REUSE_PREDECESSOR` setting lets the worker skip local reads and snapshots for carried objects. The publisher checks the complete CAS inventory and verifies carried SHA-256 before committing, issuing a replay receipt or updating only license fields. Cold GCS generations and local objects are streamed outside publication locks. A live GCS generation with a verified proof needs only metadata at this gate.
+Dataset publish and replay use the predecessor decision stored on the run row. The `GE_API_DATASET_REUSE_PREDECESSOR` setting (default off; beast's worker env template sets it on) lets the worker skip local reads and snapshots for carried objects. The publisher checks the complete CAS inventory and verifies carried SHA-256 before committing, issuing a replay receipt or updating only license fields. Cold GCS generations and local objects are streamed outside publication locks. A live GCS generation with a verified proof needs only metadata at this gate.
 The catalog worker refuses private signing configuration.
 `CatalogSyncWorkflow` and `ImageLivenessWorkflow` answer calls the API waits on
 (catalog sync, the submit-time registry probe), so the API never reads beast's disk. The earlier `RunWorkflow` stub is deleted.
