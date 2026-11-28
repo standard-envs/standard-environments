@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent7/fix/granted-reads-admin-snapshot"
+  at: "2026-11-28T11:47:28.014894Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run-group rows paragraph (line 305) against run_groups._granted_reads, _run_group_reads, _with_trial_access and _trial_data_visibility, plus test_run_group_visibility.py (admin mid-read purge/supersede tests) and test_benchmark_sharing_batch_reads.py; the rest of the note was not re-read."
+  details: "Stated that _granted_reads also checks _trial_data_visibility before and after calculating values when the grant lookup answers None (such as for an admin)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/fix/granted-reads-admin-snapshot"
+  at: "2026-11-28T11:47:29.242071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed one sentence on _granted_reads. Searched the body with rg for granted_reads, read_run_group, _trial_data_visibility, _with_trial_access, withhold_trial_derived_data, _run_group_reads, before-snapshot and trial_data_visible and found no match; the note body was not read."
+  details: "No change: this note does not describe _granted_reads or admin trial-visibility snapshots."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent7/fix/granted-reads-admin-snapshot"
+  at: "2026-11-28T11:47:30.492981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed one sentence on _granted_reads. Searched the body with rg for granted_reads, read_run_group, _trial_data_visibility, _with_trial_access, withhold_trial_derived_data, _run_group_reads, before-snapshot and trial_data_visible and found no match; the note body was not read."
+  details: "No change: this note does not describe _granted_reads or admin trial-visibility snapshots."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent7/fix/granted-reads-admin-snapshot"
+  at: "2026-11-28T11:47:31.743118Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed one sentence on _granted_reads. Searched the body with rg for granted_reads, read_run_group, _trial_data_visibility, _with_trial_access, withhold_trial_derived_data, _run_group_reads, before-snapshot and trial_data_visible and found no match; the note body was not read."
+  details: "No change: this note does not describe _granted_reads or admin trial-visibility snapshots."
