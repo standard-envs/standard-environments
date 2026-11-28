@@ -163,7 +163,10 @@ Each step creates that home with `mkdir -p` first, because Codex refuses to star
 `CODEX_HOME` does not exist. The SSH steps put the remote commands and the `scp` in separate code
 blocks, because Copy drops a block's comment lines and joins its commands into one paste.
 The steps for signing in again start by deleting a folder left from the last sign-in, because
-`mkdir -p -m 700` leaves an existing folder's mode and `auth.json` as they were. A paragraph after
+`mkdir -p -m 700` leaves an existing folder's mode and `auth.json` as they were. Those steps, in the
+browser and SSH sections alike, end in Edit on the saved credential, because adding the new file
+instead saves a second copy, and Edit on the first one is then refused as a duplicate
+(`test_credentials_guide_replaces_a_codex_sign_in_with_edit`). A paragraph after
 the sign-in table says macOS and most Linux file pickers hide dot folders such as
 `~/.codex-platform` and `~/.grok`, and names the keys that
 open one (Cmd+Shift+G or Cmd+Shift+. on macOS, Ctrl+H in most Linux pickers).
@@ -216,7 +219,9 @@ the guide validates on any installation; media with neither a row nor a checked-
 refused with its digest. The Benchmarks guide's Start a campaign section carries the How It Starts
 video this way, right after its first paragraph. `test_docs_seed.py` publishes the guides and
 fetches every checked-in media file, each video from the video route and each image from the
-image route, so an edit to any of them runs a test that serves it.
+image route, so an edit to any of them runs a test that serves it. It expects the content type
+Python's built-in MIME table gives the file's suffix, not the importer's `SEED_MEDIA_TYPES`, so a
+mislabeled type fails.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that
 guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is

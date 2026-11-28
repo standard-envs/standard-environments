@@ -639,14 +639,49 @@ NO_KEYCHAIN_ENTRY = (
 )
 
 
+#: What `security -w` prints for an entry holding a non-ASCII byte: its bytes as hex.
+HEX_KEYCHAIN_ENTRY = (
+    json.dumps(
+        {
+            **json.loads(FAKE_CLAUDE_CODE_CREDENTIALS),
+            "mcpOAuth": {"café|1a2b": {"serverName": "café"}},
+        },
+        ensure_ascii=False,
+    )
+    .encode()
+    .hex()
+    .encode()
+    + b"\n"
+)
+KEYCHAIN_SIGN_IN = ("oauth_subscription", FAKE_ANTHROPIC_OAUTH, "keychain")
+FILE_SIGN_IN = ("oauth_subscription", FAKE_ANTHROPIC_OAUTH, "file")
+LOCKED = ("unreadable", LOCKED_KEYCHAIN, "keychain")
+
+
 @pytest.mark.parametrize(
     ("printed", "error", "status", "saved", "expected"),
     [
-        (b'{"claudeAiOauth": {"accessToken": "\xff"}}', "", 0, "", "not UTF-8"),
-        (b"", LOCKED_KEYCHAIN, 36, "", LOCKED_KEYCHAIN),
-        (b"", LOCKED_KEYCHAIN, 36, FAKE_CLAUDE_CODE_CREDENTIALS, FAKE_ANTHROPIC_OAUTH),
-        (b"", LOCKED_KEYCHAIN, 36, "{}", LOCKED_KEYCHAIN),
-        (b"", NO_KEYCHAIN_ENTRY, 44, "", None),
+        (
+            b'{"claudeAiOauth": {"accessToken": "\xff"}}',
+            "",
+            0,
+            "",
+            [("unreadable", "not UTF-8", "keychain")],
+        ),
+        (b"", LOCKED_KEYCHAIN, 36, "", [LOCKED]),
+        (b"", LOCKED_KEYCHAIN, 36, FAKE_CLAUDE_CODE_CREDENTIALS, [FILE_SIGN_IN]),
+        (b"", LOCKED_KEYCHAIN, 36, "{}", [LOCKED]),
+        (b"", NO_KEYCHAIN_ENTRY, 44, "", []),
+        (
+            FAKE_CLAUDE_CODE_CREDENTIALS.encode(),
+            "",
+            0,
+            FAKE_CLAUDE_CODE_CREDENTIALS,
+            [KEYCHAIN_SIGN_IN],
+        ),
+        (HEX_KEYCHAIN_ENTRY, "", 0, "", [KEYCHAIN_SIGN_IN]),
+        (b'{"mcpOAuth": {}}', "", 0, FAKE_CLAUDE_CODE_CREDENTIALS, [FILE_SIGN_IN]),
+        (b" \n", "", 0, "", [("unreadable", "not valid JSON", "keychain")]),
     ],
     ids=[
         "not utf-8",
@@ -654,19 +689,23 @@ NO_KEYCHAIN_ENTRY = (
         "locked with file",
         "locked with empty file",
         "no entry",
+        "entry over file",
+        "printed as hex",
+        "entry without sign-in",
+        "empty entry",
     ],
 )
-def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
+def test_claude_discovery_reads_the_keychain_entry_then_the_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     printed: bytes,
     error: str,
     status: int,
     saved: str,
-    expected: str | None,
+    expected: list[tuple[str, str, str]],
 ) -> None:
-    """A keychain entry that is not UTF-8, or a failed lookup whose credentials file is
-    missing or has no sign-in, is reported on any locale; a missing entry is absent."""
+    """The keychain entry's sign-in, as text or hex, is used before the file's; a failed
+    lookup is reported unless the file has one, and an entry without one is not."""
     from ge_api.services import credential_import
 
     bin_dir = tmp_path / "bin"
@@ -686,13 +725,34 @@ def test_a_failed_claude_keychain_read_is_reported_unless_the_file_stands_in(
 
     found = _shown(credential_import._discover_claude())
 
-    keychain = f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}"
-    if expected is None:
-        assert found == []
-    elif expected == FAKE_ANTHROPIC_OAUTH:
-        assert found == [("oauth_subscription", expected, str(claude))]
-    else:
-        assert found == [("unreadable", expected, keychain)]
+    where = {
+        "keychain": f"keychain:{credential_import.CLAUDE_KEYCHAIN_SERVICE}",
+        "file": str(claude),
+    }
+    assert found == [(kind, value, where[source]) for kind, value, source in expected]
+
+
+@pytest.mark.parametrize(
+    "expiry", [1e30, float("nan"), -1e20], ids=["far", "nan", "neg"]
+)
+def test_a_claude_expiry_no_datetime_can_hold_imports_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiry: float
+) -> None:
+    """An `expiresAt` no `datetime` can hold leaves the sign-in without an expiry,
+    instead of raising out of discovery and stopping every other source's import."""
+    from ge_api.services import credential_import
+
+    bundle = json.loads(FAKE_CLAUDE_CODE_CREDENTIALS)
+    bundle["claudeAiOauth"]["expiresAt"] = expiry
+    claude = tmp_path / ".credentials.json"
+    claude.write_text(json.dumps(bundle))
+    monkeypatch.setattr(credential_import.shutil, "which", lambda name: None)
+    monkeypatch.setattr(credential_import, "CLAUDE_CREDENTIALS_FILE", claude)
+
+    found = credential_import._discover_claude()
+
+    assert _shown(found) == [("oauth_subscription", FAKE_ANTHROPIC_OAUTH, str(claude))]
+    assert [getattr(item, "expires_at", "missing") for item in found] == [None]
 
 
 @pytest.mark.parametrize(
@@ -872,8 +932,8 @@ async def test_a_dry_run_import_still_reports_an_unreadable_file_and_exits_2(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A `--dry-run` preflight reports a malformed platform file with why and exits 2,
-    and skips only the readable Claude sign-in as a dry run."""
+    """A `--dry-run` preflight reports a malformed platform file with why, counts it
+    as unreadable, not discovered, exits 2, and skips the readable Claude sign-in."""
     from ge_api import cli
     from ge_api.services import credential_import
 
@@ -900,6 +960,8 @@ async def test_a_dry_run_import_still_reports_an_unreadable_file_and_exits_2(
     assert [line.strip() for line in out.splitlines() if line.startswith(" " * 6)] == [
         "not valid JSON"
     ]
+    counts = dict(line.split() for line in out.splitlines() if len(line.split()) == 2)
+    assert (counts["discovered"], counts.get("unreadable")) == ("1", "1")
 
 
 async def test_credentials_import_names_every_file_it_looked_in(

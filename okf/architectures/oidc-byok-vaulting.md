@@ -353,7 +353,16 @@ absent. Any other failed keychain lookup, such as a locked keychain, a refused p
 timeout, falls back to Claude's credentials file too. Unless that file yields a Claude
 sign-in, the failed lookup is reported `unreadable` with `security`'s error, beside the file's
 own `unreadable` row when the file cannot be read. Before, a file that parsed but held no
-sign-in hid the failed lookup and the command exited 0. When no Codex sign-in comes
+sign-in hid the failed lookup and the command exited 0. Since 2026-11-27 a keychain entry
+that holds no Claude sign-in falls back to the file as a failed lookup does, where before it
+kept the file's sign-in from being imported. `security -w` prints an entry holding a
+non-ASCII byte as hex digits, which the import now decodes before parsing; before, such an
+entry was reported `not valid JSON`. An entry `security` finds but prints empty is reported
+`not valid JSON` unless the file yields a sign-in; before, it counted as absent. An `expiresAt` that Python's `datetime` cannot hold,
+such as NaN or one far out of range, leaves the sign-in without an expiry, where before the
+error stopped the whole import. The summary's `discovered` count leaves out what
+could not be read, which it counts on its own `unreadable` line; before, `discovered`
+counted those rows too. When no Codex sign-in comes
 back, because the platform file is missing, unreadable or holds none, the import prints a
 line naming that file and, unless a sign-in is already saved, pointing to the platform login
 CONTRIBUTING.md shows. A run that finds nothing names all three files it read. An expired access token on a refreshable sign-in reports

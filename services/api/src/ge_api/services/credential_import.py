@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
@@ -176,7 +177,11 @@ def _keychain_blob() -> bytes | None:
     if completed.returncode != 0:
         error = completed.stderr.decode(errors="replace").strip()
         raise ValueError(error or f"security exited {completed.returncode}")
-    return completed.stdout.strip() or None
+    printed = completed.stdout.strip()
+    # `security -w` prints a value holding a non-ASCII byte as hex digits instead.
+    if re.fullmatch(rb"(?:[0-9a-fA-F]{2})+", printed):
+        return bytes.fromhex(printed.decode("ascii"))
+    return printed
 
 
 def _parse(blob: str) -> dict[str, object]:
@@ -224,50 +229,63 @@ def _claude_unreadable(source: str, reason: str) -> Unreadable:
     )
 
 
-def _discover_claude() -> list[Discovered | Unreadable]:
-    """Claude Code's sign-in, keychain first, else its credentials file; an unreadable
-    one, or a failed keychain lookup the file yields no sign-in for, is reported."""
-    keychain_source = f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
-    failed: list[Discovered | Unreadable] = []
-    try:
-        keychain = _keychain_blob()
-    except ValueError as exc:
-        keychain, failed = None, [_claude_unreadable(keychain_source, str(exc))]
-    source = keychain_source if keychain else str(CLAUDE_CREDENTIALS_FILE)
-    try:
-        loaded = _decode(keychain) if keychain else _load(CLAUDE_CREDENTIALS_FILE)
-    except ValueError as exc:
-        return [*failed, _claude_unreadable(source, str(exc))]
-    if loaded is None:
-        return failed
+def _claude_sign_in(
+    loaded: tuple[str, dict[str, object]], source: str
+) -> Discovered | None:
+    """The Claude Code sign-in a parsed blob from *source* holds, or none; an expiry no
+    `datetime` can hold is left unset, as `jwt_expiry` leaves one."""
     oauth = loaded[1].get("claudeAiOauth")
     if not isinstance(oauth, dict):
-        return failed
+        return None
     token = oauth.get("accessToken")
     if not isinstance(token, str) or not token:
-        return failed
+        return None
 
     expires_at = None
     raw_expiry = oauth.get("expiresAt")
     if isinstance(raw_expiry, int | float):
         # Milliseconds since epoch, which is what Claude Code writes.
-        expires_at = datetime.fromtimestamp(raw_expiry / 1000, tz=UTC)
+        try:
+            expires_at = datetime.fromtimestamp(raw_expiry / 1000, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            expires_at = None
 
     subscription = oauth.get("subscriptionType")
     label = "claude-code subscription"
     if isinstance(subscription, str) and subscription:
         label = f"claude-code ({subscription}) subscription"
 
-    return [
-        Discovered(
-            provider=CredentialProvider.ANTHROPIC,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            label=label,
-            secret=token,
-            source=source,
-            expires_at=expires_at,
+    return Discovered(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=label,
+        secret=token,
+        source=source,
+        expires_at=expires_at,
+    )
+
+
+def _discover_claude() -> list[Discovered | Unreadable]:
+    """Claude Code's sign-in from its keychain entry, else from its credentials file; a
+    source that cannot be read is reported unless the other yields the sign-in."""
+    keychain_source = f"keychain:{CLAUDE_KEYCHAIN_SERVICE}"
+    failed: list[Discovered | Unreadable] = []
+    try:
+        blob = _keychain_blob()
+        found = (
+            None if blob is None else _claude_sign_in(_decode(blob), keychain_source)
         )
-    ]
+    except ValueError as exc:
+        found, failed = None, [_claude_unreadable(keychain_source, str(exc))]
+    if found is not None:
+        return [found]
+    source = str(CLAUDE_CREDENTIALS_FILE)
+    try:
+        loaded = _load(CLAUDE_CREDENTIALS_FILE)
+    except ValueError as exc:
+        return [*failed, _claude_unreadable(source, str(exc))]
+    found = _claude_sign_in(loaded, source) if loaded is not None else None
+    return [found] if found is not None else failed
 
 
 def _read_codex(
