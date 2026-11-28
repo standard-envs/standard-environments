@@ -14,8 +14,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from ge_api.db.tables import GatewayPlatformCatalog, Task, User, UserCapability
+from ge_api.db.tables.run_list_rows import ViewerKey
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
+from ge_api.services.run_visibility import viewer_run_keys
 from ge_api.testing import as_user
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES
 from ge_core.config import get_settings
@@ -54,6 +56,32 @@ async def test_every_dev_identity_is_a_user_row_after_seeding(session) -> None:
             expected.capabilities,
             expected.display_name,
         )
+
+
+async def test_every_dev_identity_holds_its_viewer_keys_after_seeding(session) -> None:
+    """Zero's Runs queries join `viewer_keys`, which migrations backfill before the seed
+    adds its users, so the seed stores each dev identity's keys itself."""
+    dev_db = _load_dev_db()
+    ids = [identity.user_id for identity in DEFAULT_FIXTURES]
+
+    async def stored() -> dict[str, set[str]]:
+        """Each dev identity's stored keys."""
+        rows = await session.execute(
+            sa.select(ViewerKey.viewer, ViewerKey.key).where(ViewerKey.viewer.in_(ids))
+        )
+        keys: dict[str, set[str]] = {}
+        for viewer, key in rows:
+            keys.setdefault(viewer, set()).add(key)
+        return keys
+
+    assert await stored() == {}
+    await dev_db.seed_identities(session)
+
+    keys = await stored()
+    for user_id in ids:
+        principal = await DatabasePrincipalRepository.read_principal(session, user_id)
+        assert {f"user:{user_id}", "audience:signed_in"} <= keys.get(user_id, set())
+        assert keys[user_id] == set(await viewer_run_keys(session, principal))
 
 
 async def test_a_reseed_keeps_an_existing_identitys_edits(session) -> None:

@@ -29,6 +29,7 @@ from ge_api.services.platform_catalogs import (  # noqa: E402
     store_gateway_catalog,
     stored_gateway_models,
 )
+from ge_api.services.run_visibility import store_viewer_keys  # noqa: E402
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES  # noqa: E402
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient  # noqa: E402
 from ge_core.config import get_settings  # noqa: E402
@@ -72,8 +73,8 @@ def local_test_url(database_url: str) -> URL:
 
 
 async def seed_identities(session: AsyncSession) -> None:
-    """Write each dev identity as a `users` row with its grants, so what reads `users`
-    (Zero's authorize among them) knows it; rows already there stay as they are."""
+    """Write each dev identity as a `users` row with its grants and viewer keys, so what
+    reads `users` or `viewer_keys` knows it; rows already there stay as they are."""
     await session.execute(
         insert(User)
         .values(
@@ -95,6 +96,8 @@ async def seed_identities(session: AsyncSession) -> None:
         )
         .on_conflict_do_nothing()
     )
+    # Migrations backfill `viewer_keys` before these users exist, so store theirs here.
+    await store_viewer_keys(session, [p.user_id for p in DEFAULT_FIXTURES])
 
 
 async def seed_task(session: AsyncSession) -> None:
