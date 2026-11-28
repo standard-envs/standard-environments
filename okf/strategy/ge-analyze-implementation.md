@@ -504,7 +504,10 @@ file tree and viewer (`AnalysisReport` in `analysis-report.tsx`, shared by both)
 no file until it is expanded, then opens on the results table (the sheet already shows the
 master summary; on the full report page the summary is its entry), and a link in the master analysis or a task report to a
 retained report file (`results.csv`, a section or a task) opens that file there instead
-of navigating (`useCitations`, resolved from the citing file's own path). Metrics cards and charts are `.paper` too: white in both themes, inside a mat
+of navigating (`useCitations`, resolved from the citing file's own path). In Model groups,
+the benchmark's SE Analyze workspace keeps that panel's expansion and file selection for
+the same row, evidence and report when it rereads a renamed sibling.
+Metrics cards and charts are `.paper` too: white in both themes, inside a mat
 one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
 (aqua, teal, light green, rose, peach, violet, amber), chosen to stay distinct under
 deuteranopia; green and red still mark pass and fail. A pick holds until SE Analyze is
@@ -1212,9 +1215,9 @@ row's leaderboard evidence trial ids for Task QA, and Export sends the trial ids
 refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
 ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
-A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes), and Analyze
-reads the leaderboard page once per comparison; no page reads it on a timer, and Zero's
-stored row is its live path.
+A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes).
+Standard follows Zero's stored row. Analyze reads the active Model rows over REST on a matching definition notice
+or the owner's leaderboard completion event.
 On the SE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
 The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.

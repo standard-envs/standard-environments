@@ -591,8 +591,8 @@ subject, and so does deleting the header. The dataset leaderboard's open page re
 then instead of on window focus. A save's
 marked placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
 already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
-Analyze's row list shows the same message for a Building page, and its model rows re-read on
-the same subject (`useBuildingWake`); Task QA refuses a Building selection with 409 "This
+Analyze's row list shows the same message for a Building page, and its active Model rows re-read on
+the same subject even before a pending read reports Building. Task QA refuses a Building selection with 409 "This
 Analyze group is still building; select evidence once rows appear". A data mark keeps
 the page, shown as updating; the write that set the mark asked for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
@@ -1054,7 +1054,15 @@ Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: t
 remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board. The SE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
+Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
+refresh it on a matching definition notice or a leaderboard rebuild. An open SE Analyze
+report follows its row in the viewer's setup across edits to other groups. Its report
+files stay selected across a sibling edit or evidence reorder and resume after a Building page
+only for the same row, trial evidence and report. A settled page that omits the viewed row or a saved
+setup with no groups dismisses the report. Task QA's handoff
+names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,
 the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the summary

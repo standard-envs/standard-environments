@@ -1,15 +1,15 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { liveSubject, useBuildingWake, useLiveSubjects } from "@/lib/live-events";
+import { hashKey, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { GEAnalysisResults } from "@/components/ge-analysis-results";
+import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
-import { GroupingControl, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
+import { GroupingControl, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
@@ -342,14 +342,27 @@ function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { ana
 }
 
 /** Render completed GE Analyze findings alongside pending and failed report states. */
-function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen, onDeleted }: WorkspaceProps & {
+function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen, onDeleted, retainModelFiles }: WorkspaceProps & {
   hasPrompts: boolean;
   openRecommendations: (analysisId: string) => void;
   pick: (runId: string, id: string) => void;
   listsOpen: ReadonlySet<string>;
   setListOpen: (id: string, open: boolean) => void;
   onDeleted: (ids: readonly string[]) => void;
+  retainModelFiles: boolean;
 }) {
+  const [savedFiles, setSavedFiles] = useState<{ key: string; state: AnalysisFilePanelState } | null>(null);
+  const modelRow = retainModelFiles ? chosen[0] : undefined;
+  const readyReport = modelRow ? reports[0]?.data?.ready : undefined;
+  const target = modelRow?.target;
+  const fileTarget = target?.kind === "jobs" ? { ...target, jobIds: target.jobIds.slice().sort() } : target;
+  const filesKey = modelRow && readyReport ? hashKey([modelRow.id, fileTarget, modelRow.trialIds?.slice().sort(), readyReport.analysisId]) : null;
+  // A Building page can hide the viewer before it learns which report is current.
+  if (filesKey && savedFiles && savedFiles.key !== filesKey) setSavedFiles(null);
+  const filePanel = filesKey ? {
+    state: savedFiles?.key === filesKey ? savedFiles.state : undefined,
+    onChange: /** Save only this report's panel and file selection. */ (state: AnalysisFilePanelState) => setSavedFiles({ key: filesKey, state }),
+  } : undefined;
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
     return <article key={c.id} className="space-y-4">
@@ -359,7 +372,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
       {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
-        <GEAnalysisResults analysisId={data.ready.analysisId} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
+        <GEAnalysisResults analysisId={data.ready.analysisId} filePanel={filePanel} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
       </> : !isPending && !error ? <p className="text-sm text-muted">No completed {ANALYZE_NAME} report yet. Use {SITE_SHORT_NAME} analyze to make one; metrics alone do not produce analyst findings.</p> : null}
     </article>;
   })}</div>;
@@ -539,7 +552,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
     enabled: modelRows, refetchOnWindowFocus: false,
   });
-  useBuildingWake(modelRows ? modelPage.data : undefined, source.id, modelPageKey);
+  // Completion can arrive before the definition read's Building response.
+  // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
+  // parts change or its built board first arrives while status still says Building.
+  useLiveSubjects([
+    modelRows && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
+    modelRows && liveSubject.leaderboard(source.id),
+  ], modelPageKey);
   // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key, its saved name and `group_id`.
@@ -563,10 +582,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
+  const modelViewKey = JSON.stringify(["models", identity.userId, ownerKind, source.id, grouping.audience, modelSummary.data?.settings_id ?? null]);
+  const viewKey = modelRows ? modelViewKey : comparisonKey;
   // Review finding (PR 1260, live pages keep one pagesKey) does not apply: pages accumulate only
   // past one 50-row page, and production's largest group holds 20 run groups (2026-10-26).
   const pagesKey = JSON.stringify([comparisonKey, rowsPage?.computed_at ?? null]);
-  const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
+  const viewedId = viewed?.key === viewKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
   // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
@@ -626,6 +647,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
   const chosen = analyzeRows ? flat.filter((c) => c.id === viewedId).map(withOwner)
     : available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  const noSavedModelGroups = modelView && viewed?.key === modelViewKey && modelSummary.isSuccess
+    && !modelSummary.isFetching && modelSummary.data.groups.length === 0;
+  // A Building page can be empty, so dismissal needs a settled page or an empty saved setup.
+  const removedModelRow = modelRows && viewedId && chosen.length === 0 && modelPage.isSuccess
+    && !modelPage.isFetching && !modelPage.data.building;
+  if (analyzeRows && (noSavedModelGroups || removedModelRow)) {
+    setViewed(null);
+  }
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
     if (!list.data || savedSelection === null || unresolvedSelection || modelRows) return;
@@ -842,7 +871,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
-    {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
+    {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
+      onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}
+      onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}
+      picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))}
+      onPick={/** Open the selected analysis in this row's report. */ (id, analysisId) => { setViewed({ id, key: viewKey }); pick(id, analysisId); }}
+      launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
       : null}
     {/* Review finding (PR 1175, pager left active on the board) does not apply: it shows only past one
         50-row page, and production's largest group holds 20 run groups (2026-10-26). */}
@@ -862,6 +896,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
-    {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
+    {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace key={modelRows ? hashKey([viewKey, viewedId]) : undefined} retainModelFiles={modelRows} chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
 }

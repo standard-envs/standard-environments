@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
 import { IdentityProvider } from "@/lib/identity";
+import { LiveQueryProvider } from "@/lib/live-events.test-support";
 import type { Identity } from "@/contracts";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -137,9 +138,10 @@ export async function clickWhenEnabled(name: string) {
   await userEvent.setup().click(button);
 }
 
-/** Mount the real comparison view with isolated query state, as *identity* when named. */
-export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity) {
+/** Mount the comparison with isolated query state and, when requested, the live stream. */
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false) {
+  const Provider = live ? LiveQueryProvider : QueryClientProvider;
   return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
-    wrapper: ({ children }) => <IdentityProvider initialIdentity={identity}><QueryClientProvider client={client}>{children}</QueryClientProvider></IdentityProvider>,
+    wrapper: /** Supply the viewer and an isolated query client. */ ({ children }) => <IdentityProvider initialIdentity={identity}><Provider client={client}>{children}</Provider></IdentityProvider>,
   });
 }

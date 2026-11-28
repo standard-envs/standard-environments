@@ -1,0 +1,90 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:34:11.564547Z"
+  kind: reread
+  status: pass
+  method: "Read the definition and stored-page completion producers against the active Analyze Model rows query, its existing audience helper, and the serial reread gate. Updated the Building and Model rows sections for both events."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:34:11.564547Z"
+  kind: reread
+  status: pass
+  method: "Read the definition and stored-page completion producers against the active Analyze Model rows query, its existing audience helper, and the serial reread gate. Updated the Building and Model rows sections for both events."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:27.266355Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides and seed guide test notes against the added Analyze guidance, manifest-loaded JSON, and existing loader tests."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:28.584822Z"
+  kind: reread
+  status: pass
+  method: "Read the Model setup selection and stored page routing against useModelGroupSummary and the shared audience helper. The Analyze change re-reads its separate Model page key over existing live events."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:29.843318Z"
+  kind: reread
+  status: pass
+  method: "Read the custom setup and public or personal dataset Model sections against the exported subject helper and its new Analyze caller. The setup selection and access checks still apply to the same Model page endpoint."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:29.843318Z"
+  kind: reread
+  status: pass
+  method: "Read the custom setup and public or personal dataset Model sections against the exported subject helper and its new Analyze caller. The setup selection and access checks still apply to the same Model page endpoint."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:31.061187Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the analyze-board dependency and Model round conversion references. This patch changes the client rows wake, and the campaign build and conversion sections were not reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-27T22:44:32.188647Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the live-events dependency and seed guide references. The Analyze rows subscription is outside guide publication, whose sections were not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-27T23:45:29.389550Z"
+  kind: reread
+  status: pass
+  method: "Read the Model report selection and files sections against BenchmarkAnalyze's row and evidence scope, the Building transition, and GEAnalysisResults' controlled file panel."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/agent4"
+  at: "2026-11-27T23:45:29.389550Z"
+  kind: reread
+  status: pass
+  method: "Read the Model report selection and files sections against BenchmarkAnalyze's row and evidence scope, the Building transition, and GEAnalysisResults' controlled file panel."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-27T23:45:31.034047Z"
+  kind: reread
+  status: pass
+  method: "Read the seeded Analyze guide's report paragraph and the database-free content assertion against the Model dismissal and file selection rules."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-28T00:02:00.446381Z"
+  kind: reread
+  status: pass
+  method: "Read report dismissal against the settled Model page and the empty saved setup check. Checked that the model setup ID still identifies the selection when the summary lists no groups."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-28T00:54:25.794657Z"
+  kind: reread
+  status: pass
+  method: "Verified the rebased Analyze Model definition and completion paragraph against the active rows subscription. Retained main's exact-key failure retry, refusal policy and lane readiness subject."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-11-28T00:54:26.834619Z"
+  kind: reread
+  status: pass
+  method: "Read the file selection rule against the sorted copies in the panel key, the unchanged report query, and the settled-empty-setup dismissal."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-28T01:14:42.343516Z"
+  kind: reread
+  status: pass
+  method: "Read the seeded Analyze paragraph and its content assertions against the existing empty-setup dismissal and evidence-order retention rules in the Model report."

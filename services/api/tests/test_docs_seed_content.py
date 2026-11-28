@@ -332,10 +332,14 @@ def test_runs_guide_names_every_get_runs_parameter():
 
 
 def test_analyze_guide_says_where_a_finished_report_opens():
-    """SE analyze names the report page and the controls that link to it."""
+    """SE Analyze describes opening, dismissal and file selection."""
     where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])
     assert "/benchmarks/analyses/" in where
     assert "View analysis" in where
+    assert "a report closes when the rebuilt page no longer contains its group" in where
+    assert "An open file stays selected when another group is renamed" in where
+    assert "or when the last group is deleted" in where
+    assert "or when the same evidence is reordered" in where
 
 
 def test_analyze_and_trial_guides_explain_byok_model_labels():
