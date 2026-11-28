@@ -363,9 +363,13 @@ def group_list_trial_data_query(
     all_candidates = sa.select(candidates.c.group_id)
     # CASE runs in order, so only trials the plain check leaves build the shared-run
     # lineage (per trial, it held Zero's authorize for minutes, 2026-11-28).
-    readable = sa.case(
-        (trial_plainly_visible_to(principal), sa.true()),
-        else_=trial_visible_to(principal),
+    readable = (
+        trial_visible_to(principal)
+        if principal.is_admin
+        else sa.case(
+            (trial_plainly_visible_to(principal), sa.true()),
+            else_=trial_visible_to(principal),
+        )
     )
     hidden_trials, hidden_jobs = _hidden_group_arms(
         _contributing_trials(candidate_ids=all_candidates).subquery(),

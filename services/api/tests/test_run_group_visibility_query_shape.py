@@ -728,3 +728,26 @@ async def test_readable_group_lists_fails_closed_on_null_or_missing_access(
             SyncResource(kind="run_group_withheld", id=group.group_id)
             in with_null_answer
         )
+
+
+async def test_readable_group_lists_skips_lineage_for_plainly_visible_trials(
+    session, users, monkeypatch
+) -> None:
+    """A trial the plain check admits never evaluates the full predicate, whose
+    shared-run lineage per trial held Zero's authorize for minutes."""
+    group, _task, _job, _source, _voids = await _group_with_local_source(
+        session, rewards=(0.99,), void_count=0
+    )
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    selections = [GroupListSelection(custom_benchmark_id=group.custom_benchmark_id)]
+    # Division by zero on any real row: the read fails if this predicate is evaluated.
+    monkeypatch.setattr(
+        run_group_visibility,
+        "trial_visible_to",
+        lambda _principal, *, benchmark_id=None: (
+            (sa.literal(1) / sa.cast(Trial.trial_id.is_(None), sa.Integer)) == 1
+        ),
+    )
+    allowed = await readable_group_lists(session, reader, selections)
+    assert SyncResource(kind="run_group_list", id=group.group_id) in allowed
+    assert SyncResource(kind="run_group_withheld", id=group.group_id) not in allowed

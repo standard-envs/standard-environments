@@ -13,13 +13,13 @@
   method: "Searched for _hidden_group_arms, group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage; read lines 3770-3810. They describe the bucketed shared checks and group_holds_private_evidence, which this change leaves as they are; _hidden_group_arms is unchanged."
 - note: "okf/architectures/campaigns.md"
   by: "claude/fix-zero-group-list-lineage"
-  at: "2026-11-28T21:22:29.989695Z"
+  at: "2026-11-28T21:27:19.538386Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage: no matches, nothing to update."
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage: no matches. The rest of each note was not read."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "claude/fix-zero-group-list-lineage"
-  at: "2026-11-28T21:22:29.989695Z"
+  at: "2026-11-28T21:27:19.538386Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage: no matches, nothing to update."
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for group_list_trial_data_query, trial_plainly_visible_to and shared-run lineage: no matches. The rest of each note was not read."
