@@ -2323,7 +2323,7 @@ async def _calculated_reads(
             )
         )
     )
-    children = await session.execute(
+    child_rows = await session.execute(
         sa.select(
             current_jobs.c.group_id,
             current_jobs.c.task_id,
@@ -2333,9 +2333,7 @@ async def _calculated_reads(
             DraftRevision.sequence,
             representative_jobs.c.job_id.label("representative_job_id"),
             current_jobs.c.job_id.label("current_job_id"),
-            sa.case((version_readable, JobSubmission.task_id)).label(
-                "current_job_task_id"
-            ),
+            JobSubmission.task_id.label("current_job_task_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
             JobSubmission.last_error,
@@ -2371,6 +2369,26 @@ async def _calculated_reads(
         )
         .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
+    children = child_rows.all()
+    # Asked only when a job ran another version than its slot's, so any other read
+    # looks grants up once, in its access statement.
+    moved = [
+        row.current_job_id
+        for row in children
+        if row.current_job_task_id not in (None, row.task_id)
+    ]
+    viewable: set[tuple[UUID, UUID, UUID]] = set()
+    if moved:
+        rows = await session.execute(
+            sa.select(
+                current_jobs.c.group_id,
+                current_jobs.c.task_id,
+                current_jobs.c.job_id,
+            )
+            .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+            .where(current_jobs.c.job_id.in_(moved), version_readable)
+        )
+        viewable.update(rows.tuples().all())
     trial_summaries = (
         sa.select(
             Trial.job_id,
@@ -2587,6 +2605,9 @@ async def _calculated_reads(
         current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
         current_job_tasks.setdefault((group_id, task_id), []).append(
             current_job_task_id
+            if current_job_task_id == task_id
+            or (group_id, task_id, current_job_id) in viewable
+            else None
         )
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
