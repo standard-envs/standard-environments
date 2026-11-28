@@ -13,8 +13,6 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
-from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -286,8 +284,7 @@ def _port_in_use(log_path: Path) -> bool:
     """True when PostgreSQL failed startup because the chosen port was busy."""
     if not log_path.exists():
         return False
-    text = log_path.read_text(errors="replace").lower()
-    return "address already in use" in text or "could not bind" in text
+    return "address already in use" in log_path.read_text(errors="replace").lower()
 
 
 def _start_cluster(
@@ -378,6 +375,55 @@ def test_start_cluster_retries_when_selected_port_is_taken() -> None:
             )
 
 
+def test_start_cluster_does_not_retry_non_collision_bind_error() -> None:
+    """Persistent bind failures fail immediately instead of retrying other ports."""
+    if not all(shutil.which(tool) for tool in ("initdb", "pg_ctl")):
+        pytest.skip("needs PostgreSQL server tools")
+    cache = Path.home() / ".cache" / "ge-db-restore-tests"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bind-err-", dir=cache) as folder:
+        root = Path(folder)
+        data = root / "data"
+        pwfile = root / "pw"
+        pwfile.write_text(secrets.token_urlsafe(12))
+        pwfile.chmod(0o600)
+        subprocess.run(
+            [
+                "initdb",
+                "-D",
+                str(data),
+                "-U",
+                "postgres",
+                "-A",
+                "scram-sha-256",
+                f"--pwfile={pwfile}",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        calls = 0
+
+        def pick() -> int:
+            """Return one port and fail if startup retries a persistent bind error."""
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise AssertionError("retried after non-collision bind failure")
+            return _pick_port()
+
+        with pytest.raises(subprocess.CalledProcessError) as exc_info:
+            _start_cluster(
+                data,
+                root,
+                extra_options="-c listen_addresses=192.0.2.1",
+                pick_port=pick,
+            )
+        stderr = (exc_info.value.stderr or "").lower()
+        assert "could not bind" in stderr
+        assert "address already in use" not in stderr
+        assert calls == 1
+
+
 @pytest.fixture
 def extension_archive(tmp_path: Path) -> Iterator[ExtensionArchive]:
     """Build a real archive as the restricted dump user on a passworded cluster."""
@@ -386,9 +432,8 @@ def extension_archive(tmp_path: Path) -> Iterator[ExtensionArchive]:
         pytest.skip("needs PostgreSQL server and client tools")
     cache = Path.home() / ".cache" / "ge-db-restore-tests"
     cache.mkdir(parents=True, exist_ok=True)
-    base = urlsplit(os.environ.get("GE_API_TEST_DATABASE_URL", "")).path.lstrip("/")
-    base = base if base.startswith("ge_test_") else "ge_test_restore"
-    stem = f"{base[:35]}_{uuid4().hex[:8]}"
+    # PostgreSQL truncates identifiers past 63 bytes; this isolated cluster stays <=28.
+    stem = "ge_test_restore"
     source = f"{stem}_source"
     dump = tmp_path / "extensions.dump"
     password = secrets.token_urlsafe(18)
@@ -556,6 +601,8 @@ def test_restore_preserves_usable_extensions(
             "-c",
             "SELECT EXISTS (SELECT 1 FROM pg_extension "
             "WHERE extname = 'pg_stat_statements'), "
+            "COALESCE((SELECT obj_description(e.oid, 'pg_extension') "
+            "FROM pg_extension e WHERE e.extname = 'pg_stat_statements'), ''), "
             "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'), "
             "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'ge_nonsu'), "
             "to_regclass('public.sample_trgm') IS NOT NULL, "
@@ -565,7 +612,11 @@ def test_restore_preserves_usable_extensions(
         text=True,
         check=True,
     )
-    assert check.stdout.strip() == f"{'t' if has_statistics else 'f'}|t|t|t|t"
+    expected_comment = "statistics" if has_statistics else ""
+    assert (
+        check.stdout.strip()
+        == f"{'t' if has_statistics else 'f'}|{expected_comment}|t|t|t|t"
+    )
 
 
 def test_statement_statistics_install_and_downgrade(

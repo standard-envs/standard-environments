@@ -1,0 +1,7 @@
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "agent9/pg-stat-statements-followup"
+  at: "2026-11-28T07:16:58.214672Z"
+  kind: reread
+  status: pass
+  method: "Reread the restore passage against infra/db-dumps/restore.sh; only an inline review note was added, with no behavior change to restore.sh. The rest of the note was not reread."
+  details: "Confirm restore.sh review note documenting GE extension scope and --exit-on-error behavior leaves documented restore contract unchanged."

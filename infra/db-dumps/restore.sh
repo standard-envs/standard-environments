@@ -46,6 +46,9 @@ awk '
   { print }
 ' "${work}/untrusted" "${work}/all" >"${work}/selected"
 
+# Review findings (extension types/opclasses and config-dump TABLE DATA) shown invalid:
+# GE creates only pg_trgm (trusted, kept) and pg_stat_statements (views/functions only,
+# no types, opclasses or config tables); --exit-on-error aborting on future ones is intended.
 psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}" 3<&-
 pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error \
   --use-list="${work}/selected" <&3
