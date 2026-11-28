@@ -6,7 +6,7 @@ from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database
 
-PARENT = "b4d81f3c6e27"
+PARENT = "75f64c52890d"
 REVISION = "9a3e5c71b2d4"
 CHECK_NAME = "ck_endpoint_models_reasoning_efforts_bounded"
 
