@@ -321,7 +321,8 @@ def test_statement_statistics_gate_uses_library_setting(
                     assert (
                         connection.scalar(
                             sa.text(
-                                "SELECT current_setting('pg_stat_statements.track', true)"
+                                "SELECT current_setting("
+                                "'pg_stat_statements.track', true)"
                             )
                         )
                         == "top"
