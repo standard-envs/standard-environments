@@ -194,10 +194,10 @@ def target_spec(
     )
 
 
-# Review finding (move these input checks to their own module) shown invalid: their
-# only callers are this module's `resolve_target`, `target_owner_only` and
-# `analysis_facts`, so a move would export private helpers and change no behavior,
-# and this PR's one purpose is the check itself.
+# Review finding (move these input checks to their own module) shown invalid: they
+# serve this module's `resolve_target`, `target_owner_only`, `analysis_facts` and
+# `reads_private_evidence` (which `plugin_inputs` imports), so a move would export
+# private helpers and change no behavior; this PR's one purpose is the check itself.
 async def _rounds_reading_hidden(
     session: AsyncSession, round_ids: Iterable[UUID], readable: sa.ColumnElement[bool]
 ) -> set[UUID]:
