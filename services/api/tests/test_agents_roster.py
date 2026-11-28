@@ -2986,17 +2986,45 @@ _GROK_MODELS_FIXTURE = (
 )
 
 
-async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
-    client: httpx.AsyncClient, users: dict[str, str]
+#: The four models `muse`'s picker shows, as the sweep stores them from the recorded
+#: `/muse-code/models` body (2026-11-28).
+_MUSE_LISTED = [
+    ("muse-ember-1.0", ["minimal", "low", "medium", "high", "xhigh"], "high"),
+    ("muse-wonder-1.0", ["minimal", "low", "medium", "high", "xhigh"], "high"),
+    ("muse-spark-1.3", ["minimal", "low", "medium", "high", "xhigh"], "high"),
+    ("muse-spark-1.2", ["minimal", "low", "medium", "high", "xhigh"], "high"),
+]
+
+
+@pytest.mark.parametrize(
+    ("kind", "secret"),
+    [
+        ("api_key", "meta_" + "Ab3" * 12),
+        (
+            "oauth_subscription",
+            '{"providers":{"meta":{"mechanism":"oauth",'
+            '"access_token":"fake-sign-in-token","api_key":"fake-listing-key",'
+            '"expires_at":4102444800}}}',
+        ),
+    ],
+    ids=["key", "sign_in"],
+)
+async def test_a_meta_credential_offers_the_muse_models_it_listed(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    kind: str,
+    secret: str,
 ) -> None:
-    """A shape-admitted provider stays free text in the roster, never unavailable."""
-    await _register(
-        client,
-        users,
-        provider="meta",
-        kind="api_key",
-        label="muse_key",
-        secret="meta_" + "Ab3" * 12,
+    """A Meta key or `muse login` sign-in makes muse-code available with the models
+    its stored list holds, under `meta/`, as every other listed harness does."""
+    from ge_api.testing import seed_cli_listing
+
+    credential_id = await _register(
+        client, users, provider="meta", kind=kind, label="muse_cred", secret=secret
+    )
+    await seed_cli_listing(
+        session, credential_id, harness="muse-code", version="*", slugs=_MUSE_LISTED
     )
 
     response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -3004,36 +3032,18 @@ async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
     assert response.status_code == 200, response.text
     muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
     assert muse["state"] == "available"
-    assert muse["model_catalog"]["state"] == "runtime_default"
-    assert muse["model_catalog"]["choices"] == []
-    assert muse["model_catalog"]["prefix"] == "meta"
-    assert all(
-        choice["model_catalog"]["prefix"] == "meta"
-        for choice in muse["credential_choices"]
-    )
-    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
-    assert "prefix" not in codex["model_catalog"]
-
-    deferred = await client.get(
-        "/agents",
-        params={"defer_models": "true"},
-        headers=as_user(users["contributor"]),
-    )
-    assert deferred.status_code == 200, deferred.text
-    deferred_muse = next(
-        e for e in deferred.json()["items"] if e["name"] == "muse-code"
-    )
-    assert deferred_muse["model_catalog"]["prefix"] == "meta"
-    assert all(
-        choice["model_catalog"]["prefix"] == "meta"
-        for choice in deferred_muse["credential_choices"]
-    )
+    assert muse["satisfying_credential_id"] == credential_id
+    assert muse["model_catalog"]["choices"] == [
+        f"meta/{slug}" for slug, _, _ in _MUSE_LISTED
+    ]
+    assert "prefix" not in muse["model_catalog"]
 
 
-async def test_a_saved_meta_sign_in_makes_muse_code_available(
+async def test_a_meta_sign_in_with_no_stored_list_offers_no_muse_model(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    """muse-code takes a `muse login` file as well as a key, so a sign-in runs it."""
+    """Before the sweep lists a sign-in, muse-code has no model to pick, as for grok;
+    there is no free-text box to type one into any more."""
     from ge_api.adapters import harbor_roster
 
     by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
@@ -3057,10 +3067,8 @@ async def test_a_saved_meta_sign_in_makes_muse_code_available(
 
     assert response.status_code == 200, response.text
     muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
-    assert muse["state"] == "available"
-    assert muse["model_catalog"]["state"] == "runtime_default"
     assert muse["model_catalog"]["choices"] == []
-    assert muse["model_catalog"]["prefix"] == "meta"
+    assert "prefix" not in muse["model_catalog"]
 
 
 def test_every_harness_the_runner_hands_a_sign_in_file_offers_a_sign_in() -> None:
@@ -3102,7 +3110,13 @@ def test_a_harness_offers_the_kinds_its_provider_row_lists(
     from ge_core.models import model_providers
 
     rows = dict(model_providers.MODEL_PROVIDERS)
-    rows[row_id] = replace(rows[row_id], credential_kinds=kinds)
+    # A row lists only with kinds it launches, so dropping one drops its listing too.
+    listed = rows[row_id].catalog_credential_kinds
+    rows[row_id] = replace(
+        rows[row_id],
+        credential_kinds=kinds,
+        catalog_credential_kinds=tuple(kind for kind in listed if kind in kinds),
+    )
     monkeypatch.setattr(model_providers, "MODEL_PROVIDERS", MappingProxyType(rows))
 
     provider = rows[row_id].credential_provider

@@ -221,6 +221,12 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 per_version=False,
             ),
             ListingRow(
+                harness="muse-code",
+                provider_id="muse",
+                kind=ListingKind.MODELS_API,
+                per_version=False,
+            ),
+            ListingRow(
                 harness="cursor-cli",
                 provider_id="cursor",
                 kind=ListingKind.CLI,

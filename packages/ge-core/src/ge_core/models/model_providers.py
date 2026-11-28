@@ -1,6 +1,6 @@
 """The provider table: one row per model provider, every surface derives.
 
-Adding a provider is one row here, plus its catalog adapter unless shape-admitted.
+Adding a provider is one row here, plus its catalog adapter.
 """
 
 from __future__ import annotations
@@ -95,7 +95,6 @@ class CatalogSource(StrEnum):
 
     LIVE_ENUMERATED = "live_enumerated"
     FROZEN_PROBED = "frozen_probed"
-    SHAPE_ADMITTED = "shape_admitted"
     #: Each user's own list per sign-in and version, read from `user_cli_models`;
     #: the main VM's worker writes it from the real CLI (plan KTD10).
     USER_LISTED = "user_listed"
@@ -610,11 +609,15 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                # Review (no Muse model input) does not hold: as for a key since #2430,
-                # both kinds get `runtime_default` with no choices; the launcher starts
-                # that card with no model (`run-setup.tsx`), submit admits the empty
-                # pick (`validate_models_for_selected_credential`), Muse runs its own.
-                catalog_source=CatalogSource.SHAPE_ADMITTED,
+                #: Each sign-in and key lists from `GET /muse-code/models`, the list
+                #: `muse` itself reads (`MuseModelsCatalog`); a sign-in lists with its
+                #: `providers.meta.api_key`, which that endpoint takes and its
+                #: access token does not (2026-11-28).
+                catalog_credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_source=CatalogSource.USER_LISTED,
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.CLI_NAME,

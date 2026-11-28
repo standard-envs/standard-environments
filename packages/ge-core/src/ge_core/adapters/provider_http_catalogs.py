@@ -22,6 +22,7 @@ from ge_core.adapters.cheaperinference_catalog import (
     normalize_cheaperinference_catalog,
 )
 from ge_core.credentials.grok_session import GrokSessionInvalid, grok_access_token
+from ge_core.credentials.muse_login import muse_meta_entry
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -556,6 +557,87 @@ class GrokModelsCatalog(_HttpCatalog):
         return tuple(models)
 
 
+class MuseModelsCatalog(_HttpCatalog):
+    """`GET /muse-code/models`, the list `muse` reads (recorded 2026-11-28): every Meta
+    model, each with its `metadata["muse-code"]`; the CLI's picker shows the visible,
+    tool-calling text models that are not a `-contributor` twin, and so does this."""
+
+    ENDPOINT = "https://api.meta.ai/muse-code/models"
+    #: The header `muse exec` sends with the request.
+    _CLIENT_ID = "tbh:exec"
+
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        """List with the key: a sign-in's `providers.meta.api_key`, since this endpoint
+        refuses its `access_token` (401, 2026-11-28), or an API key as it is."""
+        bearer = secret
+        if kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            try:
+                entry = muse_meta_entry(secret) or {}
+            except (TypeError, ValueError, RecursionError):
+                raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from None
+            key = entry.get("api_key")
+            if not isinstance(key, str) or not key:
+                raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+            bearer = key
+        headers = {"Authorization": f"Bearer {bearer}", "x-client-id": self._CLIENT_ID}
+        document = _parse_catalog(
+            await self._get(self.ENDPOINT, headers=headers), bearer
+        )
+        data = document.get("data") if isinstance(document, dict) else None
+        if not isinstance(data, list):
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        if len(data) > _SAFETY_CEILING:
+            raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+        models: list[CatalogModel] = []
+        for item in data:
+            model_id = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(model_id, str) or model_id.endswith("-contributor"):
+                continue
+            meta = (item.get("metadata") or {}).get("muse-code")
+            if not isinstance(meta, dict) or not _muse_picker_shows(meta):
+                continue
+            model = self._model(model_id, str(meta.get("name") or model_id))
+            if model is None:
+                continue
+            variants = meta.get("variants")
+            efforts = tuple(
+                effort
+                for effort in (variants if isinstance(variants, dict) else ())
+                if effort in self._provider.effort_values
+            )
+            options = meta.get("options")
+            default = (
+                options.get("reasoningEffort") if isinstance(options, dict) else None
+            )
+            limit = meta.get("limit")
+            window = limit.get("context") if isinstance(limit, dict) else None
+            models.append(
+                replace(
+                    model,
+                    efforts=efforts,
+                    default_effort=default if default in efforts else None,
+                    context_length=window
+                    if type(window) is int and window > 0
+                    else None,
+                )
+            )
+        return tuple(models)
+
+
+def _muse_picker_shows(meta: Mapping[str, Any]) -> bool:
+    """The `muse` picker's test: shown, calls tools, and writes text."""
+    modalities = meta.get("modalities")
+    output = modalities.get("output") if isinstance(modalities, dict) else None
+    return (
+        meta.get("is_hidden") is False
+        and meta.get("tool_call") is True
+        and isinstance(output, list)
+        and "text" in output
+    )
+
+
 class OpenAIModelsCatalog(_UpstreamListingCatalog):
     """`GET /v1/models` carries no capability field: chat families are admitted by
     prefix, and the non-chat products that share those prefixes by marker."""
@@ -750,6 +832,7 @@ _OWN_ADAPTERS: Mapping[str, type[_HttpCatalog]] = MappingProxyType(
         "claude-code": AnthropicModelsCatalog,
         "anthropic": AnthropicModelsCatalog,
         "grok": GrokModelsCatalog,
+        "muse": MuseModelsCatalog,
         "openai": OpenAIModelsCatalog,
         "google": GoogleModelsCatalog,
         "cheaperinference": CheaperInferenceModelsCatalog,

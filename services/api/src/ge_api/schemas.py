@@ -3974,8 +3974,6 @@ class AgentModelCatalogRead(BaseModel):
     user_listed: bool = False
     #: The CLI release that stored list was taken at, which may predate the pick.
     listed_release: str | None = None
-    #: Harbor prefix for a shape-admitted row's free-text model; absent otherwise.
-    prefix: str | None = None
 
 
 class OpenRouterModelSearchRead(BaseModel):

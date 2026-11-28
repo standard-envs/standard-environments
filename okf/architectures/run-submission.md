@@ -858,7 +858,8 @@ tier, and `launch_option_kwargs` refuses it on any lane when no catalog model is
 admission, so a catalog-bound option (codex `reasoning_effort`) is refused
 there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored
-CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the list of the
+CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02; `muse` since 2026-11-28, whose
+`meta/<slug>` was admitted by its shape before) admission reads the list of the
 launching sign-in's group (its user, CLI and credential kind, since 2026-11-17) at each
 agent's frozen release (`_listed_for_admission`). A release with no good list reads the
 group's newest list, as the launcher does. A group with no list yet is refused as being

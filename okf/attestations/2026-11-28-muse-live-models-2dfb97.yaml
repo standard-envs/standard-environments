@@ -1,0 +1,84 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:38.781386Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code section, the API model_catalogs paragraph and the Stored CLI lists paragraph against model_providers.py (muse row, CatalogSource), provider_http_catalogs.py (MuseModelsCatalog, _muse_picker_shows, _OWN_ADAPTERS), cli_listing.py (LISTING_ROWS), adapters/model_catalogs.py build_model_catalog_service, services/model_catalogs.py credential_scope and surface_catalogs, jobs.py admission, agents.py, provider_support.py's muse-code gateway_blocker and the web diff to agent-selector.tsx and harness-routing.ts. The rest of the note was not re-read."
+  details: "Muse Code live list (2026-11-28): the Muse section now says the muse row is USER_LISTED and lists from GET https://api.meta.ai/muse-code/models (MuseModelsCatalog, models_api, one * list per user and kind), a sign-in listing with providers.meta.api_key, the picker filter, efforts, default and context, admission against the stored list, and that SHAPE_ADMITTED, the roster prefix and the card's text field are removed; the access_mode sentence now names build_model_catalog_service and credential_scope; the CLI-row and unversioned-list passages add muse."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:39.965745Z"
+  kind: reread
+  status: pass
+  method: "Read the ModelCatalogState bullet against AgentModelCatalogRead in schemas.py, agents.py (no _with_shape_prefix) and the web AgentModelCatalog type and client mapping; searched the body for prefix, shape-admitted and free-text. The rest of the note was not re-read."
+  details: "Muse Code live list (2026-11-28): the ModelCatalogState bullet now says no catalog carries prefix; it was removed with muse-code's free-text model."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:41.215050Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 and the description against LISTING_ROWS and list_models_api in cli_listing.py and MuseModelsCatalog; decisions 1-3, 5-6 and the consequences were not re-read."
+  details: "Muse Code live list (2026-11-28): decision 4 names muse-code as a models_api row listing through Meta's /muse-code/models with a sign-in's providers.meta.api_key, stored at *; the description names grok and muse."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:42.489299Z"
+  kind: reread
+  status: pass
+  method: "Read the stored CLI rows admission passage against jobs.py's USER_LISTED branch and _listed_for_admission after the SHAPE_ADMITTED branch was removed; searched the body for muse, shape and free text. The rest of the note was not re-read."
+  details: "Muse Code live list (2026-11-28): the stored-CLI admission sentence adds muse, whose meta/<slug> was admitted by shape before."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:43.618216Z"
+  kind: reread
+  status: pass
+  method: "Read the Meta credential passage against reject_wrong_muse_login in credential.py and MuseModelsCatalog._fetch; the rest of the note was not re-read."
+  details: "Muse Code live list (2026-11-28): the Meta credential passage says registration does not require providers.meta.api_key, which a sign-in now lists its models with, so a file without one saves and its list reads credential_unusable."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:54.378125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for muse, shape-admitted, free text, prefix, AgentModelCatalog, _listed_for_admission and meta/; the only hits are unrelated (campaigns' release_pinnable greying, storage and log prefixes, the worker's generic cli listing consumer, which names no harness). These notes were not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because run-submission.md, which these notes depend on, now lists muse among the stored CLI rows admission reads; no text changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:54.378125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for muse, shape-admitted, free text, prefix, AgentModelCatalog, _listed_for_admission and meta/; the only hits are unrelated (campaigns' release_pinnable greying, storage and log prefixes, the worker's generic cli listing consumer, which names no harness). These notes were not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because run-submission.md, which these notes depend on, now lists muse among the stored CLI rows admission reads; no text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:54.378125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for muse, shape-admitted, free text, prefix, AgentModelCatalog, _listed_for_admission and meta/; the only hits are unrelated (campaigns' release_pinnable greying, storage and log prefixes, the worker's generic cli listing consumer, which names no harness). These notes were not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because run-submission.md, which these notes depend on, now lists muse among the stored CLI rows admission reads; no text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:54.378125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for muse, shape-admitted, free text, prefix, AgentModelCatalog, _listed_for_admission and meta/; the only hits are unrelated (campaigns' release_pinnable greying, storage and log prefixes, the worker's generic cli listing consumer, which names no harness). These notes were not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because run-submission.md, which these notes depend on, now lists muse among the stored CLI rows admission reads; no text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:54.378125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for muse, shape-admitted, free text, prefix, AgentModelCatalog, _listed_for_admission and meta/; the only hits are unrelated (campaigns' release_pinnable greying, storage and log prefixes, the worker's generic cli listing consumer, which names no harness). These notes were not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because run-submission.md, which these notes depend on, now lists muse among the stored CLI rows admission reads; no text changes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:55.521403Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for prefix, AgentModelCatalog, model_catalog, free text, shape-admitted and muse; the hits are a meta/muse-glimmer certification example (self-hosted) and a bucket prefix (skill2env), neither about the roster catalog. Not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because web/src/data/client.ts drops prefix from the roster model-catalog wire schema and its mapping; no text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/muse-live-models"
+  at: "2026-11-28T16:58:55.521403Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for prefix, AgentModelCatalog, model_catalog, free text, shape-admitted and muse; the hits are a meta/muse-glimmer certification example (self-hosted) and a bucket prefix (skill2env), neither about the roster catalog. Not otherwise read."
+  details: "Muse Code live list (2026-11-28): named only because web/src/data/client.ts drops prefix from the roster model-catalog wire schema and its mapping; no text changes."

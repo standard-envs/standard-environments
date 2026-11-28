@@ -24,6 +24,7 @@ from ge_core.adapters.provider_http_catalogs import (
     CheaperInferenceModelsCatalog,
     GoogleModelsCatalog,
     GrokModelsCatalog,
+    MuseModelsCatalog,
     OpenAICompatibleModelsCatalog,
     OpenAIModelsCatalog,
 )
@@ -1645,3 +1646,105 @@ def test_a_platform_key_makes_a_stored_list_for_each_direct_provider() -> None:
         "anthropic",
         "google",
     }
+
+
+# --- Muse Code: the list `muse exec --list-models` reads (2026-11-28). --------
+
+MUSE_MODELS_BODY = (
+    Path(__file__).parent / "fixtures" / "meta-muse-code-models-2026-11-28.json"
+).read_bytes()
+
+
+def _muse_sign_in(api_key: str | None = "muse-listing-key") -> str:
+    """A `muse login` auth.json whose access token the models endpoint refuses."""
+    meta: dict[str, object] = {
+        "mechanism": "oauth",
+        "access_token": "muse-access-token-the-endpoint-refuses",
+        "api_base_url": "https://api.meta.ai/v1",
+    }
+    if api_key is not None:
+        meta["api_key"] = api_key
+    return json.dumps({"providers": {"meta": meta}})
+
+
+async def _muse_list(
+    secret: str, kind: CredentialKind, handler
+) -> tuple[object, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def recording(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    catalog = MuseModelsCatalog(
+        MODEL_PROVIDERS["muse"], _SecretStore(secret), transport=_client(recording)
+    )
+    result = await catalog.list_with_secret(secret, kind, credential_id=uuid4())
+    return result, seen
+
+
+async def test_muse_sign_in_lists_the_cli_s_four_models_with_its_api_key() -> None:
+    """The recorded body has ten models; the CLI lists four, and so does the row."""
+    result, seen = await _muse_list(
+        _muse_sign_in(),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(200, content=MUSE_MODELS_BODY),
+    )
+
+    assert [str(r.url) for r in seen] == ["https://api.meta.ai/muse-code/models"]
+    assert seen[0].headers["authorization"] == "Bearer muse-listing-key"
+    by_id = {m.provider_model_id: m for m in result.models}
+    assert list(by_id) == [
+        "muse-ember-1.0",
+        "muse-wonder-1.0",
+        "muse-spark-1.3",
+        "muse-spark-1.2",
+    ]
+    assert by_id["muse-spark-1.3"].harbor_model_name == "meta/muse-spark-1.3"
+    # `max` is listed but muse-code's --reasoning-effort does not take it.
+    assert by_id["muse-spark-1.3"].efforts == (
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+    )
+    assert all(m.default_effort == "high" for m in result.models)
+    assert all(m.context_length == 1_007_997 for m in result.models)
+
+
+async def test_muse_api_key_is_sent_as_its_own_bearer() -> None:
+    result, seen = await _muse_list(
+        "meta-api-key",
+        CredentialKind.API_KEY,
+        lambda request: httpx.Response(200, content=MUSE_MODELS_BODY),
+    )
+
+    assert seen[0].headers["authorization"] == "Bearer meta-api-key"
+    assert len(result.models) == 4
+
+
+async def test_muse_sign_in_without_an_api_key_cannot_list() -> None:
+    """The access token is refused there, so no request is made without the key."""
+    result, seen = await _muse_list(
+        _muse_sign_in(api_key=None),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(200, content=MUSE_MODELS_BODY),
+    )
+
+    assert seen == []
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+async def test_muse_refused_key_is_credential_unusable() -> None:
+    result, _ = await _muse_list(
+        _muse_sign_in(),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(
+            401, json={"error": {"code": "invalid_api_key"}}
+        ),
+    )
+
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.models == ()

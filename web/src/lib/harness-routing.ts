@@ -348,28 +348,6 @@ export function agentOffersModel(
   return nativeCatalogOffers(agent, providerModelId);
 }
 
-/** The slug after a shape-admitted catalog's prefix, or empty when this id is not one. */
-export function freeTextSlug(
-  prefix: string,
-  providerModelId: string | undefined,
-): string {
-  const head = `${prefix}/`;
-  return providerModelId?.startsWith(head) ? providerModelId.slice(head.length) : "";
-}
-
-/** The prefixed id for a typed slug, or undefined for an empty one (the harness default). */
-export function freeTextModelId(prefix: string, slug: string): string | undefined {
-  return slug ? `${prefix}/${slug}` : undefined;
-}
-
-/** True when `providerModelId` is this catalog's prefix plus a typed slug. */
-export function isFreeTextModel(
-  catalog: { readonly prefix?: string },
-  providerModelId: string | undefined,
-): boolean {
-  return Boolean(catalog.prefix && freeTextSlug(catalog.prefix, providerModelId));
-}
-
 /** Whether the agent's own (native) catalog lists this model, freshly when it has rows. */
 export function nativeCatalogOffers(
   agent: AgentRosterEntry,
@@ -384,10 +362,7 @@ export function nativeCatalogOffers(
       )
     );
   }
-  return (
-    agent.modelCatalog.choices.includes(providerModelId) ||
-    isFreeTextModel(agent.modelCatalog, providerModelId)
-  );
+  return agent.modelCatalog.choices.includes(providerModelId);
 }
 
 /** Whether the roster's choice list caps this provider's rows: a usable row of a

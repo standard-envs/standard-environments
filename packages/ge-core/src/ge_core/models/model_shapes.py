@@ -257,7 +257,7 @@ def is_google_model_id(value: str) -> bool:
 
 
 def is_muse_model_id(value: str) -> bool:
-    """Admissible Muse Code model id (free-form; no catalog)."""
+    """Admissible Muse Code model id from Meta's live `/muse-code/models` list."""
     return bool(_MUSE_MODEL_ID.fullmatch(value)) and "sk-" not in value
 
 

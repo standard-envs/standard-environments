@@ -544,8 +544,6 @@ export interface AgentModelCatalog {
   readonly userListed?: boolean;
   /** The CLI release that stored list was taken at, which may predate the pick. */
   readonly listedRelease?: string;
-  /** Harbor prefix for a shape-admitted free-text model; absent when the catalog lists models. */
-  readonly prefix?: string;
 }
 
 /** A launch option value as Harbor's flag kinds take it (str, int, bool, enum). */
