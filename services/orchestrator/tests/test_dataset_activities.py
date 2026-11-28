@@ -53,6 +53,7 @@ from ge_orchestrator.dataset_workflow import (
     DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
+    PublishResult,
 )
 
 #: The refusal message is the first finding's detail, which the app now shows.
@@ -3006,6 +3007,53 @@ async def test_a_late_stage_write_never_moves_a_finished_run(
     assert caught.value.type == "pipeline_run_finished"
     assert caught.value.non_retryable
     assert (row["stage"], row["status"]) == ("complete", "succeeded")
+
+
+async def test_a_cancel_during_publish_keeps_the_publication_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancel finalized while publish commits leaves the run cancelled and still
+    linked to the publication it made: a write of facts alone is not refused."""
+    run_id = uuid4()
+    dataset_id = uuid4()
+    row: dict[str, object] = {
+        "run_id": run_id,
+        "stage": "classify",
+        "status": "running",
+        "finished_at": None,
+        "publication_dataset_id": None,
+    }
+
+    @asynccontextmanager
+    async def one_run_session(settings):
+        """Yield a session over the one stored run."""
+        del settings
+        yield _OneRunSession(row)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", one_run_session
+    )
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+
+    async def context(request: DatasetWorkflowInput) -> SimpleNamespace:
+        """The publish stage's context; publication is stubbed below."""
+        del request
+        return SimpleNamespace()
+
+    async def publish_once(context: object, run: str) -> PublishResult:
+        """Commit the publication after the cancel has finished the run."""
+        del context
+        await activities.mark_cancelled(DatasetCancellationInput(run_id=run))
+        return PublishResult(status="accepted", dataset_id=str(dataset_id))
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_publish_once", publish_once)
+    request = _workflow_input(run_id=str(run_id), definition_id=str(uuid4()))
+
+    await activities.publish(request)
+
+    assert (row["stage"], row["status"]) == ("complete", "cancelled")
+    assert row["publication_dataset_id"] == dataset_id
 
 
 def _landable_fixture(out_root: Path) -> SimpleNamespace:

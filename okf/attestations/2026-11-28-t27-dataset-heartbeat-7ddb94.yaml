@@ -64,3 +64,10 @@
   status: pass
   method: "Review round 2 (T27): wrote the finished-run sentence in 'A stalled stage' and read it against dataset_activities.py _update (finished_at guard, pipeline_run_finished), every run writer listed in the T27 round-2 audit, and test_a_late_stage_write_never_moves_a_finished_run. The rest of the note was not re-read."
   details: "Non-finishing run writes skip finished runs; pipeline_run_finished; mid-run stage order left to a follow-up ticket."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t27-dataset-heartbeat"
+  at: "2026-11-28T06:03:47.401018Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (T27): rewrote the finished-run sentence in 'A stalled stage' for the narrowed guard and read it against dataset_activities.py _update (stage/status guard), the writer table in the round-2 audit, test_a_cancel_during_publish_keeps_the_publication_link and test_a_late_stage_write_never_moves_a_finished_run. The rest of the note was not re-read."
+  details: "Only stage/status writes are guarded on finished runs; fact-only writes such as the publication link land as before."

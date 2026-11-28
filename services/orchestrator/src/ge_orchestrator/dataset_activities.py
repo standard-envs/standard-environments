@@ -625,8 +625,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
-        """Write the run's projection; a write that does not finish the run leaves a
-        finished run as it is and fails with `pipeline_run_finished`."""
+        """Write the run's projection; a stage or status write that does not finish the
+        run leaves a finished run as it is and fails with `pipeline_run_finished`."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -638,16 +638,17 @@ class DatasetActivities:
             )
         this_run = DatasetPipelineRun.run_id == UUID(run_id)
         statement = sa.update(DatasetPipelineRun).where(this_run)
-        finishing = "finished_at" in values
-        if not finishing:
-            # Only the write that finishes a run touches a finished one: a late attempt
-            # of a stage the run already passed must not move its stage back.
+        moves_run = not values.keys().isdisjoint({"stage", "status"})
+        guarded = moves_run and "finished_at" not in values
+        if guarded:
+            # A finished run keeps its stage and status: a late attempt cannot move them
+            # back. Facts alone, such as the publication link, land as they always did.
             statement = statement.where(DatasetPipelineRun.finished_at.is_(None))
         async with session_scope(self._settings) as session:
             result = await session.execute(statement.values(**values))
             if getattr(result, "rowcount", None) != 1:
                 code = "pipeline_run_missing"
-                if not finishing and await session.scalar(
+                if guarded and await session.scalar(
                     sa.select(DatasetPipelineRun.run_id).where(this_run)
                 ):
                     code = "pipeline_run_finished"
