@@ -68,3 +68,10 @@
   status: pass
   method: "Reread the publication and cancel passages against the final publisher transactions, request_cancel, _write_cancel_run and the row-lock and lock-timeout tests; the rest of each note was not re-read."
   details: "Both canonical and license-only transactions flush all writes and the accepted receipt before the final FOR SHARE read; cancel waits only across commit, and finished runs refuse publication."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/t95-publication-fence"
+  at: "2026-11-28T23:31:17.838277Z"
+  kind: reread
+  status: pass
+  method: "Reread the Initial guides summary for Admin settings and checked its publication-cancel and finished-run claims against settings-admin.json, request_cancel and the publisher commit fence; the rest of this note was not re-read."
+  details: "The Admin guide summary now includes the cancel timeout and finished-run publication refusal."
