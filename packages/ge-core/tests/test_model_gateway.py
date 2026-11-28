@@ -426,6 +426,20 @@ async def test_a_model_stating_seventeen_efforts_and_modalities_lists() -> None:
     ]
 
 
+async def test_a_model_stating_sixty_five_supported_parameters_lists() -> None:
+    """No undated cap (Code rule 12): 65 supported parameters, one past the old 64,
+    still list."""
+    row = _minimal_row("vendor/many-parameters")
+    row["supported_parameters"] = [f"param_{n}" for n in range(65)]
+
+    catalog = await _list_models(json.dumps({"data": [row]}).encode())
+
+    assert catalog.freshness is _gateway_module().CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "vendor/many-parameters"
+    ]
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [

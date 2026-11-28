@@ -202,7 +202,7 @@ class _ProviderModel(_Tolerant):
     context_length: Annotated[int, Field(ge=1, le=100_000_000)]
     architecture: _Architecture
     pricing: _Pricing
-    supported_parameters: Annotated[list[_Text], Field(max_length=64)]
+    supported_parameters: list[_Text]
     created: int | None = None
     expiration_date: _OptionalText | None = None
     top_provider: _TopProvider | None = None
