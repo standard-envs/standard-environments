@@ -26167,7 +26167,6 @@
         "type": "object"
       },
       "RunGroupLineagePage": {
-        "description": "A page of lineage, with no execution data when trial evidence is withheld.",
         "properties": {
           "items": {
             "items": {
@@ -26196,11 +26195,6 @@
             "minimum": 0.0,
             "title": "Total",
             "type": "integer"
-          },
-          "trial_data_visible": {
-            "default": true,
-            "title": "Trial Data Visible",
-            "type": "boolean"
           }
         },
         "required": [

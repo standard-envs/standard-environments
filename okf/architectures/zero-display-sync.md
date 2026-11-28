@@ -302,12 +302,10 @@ id for the source (one extra id-only subscription per open list, sharing the sam
 both `runGroups.forSource` and `runGroups.idsForSource` are server-complete and every listed
 id has a summary row, so rows synced by `runGroups.ownForSource` cannot disable REST while
 a listed peer is missing or unscrubbed. This can withhold a universal row even if a current reader can
-personally open every trial. When a page contains a withheld row for its submitter or an
-operator, the Runs list reads the whole page over REST. That read restores those values
-only when the controller can open every contributor and trial-less job. Other list readers
-use the shared projection and see the table's empty-value marker; direct REST reads apply
-the requesting reader's trial access. A row without the marker fails closed in the web reader,
-and the version 6 worker shape refills old rows. Task visibility, task state, benchmark visibility,
+personally open every trial. The Runs list shows the table's empty-value marker; direct REST
+reads keep the submitting owner's full values, while other REST readers are checked against
+their own trial access. A row without the marker fails closed in the web reader, and the
+version 6 worker shape refills old rows. Task visibility, task state, benchmark visibility,
 membership and fork changes still ask for a new row; direct task shares, benchmark shares,
 benchmark ownership and account roles do not. This applies to Docker, GKE and GCP Batch
 groups.

@@ -7,8 +7,6 @@ import { RowLink } from "@/components/ui/row-link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { ApiRequestError } from "@/data/client";
-
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PersonName } from "@/components/person-name";
@@ -316,48 +314,16 @@ function GroupRow({
     null,
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
-  // Replica rows carry no children; a controller can also open a withheld REST list row.
-  const needsDetail = Boolean(listed.summaryFacts) || (mayControl && !listed.trialDataVisible);
-  // Pre-flip controller detail was loaded while allowed and predates any foreign regrade, so
-  // keeping it during an ordinary or post-flip refetch exposes nothing of the private trial.
-  const nonControllerWithheld = !mayControl && !listed.trialDataVisible;
-  const [withheldFetchKey, setWithheldFetchKey] = useState<string | null>(null);
-  const currentWithheldKey =
-    expanded && needsDetail && nonControllerWithheld
-      ? `${devUserId}:${listed.groupId}`
-      : null;
-  const withheldReady =
-    currentWithheldKey === null || withheldFetchKey === currentWithheldKey;
-  // Reset-and-refetch without timestamps: drop any pre-flip cached or in-flight detail once
-  // a non-controller row turns withheld, then start one fresh fetch after the reset.
-  useEffect(() => {
-    if (currentWithheldKey === null) return undefined;
-    let active = true;
-    const detailQueryKey = ["run-group", devUserId, listed.groupId];
-    queryClient.cancelQueries({ queryKey: detailQueryKey, exact: true }, { silent: true });
-    queryClient.removeQueries({ queryKey: detailQueryKey, exact: true });
-    void Promise.resolve().then(() => {
-      if (active) setWithheldFetchKey(currentWithheldKey);
-    });
-    return () => {
-      active = false;
-      setWithheldFetchKey(null);
-    };
-  }, [currentWithheldKey, queryClient, devUserId, listed.groupId]);
-  const detail = useRunGroup(
-    devUserId,
-    expanded && needsDetail ? listed.groupId : undefined,
-    { enabled: withheldReady },
-  );
-  /** The last detail read, dropped before a post-withheld fetch completes or once any refetch fails. */
-  const freshDetail =
-    !withheldReady || detail.isError || detail.failureCount > 0
-      ? undefined
-      : detail.data;
-  const group = needsDetail && freshDetail ? freshDetail : listed;
+  // A row from the replica carries no children, so an expanded one reads them over REST.
+  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
+  // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
+  // a read authorized when it arrived, and the refetch replaces them with the withheld read.
+  /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
+  const freshDetail = detail.isError ? undefined : detail.data;
+  const group = listed.summaryFacts && freshDetail ? freshDetail : listed;
   // Review finding (authorized viewers should see lineage) shown invalid: the shared row
   // carries one least-privileged verdict for everyone; per-viewer Zero detail is T83.
-  const lineageVisible = needsDetail
+  const lineageVisible = listed.summaryFacts
     ? freshDetail?.trialDataVisible === true
     : listed.trialDataVisible === true;
   const hasNonterminalChild = group.summaryFacts?.hasNonterminalChild ?? group.children.some((child) =>
@@ -370,28 +336,21 @@ function GroupRow({
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
   const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
-  const canReadLineage = mayControl || lineageVisible;
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
-    expanded && canReadLineage,
+    expanded && lineageVisible,
   );
+  // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
     expanded && mayControl,
   );
-  const controlState = mayControl ? retryState.data : undefined;
-  const retryStateError =
-    retryState.error &&
-    !(retryState.error instanceof ApiRequestError && retryState.error.status === 404)
-      ? retryState.error
-      : null;
-  const mayRunAgain = controlState?.canRunAgain === true;
-  /** Work Pause or Cancel can still stop: a live child, an active job, or a failure the scheduler may retry. */
-  const hasStoppableWork =
-    hasNonterminalChild || (controlState?.activeCount ?? 0) > 0 || (controlState?.pendingCount ?? 0) > 0;
+  const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
+  /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */
+  const hasStoppableWork = hasNonterminalChild || (retryState.data?.pendingCount ?? 0) > 0;
   /** Cancel, pause and resume each change the group row and the list it sits in. */
   const refreshGroup = async () => {
     await Promise.all([
@@ -429,9 +388,9 @@ function GroupRow({
         : []),
     ]),
   );
-  const retryableCount = controlState?.retryableCount ?? 0;
-  const regradableCount = controlState?.regradableCount ?? 0;
-  const regradeWithheld = Object.entries(controlState?.regradeSkippedDetails ?? {});
+  const retryableCount = retryState.data?.retryableCount ?? 0;
+  const regradableCount = retryState.data?.regradableCount ?? 0;
+  const regradeWithheld = Object.entries(retryState.data?.regradeSkippedDetails ?? {});
   // Review (PR 2618): a name lets it carry the doc comment Code rule 2 requires, which
   // the inline arrow lacked (Codex review of 75c46abcb); it adds no other layer.
   /** One status line per refusal a press would name, with the runs it covers. */
@@ -452,7 +411,7 @@ function GroupRow({
       }),
       queryClient.invalidateQueries({ queryKey: ["runs"] }),
     ]);
-  const voidRerunCount = controlState?.voidRerunCount ?? 0;
+  const voidRerunCount = retryState.data?.voidRerunCount ?? 0;
   // Reruns cover void and failed trials of succeeded jobs, so the label names neither.
   let retryLabel = "Retry failed";
   if (voidRerunCount > 0 && voidRerunCount === retryableCount) {
@@ -462,7 +421,7 @@ function GroupRow({
   }
   // Retrying a cancelled group reruns what its cancel stopped and reopens it.
   if (group.cancelRequestedAt) retryLabel = "Retry cancelled group";
-  const retryEstimate = roundUpToCents(controlState?.retryableEstimatedUsd ?? "0");
+  const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
   const retry = useMutation({
     mutationFn: () => {
       if (retryableCount === 0) {
@@ -496,7 +455,7 @@ function GroupRow({
       await refreshAfterRetry();
     },
   });
-  const newerVersionTaskIds = controlState?.newerVersionTaskIds ?? [];
+  const newerVersionTaskIds = retryState.data?.newerVersionTaskIds ?? [];
   // Use latest version: a new run of the failed tasks the benchmark holds newer versions of.
   const latest = useMutation({
     mutationFn: () => {
@@ -513,7 +472,7 @@ function GroupRow({
       ]);
     },
   });
-  const recoverableCount = controlState?.recoverableCount ?? 0;
+  const recoverableCount = retryState.data?.recoverableCount ?? 0;
   const recover = useMutation({
     mutationFn: () => recoverRunGroupResults(group.groupId),
     onSuccess: async () => {
@@ -859,27 +818,23 @@ function GroupRow({
                   )}
                 </section>
               )}
-              {mayControl && group.cancelRequestedAt ? (
+              {group.trialDataVisible && group.cancelRequestedAt ? (
                 <span role="status" aria-label="Cancellation" className="text-warn">
-                  {hasNonterminalChild || (controlState?.activeCount ?? 0) > 0
-                    ? group.trialDataVisible
-                      ? `cancelling — queued trials stopped; ${group.progress.runningCount} running ${
-                          group.progress.runningCount === 1 ? "trial" : "trials"
-                        } finishing and grading`
-                      : "cancelling — queued trials stopped; running trials finishing and grading"
+                  {hasNonterminalChild
+                    ? `cancelling — queued trials stopped; ${group.progress.runningCount} running ${
+                        group.progress.runningCount === 1 ? "trial" : "trials"
+                      } finishing and grading`
                     : "cancelled — queued trials stopped; launched trials finished and graded"}
                 </span>
               ) : (
                 <>
-                  {mayControl && paused ? (
+                  {group.trialDataVisible && paused ? (
                     <span role="status" aria-label="Pause" className="text-warn">
-                      {group.trialDataVisible
-                        ? `paused — ${group.progress.queuedCount} queued ${
-                            group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
-                          }; ${group.progress.runningCount} running ${
-                            group.progress.runningCount === 1 ? "trial" : "trials"
-                          } finishing and grading`
-                        : "paused — queued trials wait; running trials finishing and grading"}
+                      {`paused — ${group.progress.queuedCount} queued ${
+                        group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
+                      }; ${group.progress.runningCount} running ${
+                        group.progress.runningCount === 1 ? "trial" : "trials"
+                      } finishing and grading`}
                     </span>
                   ) : null}
                   {mayControl && (paused || hasStoppableWork) ? (
@@ -915,15 +870,7 @@ function GroupRow({
               {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                   or failures awaiting a retry is analyzed over what it has (R4). */}
               {expanded ? (
-                <AnalyzeControl
-                  target={{ kind: "run_group", groupId: group.groupId }}
-                  launchable={
-                    mayControl &&
-                    (group.trialDataVisible
-                      ? hasAnalyzableSlots(group)
-                      : lineage.data?.trialDataVisible === true)
-                  }
-                />
+                <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group) && mayControl} />
               ) : null}
               {cancellation.error ? (
                 <span role="alert" className="text-err">
@@ -935,7 +882,7 @@ function GroupRow({
                   {pausing.error.message}
                 </span>
               ) : null}
-              {!mayControl || hasNonterminalChild || (controlState?.activeCount ?? 0) > 0 || (!group.trialDataVisible && controlState === undefined) ? null : (
+              {hasNonterminalChild || !mayControl ? null : (
                 <button
                   type="button"
                   disabled={rerun.isPending || !mayRunAgain}
@@ -967,9 +914,9 @@ function GroupRow({
                     : "Started a new run; it is listed above."}
                 </span>
               ) : null}
-              {controlState && controlState.pendingCount > 0 ? (
+              {retryState.data && retryState.data.pendingCount > 0 ? (
                 <span>
-                  {controlState.pendingCount} failed runs await automatic retry exhaustion
+                  {retryState.data.pendingCount} failed runs await automatic retry exhaustion
                 </span>
               ) : null}
               {/* 182: a compact pending-retry summary, additive block. Uses
@@ -977,24 +924,24 @@ function GroupRow({
                   -- attempts.failedCount is a different axis (trial outcomes,
                   not current-slot retry eligibility) and never lines up with
                   it (Macroscope PR 244 review). */}
-              {controlState && controlState.pendingCount > 0 ? (
+              {retryState.data && retryState.data.pendingCount > 0 ? (
                 <Chip tone="warn">
-                  {controlState.pendingCount}/
-                  {controlState.pendingCount +
-                    controlState.retryableCount +
-                    controlState.unavailableCount}{" "}
+                  {retryState.data.pendingCount}/
+                  {retryState.data.pendingCount +
+                    retryState.data.retryableCount +
+                    retryState.data.unavailableCount}{" "}
                   awaiting retry evaluation
                 </Chip>
               ) : null}
-              {controlState && controlState.unavailableCount > 0 ? (
+              {retryState.data && retryState.data.unavailableCount > 0 ? (
                 <span>
-                  {controlState.unavailableCount} failed or cancelled runs are not
+                  {retryState.data.unavailableCount} failed or cancelled runs are not
                   retried
                 </span>
               ) : null}
-              {retryStateError ? (
+              {retryState.error ? (
                 <span role="alert" className="text-err">
-                  {retryStateError.message}
+                  {retryState.error.message}
                 </span>
               ) : null}
               {recoverableCount > 0 ? (
@@ -1133,7 +1080,7 @@ function GroupRow({
                 )
               ) : null}
             </div>
-            {needsDetail && (listed.trialDataVisible || mayControl) && !freshDetail ? (
+            {listed.summaryFacts && !freshDetail ? (
               // A replica row's jobs come from the detail read: say so while it pends or fails.
               !expanded ? null : detail.error ? (
                 <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
@@ -1184,7 +1131,7 @@ function GroupRow({
               ))}
             </ul></FourRowScroll></div>
             )}
-            {canReadLineage && (lineage.error != null || lineage.data?.trialDataVisible !== false) ? (
+            {lineageVisible ? (
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
               {lineage.error ? (

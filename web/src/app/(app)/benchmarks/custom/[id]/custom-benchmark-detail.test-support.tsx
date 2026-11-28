@@ -104,7 +104,6 @@ export function serve(members: readonly CustomBenchmarkMember[], archived = fals
 export function runGroupWith(active: number, groupId = "11111111-0000-4000-8000-0000000000aa"): RunGroup {
   return {
     groupId,
-    trialDataVisible: true,
     progress: { queuedCount: active, runningCount: 0 },
   } as unknown as RunGroup;
 }

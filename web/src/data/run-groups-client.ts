@@ -312,7 +312,6 @@ const lineagePageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   next_cursor: z.string().nullable(),
-  trial_data_visible: z.boolean().optional().default(true),
 });
 
 const operatorRetryWireSchema = z.object({
@@ -644,7 +643,6 @@ export interface RunGroupLineagePage {
   readonly total: number;
   readonly limit: number;
   readonly nextCursor: string | null;
-  readonly trialDataVisible: boolean;
 }
 
 export interface RunGroupOperatorRetryResult {
@@ -1148,7 +1146,6 @@ export async function fetchRunGroupLineage(
     total: wire.total,
     limit: wire.limit,
     nextCursor: wire.next_cursor,
-    trialDataVisible: wire.trial_data_visible,
   };
 }
 
