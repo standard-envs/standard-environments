@@ -25,6 +25,7 @@ from test_dataset_reads_api import _publication
 from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
 from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state
+from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (

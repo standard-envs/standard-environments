@@ -16,6 +16,7 @@ from test_dataset_reads_api import CURATOR, _member, _publication, _run
 from test_fork_run_returns import _fork
 from test_fork_run_returns import _scored as _scored_fork
 from test_run_audience_keys import VIEWERS
+from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 from test_run_list_pages import (
     HEADERS,
     READS_LOG,

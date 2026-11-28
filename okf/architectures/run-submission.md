@@ -4011,7 +4011,9 @@ parent, not from the asked runs.
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
 `run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(none for a visitor, two statements for a signed-in account, none for an operator). One
+(no statement for a visitor, one read of the account's stored `users.permissions`, and one
+more for the published benchmarks unless the reader is an operator;
+[custom benchmarks](../datasets/custom-benchmarks.md) says what writes that list). One
 `viewer_run_grants` statement finds both its live-shared runs and live preference-source keys,
 including sources without a stored run row; candidate ids come from live rows and preference
 parts. A partial index on preference-bearing part keys supports those candidate reads.

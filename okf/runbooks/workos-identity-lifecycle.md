@@ -130,7 +130,8 @@ and leaves `users.email` and the profile-lookup claim as stored, so a changed em
 reaches the account on the next ordinary sign-in or identity-sync pass.
 Any tombstoned linked identity denies that GE account;
 recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
-capabilities, owned data and mappings remain unchanged. Events cannot clear a local
+capabilities, owned data and mappings remain unchanged; its stored `users.permissions`
+is emptied ("Stored permissions" below). Events cannot clear a local
 suspension or grant privileges. Creation/profile events are deliberately not consumed,
 so reordered delivery cannot resurrect a deleted subject. Ordinary logout is unrelated
 to this deletion feed and does not change existing run authority.
@@ -294,3 +295,17 @@ Credential mutations increment this indexed counter so prepared transcript reade
 reject stale scrub material without scanning the owner's run history. The counter is
 internal display state; WorkOS subject mapping and deletion reconciliation keep their
 existing behavior. See [prepared reads](../architectures/prepared-display-reads.md).
+
+## Stored permissions (2026-11-28)
+
+Migration `f3a91c7d2e58` adds `users.permissions` (a `text[]` of the keys the account
+reads runs with) and `users.permissions_generation`. Statement triggers on `users`,
+`identities` and `identity_deletions` (and on the two benchmark tables, see
+[custom benchmarks](../datasets/custom-benchmarks.md)) rewrite the list in the writer's
+own transaction, so a tombstone now changes one thing on the account row: its stored
+list becomes empty and its generation moves, in the transaction that stores the tombstone,
+and an identity that joins an already tombstoned subject empties the account it joins.
+Setting `is_active` false empties the list the same way and setting it true restores it.
+`is_active`, roles, capabilities, owned data and mappings stay as they were. The rewrite
+locks the account row `FOR NO KEY UPDATE`, which does not wait on the key-share lock a
+principal read holds. Downgrade drops the triggers, the functions and both columns.

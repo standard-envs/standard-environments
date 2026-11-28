@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
     TaskShare,
+    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.task_run_returns import TaskRunReturn
@@ -117,6 +118,16 @@ VIEWERS = {
     "published-benchmark reader": Principal(user_id=READER, role=Role.LAB),
     "operator": Principal(user_id=ADMIN, role=Role.ADMIN),
 }
+
+
+@pytest.fixture
+async def users(users, session):
+    """The dev accounts and the grant-less viewer's, since a reader's keys are stored
+    on its account; a module reading as `VIEWERS` imports this fixture."""
+    grantless = VIEWERS["grant-less account"]
+    session.add(User(user_id=grantless.user_id, role=grantless.role))
+    await session.flush()
+    return users
 
 
 def _sql(clause: sa.ColumnElement[bool]) -> str:

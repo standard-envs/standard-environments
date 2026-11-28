@@ -30,8 +30,9 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
     TrialGrade,
+    User,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
@@ -266,40 +267,35 @@ def run_live_checks(lineage: sa.CTE | None = None) -> sa.Select:
     return sa.select(walk.c.root).where(walk.c.changed.is_(True)).distinct()
 
 
+def audience_keys(principal: Principal | None) -> list[str]:
+    """The key of *principal*'s audience and of each narrower one."""
+    names = list(AUDIENCES)
+    reach = names[: names.index(viewer_audience(principal)) + 1]
+    return [f"audience:{name}" for name in reach]
+
+
 async def viewer_run_keys(
     session: AsyncSession, principal: Principal | None
 ) -> list[str]:
-    """The keys *principal* holds: its audience and each narrower one, its own runs,
-    and the benchmarks it owns, is granted or finds published (`shared_group`)."""
+    """The keys *principal* holds: a visitor's audience, or the account's stored keys
+    (`users.permissions`) and each benchmark it finds published (`shared_group`)."""
     # Review finding (pre-push, the list grows with published benchmarks) shown invalid:
     # a publication or archive rebuilds no run (runs plan §5.2), so it is a viewer key.
     # The test corpus publishes at most 1 of 4; the plan's M8 found 1 in production on
     # 2026-11-14 (under about 35 keys a viewer), not re-measured here.
-    names = list(AUDIENCES)
-    reach = names[: names.index(viewer_audience(principal)) + 1]
-    keys = [f"audience:{name}" for name in reach]
     if principal is None:
+        return audience_keys(principal)
+    stored = sa.select(User.permissions).where(User.user_id == principal.user_id)
+    keys = list((await session.execute(stored)).scalar_one())
+    # An account holding nothing reads nothing; an operator reads by audience.
+    if not keys or principal.is_admin:
         return keys
-    keys.append(f"user:{principal.user_id}")
-    if principal.is_admin:
-        return keys
-    owned = await session.scalars(
-        sa.select(CustomBenchmark.benchmark_id).where(
-            CustomBenchmark.owner_id == principal.user_id
-        )
+    published = await session.scalars(
+        sa.select(CustomBenchmark.benchmark_id).where(public_benchmark())
     )
-    read = await session.scalars(
-        sa.union(
-            sa.select(CustomBenchmarkShare.benchmark_id).where(
-                CustomBenchmarkShare.user_id == principal.user_id
-            ),
-            sa.select(CustomBenchmark.benchmark_id).where(public_benchmark()),
-        )
-    )
-    owned_ids = set(owned)
-    keys += [f"bench_owner:{benchmark}" for benchmark in sorted(owned_ids)]
-    keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | set(read))]
-    return keys
+    held = set(keys)
+    found = (f"bench:{benchmark}" for benchmark in sorted(published))
+    return keys + [key for key in found if key not in held]
 
 
 def keyed_runs_visible(

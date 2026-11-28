@@ -19,6 +19,7 @@ from run_withheld_test_support import (
 from test_custom_benchmark_rounds_api import _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
 from test_run_audience_keys import VIEWERS, _corpus
+from test_run_audience_keys import users as users  # noqa: F401 (fixture)
 
 from ge_api.db.tables import (
     JobSubmission,
