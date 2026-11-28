@@ -13,7 +13,7 @@ from ge_api.testing import temporary_migrated_database
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.identity import Role
 
-PARENT = "75f64c52890d"
+PARENT = "9c13d708c5b3"
 REVISION = "9a3e5c71b2d4"
 CHECK_NAME = "ck_endpoint_models_reasoning_efforts_bounded"
 LEVELS = [f"level-{index}" for index in range(17)]

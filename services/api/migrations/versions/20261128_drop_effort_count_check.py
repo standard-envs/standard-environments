@@ -1,11 +1,11 @@
 """Drop the 16-level cap on a self-hosted model's stated effort levels (Code rule 12:
-no incident ever needed it). Revision ID: 9a3e5c71b2d4. Revises: 75f64c52890d."""
+no incident ever needed it). Revision ID: 9a3e5c71b2d4. Revises: 9c13d708c5b3."""
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "9a3e5c71b2d4"
-down_revision = "75f64c52890d"
+down_revision = "9c13d708c5b3"
 branch_labels = None
 depends_on = None
 
