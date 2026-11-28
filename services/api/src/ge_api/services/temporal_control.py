@@ -276,6 +276,15 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 raise PipelineWorkflowMissing(workflow_id) from exc
             raise
 
+    async def closed_status(self, *, workflow_id: str) -> str | None:
+        """One describe of the execution: its close status in lower case, or None while
+        it runs."""
+        client = await self._client()
+        status = (await client.get_workflow_handle(workflow_id).describe()).status
+        if status is None or status is WorkflowExecutionStatus.RUNNING:
+            return None
+        return status.name.lower()
+
     async def sync_catalog(self) -> SyncedCatalog:
         """The catalog is read where the dataset worker runs (beast), which also
         writes the definitions; the report comes back to the caller (D7)."""

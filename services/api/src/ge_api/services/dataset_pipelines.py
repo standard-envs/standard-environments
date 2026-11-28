@@ -64,6 +64,10 @@ class DatasetWorkflowClient(Protocol):
         """Ask Temporal to cancel; raises `PipelineWorkflowMissing` when it holds no
         execution under the id."""
 
+    async def closed_status(self, *, workflow_id: str) -> str | None:
+        """One describe of the execution: its close status in lower case, or None while
+        it runs."""
+
 
 class PipelineNotFound(LookupError):
     pass
@@ -439,9 +443,8 @@ async def _redrivable_run(
     asked = (run.requested_by, run.force_add, run.conversion_identity)
     if state == (None, None, "queued") and asked == (requested_by, force_add, identity):
         return run
-    # Shown-invalid finding: a run whose execution closed unfinished does not hold the
-    # definition for good. Its cancel gets NOT_FOUND, starts the closed id, finds it
-    # closed and finishes the row (test_a_cancel_of_a_run_whose_execution_closed_...).
+    # A run whose execution closed with the row unfinished holds the definition until a
+    # cancel, which finds the execution closed and finishes the row.
     raise PipelineRunActive(run.run_id)
 
 
@@ -544,6 +547,7 @@ async def request_cancel(
     workflow_id = run.workflow_id or f"dataset-publish-{run.run_id}"
     try:
         await workflow.cancel(workflow_id=workflow_id)
+        closed = await workflow.closed_status(workflow_id=workflow_id)
     except Exception as exc:
         # The worker may have won the race and completed while Temporal was
         # answering. Its terminal projection remains authoritative.
@@ -569,7 +573,35 @@ async def request_cancel(
         ):
             return run
         raise PipelineCancellationDispatchFailed from exc
+    if closed is not None:
+        await _finish_closed_run(session, run, closed)
     return run
+
+
+async def _finish_closed_run(
+    session: AsyncSession, run: DatasetPipelineRun, closed: str
+) -> None:
+    """Finish a run whose execution closed, which writes no more, as Temporal closed it;
+    `run_write_rule` leaves a run finished meanwhile alone."""
+    if closed == "canceled":
+        await _write_run(
+            session,
+            run,
+            stage="complete",
+            status="cancelled",
+            finished_at=sa.func.now(),
+            error_code=None,
+            error_detail=None,
+        )
+        return
+    await _write_run(
+        session,
+        run,
+        status="failed",
+        error_code=f"workflow_{closed}",
+        error_detail=f"Temporal execution closed {closed} with the run unfinished",
+        finished_at=sa.func.now(),
+    )
 
 
 async def _cancel_missing_workflow(

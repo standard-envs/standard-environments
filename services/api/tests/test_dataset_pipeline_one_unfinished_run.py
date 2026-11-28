@@ -20,9 +20,11 @@ from test_dataset_pipelines_start_cancel_api import (
 
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_pipelines import (
+    PipelineCancellationDispatchFailed,
     PipelineRunActive,
     PipelineWorkflowDispatchFailed,
     PipelineWorkflowRefused,
+    request_cancel,
     start_run,
 )
 from ge_api.testing import seed_dev_users
@@ -362,3 +364,119 @@ async def test_the_route_answers_409_with_the_unfinished_runs_id(
         "code": "pipeline_run_active",
         "run_id": str(first.run_id),
     }
+
+
+async def _started_run_id(session: AsyncSession, admin: str) -> UUID:
+    """A run its worker has started, which holds its definition."""
+    run = await start_run(
+        session,
+        ScriptedClient(starts=[None]),
+        definition_id=await _admitted_definition_id(session),
+        requested_by=admin,
+    )
+    await _worker_starts(session, run.run_id)
+    return run.run_id
+
+
+async def _row(session: AsyncSession, run_id: UUID) -> DatasetPipelineRun:
+    """The run as stored now."""
+    run = await session.get(DatasetPipelineRun, run_id)
+    assert run is not None
+    await session.refresh(run)
+    return run
+
+
+async def test_a_cancel_finding_its_execution_cancelled_finishes_the_run(
+    session, users
+) -> None:
+    """An execution that closed cancelled with the row unfinished writes nothing more:
+    the cancel finishes the run `cancelled`, and the next start inserts its own run."""
+    run_id = await _started_run_id(session, users["admin"])
+    client = ScriptedClient(cancels=[None], closes=["canceled"])
+
+    await request_cancel(session, client, run_id=run_id)
+
+    run = await _row(session, run_id)
+    assert client.calls == ["cancel", "closed_status"]
+    assert (run.status, run.stage, run.error_code) == ("cancelled", "complete", None)
+    assert run.finished_at is not None
+    following = await start_run(
+        session,
+        ScriptedClient(starts=[None]),
+        definition_id=run.definition_id,
+        requested_by=users["admin"],
+    )
+    assert following.run_id != run_id
+
+
+@pytest.mark.parametrize("closed", ["failed", "terminated", "timed_out", "completed"])
+async def test_a_cancel_finding_its_execution_closed_otherwise_fails_the_run(
+    session, users, closed
+) -> None:
+    """Any other close is recorded as it happened: the run fails with a code naming the
+    close status, never a blanket `cancelled`."""
+    run_id = await _started_run_id(session, users["admin"])
+
+    await request_cancel(
+        session, ScriptedClient(cancels=[None], closes=[closed]), run_id=run_id
+    )
+
+    run = await _row(session, run_id)
+    assert (run.status, run.error_code) == ("failed", f"workflow_{closed}")
+    assert run.finished_at is not None
+
+
+async def test_a_cancel_of_a_running_execution_leaves_the_run_to_its_worker(
+    session, users
+) -> None:
+    """While the execution runs, its worker finishes the row, not the cancel."""
+    run_id = await _started_run_id(session, users["admin"])
+    client = ScriptedClient(cancels=[None], closes=[None])
+
+    await request_cancel(session, client, run_id=run_id)
+
+    run = await _row(session, run_id)
+    assert client.calls == ["cancel", "closed_status"]
+    assert (run.status, run.finished_at, run.error_code) == (
+        "cancel_requested",
+        None,
+        None,
+    )
+
+
+async def test_a_cancel_never_overwrites_a_run_finished_meanwhile(
+    session, users
+) -> None:
+    """A run its worker finished before the describe answered keeps its result."""
+    run_id = await _started_run_id(session, users["admin"])
+
+    async def finish(finished_run: UUID) -> None:
+        """Commit the worker's success while the cancel is in flight."""
+        await _finish_run(session, finished_run, status="succeeded", stage="complete")
+
+    client = ScriptedClient(cancels=[None], closes=["completed"], on_cancel=finish)
+
+    await request_cancel(session, client, run_id=run_id)
+
+    run = await _row(session, run_id)
+    assert client.calls == ["cancel", "closed_status"]
+    assert (run.status, run.stage, run.error_code) == ("succeeded", "complete", None)
+
+
+async def test_a_failed_describe_is_the_cancel_error_and_starts_nothing(
+    session, users
+) -> None:
+    """A describe that fails answers as a failed cancel, with no retry and no start."""
+    run_id = await _started_run_id(session, users["admin"])
+    client = ScriptedClient(cancels=[None], closes=[_lost()])
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, client, run_id=run_id)
+
+    run = await _row(session, run_id)
+    assert client.calls == ["cancel", "closed_status"]
+    assert (run.status, run.finished_at, run.error_code) == (
+        "cancel_requested",
+        None,
+        "cancellation_dispatch_failed",
+    )

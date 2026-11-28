@@ -32,3 +32,15 @@
   status: pass
   method: "Re-read the Dataset imports paragraph of settings-admin.json after its wording named another requester; the note's sentence still matches."
   details: "No change to the note's claim."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T19:29:11.216645Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because temporal_control.py changed (new read-only closed_status describe). Searched the note for temporal_control, describe, dataset cancel and DatasetWorkflowClient: only TM-29 (repo import queue) names the file, unaffected by a describe. Rest of the note not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T19:29:12.485631Z"
+  kind: reread
+  status: pass
+  method: "Reread the T67 paragraph and the queued no-code and NOT_FOUND cancel bullets against request_cancel, _finish_closed_run, _redrivable_run, run_write_rule and TemporalDatasetWorkflowClient.closed_status after the closed-execution cancel finish; corrected the bullet that said nothing clears such a run."
