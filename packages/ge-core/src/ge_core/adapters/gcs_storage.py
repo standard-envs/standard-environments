@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from contextlib import suppress
 from datetime import timedelta
 from itertools import batched
@@ -1119,15 +1119,18 @@ class GcsStorage:
         except NotFound:
             return False
 
-    def _all_exist_batch(self, digests: tuple[str, ...]) -> bool:
+    def _all_exist_batch(
+        self, digests: tuple[str, ...], expected_sizes: Mapping[str, int] | None
+    ) -> bool:
         """Check exact-key metadata for one batch of digests."""
         keys = tuple(map(_key_for, digests))
+        fields = "name" if expected_sizes is None else "name,size"
         batch = self._client.batch()
         for key in keys:
             batch.api_request(
                 method="GET",
                 path=self._bucket.blob(key).path,
-                query_params={"fields": "name"},
+                query_params={"fields": fields},
                 timeout=_TIMEOUT,
             )
         try:
@@ -1138,7 +1141,8 @@ class GcsStorage:
             raise OSError("incomplete GCS presence batch response")
         if any(response.status_code == 404 for response in responses):
             return False
-        for key, response in zip(keys, responses, strict=True):
+        sizes_match = True
+        for digest, key, response in zip(digests, keys, responses, strict=True):
             if response.status_code != 200:
                 raise from_http_response(response)
             try:
@@ -1147,12 +1151,26 @@ class GcsStorage:
                 raise OSError("invalid GCS presence batch metadata") from exc
             if not isinstance(metadata, dict) or metadata.get("name") != key:
                 raise OSError("unexpected key in GCS presence batch response")
-        return True
+            if expected_sizes is None:
+                continue
+            size = metadata.get("size")
+            # Objects.get encodes size as an unsigned decimal string.
+            if not isinstance(size, str) or not (size.isascii() and size.isdecimal()):
+                raise OSError("missing or invalid size in GCS presence batch response")
+            try:
+                stored_size = int(size)
+            except ValueError as exc:
+                raise OSError("invalid size in GCS presence batch response") from exc
+            if stored_size != expected_sizes[digest]:
+                sizes_match = False
+        return sizes_match
 
-    async def all_exist(self, digests: Sequence[str]) -> bool:
+    async def all_exist(
+        self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
+    ) -> bool:
         """Confirm the set with GCS metadata batches and no object downloads."""
         for group in batched(digests, _GCS_BATCH_SIZE):
-            if not await self._call(self._all_exist_batch, group):
+            if not await self._call(self._all_exist_batch, group, expected_sizes):
                 return False
             file_done(len(group))
         return True

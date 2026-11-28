@@ -22,7 +22,14 @@ import shutil
 import tempfile
 import tomllib
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -566,9 +573,11 @@ class RecordingStorage:
     async def exists(self, digest: str) -> bool:
         return await self._inner.exists(digest)
 
-    async def all_exist(self, digests: Sequence[str]) -> bool:
+    async def all_exist(
+        self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
+    ) -> bool:
         """Ask the inner store for all required digests."""
-        return await self._inner.all_exist(digests)
+        return await self._inner.all_exist(digests, expected_sizes=expected_sizes)
 
     def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
         return self._inner.iter_digests(prefix)
@@ -640,9 +649,13 @@ class ForgetfulStorage(RecordingStorage):
         super().__init__(valid_storage())
         self._absent_digest = absent_digest
 
-    async def all_exist(self, digests: Sequence[str]) -> bool:
+    async def all_exist(
+        self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
+    ) -> bool:
         """Treat one required digest as missing even though upload wrote it."""
-        return self._absent_digest not in digests and await super().all_exist(digests)
+        return self._absent_digest not in digests and await super().all_exist(
+            digests, expected_sizes=expected_sizes
+        )
 
 
 class FailingStorage(RecordingStorage):

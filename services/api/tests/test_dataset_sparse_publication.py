@@ -37,7 +37,10 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
     verify_stored_manifest,
 )
-from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    read_import_attempts,
+)
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -259,6 +262,80 @@ async def test_sparse_import_matches_full_and_replay_checks_carried_payloads(
 
     assert outcomes[0] == outcomes[1]
     assert outcomes[0][0] == (target.root / MANIFEST_NAME).read_bytes()
+
+
+@pytest.mark.parametrize("replay", [False, True])
+async def test_sparse_publication_refuses_an_unopened_carried_diagnostic_of_wrong_size(
+    session: AsyncSession,
+    users: dict[str, str],
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+    replay: bool,
+) -> None:
+    payload = b'{"category":"converter_crash"}\n'
+    diagnostic = digest_bytes(payload)
+    fixtures = []
+    for version in ("1.0.0", "1.0.1"):
+        fixture, _ = _version(tmp_path / version, version)
+        document = json.loads((fixture.root / MANIFEST_NAME).read_bytes())
+        assert write_object(fixture.root, payload) == diagnostic
+        document["objects"].append(
+            dict(
+                content_type="application/json",
+                digest=diagnostic,
+                kind="diagnostic",
+                size_bytes=len(payload),
+            )
+        )
+        document["objects"].sort(key=lambda record: record["digest"])
+        document["conversion_failures"] = [
+            dict(
+                category="converter_crash",
+                diagnostic_digest=diagnostic,
+                source_task_id="failed-source-task",
+            )
+        ]
+        fixtures.append(
+            CanonicalFixture(fixture.root, write_manifest(fixture.root, document))
+        )
+    base, target = fixtures
+    storage = _MeasuredStorage(tmp_path / "cas")
+    publisher = publisher_factory(storage)
+    reader = LocalManifestReader()
+    assert (await _publish(base, publisher, reader)).status == "accepted"
+
+    _object_path(target.root, diagnostic).unlink()
+    scope = session_scope_for(session)
+    run = await _new_run(session, users["admin"], target.manifest_digest)
+    wrapper = PredecessorCheckingPublisher(
+        publisher, scope, storage, ImportLimits(), run
+    )
+    if replay:
+        assert (
+            await _publish(target, wrapper, reader, sparse=True)
+        ).status == "accepted"
+        await session.refresh(run)
+        assert run.reuse_base_manifest_digest == base.manifest_digest
+        wrapper = PredecessorCheckingPublisher(
+            publisher, scope, storage, ImportLimits(), run, replay=True
+        )
+    storage._path_for(diagnostic).write_bytes(payload[:-1])
+
+    result = await _publish(target, wrapper, reader, sparse=True)
+
+    assert result.status == "refused", result
+    assert [item.code for item in result.diagnostics] == ["publication_conflict"]
+    attempts = await read_import_attempts(session, target.manifest_digest)
+    assert [attempt.status for attempt in attempts] == (
+        ["accepted", "refused"] if replay else ["refused"]
+    )
+    assert attempts[-1].dataset_id is None
+    dataset_id = await session.scalar(
+        sa.select(CanonicalDatasetPublication.dataset_id).where(
+            CanonicalDatasetPublication.manifest_digest == target.manifest_digest
+        )
+    )
+    assert dataset_id == (attempts[0].dataset_id if replay else None)
 
 
 @pytest.mark.parametrize(

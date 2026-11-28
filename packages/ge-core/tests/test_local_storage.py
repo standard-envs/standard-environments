@@ -360,6 +360,21 @@ async def test_all_exist_checks_every_local_object(storage: LocalFileStorage) ->
     assert not await storage.all_exist([first.digest, last.digest])
 
 
+async def test_all_exist_compares_stored_sizes_without_opening_objects(
+    storage: LocalFileStorage,
+) -> None:
+    empty = (await storage.put_bytes(b"")).digest
+    other = (await storage.put_bytes(b"four")).digest
+    digests = [empty, other]
+    expected = {empty: 0, other: 4}
+
+    assert await storage.all_exist(digests, expected_sizes=expected)
+    storage._path_for(other).write_bytes(b"")
+    assert not await storage.all_exist(digests, expected_sizes=expected)
+    await storage.delete(other)
+    assert not await storage.all_exist(digests, expected_sizes=expected)
+
+
 async def test_all_exist_rejects_a_directory_at_the_digest_path(
     storage: LocalFileStorage,
 ) -> None:

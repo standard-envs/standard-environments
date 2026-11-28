@@ -1700,11 +1700,12 @@ async def test_blocking_calls_see_the_callers_context_variables() -> None:
 class PresenceBatchTransport(requests.Session):
     """Answer the real SDK's multipart wire requests without a cloud bucket."""
 
-    def __init__(self, *, statuses=None, omit=None) -> None:
-        """Use the supplied per-key status sequence and optionally drop one reply."""
+    def __init__(self, *, statuses=None, omit=None, sizes=None) -> None:
+        """Use per-key statuses, optional size fields and an optional missing reply."""
         super().__init__()
         self.statuses = statuses or {}
         self.omit = omit
+        self.sizes = sizes
         self.batches: list[list[str]] = []
 
     def send(self, request, **kwargs):
@@ -1725,7 +1726,10 @@ class PresenceBatchTransport(requests.Session):
             method, target, _ = request_line.split()
             assert method == "GET"
             url = urlsplit(target)
-            assert parse_qs(url.query)["fields"] == ["name"]
+            fields = "name" if self.sizes is None else "name,size"
+            query = parse_qs(url.query)
+            assert query["fields"] == [fields]
+            assert "alt" not in query
             key = unquote(url.path.split("/o/", 1)[1])
             keys.append(key)
             if key == self.omit:
@@ -1733,6 +1737,8 @@ class PresenceBatchTransport(requests.Session):
             outcomes = self.statuses.get(key, [])
             status = outcomes.pop(0) if outcomes else HTTPStatus.OK
             payload = {"name": key} if status == 200 else {"error": {"message": key}}
+            if status == 200 and self.sizes is not None and key in self.sizes:
+                payload["size"] = self.sizes[key]
             parts.extend(
                 (
                     "--presence-boundary",
@@ -1779,6 +1785,34 @@ async def test_all_exist_batches_the_exact_keys_and_checks_the_last_group(
 
     assert await store.all_exist(digests) is (not missing)
     assert transport.batches == [keys[:100], keys[100:]]
+
+
+@pytest.mark.parametrize("last_size", ["0", "1"])
+async def test_all_exist_compares_sizes_in_the_final_metadata_batch(
+    last_size: str,
+) -> None:
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    sizes = dict.fromkeys(keys[:-1], "5")
+    sizes[keys[-1]] = last_size
+    expected = dict.fromkeys(digests[:-1], 5)
+    expected[digests[-1]] = 0
+    transport = PresenceBatchTransport(sizes=sizes)
+
+    assert await _presence_store(transport).all_exist(
+        digests, expected_sizes=expected
+    ) is (last_size == "0")
+    assert transport.batches == [keys[:100], keys[100:]]
+
+
+@pytest.mark.parametrize("provider_size", [None, "-1", 0, "0.0", "unknown"])
+async def test_all_exist_requires_valid_size_metadata(provider_size: object) -> None:
+    digest = digest_of(b"unconfirmed")
+    sizes = {} if provider_size is None else {key_for(digest): provider_size}
+    transport = PresenceBatchTransport(sizes=sizes)
+
+    with pytest.raises(OSError, match="size"):
+        await _presence_store(transport).all_exist([digest], expected_sizes={digest: 0})
 
 
 async def test_all_exist_rejects_a_short_batch_response() -> None:

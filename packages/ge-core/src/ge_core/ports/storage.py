@@ -8,7 +8,7 @@ digests are comparable across the two systems without translation.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -213,8 +213,14 @@ class ObjectStorage(Protocol):
 
     async def exists(self, digest: str) -> bool: ...
 
-    async def all_exist(self, digests: Sequence[str]) -> bool:
-        """Confirm all digests. Return false for absence and raise on uncertainty."""
+    async def all_exist(
+        self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
+    ) -> bool:
+        """Confirm every digest and, if supplied, its expected size from metadata.
+
+        The size map must include every requested digest. Return false for absence
+        or a size mismatch, and raise when the store cannot confirm the metadata.
+        """
         ...
 
     async def stat(self, digest: str) -> int:
