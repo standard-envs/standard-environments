@@ -743,11 +743,14 @@ def family_round_rows(scope: RoundScope) -> sa.Subquery:
     )
 
 
-def numbered_stored_trials(
-    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
-) -> sa.CTE:
-    """The stored eligible trials in *scope* numbered into rounds, before a task's
-    versions narrow to one: every trial a round's score depends on."""
+def _scoped_stored_trials(
+    scope: RoundScope,
+    *columns: Any,
+    ungraded: bool = False,
+    cte_name: str = "scoped_trials",
+    root_alias_name: str = "root_agent_job",
+) -> sa.Select[Any]:
+    """Select *columns* over unpurged in-scope trials whose lineage stays in scope."""
     # A trial and its lineage root must both fall in scope, as the rebuilt lineage
     # requires: a root outside it leaves the trial with no root there.
     in_scope = scope.restrict_lineage(
@@ -755,8 +758,36 @@ def numbered_stored_trials(
         .select_from(Trial)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .where(JobSubmission.kind == HARBOR_RUN_KIND)
-    ).cte("scoped_trials")
-    root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
+    ).cte(cte_name)
+    root_agent_job = sa.orm.aliased(JobSubmission, name=root_alias_name)
+    return scope.restrict_rounds(
+        sa.select(*columns)
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(root_agent_job, root_agent_job.job_id == TrialOutcome.root_agent_job_id)
+        .where(
+            TrialOutcome.ungraded if ungraded else TrialOutcome.eligible,
+            # A purge hides the run when it commits, not at its next projection.
+            JobSubmission.purged_at.is_(None),
+            TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
+            # Review (2026-11-18, use EXISTS or a join): either is pulled up into a
+            # semi join that rescans `scoped_trials` per trial. Only a regrade has
+            # another root, and the IN inside this OR stays a subplan hashed once.
+            sa.or_(
+                TrialOutcome.root_trial_id == TrialOutcome.trial_id,
+                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+            ),
+        ),
+        root_agent_job,
+    )
+
+
+def numbered_stored_trials(
+    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
+) -> sa.CTE:
+    """The stored eligible trials in *scope* numbered into rounds, before a task's
+    versions narrow to one: every trial a round's score depends on."""
     round_pool = scope.round_pool
     sample_order = (
         TrialOutcome.order_started_at,
@@ -774,52 +805,28 @@ def numbered_stored_trials(
         order_by=sample_order,
     )
     return (
-        scope.restrict_rounds(
-            sa.select(
-                Trial.trial_id,
-                TrialOutcome.root_trial_id,
-                *(
-                    [
-                        sa.func.row_number()
-                        .over(order_by=sample_order)
-                        .label("sample_rank")
-                    ]
-                    if rank_samples
-                    else []
-                ),
-                Trial.evaluation_config_digest.label("config_digest"),
-                _round_document(),
-                Trial.evaluation_config["judge"].label("judge"),
-                Trial.evaluation_config["credential_source"].astext.label(
-                    "credential_source"
-                ),
-                round_pool.label("round_pool"),
-                TrialOutcome.contributor_user_id,
-                scope.slot_task_id.label("task_id"),
-                scope.task_version.label("task_version"),
-                scope.is_outdated.label("is_outdated"),
-                ordinal.label("round_number"),
-            )
-            .select_from(TrialOutcome)
-            .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
-            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-            .join(
-                root_agent_job, root_agent_job.job_id == TrialOutcome.root_agent_job_id
-            )
-            .where(
-                TrialOutcome.ungraded if ungraded else TrialOutcome.eligible,
-                # A purge hides the run when it commits, not at its next projection.
-                JobSubmission.purged_at.is_(None),
-                TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
-                # Review (2026-11-18, use EXISTS or a join): either is pulled up into a
-                # semi join that rescans `scoped_trials` per trial. Only a regrade has
-                # another root, and the IN inside this OR stays a subplan hashed once.
-                sa.or_(
-                    TrialOutcome.root_trial_id == TrialOutcome.trial_id,
-                    TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
-                ),
+        _scoped_stored_trials(
+            scope,
+            Trial.trial_id,
+            TrialOutcome.root_trial_id,
+            *(
+                [sa.func.row_number().over(order_by=sample_order).label("sample_rank")]
+                if rank_samples
+                else []
             ),
-            root_agent_job,
+            Trial.evaluation_config_digest.label("config_digest"),
+            _round_document(),
+            Trial.evaluation_config["judge"].label("judge"),
+            Trial.evaluation_config["credential_source"].astext.label(
+                "credential_source"
+            ),
+            round_pool.label("round_pool"),
+            TrialOutcome.contributor_user_id,
+            scope.slot_task_id.label("task_id"),
+            scope.task_version.label("task_version"),
+            scope.is_outdated.label("is_outdated"),
+            ordinal.label("round_number"),
+            ungraded=ungraded,
         )
         .cte("numbered_stored_trials")
         .prefix_with("MATERIALIZED")
@@ -1477,37 +1484,14 @@ async def _held_round_digests(
     if held.round_pool != "community":
         return []
     scope = community_scope(dataset_id)
-    in_scope = scope.restrict_lineage(
-        sa.select(Trial.trial_id)
-        .select_from(Trial)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .where(JobSubmission.kind == HARBOR_RUN_KIND)
-    ).cte("held_scoped_trials")
-    root_agent_job = sa.orm.aliased(JobSubmission, name="held_root_agent_job")
-    eligible_rows = scope.restrict_rounds(
-        sa.select(
-            _round_document(),
-            Trial.evaluation_config_digest.label("config_digest"),
-            scope.slot_task_id.label("slot_task_id"),
-            scope.task_version.label("task_version"),
-        )
-        .select_from(TrialOutcome)
-        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(
-            root_agent_job,
-            root_agent_job.job_id == TrialOutcome.root_agent_job_id,
-        )
-        .where(
-            TrialOutcome.eligible,
-            JobSubmission.purged_at.is_(None),
-            TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
-            sa.or_(
-                TrialOutcome.root_trial_id == TrialOutcome.trial_id,
-                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
-            ),
-        ),
-        root_agent_job,
+    eligible_rows = _scoped_stored_trials(
+        scope,
+        _round_document(),
+        Trial.evaluation_config_digest.label("config_digest"),
+        scope.slot_task_id.label("slot_task_id"),
+        scope.task_version.label("task_version"),
+        cte_name="held_scoped_trials",
+        root_alias_name="held_root_agent_job",
     ).subquery("held_eligible_trials")
     found = await session.execute(
         sa.select(eligible_rows.c.config, eligible_rows.c.config_digest)
