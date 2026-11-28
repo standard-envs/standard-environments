@@ -122,8 +122,8 @@ def test_credentials_guide_repeats_the_codex_sign_in_from_a_fresh_home():
 
 
 def test_credentials_guide_replaces_a_codex_sign_in_with_edit():
-    """Signing in again ends in Edit on the saved credential, because adding the new
-    file saves a second copy, and Edit on the first is then refused as a duplicate."""
+    """Signing in again, in a browser or over SSH, ends in Edit on the saved credential;
+    adding the new file saves a second copy, which Edit then refuses as a duplicate."""
     text = _text(
         _block("settings-credentials", "settings-credentials-codex-sign-in-upload")
     )
@@ -131,6 +131,10 @@ def test_credentials_guide_replaces_a_codex_sign_in_with_edit():
         "run the commands above again, then open Edit on the saved credential" in text
     )
     assert "repeat these steps" not in text
+    ssh = _text(
+        _block("settings-credentials", "settings-credentials-codex-sign-in-ssh-copy")
+    )
+    assert "and the copy below again, then open Edit on the saved credential" in ssh
 
 
 # Review finding shown invalid (tautological): this guards the guide text In-app

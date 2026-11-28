@@ -158,7 +158,10 @@ Each step creates that home with `mkdir -p` first, because Codex refuses to star
 `CODEX_HOME` does not exist. The SSH steps put the remote commands and the `scp` in separate code
 blocks, because Copy drops a block's comment lines and joins its commands into one paste.
 The steps for signing in again start by deleting a folder left from the last sign-in, because
-`mkdir -p -m 700` leaves an existing folder's mode and `auth.json` as they were. A paragraph after
+`mkdir -p -m 700` leaves an existing folder's mode and `auth.json` as they were. Those steps, in the
+browser and SSH sections alike, end in Edit on the saved credential, because adding the new file
+instead saves a second copy, and Edit on the first one is then refused as a duplicate
+(`test_credentials_guide_replaces_a_codex_sign_in_with_edit`). A paragraph after
 the sign-in table says macOS and most Linux file pickers hide dot folders such as
 `~/.codex-platform` and `~/.grok`, and names the keys that
 open one (Cmd+Shift+G or Cmd+Shift+. on macOS, Ctrl+H in most Linux pickers).
