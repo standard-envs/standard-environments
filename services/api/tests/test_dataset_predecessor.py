@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,6 +20,8 @@ from harbor_dataset_test_support import (
     publisher_for_session,
     read_canonical_projection,
     session_scope_for,
+    validated_import,
+    write_n_task_fixture,
 )
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
@@ -43,6 +46,7 @@ from ge_api.services.harbor_dataset_publish import SessionScope
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Role
+from ge_orchestrator import dataset_predecessor
 from ge_orchestrator.dataset_predecessor import (
     PredecessorCheckingPublisher,
     _Pin,
@@ -111,6 +115,7 @@ def _release(
 
 
 async def _persisted_run(scope: SessionScope, run_id: UUID) -> DatasetPipelineRun:
+    """Load an independent snapshot of the committed decision."""
     async with scope() as session:
         run = await session.get(DatasetPipelineRun, run_id, populate_existing=True)
         assert run is not None
@@ -145,7 +150,10 @@ async def test_concurrent_publish_attempts_keep_the_committed_winner(
     loser_submitted = asyncio.Event()
 
     class ObservedSession(AsyncSession):
+        """Signal when the second session begins its conditional write."""
+
         async def execute(self, statement, *args, **kwargs):
+            """Submit the real SQL statement from the second contender."""
             loser_submitted.set()
             return await super().execute(statement, *args, **kwargs)
 
@@ -154,6 +162,7 @@ async def test_concurrent_publish_attempts_keep_the_committed_winner(
 
         @asynccontextmanager
         async def winner_scope() -> AsyncIterator[AsyncSession]:
+            """Hold the winning transaction until the contender starts."""
             yield first
 
         winner = await _remember_predecessor(
@@ -211,12 +220,33 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
 ) -> None:
     """Both accepted publications write the full target to an independent CAS."""
     scope = session_scope_for(session)
-    base = _release(
-        canonical_two_task_import, "1.0.0", description="Legacy metadata. " * 100
-    )
     target = _release(canonical_two_task_import, "1.0.1")
+    target_task_bytes = max(
+        task.resources.logical_bytes for task in target.manifest.tasks
+    )
+    worker_limits = ImportLimits.from_settings(
+        SimpleNamespace(dataset_max_task_bytes=target_task_bytes)
+    )
+    original_limits = ImportLimits.from_settings(
+        SimpleNamespace(dataset_max_task_bytes=target_task_bytes + 4096)
+    )
+
+    def pad_task(ordinal: int, raw: bytes) -> bytes:
+        """Give the first older bundle a larger actual file inventory."""
+        return raw + b"\n# " + b"legacy " * 200 if ordinal == 0 else raw + b"\n# base"
+
+    older = write_n_task_fixture(tmp_path / "older-envelope", 2, edit=pad_task)
+    with pytest.raises(AssertionError, match="resource_limit"):
+        await validated_import(
+            older, tmp_path / "rejected-snapshots", limits=worker_limits
+        )
+    validated = await validated_import(
+        older, tmp_path / "older-snapshots", limits=original_limits
+    )
+    base = _release(validated, "1.0.0", description="Legacy metadata. " * 100)
+    assert base.manifest.tasks[0].resources.logical_bytes > worker_limits.max_task_bytes
     assert len(base.manifest_bytes) > len(target.manifest_bytes)
-    limits = ImportLimits(max_manifest_bytes=len(target.manifest_bytes))
+    limits = replace(worker_limits, max_manifest_bytes=len(target.manifest_bytes))
     base_storage = LocalFileStorage(tmp_path / "base")
     accepted = await publisher_factory(base_storage).publish(base)
     base_row = await read_canonical_projection(
@@ -236,6 +266,7 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
         if not has_base:
 
             async def fail_read(digest: str, max_bytes: int) -> bytes:
+                """Inject a retryable filesystem read error."""
                 raise OSError(errno.EIO, "injected manifest read failure")
 
             with monkeypatch.context() as midway:
@@ -298,6 +329,7 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
         ) == (None, "legacy")
 
         async def forbidden_read(digest: str, max_bytes: int) -> bytes:
+            """Fail if legacy replay tries to read predecessor bytes."""
             raise AssertionError("legacy replay reopened a predecessor")
 
         with monkeypatch.context() as during_legacy:
@@ -327,3 +359,79 @@ async def test_pin_preserves_publication_bytes_and_order_then_reopens_on_replay(
     assert observations[0] == observations[1]
     assert observations[0][0] == target.manifest_bytes
     assert [ordinal for ordinal, _ in observations[0][2]] == [0, 1]
+
+
+async def test_predecessor_manifest_over_the_hard_cap_refuses(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_import: ValidatedDatasetImport,
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read at most the independent cap plus its overflow byte."""
+    base = _release(canonical_import, "1.0.0")
+    target = _release(canonical_import, "1.0.1")
+    storage = LocalFileStorage(tmp_path / "cap")
+    assert (await publisher_factory(storage).publish(base)).status == "accepted"
+    run = await _new_run(session, users["admin"], target.manifest_digest)
+    run_id = run.run_id
+    scope = session_scope_for(session)
+    publisher = publisher_factory(storage)
+    wrapper = PredecessorCheckingPublisher(
+        publisher, scope, storage, ImportLimits(), run
+    )
+    hard_cap = len(base.manifest_bytes) - 1
+    monkeypatch.setattr(
+        dataset_predecessor,
+        "_PREDECESSOR_MANIFEST_HARD_CAP_BYTES",
+        hard_cap,
+        raising=False,
+    )
+    real_get_prefix = storage.get_prefix
+    read_limits: list[int] = []
+
+    async def record_read(digest: str, max_bytes: int) -> bytes:
+        """Record the byte bound the storage port receives."""
+        read_limits.append(max_bytes)
+        return await real_get_prefix(digest, max_bytes)
+
+    monkeypatch.setattr(storage, "get_prefix", record_read)
+    with pytest.raises(ApplicationError) as raised:
+        await wrapper.publish(target)
+    assert raised.value.type == "pipeline_reuse_base_invalid"
+    assert read_limits == [hard_cap + 1]
+    assert not publisher.publish_reached
+    assert not (await _persisted_run(scope, run_id)).reuse_base_decided
+
+
+async def test_predecessor_created_at_run_cutoff_is_ineligible(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_import: ValidatedDatasetImport,
+    publisher_factory: PublisherFactory,
+    tmp_path: Path,
+) -> None:
+    """A compatible release at the exact creation cutoff yields full."""
+    base = _release(canonical_import, "1.0.0")
+    target = _release(canonical_import, "1.0.1")
+    storage = LocalFileStorage(tmp_path / "cutoff")
+    assert (await publisher_factory(storage).publish(base)).status == "accepted"
+    run = await _new_run(session, users["admin"], target.manifest_digest)
+    run_id = run.run_id
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.manifest_digest == base.manifest_digest)
+        .values(created_at=run.created_at)
+    )
+    scope = session_scope_for(session)
+    wrapper = PredecessorCheckingPublisher(
+        publisher_factory(storage), scope, storage, ImportLimits(), run
+    )
+    assert (await wrapper.publish(target)).status == "accepted"
+    stored = await _persisted_run(scope, run_id)
+    assert stored.reuse_base_decided
+    assert (stored.reuse_base_dataset_id, stored.reuse_base_manifest_digest) == (
+        None,
+        None,
+    )

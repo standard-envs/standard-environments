@@ -76,6 +76,11 @@ class ManifestLocation:
     manifest: PurePosixPath = PurePosixPath(MANIFEST_NAME)
 
 
+#: Curated manifests run about 2 KiB per task. The per-task allowance keeps
+#: large released datasets within a predictable read budget.
+_CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
+
+
 @dataclass(frozen=True, slots=True)
 class ImportLimits:
     max_manifest_bytes: int = 32 * 1024 * 1024
@@ -125,7 +130,9 @@ class ImportLimits:
         """Reserve manifest capacity for the dataset whose bytes are being read."""
         return replace(
             self,
-            max_manifest_bytes=max(self.max_manifest_bytes, task_count * 32 * 1024),
+            max_manifest_bytes=max(
+                self.max_manifest_bytes, task_count * _CURATED_MANIFEST_BYTES_PER_TASK
+            ),
         )
 
     def __post_init__(self) -> None:
@@ -1192,7 +1199,7 @@ def verify_stored_manifest(
         document = _decode_canonical(raw, limits)
         _credential_guard(document, ())
         manifest = HarborDatasetManifestV1.model_validate(document)
-        _validate_manifest(manifest, limits)
+        _validate_manifest(manifest, limits, enforce_task_byte_limit=False)
     except (_Refusal, ValidationError) as exc:
         raise ValueError("stored dataset manifest is invalid") from exc
     return manifest
@@ -1248,7 +1255,14 @@ def _credential_guard(document: dict[str, Any], canaries: tuple[str, ...]) -> No
                 raise _Refusal("credential_value_forbidden")
 
 
-def _validate_manifest(manifest: HarborDatasetManifestV1, limits: ImportLimits) -> None:
+def _validate_manifest(
+    manifest: HarborDatasetManifestV1,
+    limits: ImportLimits,
+    *,
+    enforce_task_byte_limit: bool = True,
+) -> None:
+    """Check V1 relations and apply the task-size policy to incoming content."""
+    task_byte_limit = limits.max_task_bytes if enforce_task_byte_limit else None
     if (limits.max_tasks is not None and len(manifest.tasks) > limits.max_tasks) or len(
         manifest.apps
     ) > limits.max_app_definitions:
@@ -1299,7 +1313,10 @@ def _validate_manifest(manifest: HarborDatasetManifestV1, limits: ImportLimits) 
         resources = task.resources
         if (
             resources.file_count > limits.max_files_per_task
-            or resources.logical_bytes > limits.max_task_bytes
+            or (
+                task_byte_limit is not None
+                and resources.logical_bytes > task_byte_limit
+            )
             or resources.max_file_bytes > limits.max_file_bytes
             or resources.max_file_bytes > resources.logical_bytes
         ):
@@ -1338,7 +1355,10 @@ def _validate_manifest(manifest: HarborDatasetManifestV1, limits: ImportLimits) 
             raise _Refusal("manifest_schema_invalid")
         if (
             resources.file_count > limits.max_files_per_task
-            or resources.logical_bytes > limits.max_task_bytes
+            or (
+                task_byte_limit is not None
+                and resources.logical_bytes > task_byte_limit
+            )
             or resources.max_file_bytes > limits.max_file_bytes
             or resources.max_file_bytes > resources.logical_bytes
         ):

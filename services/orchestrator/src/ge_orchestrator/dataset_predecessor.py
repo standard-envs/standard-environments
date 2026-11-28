@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -24,12 +24,15 @@ from ge_api.services.harbor_dataset_import import (
 from ge_api.services.harbor_dataset_publish import SessionScope
 from ge_core.ports.storage import ObjectStorage
 
+_PREDECESSOR_MANIFEST_HARD_CAP_BYTES = 128 * 1024 * 1024
 _RELEASE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 _Release = tuple[tuple[int, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
 class _Pin:
+    """The canonical publication and its verified manifest digest."""
+
     dataset_id: UUID
     manifest_digest: str
 
@@ -175,6 +178,12 @@ class PredecessorCheckingPublisher:
     ) -> HarborDatasetManifestV1:
         """Read bounded CAS bytes and authenticate the row against the manifest."""
         limits = self.limits.for_curated_dataset(task_count)
+        limits = replace(
+            limits,
+            max_manifest_bytes=min(
+                limits.max_manifest_bytes, _PREDECESSOR_MANIFEST_HARD_CAP_BYTES
+            ),
+        )
         try:
             raw = await self.storage.get_prefix(
                 row.manifest_digest, limits.max_manifest_bytes + 1

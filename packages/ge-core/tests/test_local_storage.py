@@ -380,6 +380,7 @@ async def test_get_prefix_surfaces_local_io_errors(
     real_exists = Path.exists
 
     def fail_open(path: Path, *args, **kwargs):
+        """Fail only the digest file open."""
         if path == target:
             raise OSError(errno.EIO, "injected object read failure")
         return real_open(path, *args, **kwargs)

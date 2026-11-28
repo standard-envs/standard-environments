@@ -919,7 +919,7 @@ class CapturingPublisher:
 
 
 async def validated_import(
-    fixture: CanonicalFixture, keep: Path
+    fixture: CanonicalFixture, keep: Path, *, limits: ImportLimits | None = None
 ) -> ValidatedDatasetImport:
     """Run the real importer over `fixture` and keep what it validated."""
     publisher = CapturingPublisher(keep)
@@ -927,7 +927,7 @@ async def validated_import(
         principal=admin_principal(),
         reader=LocalManifestReader(),
         publisher=publisher,
-        limits=ImportLimits(),
+        limits=limits or ImportLimits(),
     )
     report = await importer.import_harbor_dataset(
         ManifestLocation(root=fixture.root), fixture.manifest_digest
