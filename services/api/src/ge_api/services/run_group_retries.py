@@ -1462,6 +1462,9 @@ async def list_run_group_attempt_execution_history(
     outcomes = await read_job_trial_outcomes(
         session, group_id, [row[0].job_id for row in page_rows]
     )
+    # Recheck after reading outcomes so a newly private trial withholds the page.
+    if not await submitter_evidence_readable_for_retry(session, group, principal):
+        return (), None, None
     # A shared job's trial list rides on its first row of the page, not once per slot.
     listed: set[UUID] = set()
     first_rows: list[bool] = []

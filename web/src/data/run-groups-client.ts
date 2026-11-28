@@ -312,6 +312,9 @@ const lineagePageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   next_cursor: z.string().nullable(),
+  // Server returns `items=[]` and `trial_data_visible=false` when withheld
+  // (`services/api/src/ge_api/services/run_group_retries.py:1401-1402`, `routers/run_groups.py:1081-1086`),
+  // so no trial-derived items ever reach this schema without the marker.
   trial_data_visible: z.boolean().optional().default(true),
 });
 

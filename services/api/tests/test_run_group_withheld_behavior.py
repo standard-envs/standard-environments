@@ -486,3 +486,42 @@ async def test_analyze_aborts_when_second_lineage_page_is_withheld(
     assert calls == 2
     assert f"/run-groups/{group.group_id}/lineage" not in responses
     publish.assert_not_awaited()
+
+
+async def test_lineage_rechecks_visibility_after_reading_outcomes(
+    session, users, monkeypatch
+) -> None:
+    """Lineage withholds the page if a trial turns private mid-read."""
+    from ge_api.services import run_group_retries
+    from ge_api.testing import statement_log
+
+    _, group, task = await _public_benchmark(session)
+    _, (trial,), _, _ = await _shared_job(session, group, task, rewards=(0.8,), voids=0)
+    await session.flush()
+    owner = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    real_outcomes = run_group_retries.read_job_trial_outcomes
+
+    async def privatize_during_outcomes(s, gid, job_ids):
+        """Flip the trial private to a foreign owner right as outcomes are read."""
+        await s.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(owner_only=True, submitted_by=users["lab"])
+        )
+        return await real_outcomes(s, gid, job_ids)
+
+    monkeypatch.setattr(
+        run_group_retries, "read_job_trial_outcomes", privatize_during_outcomes
+    )
+    with statement_log(session) as statements:
+        (
+            rows,
+            total,
+            cursor,
+        ) = await run_group_retries.list_run_group_attempt_execution_history(
+            session, group.group_id, owner, limit=10, cursor=None
+        )
+    reads = [s for s in statements if not s.lstrip().upper().startswith("SAVEPOINT")]
+    assert len(reads) <= 15
+    assert (rows, total, cursor) == ((), None, None)

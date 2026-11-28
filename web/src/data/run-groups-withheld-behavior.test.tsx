@@ -552,3 +552,48 @@ it("controller with withheld detail enables retry-state/lineage, renders refusal
   expect(await screen.findByText(/Run-group lineage request failed with HTTP 500/)).toBeVisible();
   expect(await screen.findByText(/Run-group retry state request failed with HTTP 500/)).toBeVisible();
 });
+
+it("suppresses the retry-state error banner when controller retry-state returns 404", async () => {
+  /** Render the expanded controller row with a 404 retry-state refusal. */
+  installFakeEventSource();
+  const fetch = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageOf([groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+      })]));
+    }
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return Promise.resolve(json(groupWire({
+        dataset_id: null,
+        custom_benchmark_id: SOURCE.id,
+        trial_data_visible: false,
+        children: [],
+        progress: { queued_count: null, running_count: null, terminal_count: null, succeeded_count: null, failed_count: null, cancelled_count: null },
+      })));
+    }
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(new Response(JSON.stringify({ detail: "no run group" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      }));
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(json(lineagePage({ items: [], total: 0, trial_data_visible: false })));
+    }
+    return Promise.resolve(json({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue([withheldSummary()]);
+  const { Wrapper } = liveWrapper();
+  render(<Wrapper><RunGroupsTable devUserId={VIEWER} source={SOURCE} initialGroupId={GROUP_ID} /></Wrapper>);
+
+  expect(await screen.findByText(GROUP_ID.slice(0, 8))).toBeVisible();
+  await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).endsWith("/retry-state"))).toBe(true));
+  expect(screen.queryByText(/Run-group retry state request failed/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

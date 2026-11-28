@@ -1190,7 +1190,8 @@ function GroupRow({
             </ul></FourRowScroll></div>
             )}
             {/* Cached lineage was served to this viewer while allowed; a newly private regrade's trial
-                is never in it and clears on one refetch, and production has 0 owner-only regrade trials. */}
+                is never in it and clears on one refetch, and production has 0 owner-only regrade trials.
+                `!= null` handles both `null` and `undefined` (`!== null` would stay loading). */}
             {canReadLineage && (lineage.error != null || lineage.data?.trialDataVisible !== false) ? (
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
