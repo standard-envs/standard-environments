@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -24,6 +25,7 @@ from ge_api.services.dataset_catalog import ParsedCatalogSnapshot, readiness_blo
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
+logger = logging.getLogger(__name__)
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
 _RUNNABLE_READINESS = frozenset({"runnable", "benchmark-faithful"})
@@ -56,6 +58,10 @@ class DatasetWorkflowClient(Protocol):
     ) -> str: ...
 
     async def cancel(self, *, workflow_id: str) -> None: ...
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Report whether a workflow with this id exists under any status.
+        Raises when Temporal cannot answer, so the caller keeps the run unfinished."""
 
 
 class PipelineNotFound(LookupError):
@@ -329,10 +335,26 @@ async def start_run(
             await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
     except Exception as exc:
-        # Not final: Temporal may have accepted the start, and its worker may still
-        # take the run on to its own result.
+        # Temporal may have accepted the start before its reply failed; ask it once.
+        try:
+            exists = await workflow.workflow_exists(workflow_id=workflow_id)
+        except Exception:
+            # Unknown, so the run stays unfinished for the reconcile follow-up.
+            await _write_run(session, run, error_code="dispatch_unknown")
+            raise PipelineWorkflowDispatchFailed(str(exc)) from exc
+        if exists:
+            logger.warning(
+                "dataset run %s: start reply failed, workflow exists", run.run_id
+            )
+            return run
+        # Final: no workflow can take the run. A late worker write is refused by
+        # run_write_rule, so the row stays as written here.
         await _write_run(
-            session, run, status="failed", error_code="workflow_dispatch_failed"
+            session,
+            run,
+            status="failed",
+            error_code="workflow_dispatch_failed",
+            finished_at=sa.func.now(),
         )
         raise PipelineWorkflowDispatchFailed(str(exc)) from exc
     return run

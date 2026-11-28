@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -14,7 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
-from ge_api.db.tables.dataset_pipelines import DATASET_PIPELINE_STAGES
+from ge_api.db.tables.dataset_pipelines import DATASET_PIPELINE_STAGES, run_write_rule
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
     CatalogPipelineEntry,
@@ -297,6 +298,11 @@ class RecordingWorkflowClient:
 
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Report no workflow, so a start that errors was never accepted."""
+        del workflow_id
+        return False
 
 
 async def test_start_run_dispatches_exact_admitted_definition_snapshot(
@@ -628,6 +634,11 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
         async def cancel(self, *, workflow_id: str) -> None:
             self.cancelled.append(workflow_id)
 
+        async def workflow_exists(self, *, workflow_id: str) -> bool:
+            """Report no workflow under the id the run was given."""
+            del workflow_id
+            return False
+
     workflow = MismatchedWorkflowClient()
     with pytest.raises(RuntimeError, match="workflow identity mismatch"):
         await start_run(
@@ -665,6 +676,11 @@ async def test_start_route_dispatch_failure_returns_stable_service_error(
 
         async def cancel(self, *, workflow_id: str) -> None:
             raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+        async def workflow_exists(self, *, workflow_id: str) -> bool:
+            """Report no workflow, so the refused start was never accepted."""
+            del workflow_id
+            return False
 
     api_app.state.dataset_workflow_client = FailingWorkflowClient()
     transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
@@ -939,3 +955,150 @@ def test_the_web_parses_every_stage_the_server_stores() -> None:
     block = re.search(r"const runStageSchema = z\.enum\(\[(.*?)\]\);", client, re.S)
     assert block is not None, "runStageSchema moved"
     assert tuple(re.findall(r'"(\w+)"', block.group(1))) == DATASET_PIPELINE_STAGES
+
+
+@dataclass
+class LostStartReplyClient:
+    """Loses the start reply; `exists` is the describe answer, or the error to raise."""
+
+    exists: bool | Exception
+
+    async def start(
+        self,
+        *,
+        run_id: UUID,
+        definition_id: UUID,
+        definition: PipelineContract,
+    ) -> str:
+        """Fail the reply as a lost Temporal response would."""
+        del run_id, definition_id, definition
+        raise RuntimeError("start reply lost")
+
+    async def cancel(self, *, workflow_id: str) -> None:
+        """Refuse any cancellation: these starts never reach the cancel path."""
+        raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+    async def workflow_exists(self, *, workflow_id: str) -> bool:
+        """Answer the describe as configured."""
+        del workflow_id
+        if isinstance(self.exists, Exception):
+            raise self.exists
+        return self.exists
+
+
+async def _admitted_definition_id(session: AsyncSession) -> UUID:
+    """Admit one runnable definition and return its id."""
+    entry = _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    return definition.definition_id
+
+
+async def test_a_start_with_no_workflow_fails_its_run_for_good(session, users) -> None:
+    """A lost start reply with no workflow behind it is final: the run is failed."""
+    definition_id = await _admitted_definition_id(session)
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            LostStartReplyClient(exists=False),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.stage, run.error_code) == (
+        "failed",
+        "queued",
+        "workflow_dispatch_failed",
+    )
+    assert run.finished_at is not None
+
+
+async def test_a_late_worker_write_after_a_final_failure_is_refused(
+    session, users
+) -> None:
+    """A start that lands after the failed reply finds its row finished, so the worker's
+    first stage write is refused and the row stays exactly as the failure left it."""
+    definition_id = await _admitted_definition_id(session)
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            LostStartReplyClient(exists=False),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    before = (run.status, run.stage, run.error_code, run.finished_at)
+
+    # The worker's own projection write, under the rule its `_update` applies.
+    late = await session.execute(
+        sa.update(DatasetPipelineRun)
+        .where(
+            DatasetPipelineRun.run_id == run.run_id,
+            run_write_rule({"stage": "prepare"}),
+        )
+        .values(stage="prepare")
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    await session.refresh(run)
+
+    assert late.rowcount == 0
+    assert (run.status, run.stage, run.error_code, run.finished_at) == before
+
+
+async def test_a_start_whose_workflow_exists_is_accepted(
+    session, users, caplog
+) -> None:
+    """A lost start reply with a workflow behind it is an accepted start: the run is
+    returned queued, unfinished, and logged once."""
+    definition_id = await _admitted_definition_id(session)
+
+    with caplog.at_level(logging.WARNING):
+        accepted = await start_run(
+            session,
+            LostStartReplyClient(exists=True),
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert run.run_id == accepted.run_id
+    assert (run.status, run.stage, run.error_code, run.finished_at) == (
+        "queued",
+        "queued",
+        None,
+        None,
+    )
+    assert str(run.run_id) in caplog.text
+
+
+async def test_a_start_whose_existence_check_fails_is_dispatch_unknown(
+    session, users
+) -> None:
+    """When Temporal cannot answer either, the run stays unfinished and carries
+    `dispatch_unknown` for the reconcile follow-up."""
+    definition_id = await _admitted_definition_id(session)
+    unreachable = LostStartReplyClient(exists=RuntimeError("temporal unreachable"))
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            unreachable,
+            definition_id=definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert (run.status, run.stage, run.error_code, run.finished_at) == (
+        "queued",
+        "queued",
+        "dispatch_unknown",
+        None,
+    )

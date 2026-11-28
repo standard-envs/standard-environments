@@ -318,6 +318,12 @@ The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_roo
 
 A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard. A calibrated oracle that does not exactly match a server-owned approval emits `oracle_calibration:approval_mismatch`, which is an authorization failure and cannot be forced. A definition's task count alone never blocks a run.
 
+A start whose Temporal reply fails asks Temporal once whether `dataset-publish-<run id>` exists (`workflow_exists`: one describe under the client's existing timeout; no retry, no poll). The API route `POST /dataset-pipelines/{id}/runs` and the CLI run start both go through `start_run`, so they behave the same:
+
+- A workflow that exists is an accepted start. `start_run` writes nothing, logs one warning with the run id and returns the queued run, so the route answers as for any accepted start and no 503 is sent. Lanes affected: API and CLI.
+- No workflow is a final failure: the run becomes `failed` with `workflow_dispatch_failed` and `finished_at` set, and the caller gets 503. A worker write that lands later is refused by `run_write_rule` (the run is finished), so the row stays as written.
+- When the existence check itself fails, the run stays unfinished with `error_code: dispatch_unknown`, and the caller gets 503 `workflow_dispatch_failed`. Reconciling these runs is a follow-up. A run the worker finishes before that write keeps its status and also carries `dispatch_unknown`, because `run_write_rule` lets facts land on finished runs.
+
 After deploying a new calibration approval, refresh the selected bundle's
 catalog receipt digest and synchronize it. For DRA this is intentionally scoped
 to one bundle:

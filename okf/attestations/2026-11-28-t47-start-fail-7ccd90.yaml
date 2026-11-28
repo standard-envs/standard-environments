@@ -1,0 +1,25 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:24.695909Z"
+  kind: reread
+  status: pass
+  method: "Re-read start_run's dispatch-failure branch (services/api/src/ge_api/services/dataset_pipelines.py), TemporalDatasetWorkflowClient.workflow_exists (temporal_control.py), run_write_rule and the route's 503 for PipelineWorkflowDispatchFailed; the start-failure paragraph was written from them and the new tests in test_dataset_pipelines_api.py."
+  details: "Adds the start-failure paragraph: a workflow that exists is an accepted start, none is a final failure, a failed existence check leaves dispatch_unknown."
+- note: "okf/architectures/live-events.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:26.380046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its resource list names dataset_pipelines.py, which this diff edits. Searched the body for dataset_pipeline, start, dispatch and run_write; it describes event paths for run stage writes, which this diff does not change. Not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:27.699845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its resource list names temporal_control.py, which this diff edits. Searched for temporal, describe and the threat rows naming the Temporal client; the one added call is a read-only describe on the existing client, with no new authority or boundary. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t47-start-fail"
+  at: "2026-11-28T11:05:51.594913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because dataset-loading-pipeline.md depends on it. Searched the body for cancel, describe, workflow_exists, TemporalDatasetWorkflowClient and dataset-publish: it describes job and runner workflows, and the one added client call is a read-only describe. Not re-read."
