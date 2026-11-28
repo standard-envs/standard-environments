@@ -419,6 +419,10 @@ def _unrecorded_jobs(group: Any = RunGroup) -> sa.Subquery:
     )
 
 
+# Review finding (this check ignores `Trial.owner_only`) shown invalid: the report read
+# no trial of these jobs, so a private trial a job gains later is not in the report and
+# does not hide it. Recorded trials get `trial_readable_to` (2026-11-28: none recorded
+# yet, and every owner-only trial in a group belongs to the group's submitter).
 def group_unrecorded_jobs_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:

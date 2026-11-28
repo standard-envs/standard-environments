@@ -910,6 +910,10 @@ async def analysis_facts(
         source_facts = await analysis_facts(session, originals, principal)
     else:
         source_facts = None
+    # Review finding (each ancestor re-reads `analysis_facts`) shown invalid: a
+    # follow-up names an older report, so a chain has no cycle and grows one launch at a
+    # time. Each ancestor adds 6 statements (21, 27, 33, 39 at depths 0-3); production's
+    # longest chain is 0 (2026-11-28).
     # A follow-up staged its previous report's recommendations, so it reads as that
     # report does now; a row with no previous report costs no statement here.
     previous_ids = {r.previous_analysis_id for r in rows if r.previous_analysis_id}
