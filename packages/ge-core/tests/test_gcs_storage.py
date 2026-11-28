@@ -1802,6 +1802,28 @@ async def test_object_generations_checks_exact_live_metadata() -> None:
         await adapter.object_generations(sizes)
 
 
+@pytest.mark.parametrize("damage", ["missing", "wrong-size"])
+async def test_object_generations_refuses_an_unconfirmed_inventory(damage: str) -> None:
+    """An absent or wrong-sized object in the last batch invalidates the inventory."""
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    sizes = dict.fromkeys(keys, "8")
+    statuses = {}
+    if damage == "missing":
+        statuses[keys[-1]] = [HTTPStatus.NOT_FOUND]
+    else:
+        sizes[keys[-1]] = "9"
+    transport = PresenceBatchTransport(
+        sizes=sizes, generations=dict.fromkeys(keys, "42"), statuses=statuses
+    )
+
+    assert (
+        await _presence_store(transport).object_generations(dict.fromkeys(digests, 8))
+        is None
+    )
+    assert transport.batches == [keys[:100], keys[100:]]
+
+
 @pytest.mark.parametrize(
     ("status", "error"),
     [

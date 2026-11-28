@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
 from typing import NoReturn
 from unittest.mock import AsyncMock
 
@@ -21,11 +23,13 @@ from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.services import harbor_dataset_publish
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     PublicationRefused,
 )
+from ge_core.adapters.local_storage import LocalFileStorage
 
 
 class PresenceStorage:
@@ -84,6 +88,49 @@ async def test_absent_digest_refuses_a_publication(
 
     assert refused.value.code == "publication_conflict"
     assert refused.value.kind == "storage"
+
+
+async def test_same_size_local_replacement_after_verification_refuses(
+    canonical_import: ValidatedDatasetImport,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The final sparse gate detects replacement after the carried body verifies."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_bytes(b"good")
+    record = canonical_import.manifest.objects[0].model_copy(
+        update={"digest": stored.digest, "size_bytes": stored.size_bytes}
+    )
+    validated = replace(
+        canonical_import,
+        manifest=canonical_import.manifest.model_copy(update={"objects": (record,)}),
+        sparse=True,
+        carried_digests=frozenset({stored.digest}),
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+    path = storage._path_for(stored.digest)
+    replacement = path.with_suffix(".replacement")
+    replacement.write_bytes(b"evil")
+    verify_reader = harbor_dataset_publish.verify_reader
+
+    async def replace_after_verifying(open_reader):
+        """Swap in another inode at the original digest and size."""
+        await verify_reader(open_reader)
+        replacement.replace(path)
+
+    monkeypatch.setattr(
+        harbor_dataset_publish, "verify_reader", replace_after_verifying
+    )
+    with pytest.raises(PublicationRefused) as refused:
+        await publisher._require_declared_objects_present(validated)
+
+    assert refused.value.code == "publication_conflict"
+    assert path.read_bytes() == b"evil"
 
 
 async def test_unconfirmed_presence_surfaces_as_the_original_storage_error(

@@ -23,11 +23,9 @@ from ge_core.storage_stream import (
 if TYPE_CHECKING:
     from ge_api.services.harbor_dataset_publish import SessionScope
 
-# 2026-11-28: frontiercs-2's 22,053 digests would use 44,107 binds.
-# A local read-only probe reproduced asyncpg's 32,767 limit.
+# Keep proof lookups and inserts within asyncpg's per-statement bind limit.
 _PROOF_BATCH_SIZE = 1_000
-# 2026-11-28: the Beast sample estimated 58 minutes serial. In the fixture,
-# 16 in flight lowered cold read time from 93.93 s to 7.73 s.
+# Bound cold verification to one media range per active reader.
 _VERIFY_CONCURRENCY = 16
 
 

@@ -15,6 +15,7 @@ from harbor_dataset_test_support import session_scope_for
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.canonical_datasets import DatasetCasGenerationProof
+from ge_api.services import dataset_cas_generation_proofs
 from ge_api.services.dataset_cas_generation_proofs import verify_carried_generations
 from ge_core.layer_manifest import digest_bytes
 from ge_core.storage_stream import CorruptObject, VerifyingReader
@@ -197,3 +198,39 @@ async def test_replacement_at_live_recheck_leaves_no_proof(
     assert all(starts == [0, 2] for starts in media.range_starts.values())
     assert media.rechecks == 2
     assert await media.proofs(session) == set()
+
+
+async def test_cold_and_warm_proof_statements_use_all_batches(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lookup and insert loops both include the final partial batch."""
+    monkeypatch.setattr(dataset_cas_generation_proofs, "_PROOF_BATCH_SIZE", 2)
+    media = _Media(5)
+    media.unblock()
+    connection = (await session.connection()).sync_connection
+    lookups: list[int] = []
+    inserts: list[int] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        """Count the bound identities in each proof statement sent to Postgres."""
+        if (
+            statement.startswith("SELECT ")
+            and "FROM dataset_cas_generation_proofs" in statement
+        ):
+            lookups.append((len(parameters) - 1) // 2)
+        if statement.startswith("INSERT INTO dataset_cas_generation_proofs "):
+            inserts.append(len(parameters) if executemany else 1)
+
+    sa.event.listen(connection, "before_cursor_execute", record)
+    try:
+        for _ in range(2):
+            assert await verify_carried_generations(
+                media, session_scope_for(session), media.sizes, media.carried
+            )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", record)
+
+    assert lookups == [2, 2, 1, 2, 2, 1]
+    assert inserts == [2, 2, 1]
+    assert media.started.qsize() == 5
+    assert await media.proofs(session) == media.carried

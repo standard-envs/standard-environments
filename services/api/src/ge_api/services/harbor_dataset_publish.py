@@ -140,7 +140,12 @@ from ge_core.layer_manifest import CONTENT_TYPE, MAX_LAYER_MANIFEST_BYTES
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import GenerationVerifiedStorage, ObjectStorage, StoredObject
+from ge_core.ports.storage import (
+    FileIdentityStorage,
+    GenerationVerifiedStorage,
+    ObjectStorage,
+    StoredObject,
+)
 from ge_core.publish_progress import end_pass, file_done, start_pass
 from ge_core.storage_stream import CorruptObject
 from ge_core.taxonomy_evidence import TaxonomyEvidenceError
@@ -1156,14 +1161,19 @@ class PostgresDatasetPublisher:
             return True
         if not await storage.all_exist(list(sizes), expected_sizes=sizes):
             return False
-        for digest in sorted(carried):
-            size = sizes[digest]
+        if not carried:
+            return True
+        if not isinstance(storage, FileIdentityStorage):
+            return False
+        carried_sizes = {digest: sizes[digest] for digest in sorted(carried)}
+        identities = await storage.object_identities(carried_sizes)
+        if identities is None:
+            return False
+        for digest, size in carried_sizes.items():
             await verify_reader(
                 partial(storage.open_reader, digest, expected_size=size)
             )
-            if await storage.stat(digest) != size:
-                return False
-        return True
+        return await storage.object_identities(carried_sizes) == identities
 
     async def _publish_locked(
         self,

@@ -67,6 +67,20 @@ class GenerationVerifiedStorage(Protocol):
         ...
 
 
+type ObjectFileIdentity = tuple[int, int, int, int, int]
+
+
+@runtime_checkable
+class FileIdentityStorage(Protocol):
+    """A file-backed store that can detect changes between inventory reads."""
+
+    async def object_identities(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, ObjectFileIdentity] | None:
+        """Return identities of live files, or None for an invalid object."""
+        ...
+
+
 @runtime_checkable
 class ObjectStorage(Protocol):
     """Content-addressed blob store.
