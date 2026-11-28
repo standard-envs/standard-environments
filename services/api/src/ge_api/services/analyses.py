@@ -43,9 +43,9 @@ from ge_api.services.bundle_stream import (
 from ge_api.services.run_group_membership import credited_membership
 from ge_api.services.run_group_visibility import (
     group_holds_private_evidence,
-    group_trial_data_readable_to,
     group_trial_evidence_readable_to,
     shared_analysis,
+    submitter_evidence_readable_for_retry,
 )
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -350,10 +350,10 @@ async def resolve_target(
             or (shared_read and await may_read_shared_group(session, group, principal))
         ):
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
-        # The page's check: the submitter passes and an admin's has no purge filter, so
-        # this refuses only an admin over a group holding a trial they cannot open.
-        if not shared_read and not await _readable_groups(
-            session, [group.group_id], group_trial_data_readable_to(principal)
+        # The page's check: the submitter reads past purges and stays refused only for
+        # unreadable foreign private evidence, while non-submitters check live trials.
+        if not shared_read and not await submitter_evidence_readable_for_retry(
+            session, group, principal
         ):
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
         return group

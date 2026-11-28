@@ -36,6 +36,7 @@ from ge_api.services.run_group_visibility import (
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     _run_group_reads,
+    can_read_run_group,
     canonical_run_group_digest,
     evidence_readable_group_ids,
     stockout_read,
@@ -164,7 +165,10 @@ async def store_run_group(
             session, group
         )
     if shared_trial_data_visible:
-        read = read.model_copy(update={"trial_data_visible": True})
+        if not read.trial_data_visible:
+            # Rebuild via the ask worker's shared query so a withheld actor read never
+            # publishes nulled trial fields under a visible flag.
+            [read] = await _run_group_reads(session, (group,))
     else:
         read = withhold_trial_derived_data(read)
     summary, detail = _parts(read)
@@ -352,34 +356,39 @@ async def _reads(
     principal: Principal | None = None,
     shared_projection: bool = False,
 ) -> list[RunGroupRead]:
-    """Each row's stored read, in order; a group with no usable row is calculated."""
+    """Read stored rows in order, calculating eligible missing or withheld rows."""
     reads: dict[UUID, RunGroupRead] = {}
-    missing: list[RunGroup] = []
-    owner_missing: list[RunGroup] = []
+    shared_missing: list[RunGroup] = []
+    viewer_missing: list[RunGroup] = []
+    withheld: set[UUID] = set()
     for row in rows:
         group, stored, now = row[0], row[1], row[2]
         read = _stored_read(group.group_id, stored, now)
-        owner = principal is not None and group.submitted_by == principal.user_id
-        can_read_trials = principal is not None and row[3]
-        if read is None or (owner and not read.trial_data_visible):
-            (owner_missing if owner else missing).append(group)
-        # Review finding (partial per-reader sums leak) shown invalid: this recomputes
-        # the whole group, and `_run_group_reads` masks every field if one contributor
-        # is unreadable; per-viewer Zero projections remain a T83 follow-up.
-        elif not shared_projection and can_read_trials and not read.trial_data_visible:
-            missing.append(group)
+        can_read_trials = principal is None or row[3]
+        if not can_read_trials:
+            withheld.add(group.group_id)
+        # Review finding (list and detail disagree) shown invalid: the shared list
+        # has one audience. Detail checks whether this reader can open the evidence.
+        viewer_projection = (
+            principal is not None
+            and can_read_trials
+            and (not shared_projection or can_read_run_group(group, principal))
+        )
+        if read is None or (viewer_projection and not read.trial_data_visible):
+            (viewer_missing if viewer_projection else shared_missing).append(group)
         else:
-            reads[group.group_id] = read
+            reads[group.group_id] = (
+                read if can_read_trials else withhold_trial_derived_data(read)
+            )
     for read in await _run_group_reads(
-        session, tuple(owner_missing), principal=principal
+        session, tuple(viewer_missing), principal=principal
     ):
         reads[read.group_id] = read
-    missing_principal = None if shared_projection else principal
-    for read in await _run_group_reads(
-        session, tuple(missing), principal=missing_principal
-    ):
+    for read in await _run_group_reads(session, tuple(shared_missing)):
         reads[read.group_id] = (
-            read if read.trial_data_visible else withhold_trial_derived_data(read)
+            read
+            if read.trial_data_visible and read.group_id not in withheld
+            else withhold_trial_derived_data(read)
         )
     # Stored and recalculated non-owner reads get one mask: either may answer for the
     # shared audience, which can open trials this reader cannot (`row[3]`).

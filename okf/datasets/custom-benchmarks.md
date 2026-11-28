@@ -1519,7 +1519,9 @@ owner is not an admin). `test_follow_origin.py` covers each rule.
   `useRunGroups`, shared with the Runs tab) and rereads the members once per group
   that settles: one seen going inactive after the page's first answer, or one
   pushed off the first page by newer groups, which is followed on its own query
-  until it settles. Groups already settled in that first answer change nothing, since
+  until it settles. A controller's readable REST progress follows the same events,
+  and a withheld result signals no settlement. Groups already settled in that
+  first answer change nothing, since
   the page's own reads hold them; a group settling between those reads and that answer
   leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
   viewer's runs appearing, finishing or going (`user_runs:`) and when stored scores commit

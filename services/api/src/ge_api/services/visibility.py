@@ -177,8 +177,6 @@ def trial_visible_to(
     """Return visible trials for a caller or the row's least-privileged audience."""
     if principal is not None and principal.is_admin:
         return trial_readable_to(principal, benchmark_id=benchmark_id)
-    if principal is None and benchmark_id is None:
-        return trial_readable_to(None)
     return sa.and_(
         _unpurged(),
         trial_readable_to(principal, benchmark_id=benchmark_id),

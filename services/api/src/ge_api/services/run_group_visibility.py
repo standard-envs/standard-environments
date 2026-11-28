@@ -194,6 +194,11 @@ async def _hidden_job_group_ids(
     if not group_ids:
         return set()
     jobs = _trialless_jobs(group_ids=group_ids)
+    if (
+        await session.scalar(sa.select(sa.literal(1)).select_from(jobs).limit(1))
+        is None
+    ):
+        return set()
     return set(
         await session.scalars(_hidden_jobs(jobs, _job_visible(principal)).distinct())
     )
@@ -215,18 +220,54 @@ async def _contributing_trial_ids(
 async def _hidden_trial_ids(
     session: AsyncSession,
     trial_ids: set[UUID],
-    principal: Principal | None,
+    principal: Principal,
 ) -> set[UUID]:
     """Return contributing trials unreadable to *principal* in one query."""
     if not trial_ids:
         return set()
     rows = await session.scalars(
         sa.select(Trial.trial_id).where(
-            Trial.trial_id.in_(trial_ids),
+            _matches_trial_ids(trial_ids),
             trial_visible_to(principal).is_not(True),
         )
     )
     return set(rows)
+
+
+def _matches_trial_ids(trial_ids: set[UUID]) -> sa.ColumnElement[bool]:
+    """Bind all trial ids as one parameter even on a large group page."""
+    ids = sa.bindparam("trial_ids", list(trial_ids), type_=sa.ARRAY(sa.Uuid))
+    return Trial.trial_id == sa.any_(ids)
+
+
+async def _inputs_admit_reader(
+    session: AsyncSession,
+    group: RunGroup,
+    trial_readable: sa.ColumnElement[bool],
+    job_readable: sa.ColumnElement[bool],
+    *,
+    trial_ids: set[UUID] | None = None,
+) -> bool:
+    """Whether every contributing trial (or *trial_ids*) and trial-less job satisfies
+    both predicates."""
+    if trial_ids is not None:
+        hidden = sa.exists().where(
+            _matches_trial_ids(trial_ids), trial_readable.is_not(True)
+        )
+    else:
+        contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
+        hidden = (
+            sa.select(1)
+            .select_from(contributing)
+            .join(Trial, Trial.trial_id == contributing.c.trial_id)
+            .where(trial_readable.is_not(True))
+            .exists()
+        )
+    hidden_job = _hidden_jobs(
+        _trialless_jobs(group_ids=[group.group_id]),
+        job_readable,
+    ).exists()
+    return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
 
 
 async def trial_data_visible_to_group_list(
@@ -242,45 +283,49 @@ async def trial_data_visible_to_group_list(
     audience, benchmark_id = (
         (principal, None) if principal is not None else _group_list_audience(group)
     )
-    readable = trial_visible_to(audience, benchmark_id=benchmark_id)
-    if trial_ids is not None:
-        hidden = sa.exists().where(Trial.trial_id.in_(trial_ids), readable.is_not(True))
-    else:
-        contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
-        hidden = (
-            sa.select(1)
-            .select_from(contributing)
-            .join(Trial, Trial.trial_id == contributing.c.trial_id)
-            .where(readable.is_not(True))
-            .exists()
-        )
-    hidden_job = _hidden_jobs(
-        _trialless_jobs(group_ids=[group.group_id]),
+    return await _inputs_admit_reader(
+        session,
+        group,
+        trial_visible_to(audience, benchmark_id=benchmark_id),
         _job_visible(audience, benchmark_id=benchmark_id),
-    ).exists()
-    return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
+        trial_ids=trial_ids,
+    )
+
+
+async def submitter_evidence_readable_for_retry(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+) -> bool:
+    """Controller evidence check for a group's submitter without purge withholding;
+    non-submitters stay on `trial_data_visible_to_group_list`."""
+    if group.submitted_by != principal.user_id:
+        return await trial_data_visible_to_group_list(
+            session, group, principal=principal
+        )
+    return await _inputs_admit_reader(
+        session,
+        group,
+        trial_readable_to(principal),
+        job_visible_to(principal),
+    )
 
 
 def _group_inputs_readable(
-    principal: Principal,
     group: Any,
     trial_readable: sa.ColumnElement[bool],
     job_readable: sa.ColumnElement[bool],
 ) -> sa.ColumnElement[bool]:
-    """The group's submitter, or a reader both predicates admit for every trial and
-    trial-less job behind the group's stored values."""
+    """Whether both predicates admit every trial and trial-less job behind the group."""
     hidden_trials, hidden_jobs = _hidden_group_arms(
         _contributing_trials(group=group).subquery(),
         _trialless_jobs(group=group),
         trial_readable,
         job_readable,
     )
-    return sa.or_(
-        group.submitted_by == principal.user_id,
-        sa.and_(
-            ~hidden_trials.correlate(group).exists(),
-            ~hidden_jobs.correlate(group).exists(),
-        ),
+    return sa.and_(
+        ~hidden_trials.correlate(group).exists(),
+        ~hidden_jobs.correlate(group).exists(),
     )
 
 
@@ -289,7 +334,7 @@ def group_trial_data_readable_to(
 ) -> sa.ColumnElement[bool]:
     """Whether *principal* can open each trial behind this group's stored values."""
     return _group_inputs_readable(
-        principal, group, trial_visible_to(principal), _job_visible(principal)
+        group, trial_visible_to(principal), _job_visible(principal)
     )
 
 
@@ -314,10 +359,10 @@ def group_list_trial_data_query(
         )
         .cte("group_list_candidates")
     )
-    non_owner = sa.select(candidates.c.group_id).where(candidates.c.mine.is_not(True))
+    all_candidates = sa.select(candidates.c.group_id)
     hidden_trials, hidden_jobs = _hidden_group_arms(
-        _contributing_trials(candidate_ids=non_owner).subquery(),
-        _trialless_jobs(candidate_ids=non_owner),
+        _contributing_trials(candidate_ids=all_candidates).subquery(),
+        _trialless_jobs(candidate_ids=all_candidates),
         trial_visible_to(principal),
         _job_visible(principal),
     )
@@ -327,10 +372,7 @@ def group_list_trial_data_query(
             candidates.c.group_id,
             candidates.c.source,
             candidates.c.mine,
-            sa.or_(
-                candidates.c.mine.is_(True),
-                hidden_groups.c.group_id.is_(None),
-            ).label("trial_data_readable"),
+            hidden_groups.c.group_id.is_(None).label("trial_data_readable"),
         )
         .select_from(candidates)
         .outerjoin(hidden_groups, hidden_groups.c.group_id == candidates.c.group_id)
@@ -340,10 +382,13 @@ def group_list_trial_data_query(
 def group_trial_evidence_readable_to(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
-    """`group_trial_data_readable_to` without its purge filter, for a report published
-    over the group: a private input hides it, a later purge does not."""
-    return _group_inputs_readable(
-        principal, group, trial_readable_to(principal), job_visible_to(principal)
+    """Report read check: unlike `group_trial_data_readable_to` for live trial data,
+    a group's submitter keeps reading reports on their group (purges hide none)."""
+    return sa.or_(
+        group.submitted_by == principal.user_id,
+        _group_inputs_readable(
+            group, trial_readable_to(principal), job_visible_to(principal)
+        ),
     )
 
 

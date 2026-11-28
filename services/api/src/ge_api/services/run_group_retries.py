@@ -124,7 +124,7 @@ from ge_api.services.run_group_settlement import (
     _slot_trial,
     awaiting_automatic_retry,
 )
-from ge_api.services.run_group_visibility import trial_data_visible_to_group_list
+from ge_api.services.run_group_visibility import submitter_evidence_readable_for_retry
 from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupNotFound,
@@ -1388,21 +1388,18 @@ async def list_run_group_attempt_execution_history(
     *,
     limit: int,
     cursor: LineageCursor | None,
-) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
-    """Page group ancestry for an authorized owner, operator or benchmark recipient."""
+) -> tuple[tuple[GroupAttemptExecutionRead, ...], int | None, LineageCursor | None]:
+    """Page authorized group ancestry; a missing total means evidence is withheld."""
     group = await session.get(RunGroup, group_id)
     if group is None or not (
         can_read_run_group(group, principal)
         or await may_read_shared_group(session, group, principal)
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if (
-        group.submitted_by != principal.user_id
-        and not await trial_data_visible_to_group_list(
-            session, group, principal=principal
-        )
-    ):
-        return (), 0, None
+    # Lineage answers the submitter (even across purged executions) and stays empty
+    # for other readers or when foreign private evidence is unreadable.
+    if not await submitter_evidence_readable_for_retry(session, group, principal):
+        return (), None, None
 
     total = int(
         await session.scalar(
@@ -1673,7 +1670,7 @@ async def read_run_group_operator_retry_state(
     principal: Principal,
     storage: ObjectStorage,
 ) -> GroupOperatorRetryStateRead:
-    """Count operator actions, filtering new execution by current task authority."""
+    """Read retry state only when the controller can open every contributor."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
     )
@@ -1762,7 +1759,7 @@ async def read_run_group_operator_retry_state(
         )
         .where(JobSubmission.job_id == sa.any_(uuid_array(slots)))
     )
-    return GroupOperatorRetryStateRead(
+    state = GroupOperatorRetryStateRead(
         can_run_again=await _can_run_again(session, group, principal),
         retryable_estimated_usd=sum(
             (_slot_spend_or_zero(source) * slots[source.job_id] for source in sources),
@@ -1783,6 +1780,10 @@ async def read_run_group_operator_retry_state(
             session, group, principal, void_pairs
         ),
     )
+    # Check after computing the state so a newly committed private regrade withholds it.
+    if not await submitter_evidence_readable_for_retry(session, group, principal):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    return state
 
 
 async def replacement_estimates(

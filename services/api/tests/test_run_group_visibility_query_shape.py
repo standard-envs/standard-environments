@@ -549,7 +549,9 @@ async def test_visibility_query_shape_parity_matches_literal_expected_ids(
             _G_DS_GONE,
             _G_DS_OWNER_ONLY,
         },
-        "run_group_withheld": set(),
+        # _G_DS_GONE holds an owner_only gone-account job (submitted_by=None);
+        # with the submitter bypass removed, USER's list row is withheld too.
+        "run_group_withheld": {_G_DS_GONE},
     }
 
     org_member_grants = await grants(

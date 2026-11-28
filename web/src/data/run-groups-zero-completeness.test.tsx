@@ -30,7 +30,22 @@ function queryName(query: unknown): string {
   return q?.query?.queryName ?? q?.queryName ?? "";
 }
 
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "viewer" } }) }));
+vi.mock("@/lib/identity", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/identity")>();
+  const identity = {
+    userId: "viewer",
+    role: "contributor" as const,
+    displayName: "Viewer",
+    canReview: false,
+  };
+  return {
+    ...actual,
+    useIdentity: () => ({
+      identity,
+      capabilities: actual.capabilitiesFor(identity),
+    }),
+  };
+});
 vi.mock("@rocicorp/zero", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rocicorp/zero")>()),
   Zero: class {

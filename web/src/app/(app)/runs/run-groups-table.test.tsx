@@ -102,10 +102,10 @@ it("uses the missing-value marker when trial results are withheld", async () => 
   expect(screen.queryByText("1 no answer")).toBeNull();
 });
 
-/** Expanding a withheld list row asks for no execution lineage and draws none. */
+/** Expanding a withheld non-controller list row asks for no execution lineage and draws none. */
 it("does not fetch or render lineage for a withheld list row", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
-    pageResponse(groupWire({ trial_data_visible: false })),
+    pageResponse(groupWire({ submitted_by: "someone-else", trial_data_visible: false })),
   );
   vi.stubGlobal("fetch", fetchMock);
   renderTable();
@@ -196,10 +196,10 @@ it("does not link a withheld group's children to their tasks or runs", async () 
   expect(document.querySelector('a[href^="/tasks/138920ac"]')).toBeNull();
 });
 
-/** A fresh visible REST read overrides a Zero row still marked withheld, so lineage loads. */
+/** A fresh visible REST read overrides a Zero row still marked withheld for a controller, so lineage loads. */
 it("uses the fresh group visibility marker when Zero's list row is stale", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ trial_data_visible: false }),
+    ...groupWire({ submitted_by: "dev-contributor", trial_data_visible: false }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -215,8 +215,12 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(new Response(JSON.stringify(groupWire({
+        submitted_by: "dev-contributor",
         trial_data_visible: true,
       })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageResponse(groupWire({ submitted_by: "dev-contributor", trial_data_visible: false })));
     }
     if (url.includes("/lineage?")) {
       return Promise.resolve(new Response(JSON.stringify({
@@ -236,10 +240,10 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(true);
 });
 
-/** Lineage shown after a visible read goes away when a later detail read fails. */
+/** Lineage shown after a visible read goes away for a non-controller when a later detail read fails. */
 it("stops showing lineage once the fresh group read fails, whatever it said before", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ trial_data_visible: false }),
+    ...groupWire({ submitted_by: "someone-else", trial_data_visible: false }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -253,7 +257,10 @@ it("stops showing lineage once the fresh group read fails, whatever it said befo
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(detailFails
         ? new Response(JSON.stringify({ detail: "unavailable" }), { status: 503, headers: { "content-type": "application/json" } })
-        : new Response(JSON.stringify(groupWire({ trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
+        : new Response(JSON.stringify(groupWire({ submitted_by: "someone-else", trial_data_visible: true })), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.includes("/run-groups?")) {
+      return Promise.resolve(pageResponse(groupWire({ submitted_by: "someone-else", trial_data_visible: false })));
     }
     if (url.includes("/lineage?")) {
       return Promise.resolve(new Response(JSON.stringify({
@@ -275,10 +282,10 @@ it("stops showing lineage once the fresh group read fails, whatever it said befo
   expect(screen.getByLabelText("Run group details withheld")).toBeInTheDocument();
 });
 
-/** A fresh REST read that withholds the group overrides a Zero row marked visible. */
+/** A fresh REST read that withholds the group overrides a Zero row marked visible for a non-controller. */
 it("does not render or fetch lineage when the fresh group read is withheld", async () => {
   const summary: Record<string, unknown> = {
-    ...groupWire({ trial_data_visible: true }),
+    ...groupWire({ submitted_by: "someone-else", trial_data_visible: true }),
   };
   delete summary.children;
   delete summary.harbor_aggregates;
@@ -294,6 +301,7 @@ it("does not render or fetch lineage when the fresh group read is withheld", asy
     const url = String(input);
     if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(new Response(JSON.stringify(groupWire({
+        submitted_by: "someone-else",
         trial_data_visible: false,
         children: [{
           task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",

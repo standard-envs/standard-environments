@@ -1080,9 +1080,10 @@ async def list_run_group_lineage(
         ]
         return RunGroupLineagePage(
             items=items,
-            total=total,
+            total=0 if total is None else total,
             limit=limit,
             next_cursor=_encode_lineage_cursor(next_cursor),
+            trial_data_visible=total is not None,
         )
     except RunGroupNotFound as exc:
         raise HTTPException(
