@@ -268,6 +268,8 @@ async def start_run(
     requested_by: str,
     force_add: bool = False,
 ) -> DatasetPipelineRun:
+    """Insert a queued run for an admitted definition and start its workflow; a failed
+    start marks the run failed under `run_write_rule` and raises."""
     definition = await session.get(DatasetPipelineDefinition, definition_id)
     if definition is None or not definition.active:
         raise PipelineNotFound(definition_id)
@@ -361,6 +363,8 @@ async def request_cancel(
     *,
     run_id: UUID,
 ) -> DatasetPipelineRun:
+    """Record the cancel intent under `run_write_rule`, then ask Temporal to cancel; a
+    run that finished first, even between the read and the write, is refused."""
     run = await session.get(DatasetPipelineRun, run_id)
     if run is None:
         raise PipelineRunNotFound(run_id)

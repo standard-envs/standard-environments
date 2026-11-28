@@ -197,9 +197,6 @@ class DatasetPipelineRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
-__all__ = ["DatasetPipelineDefinition", "DatasetPipelineRun"]
-
-
 def run_write_rule(values: Mapping[str, object]) -> sa.ColumnElement[bool] | None:
     """A run's state machine: its stage moves forward or stays, the first terminal write
     wins, and only facts land on a finished run (None: facts alone, always written)."""
@@ -211,3 +208,11 @@ def run_write_rule(values: Mapping[str, object]) -> sa.ColumnElement[bool] | Non
         reached = DATASET_PIPELINE_STAGES[: stage + 1]
         rule = sa.and_(rule, DatasetPipelineRun.stage.in_(reached))
     return rule
+
+
+__all__ = [
+    "DATASET_PIPELINE_STAGES",
+    "DatasetPipelineDefinition",
+    "DatasetPipelineRun",
+    "run_write_rule",
+]
