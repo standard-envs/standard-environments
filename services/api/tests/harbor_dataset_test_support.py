@@ -22,7 +22,7 @@ import shutil
 import tempfile
 import tomllib
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -566,6 +566,10 @@ class RecordingStorage:
     async def exists(self, digest: str) -> bool:
         return await self._inner.exists(digest)
 
+    async def all_exist(self, digests: Sequence[str]) -> bool:
+        """Ask the inner store for all required digests."""
+        return await self._inner.all_exist(digests)
+
     def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
         return self._inner.iter_digests(prefix)
 
@@ -634,7 +638,7 @@ class ForgetfulStorage(RecordingStorage):
 
     Stands in for the case the presence check exists for: a manifest naming an
     object no snapshot covered, so nothing ever put it in CAS. Faked by lying
-    about `exists` rather than by mutating the fixture manifest, because a
+    about `all_exist` rather than by mutating the fixture manifest, because a
     manifest with an uncovered object is refused by M1 long before the
     publisher sees it -- and the publisher's own fail-closed step is what is
     under test.
@@ -644,10 +648,9 @@ class ForgetfulStorage(RecordingStorage):
         super().__init__(valid_storage())
         self._absent_digest = absent_digest
 
-    async def exists(self, digest: str) -> bool:
-        if digest == self._absent_digest:
-            return False
-        return await super().exists(digest)
+    async def all_exist(self, digests: Sequence[str]) -> bool:
+        """Treat one required digest as missing even though upload wrote it."""
+        return self._absent_digest not in digests and await super().all_exist(digests)
 
 
 class FailingStorage(RecordingStorage):

@@ -53,9 +53,9 @@ def test_a_long_pass_logs_by_time_and_not_once_per_file(
     end_pass()
 
     head = "publish_progress dataset=acme/set@1.0.0 stage=object_upload"
-    assert lines()[0] == f"{head} state=started files=0/600 elapsed_s=0"
-    assert lines()[1] == f"{head} state=running files=60/600 elapsed_s=30"
-    assert lines()[-1] == f"{head} state=done files=600/600 elapsed_s=300"
+    assert lines()[0] == f"{head} state=started files=0/600 elapsed_s=0.000"
+    assert lines()[1] == f"{head} state=running files=60/600 elapsed_s=30.000"
+    assert lines()[-1] == f"{head} state=done files=600/600 elapsed_s=300.000"
     assert len(lines()) == 12
 
 
@@ -71,8 +71,8 @@ def test_an_ended_pass_says_how_it_ended_and_counts_nothing_afterwards(
     end_pass("stopped")
 
     assert [line.removeprefix("publish_progress dataset=d@1 ") for line in lines()] == [
-        "stage=import_snapshot state=started files=0/9 elapsed_s=0",
-        "stage=import_snapshot state=stopped files=1/9 elapsed_s=0",
+        "stage=import_snapshot state=started files=0/9 elapsed_s=0.000",
+        "stage=import_snapshot state=stopped files=1/9 elapsed_s=0.000",
     ]
 
 
@@ -89,10 +89,10 @@ def test_starting_a_pass_ends_the_one_before_it(
     end_pass()
 
     assert [line.removeprefix("publish_progress dataset=d@1 ") for line in lines()] == [
-        "stage=dataset_curate state=started files=0 tasks=0/2 elapsed_s=0",
-        "stage=dataset_curate state=done files=2 tasks=1/2 elapsed_s=0",
-        "stage=object_upload state=started files=0/1 elapsed_s=0",
-        "stage=object_upload state=done files=1/1 elapsed_s=0",
+        "stage=dataset_curate state=started files=0 tasks=0/2 elapsed_s=0.000",
+        "stage=dataset_curate state=done files=2 tasks=1/2 elapsed_s=0.000",
+        "stage=object_upload state=started files=0/1 elapsed_s=0.000",
+        "stage=object_upload state=done files=1/1 elapsed_s=0.000",
     ]
 
 
@@ -136,8 +136,8 @@ def test_work_still_running_when_its_pass_ends_logs_nothing_more(
     straggler.run(file_done)
 
     assert [line.split(" state=")[1] for line in lines()] == [
-        "started files=0/3 elapsed_s=0",
-        "stopped files=1/3 elapsed_s=0",
+        "started files=0/3 elapsed_s=0.000",
+        "stopped files=1/3 elapsed_s=0.000",
     ]
 
 
@@ -189,6 +189,9 @@ def test_two_counts_crossing_the_quiet_stretch_together_log_one_line(
         "started",
         "running",
     ]
+    assert not first.is_alive() and not second.is_alive()
+    end_pass()
+    assert " state=done files=2/2 " in lines()[-1]
 
 
 class _Sink(logging.Handler):
@@ -293,3 +296,23 @@ async def test_a_layered_upload_counts_each_file_and_no_directory(
     end_pass()
 
     assert "state=done files=3/3" in lines()[-1]
+
+
+def test_run_records_only_its_completed_pass_durations(
+    lines: Callable[[], list[str]], clock: list[float]
+) -> None:
+    """The fractional duration in the log also belongs to the run's timing result."""
+    with publish_progress.record_run("run-123") as elapsed:
+        start_pass("object_upload", "d@1")
+        clock[0] += 2.375
+        end_pass()
+        start_pass("declared_objects_check", "d@1")
+        clock[0] += 0.25
+        end_pass("stopped")
+
+    assert elapsed == {"object_upload": 2.375}
+    assert "run=run-123" in lines()[1]
+    assert lines()[1].endswith("elapsed_s=2.375")
+    start_pass("object_upload", "d@1")
+    end_pass()
+    assert "run=" not in lines()[-1]

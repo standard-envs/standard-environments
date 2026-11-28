@@ -15,9 +15,10 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import suppress
 from datetime import timedelta
+from itertools import batched
 from pathlib import Path
 from typing import IO, Any, BinaryIO, Literal, TypeVar, cast
 
@@ -35,6 +36,7 @@ from google.api_core.exceptions import (
     RequestRangeNotSatisfiable,
     ServiceUnavailable,
     TooManyRequests,
+    from_http_response,
 )
 from google.auth.credentials import Credentials
 from google.auth.exceptions import RefreshError, TransportError
@@ -77,6 +79,8 @@ _logger = logging.getLogger(__name__)
 _StagingDelete = Literal["deleted", "gone", "refused"]
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
+#: Cloud Storage JSON batch limit: https://docs.cloud.google.com/storage/docs/batch
+_GCS_BATCH_SIZE = 100
 #: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying
 #: (a token refresh's included); a replayed upload settles by metadata (generation 0).
 TRANSIENT_ERRORS = (
@@ -1114,6 +1118,44 @@ class GcsStorage:
             return bool(await self._call(blob.exists, timeout=_TIMEOUT, retry=None))
         except NotFound:
             return False
+
+    def _all_exist_batch(self, digests: tuple[str, ...]) -> bool:
+        """Check exact-key metadata for one batch of digests."""
+        keys = tuple(map(_key_for, digests))
+        batch = self._client.batch()
+        for key in keys:
+            batch.api_request(
+                method="GET",
+                path=self._bucket.blob(key).path,
+                query_params={"fields": "name"},
+                timeout=_TIMEOUT,
+            )
+        try:
+            responses = batch.finish(raise_exception=False)
+        except ValueError as exc:
+            raise OSError("incomplete or invalid GCS presence batch response") from exc
+        if len(responses) != len(keys):
+            raise OSError("incomplete GCS presence batch response")
+        if any(response.status_code == 404 for response in responses):
+            return False
+        for key, response in zip(keys, responses, strict=True):
+            if response.status_code != 200:
+                raise from_http_response(response)
+            try:
+                metadata = response.json()
+            except ValueError as exc:
+                raise OSError("invalid GCS presence batch metadata") from exc
+            if not isinstance(metadata, dict) or metadata.get("name") != key:
+                raise OSError("unexpected key in GCS presence batch response")
+        return True
+
+    async def all_exist(self, digests: Sequence[str]) -> bool:
+        """Confirm the set with GCS metadata batches and no object downloads."""
+        for group in batched(digests, _GCS_BATCH_SIZE):
+            if not await self._call(self._all_exist_batch, group):
+                return False
+            file_done(len(group))
+        return True
 
     async def stat(self, digest: str) -> int:
         blob = self._bucket.blob(_key_for(digest))

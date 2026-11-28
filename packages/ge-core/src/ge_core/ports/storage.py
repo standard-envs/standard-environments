@@ -8,7 +8,7 @@ digests are comparable across the two systems without translation.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -212,6 +212,10 @@ class ObjectStorage(Protocol):
         ...
 
     async def exists(self, digest: str) -> bool: ...
+
+    async def all_exist(self, digests: Sequence[str]) -> bool:
+        """Confirm all digests. Return false for absence and raise on uncertainty."""
+        ...
 
     async def stat(self, digest: str) -> int:
         """The stored object's byte size. Raises `FileNotFoundError` if absent."""

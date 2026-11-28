@@ -65,6 +65,11 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    removed. A run that fails or stops before the swap leaves the previous good pair in place;
    one that stops after it leaves tonight's pair. One run at a time holds the folder
    (`.ge-backup.lock`); a second refuses.
+
+   When the migration installs `pg_stat_statements`, its `query_stats` schema holds only that extension.
+   The dump carries it as `CREATE SCHEMA` and `CREATE EXTENSION`; the dump user needs no
+   privileges on that schema.
+   <!-- Review finding (pre-existing objects) shown invalid: Cloud SQL has no query_stats schema. -->
 2. **Run data:** CAS objects under `gs://<project>-cas/sha256/` are named by their SHA-256
    (`staging/` holds in-flight uploads and is not copied). A first
    `gcloud storage rsync --recursive --no-clobber` into `~/Backups/ge-cas/sha256` copies objects
@@ -211,6 +216,11 @@ mise run db-dumps:restore ~/Backups/ge-db/current/ge.dump ge_test_restore
 It prints the restored database's Alembic head, which must equal `alembic_head` in
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done
 with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
+
+For a non-superuser restore, `restore.sh` pins the dump archive via an open file descriptor (without
+copying it) before listing it and leaves out extension entries and their comments when the local
+server marks their default version as requiring superuser and untrusted. Trusted or non-superuser
+extensions such as `pg_trgm` remain in the restore, including the indexes that use them.
 
 A dump holds no publications and none of Zero's state, so restoring one into production takes
 three more steps:

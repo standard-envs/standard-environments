@@ -1893,7 +1893,7 @@ def test_curation_logs_its_pass_up_to_every_source_file_and_task(
     files = sum(path.is_file() for task in task_dirs for path in task.rglob("*"))
     name = f"dataset={definition.catalog_dataset_id} stage=dataset_curate"
     total = len(task_dirs)
-    assert [message.removesuffix(" elapsed_s=0") for message in caplog.messages] == [
+    assert [message.rsplit(" elapsed_s=", 1)[0] for message in caplog.messages] == [
         f"publish_progress {name} state=started files=0 tasks=0/{total}",
         f"publish_progress {name} state=done files={files} tasks={total}/{total}",
     ]
@@ -3421,3 +3421,76 @@ async def test_an_envelope_root_without_a_manifest_is_refused_before_curating(
     assert caught.value.type == "incomplete_envelope_requires_operator"
     assert caught.value.non_retryable
     assert calls == []
+
+
+async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the initial upload contributes to the projection's upload time."""
+    from unittest.mock import AsyncMock
+
+    from ge_core import publish_progress
+
+    dataset_id = uuid4()
+    context = SimpleNamespace(
+        envelope_root=tmp_path,
+        definition=SimpleNamespace(task_count=1),
+        run=SimpleNamespace(
+            manifest_digest=_digest(b"manifest"),
+            requested_by="admin",
+            publication_dataset_id=dataset_id,
+        ),
+    )
+    activities = DatasetActivities()
+    clock = [200.0]
+    monkeypatch.setattr(publish_progress, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(activities, "_context", AsyncMock(return_value=context))
+    monkeypatch.setattr(activities, "_load_admission_report", AsyncMock())
+    monkeypatch.setattr(activities, "_require_retained_report", AsyncMock())
+    update = AsyncMock()
+    monkeypatch.setattr(activities, "_update", update)
+
+    @asynccontextmanager
+    async def session_scope(_settings: object):
+        """Return the requesting admin without a database connection."""
+        user = SimpleNamespace(user_id="admin", role=Role.ADMIN, display_name="Admin")
+        yield SimpleNamespace(get=AsyncMock(return_value=user))
+
+    reports = iter(("accepted", "duplicate", "duplicate"))
+
+    async def import_dataset(_location: object, digest: str):
+        """Model one upload followed by two exact duplicates."""
+        status = next(reports)
+        if status == "accepted":
+            publish_progress.start_pass("object_upload", "test@1")
+            clock[0] += 2.375
+            publish_progress.end_pass()
+        return SimpleNamespace(status=status, manifest_digest=digest)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", session_scope
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.build_object_storage", lambda _: object()
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.HarborDatasetImporter",
+        lambda **_: SimpleNamespace(import_harbor_dataset=import_dataset),
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.read_import_attempts",
+        AsyncMock(return_value=[SimpleNamespace(dataset_id=dataset_id)]),
+    )
+    request = _workflow_input(run_id="run-id", definition_id="def-id")
+
+    await activities.publish(request)
+    await activities.publish(request)
+    await activities.replay(request)
+
+    assert [call.kwargs for call in update.await_args_list] == [
+        {"stage": "publish"},
+        {"publication_dataset_id": dataset_id, "upload_seconds": 2.375},
+        {"stage": "publish"},
+        {"publication_dataset_id": dataset_id},
+        {"stage": "replay", "replay_verified": True},
+    ]
