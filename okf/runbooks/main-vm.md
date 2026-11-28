@@ -925,6 +925,25 @@ own ADC opens connections in-process using IAM authentication. With the instance
 configured, the connector ignores the URL's host and socket path; without it, a
 Unix-socket URL requires that socket on this host.
 
+A dataset run's stage only moves forward, and the first write that finishes it (cleanup's
+success, or the failure or cancel finaliser) is final. A start that reported an error does
+not finish the run, because Temporal may have accepted it. Do not `temporal workflow reset`
+a `DatasetPublishWorkflow`.
+- On an open run, a replayed stage earlier than the stored one fails with
+  `pipeline_run_stage_passed`, and the run is marked failed.
+- On a finished run, a replayed stage fails with `pipeline_run_finished` and the workflow
+  fails. A replay of only the finishing write (cleanup, or a cancel or failure finaliser) is
+  a no-op, so the workflow can report success. Either way the run keeps its result.
+Start a new run instead.
+
+Two live attempts of `dataset_classify` on one run can both pay Jev for the batch in flight.
+That needs attempt 1 to time out on heartbeat while its process lives. Attempt 2 then starts
+in the same worker once it reaches Temporal, and attempt 1's next heartbeat (at most 60 s on)
+cancels it. The duplicate spend is at most about 60 s of 8-wide calls, at about $0.0004 a
+task (pararecover: $4.26 for 10,626 tasks, 2026-11-13), so cents per incident; it is
+accepted. If it shows up in production, the fix is an in-process single-flight on the
+provider call.
+
 ## Host state: none (2026-10-05)
 
 No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`,

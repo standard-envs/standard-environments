@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
     User,
 )
+from ge_api.db.tables.dataset_pipelines import run_write_rule
 from ge_api.services.dataset_admission import (
     AdmissionReport,
     AdmissionReportCorrupt,
@@ -56,6 +57,7 @@ from ge_api.services.harbor_dataset_curate import (
     curate_dataset,
 )
 from ge_api.services.harbor_dataset_import import (
+    MANIFEST_NAME,
     HarborDatasetImporter,
     ImportLimits,
     ImportReport,
@@ -121,7 +123,6 @@ from .taxonomy_classification import (
 #: Curated manifests run about 2 KiB per task; the default 32 MiB bound would
 #: refuse a dataset past ~16k tasks at publish, after classification was paid.
 _CURATED_MANIFEST_BYTES_PER_TASK = 32 * 1024
-_MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,7 +395,7 @@ def _envelope_state(final_root: Path) -> Literal["landed", "partial", "absent"]:
     """Read the root before its manifest, so a rename landing between the two reads
     shows as landed and never as a partial root."""
     present = final_root.exists()
-    if (final_root / _MANIFEST_NAME).is_file():
+    if (final_root / MANIFEST_NAME).is_file():
         return "landed"
     return "partial" if present else "absent"
 
@@ -625,8 +626,8 @@ class DatasetActivities:
         preserve_cancel_requested: bool = False,
         **values: object,
     ) -> None:
-        """Write the run's projection; a stage or status write that does not finish the
-        run leaves a finished run as it is and fails with `pipeline_run_finished`."""
+        """Write the run's projection under `run_write_rule`; a refused terminal write
+        is a no-op, and any other refused write fails non-retryably with its reason."""
         if preserve_cancel_requested and "status" in values:
             desired_status = values["status"]
             values["status"] = sa.case(
@@ -638,20 +639,27 @@ class DatasetActivities:
             )
         this_run = DatasetPipelineRun.run_id == UUID(run_id)
         statement = sa.update(DatasetPipelineRun).where(this_run)
-        moves_run = not values.keys().isdisjoint({"stage", "status"})
-        guarded = moves_run and "finished_at" not in values
-        if guarded:
-            # A finished run keeps its stage and status: a late attempt cannot move them
-            # back. Facts alone, such as the publication link, land as they always did.
-            statement = statement.where(DatasetPipelineRun.finished_at.is_(None))
+        rule = run_write_rule(values)
+        if rule is not None:
+            statement = statement.where(rule)
         async with session_scope(self._settings) as session:
             result = await session.execute(statement.values(**values))
             if getattr(result, "rowcount", None) != 1:
-                code = "pipeline_run_missing"
-                if guarded and await session.scalar(
-                    sa.select(DatasetPipelineRun.run_id).where(this_run)
-                ):
-                    code = "pipeline_run_finished"
+                finished = None
+                if rule is not None:
+                    finished = await session.scalar(
+                        sa.select(DatasetPipelineRun.finished_at.is_not(None)).where(
+                            this_run
+                        )
+                    )
+                if finished and "finished_at" in values:
+                    # The run's first terminal write already landed, maybe this one's.
+                    return
+                code = {
+                    None: "pipeline_run_missing",
+                    True: "pipeline_run_finished",
+                    False: "pipeline_run_stage_passed",
+                }[finished]
                 raise ApplicationError(code, type=code, non_retryable=True)
 
     async def _full_admission_report(self, context: _Context) -> AdmissionReport:
@@ -820,7 +828,7 @@ class DatasetActivities:
     ) -> CurationResult:
         """Accept an envelope already in place once its manifest matches the digest a
         fresh curation of the pinned source yields."""
-        manifest_path = context.envelope_root / _MANIFEST_NAME
+        manifest_path = context.envelope_root / MANIFEST_NAME
         await self._require_retained_report(context, admission_report)
         try:
             expected_digest = await asyncio.to_thread(
@@ -916,7 +924,7 @@ class DatasetActivities:
     @_pulsed
     async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
         context = await self._context(request)
-        manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
+        manifest_path = context.envelope_root / MANIFEST_NAME
         try:
             manifest = json.loads(await asyncio.to_thread(manifest_path.read_bytes))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1117,9 +1125,7 @@ class DatasetActivities:
                     context.envelope_root / REPORT_NAME,
                     task_total=context.definition.task_count,
                 )
-                manifest_path = (
-                    context.envelope_root / "harbor-dataset-manifest.v1.json"
-                )
+                manifest_path = context.envelope_root / MANIFEST_NAME
                 manifest = json.loads(await asyncio.to_thread(manifest_path.read_bytes))
                 if not isinstance(manifest, dict):
                     raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")

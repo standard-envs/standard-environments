@@ -1,0 +1,28 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T07:21:35.280947Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for stage, _update, dataset_pipeline_runs, pipeline_run_ and cancel; its dataset passage (heartbeat timeout, shutdown grace) defers run projection to dataset-loading-pipeline.md and names no run write rule."
+  details: "Named by the impact check; not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T07:45:05.782771Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-write sentences, the Terminal handling paragraph and the stage vocabulary against run_write_rule and DATASET_PIPELINE_STAGES (ge_api/db/tables/dataset_pipelines.py), dataset_activities.py _update, and ge_api/services/dataset_pipelines.py _write_run, start_run and request_cancel; the five API race tests pass here."
+  details: "Stage vocabulary gains classify; mark_failed and mark_cancelled land only on an unfinished run; a failed dispatch stays unfinished."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T08:14:14.705330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two dataset-run paragraphs at the end of 'Beast's dataset worker' against run_write_rule (ge_api/db/tables/dataset_pipelines.py), dataset_activities.py _update, start_run's dispatch-failure write (no finished_at) in ge_api/services/dataset_pipelines.py, and taxonomy_classification.py (_CLASSIFICATION_CONCURRENCY 8); the cost figure is the pararecover publish measurement."
+  details: "Finishing writes are final; a failed start does not finish the run; replays on a finished run fail or no-op; duplicate classify spend is bounded and accepted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/t44-stage-order"
+  at: "2026-11-28T08:59:39.454962Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Added the Admin settings guide's Dataset imports sentence beside the other guide sections it lists, and read it against docs_seed/settings-admin.json's settings-admin-dataset-imports-p block; test_docs_seed_content.py passes on the edited guide. The note's other guide sections were read but not re-verified against their code."
+  details: "Records what the Dataset imports paragraph says about run finality and failed starts."

@@ -17,6 +17,7 @@ const runStageSchema = z.enum([
   "prepare",
   "convert",
   "curate",
+  "classify",
   "publish",
   "verify",
   "replay",

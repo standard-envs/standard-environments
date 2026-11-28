@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -10,6 +11,20 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check
+
+#: A run's stages in the order its workflow runs them; a stage write never moves back.
+DATASET_PIPELINE_STAGES = (
+    "queued",
+    "prepare",
+    "convert",
+    "curate",
+    "classify",
+    "publish",
+    "verify",
+    "replay",
+    "cleanup",
+    "complete",
+)
 
 
 class DatasetPipelineDefinition(Base):
@@ -99,9 +114,7 @@ class DatasetPipelineRun(Base):
             name="status_closed",
         ),
         sa.CheckConstraint(
-            "stage IN ('queued','prepare','convert','curate','classify','publish',"
-            "'verify',"
-            "'replay','cleanup','complete')",
+            f"stage IN ({','.join(repr(stage) for stage in DATASET_PIPELINE_STAGES)})",
             name="stage_closed",
         ),
         digest_check("conversion_identity"),
@@ -184,4 +197,22 @@ class DatasetPipelineRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
-__all__ = ["DatasetPipelineDefinition", "DatasetPipelineRun"]
+def run_write_rule(values: Mapping[str, object]) -> sa.ColumnElement[bool] | None:
+    """A run's state machine: its stage moves forward or stays, the first terminal write
+    wins, and only facts land on a finished run (None: facts alone, always written)."""
+    if values.keys().isdisjoint({"stage", "status", "finished_at"}):
+        return None
+    rule: sa.ColumnElement[bool] = DatasetPipelineRun.finished_at.is_(None)
+    if "stage" in values:
+        stage = DATASET_PIPELINE_STAGES.index(str(values["stage"]))
+        reached = DATASET_PIPELINE_STAGES[: stage + 1]
+        rule = sa.and_(rule, DatasetPipelineRun.stage.in_(reached))
+    return rule
+
+
+__all__ = [
+    "DATASET_PIPELINE_STAGES",
+    "DatasetPipelineDefinition",
+    "DatasetPipelineRun",
+    "run_write_rule",
+]
