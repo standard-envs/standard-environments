@@ -725,10 +725,8 @@ async def test_the_list_costs_a_quiet_campaign_group_its_selection_only(
 async def test_purging_failed_campaign_job_withholds_stored_list_keeps_retry(
     client, session, users, fake_catalogs, tmp_path, monkeypatch
 ) -> None:
-    """Purging a failed Community campaign job via owned deletion sets `purged_at`,
-    flipping the stored row to `trial_data_visible=False` and dropping
-    `newer_version_task_ids` for the owner while `GET /run-groups/{id}/retry-state`
-    still returns it."""
+    """Purging a failed campaign job drops the stored `newer_version_task_ids` field
+    for the owner while `GET /run-groups/{id}/retry-state` keeps returning it."""
     started, group_id, *_rest, pushed = await _failed_with_a_fix(
         client, session, fake_catalogs, tmp_path
     )

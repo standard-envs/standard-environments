@@ -196,10 +196,8 @@ export function useRunGroupRetryState(
   return useQuery({ ...query, enabled });
 }
 
-/** The newer task versions each of a custom benchmark's *groupIds* stores in its synced row;
- *  empty while the replica has not delivered them, and read only while `enabled`. When an
- *  owner's delivered row is withheld (`trial_data_visible: false`), reads retry state for
- *  that group only and re-reads on its `run_group_retry` live subject with no timer. */
+/** Newer task versions for *groupIds*, read from synced rows or owner retry state when
+ *  withheld (`trial_data_visible: false`) and woken by `run_group_retry` live events. */
 export function useStoredNewerVersions(
   devUserId: string,
   customBenchmarkId: string | null,
