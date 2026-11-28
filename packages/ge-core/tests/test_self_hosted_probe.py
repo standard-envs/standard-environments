@@ -875,6 +875,51 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
     assert other.reasoning_style is None and other.reasoning_always_on is None
 
 
+async def test_a_model_past_the_copied_budget_keeps_its_listing() -> None:
+    """What a job route copies of a model stays within 32,768 UTF-8 bytes; a model over
+    it is still listed, with those facts unknown, and the others are untouched."""
+    studio_status = json.loads(json.dumps(UNSLOTH_STUDIO_STATUS_LOADED))
+
+    async def listed(pad: str) -> dict[str, Any]:
+        studio_status["requested_llama_extra_args"] = ["--x", pad]
+        server = FakeServer(
+            {
+                ("GET", "/v1/status"): (200, studio_status),
+                ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+                ("POST", "/v1/messages"): (400, {}),
+            }
+        )
+        result = await probe_endpoint(TARGET, server)
+        assert result.ok
+        return {model.model_id: model for model in result.models}
+
+    active = "unsloth/Qwen3.8-Flash-Next-GGUF"
+    empty = (await listed(""))[active]
+    size = self_hosted_probe.copied_settings_bytes(
+        empty.load_settings,
+        empty.reasoning_style,
+        empty.efforts,
+        empty.default_effort,
+        empty.quantization,
+    )
+    room = self_hosted_probe.MAX_COPIED_SETTINGS_BYTES - size
+
+    kept = await listed("a" * room)
+    assert kept[active].load_settings["llama_extra_args"] == ("--x", "a" * room)
+    assert kept[active].quantization == empty.quantization
+
+    over = await listed("a" * (room + 1))
+    assert set(over) == set(kept)
+    assert over[active].loaded is True
+    assert over[active].load_settings is None
+    assert over[active].quantization is None
+    assert over[active].reasoning_style is None and over[active].efforts is None
+    assert (
+        over["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
+        == kept["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
+    )
+
+
 async def test_unsloth_studio_status_reports_the_active_models_load_settings() -> None:
     """The probe gives the active model its reported settings and other models none."""
     # Recorded 2026-10-04 from a load that sent llama_extra_args ["--top-k", "1"].

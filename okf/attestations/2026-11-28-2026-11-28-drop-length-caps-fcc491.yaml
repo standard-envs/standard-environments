@@ -75,3 +75,17 @@
   status: pass
   method: "Searched each body for 64 KiB, sign-in size, 100 characters, 200 characters, 32,768, load setting, llama_extra_args, default effort, catalog_reasoning, quantization and 2,600 against user_cli_models.py, gateway_routes.py, jobs.py, schemas.py (StudioLoadRequest) and cli_listing.py after the length checks were removed; no note states a removed bound (the matches are history lines or unrelated). Not read: the rest of each note."
   details: "Length caps (2026-11-28): no text changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:58:00.236339Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against load_settings.py (MAX_COPIED_SETTINGS_BYTES, copied_settings_bytes, reported_load_settings) and self_hosted_probe.py (_within_copy_budget, the probe_endpoint return). Not read: the rest of either note."
+  details: "Settings a model copies onto every job route are kept to 32,768 UTF-8 bytes; a model over it is listed with those facts unknown."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/drop-length-caps"
+  at: "2026-11-28T23:58:00.236339Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against load_settings.py (MAX_COPIED_SETTINGS_BYTES, copied_settings_bytes, reported_load_settings) and self_hosted_probe.py (_within_copy_budget, the probe_endpoint return). Not read: the rest of either note."
+  details: "Settings a model copies onto every job route are kept to 32,768 UTF-8 bytes; a model over it is listed with those facts unknown."

@@ -12,8 +12,10 @@ import pytest
 from ge_core.models import load_settings
 from ge_core.models.load_settings import (
     LOAD_SETTINGS,
+    MAX_COPIED_SETTINGS_BYTES,
     LoadSetting,
     configuration_settings,
+    copied_settings_bytes,
     describe_load_setting,
     load_request_fields,
     published_load_settings,
@@ -127,16 +129,52 @@ def test_a_load_that_set_nothing_reports_only_the_two_modes() -> None:
     }
 
 
-def test_a_report_past_the_old_length_bounds_is_kept_whole() -> None:
-    """No undated cap (Code rule 12): 33,000 argument characters and 101-character
-    text values, one past each old bound, parse as reported."""
+def _padded_report(pad: str) -> dict[str, Any]:
+    """A recorded status whose argument list ends in *pad*."""
     body = _status("v1_status_loaded_extra_args.json")
-    body["requested_llama_extra_args"] = ["--x", "a" * 33_000]
+    body["requested_llama_extra_args"] = ["--x", pad]
+    return body
+
+
+def test_a_report_past_the_old_text_bound_is_kept_whole() -> None:
+    """No undated cap (Code rule 12): a 101-character text value parses as reported."""
+    body = _status("v1_status_loaded_extra_args.json")
     body["cache_type_kv"] = "k" * 101
     settings = reported_load_settings(body)
     assert settings is not None
-    assert settings["llama_extra_args"] == ("--x", "a" * 33_000)
     assert settings["cache_type_kv"] == "k" * 101
+
+
+@pytest.mark.parametrize("character", ["a", "é"])
+def test_a_report_is_kept_to_the_copied_byte_budget_and_unusable_past_it(
+    character: str,
+) -> None:
+    """The settings copied onto every job route total at most 32,768 UTF-8 bytes."""
+    base = reported_load_settings(_padded_report(""))
+    assert base is not None
+    room = (MAX_COPIED_SETTINGS_BYTES - copied_settings_bytes(base)) // len(
+        character.encode()
+    )
+
+    at_budget = reported_load_settings(_padded_report(character * room))
+    past_budget = reported_load_settings(_padded_report(character * (room + 1)))
+
+    assert at_budget is not None
+    assert at_budget["llama_extra_args"] == ("--x", character * room)
+    assert copied_settings_bytes(at_budget) <= MAX_COPIED_SETTINGS_BYTES
+    assert past_budget is None
+
+
+def test_a_report_of_many_text_settings_counts_toward_the_same_budget() -> None:
+    """Text settings share the budget with the argument list, whatever carries it."""
+    base = reported_load_settings(_padded_report(""))
+    assert base is not None
+    body = _padded_report(
+        "p" * (MAX_COPIED_SETTINGS_BYTES - copied_settings_bytes(base))
+    )
+    assert reported_load_settings(body) is not None
+    body["gpu_memory_mode"] = "auto" * 2
+    assert reported_load_settings(body) is None
 
 
 @pytest.mark.parametrize("token", ["--x\x00", "a\nb", "\x1b[0m"])

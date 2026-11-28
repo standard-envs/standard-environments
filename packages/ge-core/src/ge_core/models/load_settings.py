@@ -11,9 +11,11 @@ from typing import Any, Literal
 
 __all__ = [
     "LOAD_SETTINGS",
+    "MAX_COPIED_SETTINGS_BYTES",
     "LoadSetting",
     "LoadSettingValues",
     "configuration_settings",
+    "copied_settings_bytes",
     "describe_load_setting",
     "load_request_fields",
     "reported_load_settings",
@@ -21,6 +23,15 @@ __all__ = [
 
 #: A model's or a run's load settings; a setting that is absent was not set.
 type LoadSettingValues = dict[str, str | tuple[str, ...]]
+
+#: Codex security review (2026-11-28): reported settings are copied into every job
+#: route; ~2 MiB × 500 routes ≈ 950 MB of writes per launch.
+MAX_COPIED_SETTINGS_BYTES = 32_768
+
+
+def copied_settings_bytes(*facts: object) -> int:
+    """The UTF-8 bytes of *facts* serialized, the size a job route copies of a model."""
+    return len(json.dumps(facts, ensure_ascii=False).encode())
 
 
 @dataclass(frozen=True)
@@ -89,7 +100,8 @@ def _tokens(value: object) -> tuple[str, ...] | None:
 
 def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | None:
     """The settings a `/v1/status` body reports for its active model, a null or wrongly
-    typed one left out; None when the argument list holds an unstorable character."""
+    typed one left out; None when the argument list holds an unstorable character or the
+    settings together are past `MAX_COPIED_SETTINGS_BYTES`."""
     values: LoadSettingValues = {}
     for setting in LOAD_SETTINGS:
         reported = status.get(setting.status_key)
@@ -111,6 +123,8 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
             return None
         if tokens:
             values[setting.name] = tokens
+    if copied_settings_bytes(values) > MAX_COPIED_SETTINGS_BYTES:
+        return None
     return values
 
 

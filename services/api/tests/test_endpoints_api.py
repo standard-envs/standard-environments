@@ -4207,7 +4207,8 @@ async def test_a_probe_past_the_old_length_bounds_is_saved_whole(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
     """No undated cap (Code rule 12): a 2,600-character id and 101-character status
-    text, each past an old bound, go from the probe through the insert whole."""
+    text, each past an old bound, go from the probe through the insert whole; the
+    status's arguments stay within the copied byte budget."""
     from ge_api.db.tables import EndpointModel
     from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
 
@@ -4222,7 +4223,7 @@ async def test_a_probe_past_the_old_length_bounds_is_saved_whole(
         reasoning_style="r" * 101,
         reasoning_effort_levels=["l" * 101],
         cache_type_kv="k" * 101,
-        requested_llama_extra_args=["--x", "a" * 33_000],
+        requested_llama_extra_args=["--x", "a" * 30_000],
         llama_cpp_installed_tag="b" * 101,
     )
     api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (200, status)
@@ -4235,7 +4236,7 @@ async def test_a_probe_past_the_old_length_bounds_is_saved_whole(
     assert row is not None
     assert row.reasoning_style == "r" * 101
     assert row.load_settings["cache_type_kv"] == "k" * 101
-    assert row.load_settings["llama_extra_args"] == ("--x", "a" * 33_000)
+    assert row.load_settings["llama_extra_args"] == ("--x", "a" * 30_000)
 
 
 async def test_changed_effort_levels_void_judge_certification(

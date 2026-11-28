@@ -12,7 +12,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from ge_core.models.load_settings import LoadSettingValues, reported_load_settings
+from ge_core.models.load_settings import (
+    MAX_COPIED_SETTINGS_BYTES,
+    LoadSettingValues,
+    copied_settings_bytes,
+    reported_load_settings,
+)
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES, ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -200,6 +205,27 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.model_id)
     return tuple(models[:_MAX_MODELS])
+
+
+def _within_copy_budget(model: ProbedModel) -> ProbedModel:
+    """*model*, its facts a job route copies cleared when they pass the byte budget."""
+    size = copied_settings_bytes(
+        model.load_settings,
+        model.reasoning_style,
+        model.efforts,
+        model.default_effort,
+        model.quantization,
+    )
+    if size <= MAX_COPIED_SETTINGS_BYTES:
+        return model
+    return replace(
+        model,
+        load_settings=None,
+        reasoning_style=None,
+        efforts=None,
+        default_effort=None,
+        quantization=None,
+    )
 
 
 def _clean_id(value: object) -> str | None:
@@ -612,7 +638,9 @@ async def probe_endpoint(
                     pass
             dialect = await call("POST", "/v1/messages", {})
             anthropic = dialect.status_code in (400, 422)
-            return ProbeResult(kind, models, anthropic)
+            return ProbeResult(
+                kind, tuple(_within_copy_budget(model) for model in models), anthropic
+            )
     except _Failure as failure:
         return ProbeResult(None, (), False, failure.reason)
     except httpx.TimeoutException:
