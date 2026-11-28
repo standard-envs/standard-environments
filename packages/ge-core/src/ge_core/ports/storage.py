@@ -216,10 +216,8 @@ class ObjectStorage(Protocol):
     async def all_exist(
         self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
     ) -> bool:
-        """Confirm every digest and, if supplied, its expected size from metadata.
-
-        The size map must include every requested digest. Return false for absence
-        or a size mismatch, and raise when the store cannot confirm the metadata.
+        """Check stored metadata. If supplied, `expected_sizes` must cover every digest.
+        Return false for absence or size mismatch. Raise when metadata is inconclusive.
         """
         ...
 

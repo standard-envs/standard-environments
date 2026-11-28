@@ -1113,13 +1113,8 @@ class PostgresDatasetPublisher:
     async def _require_declared_objects_present(
         self, validated: ValidatedDatasetImport
     ) -> None:
-        """Check presence for every declared object and stored sizes for sparse imports.
-
-        `upload` only writes the objects M1 snapshotted; a digest the manifest
-        names but no task tree, component tree, or standalone snapshot covers
-        would otherwise be published as a promise the store cannot keep. Asked
-        of the configured storage rather than of our own receipts on purpose --
-        the question is what is retrievable now, not what we believe we sent.
+        """Check the store for every declared object, including objects outside uploads.
+        For sparse imports, also require the stored sizes to match the manifest.
         """
         objects = validated.manifest.objects
         digests = [record.digest for record in objects]
