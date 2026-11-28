@@ -45,8 +45,10 @@ it("lists drifted jobs and pooled run-group analyses on a custom benchmark with 
 
   const summary = await screen.findByText("All analyses of this benchmark");
   expect(summary.textContent).toBe("All analyses of this benchmark");
+  expect(summary.className).toContain("border");
   await user.click(summary);
   const section = summary.closest("details")!;
+  expect(within(section).getAllByText("ready")[0].className).toContain("text-ok");
   const links = within(section).getAllByRole("link", { name: "Open" });
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     `/benchmarks/analyses/${drifted}`,
@@ -55,6 +57,37 @@ it("lists drifted jobs and pooled run-group analyses on a custom benchmark with 
   for (const link of links) {
     expect(link.className).toContain("border");
   }
+});
+
+it("shows an alert when initial load of benchmark analyses fails", async () => {
+  vi.mocked(fetchBenchmarkAnalyses).mockRejectedValue(new Error("history unavailable"));
+  mount("custom");
+  await openAnalyze();
+  const initialAlert = await screen.findByRole("alert");
+  expect(initialAlert.textContent).toContain("history unavailable");
+});
+
+it("shows an alert when Load more fails for benchmark analyses", async () => {
+  const page1 = Array.from({ length: 26 }, (_, index) =>
+    saved({
+      analysisId: `11111111-1111-4111-8111-${String(index + 1).padStart(12, "0")}`,
+      createdAt: `2026-11-${String(28 - Math.floor(index / 2)).padStart(2, "0")}T${String(23 - (index % 2)).padStart(2, "0")}:00:00Z`,
+    }),
+  );
+  vi.mocked(fetchBenchmarkAnalyses)
+    .mockResolvedValueOnce(page1)
+    .mockRejectedValueOnce(new Error("page two failed"));
+
+  const user = userEvent.setup();
+  mount("dataset");
+  await openAnalyze();
+  const summary = await screen.findByText("All analyses of this benchmark");
+  await user.click(summary);
+  const section = summary.closest("details")!;
+  await user.click(within(section).getByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(within(section).getByRole("alert").textContent).toContain("page two failed"),
+  );
 });
 
 it("lists dataset jobs and older round analyses and loads more via cursor without a count", async () => {

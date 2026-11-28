@@ -331,6 +331,7 @@ function targetKindLabel(kind: Analysis["targetKind"]): string {
 
 /** Semantic color class for an analysis row's status (UI rule 2). */
 function statusTone(status: Analysis["status"]): string {
+  if (status === "ready") return "text-ok";
   if (status === "failed") return "text-err";
   if (status === "queued") return "text-accent";
   if (status === "cancelled") return "text-warn";
@@ -338,16 +339,19 @@ function statusTone(status: Analysis["status"]): string {
 }
 
 /** All round, run-group and jobs analyses of this benchmark, newest first, with button-styled links and no count. */
-function BenchmarkAnalysesList({ analyses, hasMore, loadingMore, onLoadMore, onDeleted }: {
+function BenchmarkAnalysesList({ analyses, error, hasMore, loadingMore, onLoadMore, onDeleted }: {
   analyses: readonly Analysis[];
+  error: Error | null;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
   onDeleted: (ids: readonly string[]) => void;
 }) {
-  if (!analyses.length) return null;
+  if (!analyses.length) {
+    return error ? <p role="alert" className="text-sm text-err">{error.message}</p> : null;
+  }
   return <details className="rounded-lg border border-border-soft p-3">
-    <summary className="cursor-pointer text-sm text-faint">All analyses of this benchmark</summary>
+    <summary className={`cursor-pointer list-none ${buttonVariants({ size: "sm" })}`}>All analyses of this benchmark</summary>
     <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr className="text-xs text-muted"><th className="pr-3">Started</th><th className="pr-3">Target</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Status</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
@@ -359,6 +363,7 @@ function BenchmarkAnalysesList({ analyses, hasMore, loadingMore, onLoadMore, onD
         <td className="whitespace-nowrap py-1"><span className="inline-flex items-center gap-2"><Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span></td>
       </tr>)}</tbody>
     </table></div>
+    {error ? <p role="alert" className="mt-2 text-sm text-err">{error.message}</p> : null}
     {hasMore ? <div className="mt-2"><Button size="sm" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more"}</Button></div> : null}
   </details>;
 }
@@ -931,7 +936,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
     {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
-    {workspace === "analysis" ? <BenchmarkAnalysesList analyses={benchmarkAnalyses} hasMore={Boolean(benchmarkHistory.hasNextPage)} loadingMore={benchmarkHistory.isFetchingNextPage} onLoadMore={() => void benchmarkHistory.fetchNextPage()} onDeleted={dismissDeletedAnalyses} /> : null}
+    {workspace === "analysis" ? <BenchmarkAnalysesList analyses={benchmarkAnalyses} error={benchmarkHistory.error} hasMore={Boolean(benchmarkHistory.hasNextPage)} loadingMore={benchmarkHistory.isFetchingNextPage} onLoadMore={() => void benchmarkHistory.fetchNextPage()} onDeleted={dismissDeletedAnalyses} /> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}
