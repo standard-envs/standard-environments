@@ -59,7 +59,7 @@ async def _held(session: AsyncSession, user_id: str) -> tuple[list[str], int]:
 
 
 async def test_a_new_account_holds_its_audiences_and_its_own_key(session) -> None:
-    """An account's row carries its keys from the statement that stored it."""
+    """An account's row holds its keys from the statement that stored it."""
     await _accounts(session)
 
     keys, generation = await _held(session, READER)
@@ -88,7 +88,7 @@ async def test_a_grant_adds_the_benchmark_and_its_revoke_removes_it(session) -> 
 
 
 async def test_an_owner_holds_both_keys_and_a_transfer_moves_them(session) -> None:
-    """The owner holds the benchmark's owner and read keys until it changes hands."""
+    """The owner holds the benchmark's owner and read keys until its owner changes."""
     await _accounts(session)
     benchmark = await _benchmark(session)
     owned = [f"bench_owner:{benchmark}", f"bench:{benchmark}"]

@@ -86,7 +86,7 @@ class User(Base):
     permissions: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
-    #: Moves each time `permissions` changes.
+    #: Raised by one each time `permissions` changes.
     permissions_generation: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default="0"
     )

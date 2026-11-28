@@ -4025,7 +4025,7 @@ every run. `can_retry_agent` is computed per request for the reader's own runs
 (`retry_access`, one statement), so a grant downgrade needs no rewrite. A signed-out page
 reads no trial and no job total outside the checks over asked runs, because the row holds
 whether a run is graded. After the caller is authenticated a page sends two statements to a
-visitor, two to an operator (three when the page holds their own runs) and six to a signed-in
+visitor, three to an operator (four when the page holds their own runs) and six to a signed-in
 account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
 eleven to a signed-in account: those five less the total, one statement that reads the build
 and the asked runs, the two that pin its plan (`plan_as`, below), and the three of

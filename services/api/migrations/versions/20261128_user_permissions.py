@@ -87,7 +87,7 @@ def _refresh(rows: str, accounts: str) -> str:
 
 def _function(table: str, accounts: str, columns: tuple[str, ...]) -> str:
     """The table's refresh function: an update names accounts from each row whose
-    *columns* moved."""
+    *columns* changed."""
     listed = ", ".join(columns)
     moved = f"""(
                 (SELECT {listed} FROM user_permissions_old_rows

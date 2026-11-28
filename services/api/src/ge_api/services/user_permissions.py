@@ -7,7 +7,7 @@ from ge_api.services.run_visibility import audience_keys
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role
 
 #: Each table whose write changes an account's keys: the accounts a row `r` names, and
-#: the columns an update must move before it counts.
+#: the columns an update must change before it names any account.
 SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("users", "SELECT r.user_id", ("user_id", "role", "is_active")),
     ("custom_benchmarks", "SELECT r.owner_id", ("benchmark_id", "owner_id")),
@@ -63,7 +63,7 @@ LANGUAGE sql STABLE AS $$
 $$"""
 
 
-#: Rewrites the named accounts' keys, moving the generation of each list that changed.
+#: Rewrites the named accounts' keys, adding one to the generation of each changed list.
 # The row lock is its own statement: the next one's snapshot then holds every grant
 # committed while this one waited (`test_two_grants_at_once_both_reach_the_account`).
 _REFRESH = """CREATE FUNCTION refresh_user_permissions(targets text[]) RETURNS void
@@ -86,7 +86,7 @@ def _trigger_sql(
     table: str, accounts: str, columns: tuple[str, ...]
 ) -> tuple[str, ...]:
     """The table's refresh function and triggers, per statement: an insert or delete
-    names accounts from its rows, an update from each row whose *columns* moved."""
+    names accounts from its rows, an update from each row whose *columns* changed."""
     # Postgres refuses `UPDATE OF` with transition tables, so an update compares them.
     listed = ", ".join(columns)
     moved = f"""(

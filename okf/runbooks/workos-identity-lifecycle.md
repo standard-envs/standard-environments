@@ -303,7 +303,7 @@ reads runs with) and `users.permissions_generation`. Statement triggers on `user
 `identities` and `identity_deletions` (and on the two benchmark tables, see
 [custom benchmarks](../datasets/custom-benchmarks.md)) rewrite the list in the writer's
 own transaction, so a tombstone now changes one thing on the account row: its stored
-list becomes empty and its generation moves, in the transaction that stores the tombstone,
+list becomes empty and its generation rises by one, in the transaction that stores the tombstone,
 and an identity that joins an already tombstoned subject empties the account it joins.
 Setting `is_active` false empties the list the same way and setting it true restores it.
 `is_active`, roles, capabilities, owned data and mappings stay as they were. The rewrite

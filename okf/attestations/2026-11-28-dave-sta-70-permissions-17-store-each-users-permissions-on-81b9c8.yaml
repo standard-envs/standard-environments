@@ -1,0 +1,98 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:23.024200Z"
+  kind: reread
+  status: pass
+  method: "Read the run-keys paragraph against services/user_permissions.py (SOURCES, the keys and refresh functions, the triggers), viewer_run_keys and audience_keys in services/run_visibility.py, User in db/tables/identity.py and tests/test_user_permissions.py. The rest of the note was not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): the run-keys paragraph now says an account's keys are stored as users.permissions, written by the database through statement triggers on users, custom_benchmarks, custom_benchmark_shares, identities and identity_deletions, with users.permissions_generation raised for each changed list; viewer_run_keys reads that list and still adds each published benchmark's key per request. The sources list gains services/user_permissions.py and migration 20261128_user_permissions.py."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:24.009514Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against viewer_run_keys in services/run_visibility.py and the statement counts in tests/test_run_zero_reads.py. The REST reads sentence was read against _viewer in services/run_list_reads.py; its operator counts are derived from that code (one more statement, the stored keys) and not counted by a test, which holds only the upper bound (test_a_runs_read_stays_inside_its_statement_budget). The rest of the note was not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): the stored-run-rows passage now says a reader's keys cost no statement for a visitor, one read of the account's stored users.permissions, and one more for the published benchmarks unless the reader is an operator. The REST reads passage now says a page sends three statements to an operator, four when the page holds their own runs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:24.987147Z"
+  kind: reread
+  status: pass
+  method: "Read those two sentences against readable_run_lists in services/sync_reads.py, viewer_run_keys in services/run_visibility.py and test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benchmarks. The rest of the note was not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): the runs-queries paragraph now counts the key reads as the stored users.permissions and the published benchmarks, the first alone for an operator, so an operator's runs selection costs 3 reads, or 2 with no benchmark named."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:25.967491Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the edited sentence against migration 20261128_user_permissions.py, services/user_permissions.py, db/tables/identity.py and the tombstone and deactivation tests in tests/test_user_permissions.py. The rest of the note was not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): new section on migration f3a91c7d2e58, which adds users.permissions and users.permissions_generation; a tombstone, an identity joining a tombstoned subject, or is_active turning false empties the account's stored list in the writer's transaction, and the enforcement paragraph points to it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-70-permissions-column"
+  at: "2026-11-28T22:59:59.989071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for viewer_run_keys, users.permissions, run keys, run_keys, runKeys, the per-viewer statement counts, sync/authorize, tombstone and is_active. The matches (task-qa on is_active staying true after a provider deletion, security-threat-model on /sync/authorize and tombstones, analyze-board on /sync/authorize) state nothing this change alters: is_active and the authorize endpoint are untouched. The notes were not re-read."
+  details: "Stored permissions (STA-70, 2026-11-28): named because run-submission, zero-display-sync, custom-benchmarks or workos-identity-lifecycle changed; an account's run keys are now stored as users.permissions and viewer_run_keys reads them. No text here changed."
