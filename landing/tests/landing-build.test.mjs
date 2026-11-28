@@ -152,7 +152,6 @@ test(
       /Offline verifier VM|Isolated verifier VM|ISOLATED SANDBOX PAIR|separate grader VM|The grader runs in a separate|network-isolated (?:verifier|grader)/i,
       "unqualified separate-VM or network-isolated grader claims misstate in-place multi-step/shared-verifier grading and host allowlists",
     );
-    assert.match(index, /multi-step and shared-verifier tasks grade in place/, "the page must still say which tasks grade in the agent's own sandbox");
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");

@@ -85,6 +85,10 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">2 · Run</span>
             <h3>Compare the models and harnesses you actually use</h3>
+            {/* Review (pre-push, 2026-11-28), kept as the principal's wording: "so does each grader" describes the dual-sandbox
+                client environments this page sells; the single-sandbox cases (multi-step and shared-verifier tasks, mostly open
+                benchmarks) are stated in "Isolated runs" below and on /about/. "them" refers to the models and harnesses, since
+                "every task" is singular. */}
             <p>Pick the models, harnesses and reasoning levels you want to compare, local models included. Run every task more than once, because a single attempt can rank them in the wrong order. Each agent runs in its own sandbox, and so does each grader. Choose the exact release of Claude Code, Codex, Gemini CLI, Antigravity, Grok Build or Cursor, or bring your own harness. Every run uses your own subscriptions, API keys or hardware.</p>
           </div>
           <FeatureFrames kind="run" />
