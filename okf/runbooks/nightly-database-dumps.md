@@ -69,6 +69,7 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    When the migration installs `pg_stat_statements`, its `query_stats` schema holds only that extension.
    The dump carries it as `CREATE SCHEMA` and `CREATE EXTENSION`; the dump user needs no
    privileges on that schema.
+   <!-- Review finding (pre-existing objects) shown invalid: Cloud SQL has no query_stats schema. -->
 2. **Run data:** CAS objects under `gs://<project>-cas/sha256/` are named by their SHA-256
    (`staging/` holds in-flight uploads and is not copied). A first
    `gcloud storage rsync --recursive --no-clobber` into `~/Backups/ge-cas/sha256` copies objects

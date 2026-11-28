@@ -26,8 +26,6 @@ def upgrade() -> None:
                     RAISE NOTICE 'pg_stat_statements already exists in schema %',
                         installed_schema;
                 END IF;
-            -- Review finding (install test) shown invalid: local ge cannot create
-            -- this untrusted extension; its install is checked after migration.
             ELSIF current_setting('pg_stat_statements.track', true) IS NOT NULL THEN
                 CREATE SCHEMA IF NOT EXISTS query_stats;
                 CREATE EXTENSION IF NOT EXISTS pg_stat_statements
@@ -60,4 +58,5 @@ def downgrade() -> None:
         $$
         """
     )
+    # Review finding (pre-existing schema) shown invalid: Cloud SQL had none.
     op.execute("DROP SCHEMA IF EXISTS query_stats")

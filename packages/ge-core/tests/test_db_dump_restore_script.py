@@ -7,12 +7,16 @@ import shutil
 import socket
 import subprocess
 import tempfile
+from argparse import Namespace
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
 
 ROOT = Path(__file__).resolve().parents[3]
 RESTORE = ROOT / "infra" / "db-dumps" / "restore.sh"
@@ -222,3 +226,79 @@ def test_restore_preserves_usable_extensions(
         check=True,
     )
     assert check.stdout.strip() == f"{'t' if has_statistics else 'f'}|t|t|t"
+
+
+def test_statement_statistics_install_and_downgrade(
+    extension_archive: tuple[Path, int, str],
+) -> None:
+    """A loaded library installs into its schema and is removed on downgrade."""
+    _, port, stem = extension_archive
+    name = f"{stem}_migration"
+    server = f"postgresql://postgres@127.0.0.1:{port}"
+    subprocess.run(
+        [
+            "psql",
+            f"{server}/postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            f'CREATE DATABASE "{name}"',
+        ],
+        check=True,
+        capture_output=True,
+    )
+    url = f"postgresql+psycopg://postgres@127.0.0.1:{port}/{name}"
+    api = ROOT / "services/api"
+    config = Config(str(api / "alembic.ini"))
+    config.set_main_option("script_location", str(api / "migrations"))
+    config.set_main_option("sqlalchemy.url", url)
+    config.cmd_opts = Namespace(x=[f"url={url}"])
+    engine = sa.create_engine(url)
+    try:
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text("SELECT current_setting('pg_stat_statements.track', true)")
+                )
+                == "top"
+            )
+        command.upgrade(config, "a42c9d3b761e")
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT n.nspname FROM pg_extension e "
+                        "JOIN pg_namespace n ON n.oid = e.extnamespace "
+                        "WHERE e.extname = 'pg_stat_statements'"
+                    )
+                )
+                == "query_stats"
+            )
+        error = None
+        try:
+            command.downgrade(config, "8a4841b9ac79")
+        except sa.exc.DBAPIError as exc:
+            error = exc
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_extension "
+                        "WHERE extname = 'pg_stat_statements')"
+                    )
+                )
+                is False
+            )
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_namespace "
+                        "WHERE nspname = 'query_stats')"
+                    )
+                )
+                is False
+            )
+        if error is not None:
+            raise error
+    finally:
+        engine.dispose()
