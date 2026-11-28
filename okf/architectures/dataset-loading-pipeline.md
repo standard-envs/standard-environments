@@ -346,6 +346,23 @@ stored definition becomes runnable.
 | `replay` | `dataset_replay` | Re-runs publish and requires `duplicate` with the same dataset id, proving idempotency | `publication_replay_mismatch` |
 | `cleanup` | `dataset_cleanup` | Marks `stage = complete`, `status = succeeded`; envelopes are retained as evidence | — |
 
+**Reading a slow publish (#2909).** The run row's `stage` does not move inside a long activity, so the dataset worker's log carries the counts. On beast, read them with `journalctl --user -u ge-dataset-orchestrator --grep publish_progress`. Each line is `publish_progress run=<run id> dataset=<name> stage=<pass> state=<started|running|done|stopped> files=<done>/<total> elapsed_s=<n>` (`ge_core/publish_progress.py`). Filter by `run=`, because nothing stops two runs of one dataset being active at once. A `running` line follows the first file or task that finishes 30 seconds or more after the previous line, so a pass that finishes neither logs no `running` line. Nothing is stored on the run row.
+
+The passes are `dataset_curate`, then inside `publish` `import_object_check` (declared objects re-read from the envelope), `import_snapshot` (task and component trees copied), `import_object_copy` (objects outside any tree), `object_upload` and `declared_objects_check`. `dataset_curate` logs `files=<done>` with no total, which is unknown until the walk ends, plus `tasks=<done>/<total>`. Its `dataset` is the catalog id; the other passes use `name@version`. `publish` logs `object_upload` and `declared_objects_check` only when it uploads. A duplicate and a license-only update upload nothing, in the worker and the CLI alike. So `replay`, a duplicate by definition, logs just the three import passes, and a retried `curate` that re-verifies an existing envelope logs `dataset_curate` again. `stopped` means the pass ended without finishing.
+
+Work that finishes after its pass has ended is not counted. A `running` line decided just before the end can still be written after the `done` or `stopped` line, because the log call is outside the lock on the counts. An `Exception` raised while writing a progress line is dropped, so it cannot fail the publish or replace its error. If the `started` line is the one that raises, that pass logs nothing more.
+
+Quiet alone does not prove a hang. This work moves no count:
+
+- `prepare`'s admission validation.
+- `publish`'s precheck before `object_upload`. It reads each task's files when a taxonomy report is set, then classifies under the publication locks.
+- In `object_upload`, the parse, content hash and symlink check of each task tree. They run before that tree's first file is stored, so the first upload count waits until the first tree is hashed.
+- In `import_snapshot`, the checks on a copied tree before the next tree is copied.
+- The publication transaction after `declared_objects_check`.
+- In curation, the work after the last task: closing and pruning the object store, writing the manifest, then the activity's checks of the envelope.
+
+Two CLI commands log passes on stderr with no `run=`, since neither belongs to a pipeline run. `ge-ingest dataset-curate` logs `dataset_curate` with the source folder's name as `dataset` and no task total. `ge-ingest dataset` with `--expected-digest` logs the same import and upload passes as the worker's `publish`. Its dry run stops after `import_snapshot`.
+
 Terminal handling: any activity failure calls `dataset_mark_failed` with the cause's error type (or `pipeline_activity_failed`) and sets `status = failed`; cancellation calls `dataset_mark_cancelled` (`status = cancelled`). The closed vocabularies are `status ∈ {dispatching, queued, running, succeeded, failed, cancel_requested, cancelled}` and `stage ∈ {queued, prepare, convert, curate, publish, verify, replay, cleanup, complete}`. A `succeeded` run is what the platform surfaces as a loaded dataset.
 
 The publish step is the Import Module of [conversion-import-boundary.md](conversion-import-boundary.md); the workflow shape follows [temporal-orchestration.md](temporal-orchestration.md).

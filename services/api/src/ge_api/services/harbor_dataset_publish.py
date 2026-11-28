@@ -126,6 +126,7 @@ from ge_api.services.harbor_dataset_import import (
     ImportReport,
     ValidatedDatasetImport,
     ValidatedObjectSnapshot,
+    tree_file_total,
 )
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
 from ge_api.services.score_projection import project_then_mark
@@ -134,6 +135,7 @@ from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.publish_progress import end_pass, file_done, start_pass
 from ge_core.taxonomy_evidence import (
     TaxonomyEvidenceError,
     taxonomy_evidence_digest,
@@ -1106,6 +1108,7 @@ class PostgresDatasetPublisher:
         _require_receipt(receipt.digest, item.record.digest)
         if receipt.size_bytes != item.record.size_bytes:
             raise PublicationRefused("publication_conflict", kind="storage")
+        file_done()
         return receipt
 
     async def _require_declared_objects_present(
@@ -1136,6 +1139,7 @@ class PostgresDatasetPublisher:
         for digest in digests:
             if not await self._storage.exists(digest):
                 raise PublicationRefused("publication_conflict", kind="storage")
+            file_done()
 
     async def _publish_locked(
         self,
@@ -1476,8 +1480,15 @@ class PostgresDatasetPublisher:
                 )
             if initial.metadata_updated:
                 return await self._publish_license_update(validated)
+            dataset = validated.manifest.dataset
+            name = f"{dataset.name}@{dataset.version}"
+            files = tree_file_total(validated.manifest) + len(validated.objects)
+            start_pass("object_upload", name, files=files)
             uploaded = await self.upload(validated, initial)
+            declared = len(validated.manifest.objects)
+            start_pass("declared_objects_check", name, files=declared)
             await self._require_declared_objects_present(validated)
+            end_pass()
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)

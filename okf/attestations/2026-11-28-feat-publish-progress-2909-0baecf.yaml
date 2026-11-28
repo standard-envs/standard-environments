@@ -1,0 +1,87 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:44.899603Z"
+  kind: reread
+  status: pass
+  method: "Publish progress (#2909): wrote the 'Reading a slow publish' paragraph and read it, with the Stage 5 table, against publish_progress.py, dataset_activities.py (_curate_candidate, _expected_manifest_digest, _curate_atomically, publish, replay) and the pass sites in harbor_dataset_import.py and harbor_dataset_publish.py. The rest of the note was not re-read."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/datasets/benchmark-suites.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:47:45.967857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Publish progress (#2909) dependency check: the diff adds calls that count files and tasks and write one log line of dataset name, pass name, counts and seconds, plus tree_file_total over manifest fields; no stored bytes, object names, rows, schema, run-file location, access check, refusal, retry or call order changes. Searched these notes for publish_progress, progress line, progress log and publish progress: one hit, an unrelated CLI progress line in dataset-taxonomy-publication.md. No note body was re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T03:52:45.204716Z"
+  kind: reread
+  status: pass
+  method: "Publish progress (#2909) review follow-up: read the changed 'Reading a slow publish' sentences against precheck and publish in harbor_dataset_publish.py, the steps after the last task in curate_dataset (searched, store close, prune and manifest write), _curate_candidate's checks, and _run_dataset_curate with _main's log setup in cli.py. The rest of the note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T04:18:39.829872Z"
+  kind: reread
+  status: pass
+  method: "Publish progress (#2909) second follow-up: re-read the 'Reading a slow publish' paragraphs against publish_progress.py, DatasetActivities._context, prepare_bundle in bundles.py, the task and component loops in PostgresDatasetPublisher.upload, the snapshot checks in harbor_dataset_import.py and _run_dataset in cli.py; searched the dataset_pipeline_runs migrations and start_run for a one-active-run guard and found none. The rest of the note was not re-read."
+  details: "Lines carry run=; late-line, dropped-Exception and quiet per-tree work stated; second CLI lane named."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T04:30:53.263049Z"
+  kind: reread
+  status: pass
+  method: "Publish progress (#2909) third follow-up: re-read the changed log-command sentence and ran journalctl --user -u ge-dataset-orchestrator --grep on beast (systemd 259, PCRE2; no publish_progress entries yet, since the code is unmerged). The replay sentence now has a test in test_publish_progress_passes.py. The rest of the note was not re-read."
+  details: "The log command uses journalctl --grep instead of a pipe."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/publish-progress-2909"
+  at: "2026-11-28T04:32:17.131465Z"
+  kind: reread
+  status: pass
+  method: "Publish progress (#2909) fourth follow-up: re-read the changed sentences against PostgresDatasetPublisher.publish (the duplicate and metadata_updated returns precede both start_pass calls) and _run_dataset in cli.py; ran test_license_only_change_is_accepted_and_persisted with a probe handler, which logged both upload passes for the first publication and nothing for the license-only one. The rest of the note was not re-read."
+  details: "Upload passes stated as conditional on uploading, for both lanes."

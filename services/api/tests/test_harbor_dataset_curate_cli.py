@@ -14,6 +14,7 @@ crash, and a digest that came out wrong is neither.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,28 @@ def test_dataset_curate_writes_an_envelope_and_prints_its_digest(
     assert "logical_bytes=" in captured
     assert "unique_bytes=" in captured
     assert "dedup_ratio=" in captured
+
+
+@pytest.mark.parametrize(
+    ("extra", "state"), [([], "done"), (["--limit", "0"], "stopped")]
+)
+def test_dataset_curate_logs_its_progress_pass(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, extra: list[str], state: str
+) -> None:
+    """The operator's curation counts its files as the publish worker's does."""
+    caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    files = sum(path.is_file() for path in (source / "tasks/alpha").rglob("*"))
+
+    main(["dataset-curate", str(source), "--out", str(tmp_path / "out"), *extra])
+
+    last = [r for r in caplog.records if r.name == "ge_core.publish_progress"][-1]
+    counted = files if state == "done" else 0
+    assert last.getMessage().startswith(
+        f"publish_progress dataset=source stage=dataset_curate state={state} "
+        f"files={counted} elapsed_s="
+    )
 
 
 def test_dataset_curate_exits_five_on_an_expected_digest_mismatch(

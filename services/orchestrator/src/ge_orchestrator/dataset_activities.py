@@ -83,6 +83,7 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.publish_progress import end_pass, label_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
@@ -308,6 +309,9 @@ def _curate_candidate(
     limits: ImportLimits | None = None,
 ) -> CuratedEnvelope:
     metadata = admission_report.product_metadata
+    definition = context.definition
+    name = definition.catalog_dataset_id
+    start_pass("dataset_curate", name, tasks=definition.task_count)
     envelope = curate_dataset(
         context.source_root,
         attempt_root,
@@ -331,6 +335,7 @@ def _curate_candidate(
         # like omitted evidence and records UNKNOWN (ticket 134 P2-a).
         license_evidence=_curation_relative_license_evidence(context, admission_report),
     )
+    end_pass()
     expected_trees = {
         task_tree.identity: task_tree.digest
         for task_tree in admission_report.task_trees
@@ -366,6 +371,7 @@ def _expected_manifest_digest(
             context, admission_report, attempt_root, limits
         ).manifest_digest
     finally:
+        end_pass("stopped")  # a no-op unless the curate pass failed
         if (
             not attempt_root.is_symlink()
             and attempt_root.exists()
@@ -393,6 +399,7 @@ def _curate_atomically(
             )
         os.rename(attempt_root, final_root)
     except BaseException:
+        end_pass("stopped")
         if (
             not attempt_root.is_symlink()
             and attempt_root.exists()
@@ -484,6 +491,7 @@ class DatasetActivities:
         return self._taxonomy_subscription
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
+        label_run(request.run_id)
         try:
             run_id = UUID(request.run_id)
             definition_id = UUID(request.definition_id)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 from contextlib import asynccontextmanager
@@ -32,12 +33,14 @@ from ge_api.settings import ApiSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Role
+from ge_core.publish_progress import end_pass, start_pass
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
     _approved_source_published_at,
     _contained,
     _curate_atomically,
     _curation_relative_license_evidence,
+    _expected_manifest_digest,
     _pinned_definition,
     _task_total,
 )
@@ -1848,6 +1851,137 @@ def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
         _curate_atomically(context, report)
 
     assert not final_root.exists()
+
+
+def test_curation_logs_its_pass_up_to_every_source_file_and_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Real curation counts each file read and each task, converted or not."""
+    caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    monkeypatch.setattr("ge_core.publish_progress.monotonic", lambda: 0.0)
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    # This catalog's receipt states a stand-in tree digest, which is not under test.
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities._curated_task_tree_digests",
+        lambda envelope: {tree.identity: tree.digest for tree in report.task_trees},
+    )
+
+    _curate_atomically(context, report)
+
+    tasks_root = context.source_root / "tasks"
+    task_dirs = [path for path in tasks_root.iterdir() if path.is_dir()]
+    files = sum(path.is_file() for task in task_dirs for path in task.rglob("*"))
+    name = f"dataset={definition.catalog_dataset_id} stage=dataset_curate"
+    total = len(task_dirs)
+    assert [message.removesuffix(" elapsed_s=0") for message in caplog.messages] == [
+        f"publish_progress {name} state=started files=0 tasks=0/{total}",
+        f"publish_progress {name} state=done files={files} tasks={total}/{total}",
+    ]
+
+
+def test_a_refused_curation_leaves_its_pass_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A curator that raises does not leave a pass running."""
+    caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    def refuse(source_root, out_root, **kwargs):
+        """Stand in for a curator that refuses the tree."""
+        raise CurationRefused("resource_limit", "tasks")
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", refuse)
+
+    with pytest.raises(CurationRefused):
+        _curate_atomically(context, report)
+
+    assert "stage=dataset_curate state=stopped" in caplog.messages[-1]
+
+
+@pytest.mark.parametrize("marker", ["publish_progress", "state=stopped"])
+@pytest.mark.parametrize("curate", [_curate_atomically, _expected_manifest_digest])
+def test_a_raising_progress_line_keeps_the_curators_error_and_its_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, curate, marker: str
+) -> None:
+    """The curator's refusal is raised and the attempt folder is removed."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    report = validate_dataset_admission(catalog_root, definition, mode="full")
+    context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(source_published_at=None),
+    )
+
+    class Sink(logging.Handler):
+        """A log handler that raises on every line holding the marker."""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            """Fail the way a broken handler or filter does."""
+            if marker in record.getMessage():
+                raise RuntimeError("log sink exploded")
+
+    def refuse(source_root, out_root, **kwargs):
+        """Stand in for a curator that refuses after writing part of its output."""
+        (out_root / "partial").mkdir(parents=True, exist_ok=True)
+        raise CurationRefused("resource_limit", "tasks")
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", refuse)
+    progress = logging.getLogger("ge_core.publish_progress")
+    monkeypatch.setattr(progress, "handlers", [Sink()])
+
+    with pytest.raises(CurationRefused):
+        curate(context, report)
+
+    assert list((tmp_path / "envelopes").glob(".run-id.*")) == []
+
+
+async def test_a_pipeline_activity_puts_its_run_on_its_progress_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing stops two active runs of one dataset, so each line names its run."""
+    caplog.set_level(logging.INFO, logger="ge_core.publish_progress")
+    definition, _ = _write_valid_catalog(tmp_path / "catalog")
+    run_id = uuid4()
+
+    def no_database(settings):
+        """Stop the activity at its first database read."""
+        raise _ReachedExpunge(settings)
+
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.session_scope", no_database)
+    request = _workflow_input(
+        run_id=str(run_id),
+        definition_id=str(uuid4()),
+        definition=definition.model_dump(mode="json"),
+    )
+
+    with pytest.raises(_ReachedExpunge):
+        await DatasetActivities(settings=SimpleNamespace())._context(request)  # type: ignore[arg-type]
+    start_pass("object_upload", "d@1", files=1)
+    end_pass()
+
+    assert caplog.messages[-1].startswith(f"publish_progress run={run_id} dataset=d@1 ")
 
 
 def test_approved_source_published_at_rejects_datetime_spelling(tmp_path: Path) -> None:

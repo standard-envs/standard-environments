@@ -43,6 +43,7 @@ from ge_api.services.image_spec import directory_digest
 from ge_api.settings import DEFAULT_MAX_TASK_BYTES
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 from ge_core.ports.identity import Principal
+from ge_core.publish_progress import end_pass, file_done, start_pass
 
 _URI_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _PRIVATE_KEY_RE = re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")
@@ -817,12 +818,20 @@ class LocalManifestReader:
         finally:
             os.close(source)
             os.close(destination)
+        file_done()
         return LayerEntry(
             path=relative,
             digest=f"sha256:{hasher.hexdigest()}",
             size=copied,
             mode=mode,
         )
+
+
+def tree_file_total(manifest: HarborDatasetManifestV1) -> int:
+    """Files in every task and component tree, as their `resources` count them."""
+    return sum(task.resources.file_count for task in manifest.tasks) + sum(
+        app.component.resources.file_count for app in manifest.apps
+    )
 
 
 def _create_snapshot_root(parent: Path | None) -> Path:
@@ -921,10 +930,14 @@ class HarborDatasetImporter:
                     manifest.dataset.source_revision.value,
                 )
                 _validate_manifest(manifest, self._limits)
+                name = f"{manifest.dataset.name}@{manifest.dataset.version}"
+                start_pass("import_object_check", name, files=len(manifest.objects))
                 for record in manifest.objects:
                     await _offload(
                         partial(self._reader.read_object, root_fd, record, self._limits)
                     )
+                    file_done()
+                start_pass("import_snapshot", name, files=tree_file_total(manifest))
                 snapshot_root = await _offload(
                     lambda: _record(
                         created, _create_snapshot_root(self._snapshot_parent)
@@ -982,6 +995,7 @@ class HarborDatasetImporter:
                         for entry in snapshot.entries
                         if entry.digest is not None
                     )
+                end_pass()
                 if dry_run:
                     return ImportReport(
                         "dry_run_valid",
@@ -995,6 +1009,10 @@ class HarborDatasetImporter:
                 object_root = await _offload(
                     lambda: Path(tempfile.mkdtemp(prefix="objects-", dir=snapshot_root))
                 )
+                loose = sum(
+                    item.digest not in covered_digests for item in manifest.objects
+                )
+                start_pass("import_object_copy", name, files=loose)
                 for record in manifest.objects:
                     if record.digest not in covered_digests:
                         object_snapshot = await _offload(
@@ -1012,6 +1030,7 @@ class HarborDatasetImporter:
                                 record=record, snapshot=object_snapshot
                             )
                         )
+                end_pass()
                 publishing = True
                 return await self._publisher.publish(
                     ValidatedDatasetImport(
@@ -1084,6 +1103,7 @@ class HarborDatasetImporter:
                 (diagnostic,),
             )
         finally:
+            end_pass("stopped")  # a pass still running here did not finish
             try:
                 if root_fd is not None:
                     await _offload(lambda: os.close(root_fd))
