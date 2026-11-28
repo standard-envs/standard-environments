@@ -945,5 +945,3 @@ async def test_a_jobs_new_submitter_asks(client, session, users) -> None:
     job.submitted_by = STRANGER
 
     assert await _asked(session, group_id) == 1
-
-
