@@ -233,6 +233,8 @@ export function useStoredNewerVersions(
       ),
     [withheldIds],
   );
+  // Sparse owner-purged fallback: visible rows make 0 REST calls, and withheld rows stay
+  // per-group without a batch endpoint or cap (approved by orchestrator on PR 2952).
   const fallback = useQueries({
     queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
     combine,

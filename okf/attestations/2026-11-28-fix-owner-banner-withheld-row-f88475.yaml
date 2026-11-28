@@ -22,16 +22,16 @@
   at: "2026-11-28T12:48:56.071233Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Dependency check: campaigns.json edit is user-facing copy only; run-groups-client.ts helper isStoredRowWithheld does not touch Task QA or WorkOS auth."
+  method: "Dependency-only: searched campaigns.json diff against Docs Authoring rules; okf/architectures/docs-authoring.md was not read (campaigns.json edit updates user-facing campaign banner prose only)."
 - note: "okf/architectures/task-qa.md"
   by: "agent7/fix/owner-banner-withheld-row"
   at: "2026-11-28T12:48:56.071233Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Dependency check: campaigns.json edit is user-facing copy only; run-groups-client.ts helper isStoredRowWithheld does not touch Task QA or WorkOS auth."
+  method: "Dependency-only: searched branch diff for Task QA terms (task_qa, review_state); okf/architectures/task-qa.md was not read (isStoredRowWithheld and useStoredNewerVersions touch only campaign board Zero/retry-state reads)."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "agent7/fix/owner-banner-withheld-row"
   at: "2026-11-28T12:48:56.071233Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Dependency check: campaigns.json edit is user-facing copy only; run-groups-client.ts helper isStoredRowWithheld does not touch Task QA or WorkOS auth."
+  method: "Dependency-only: searched branch diff for auth/session identifiers; okf/runbooks/workos-auth-foundation.md was not read (fallback reuses existing authenticated GET /run-groups/{id}/retry-state endpoint)."

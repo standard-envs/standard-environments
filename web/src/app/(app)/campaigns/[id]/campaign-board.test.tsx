@@ -1457,6 +1457,24 @@ describe("joining", () => {
     expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
   });
 
+  it("aggregates and dedupes newer versions across multiple withheld and visible owner rows", async () => {
+    /** Mock distinct retry states per withheld group id. */
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(async (groupId) => {
+      if (groupId === "g1") return retryState(["t2", "t3"]);
+      if (groupId === "g2") return retryState(["t3", "t4"]);
+      throw new Error(`unexpected retry-state call for ${groupId}`);
+    });
+    zero.groups = [
+      { groupId: "g1", summary: { group_id: "g1", trial_data_visible: false } },
+      { groupId: "g2", summary: { group_id: "g2", trial_data_visible: false } },
+      { groupId: "g3", summary: { group_id: "g3", trial_data_visible: true, newer_version_task_ids: ["t4", "t5"] } },
+    ];
+    renderBoard(community(["g1", "g2", "g3"]), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("4 of your failed tasks have a newer version.")).toBeInTheDocument();
+    expect(read.mock.calls.map(([id]) => id).sort()).toEqual(["g1", "g2"]);
+  });
+
   it("waits for every give-back and rereads the board when one is refused", async () => {
     let finish: (value: never) => void = () => undefined;
     vi.spyOn(runGroupsApi, "cancelRunGroup")
