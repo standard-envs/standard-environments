@@ -113,6 +113,9 @@ def test_install_fetch_does_not_start_detached_maintenance(
         if event.get("event") == "child_start"
         and "maintenance" in event.get("argv", [])
     ]
+    # Reviewed 2026-11-28 (PR 2932): Git 2.56 spawns `git maintenance run --auto`
+    # on `fetch` unconditionally (checking thresholds inside the child), so this
+    # 1-commit hermetic repo fails red without GIT_NO_AUTO_MAINTENANCE.
     assert maintenance == []
 
 
