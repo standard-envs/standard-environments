@@ -523,19 +523,24 @@ send a wake before any page is built. A public dataset setup names the dataset. 
 dataset setups name their creator, and custom benchmarks name the owner and current
 explicit grantees. Repeating the same owner and recipient in one transaction sends one
 notice. A custom benchmark member add, drop or version repoint sends the same
-recipient-scoped wake even before the first Model group exists. Reordering alone sends
-none. Share deletion and Edit-to-View downgrade name only the old recipient in the
-transaction that changes the grant. An open custom benchmark detail follows its
-viewer's recipient subject on every tab for View and Edit access. It rereads that
-account's exact benchmark detail key and refreshes its member list when the list is
-active. These reads run independently so a member read cannot delay access checks.
-The stream delivers no definition or access data. REST applies the current access
-and refuses a viewer whose access ended.
+recipient-scoped wake even before the first Model group exists, and a member reorder that
+moves any member's place sends it too, so an open editor's choices read shows the new
+order. The rewrite sends nothing when it neither drops a member nor writes an ordinal; a
+drop sends the wake even when no survivor moves, and so does closing a gap a task deletion
+left, because that gap still moves a member's place. `_rewrite_members` notifies on a drop
+or on the row count of its one ordinal UPDATE. Share deletion and Edit-to-View downgrade
+name only the old recipient in the transaction that changes the grant. An open custom
+benchmark detail follows its viewer's recipient subject on every tab for View and Edit
+access. It rereads that account's exact benchmark detail key and refreshes its member list
+when the list is active. These reads run independently so a member read cannot delay
+access checks. The stream delivers no definition or access data. REST applies the current
+access and refuses a viewer whose access ended.
 If the same recipient moves from Edit to View, the detail closes edit forms and
 restores saved content across its tabs. A reread that keeps Edit preserves drafts.
 An archived detail can mask Edit without changing the grant, so it does not trigger
 this reset or its share warning.
-Private definition saves send no open `comparison_definition` or `leaderboard` notice.
+Private definition saves send no open `comparison_definition` or `leaderboard` notice
+from the save itself.
 When a completed page changes, its Standard or Model reader lets earlier metadata requests
 settle before reading that page's summary and any open Model editor's choices again.
 A stored page that arrives during cache restore marks just its pending summary stale,

@@ -615,14 +615,15 @@ async def _rewrite_members(
             ).bindparams(ids, benchmark_id=benchmark_id)
         )
     )
-    # One UPDATE: a second would re-check (and lock) every task key it touched,
-    # and the deferrable key lets one statement permute the ordinals.
-    await session.execute(
+    # One UPDATE: a second would re-check (and lock) every task key it touched, and the
+    # deferrable key lets it permute the ordinals; it writes only places that moved.
+    updated = await session.execute(
         sa.text(
             "UPDATE custom_benchmark_tasks AS member SET ordinal = wanted.place - 1"
             " FROM unnest(:ids) WITH ORDINALITY AS wanted(task_id, place)"
             " WHERE member.benchmark_id = :benchmark_id"
             " AND member.task_id = wanted.task_id"
+            " AND member.ordinal IS DISTINCT FROM wanted.place - 1"
         ).bindparams(ids, benchmark_id=benchmark_id)
     )
     # Raw SQL skips the identity map, so member rows loaded before are stale now.
@@ -632,7 +633,7 @@ async def _rewrite_members(
         if isinstance(row, CustomBenchmarkTask) and row.benchmark_id == benchmark_id
     ]:
         session.expunge(stale)
-    if dropped:
+    if dropped or updated.rowcount:  # type: ignore[attr-defined]
         # Review finding (6875fU) shown invalid: this import runs after module
         # initialization, as the notice in analyses.py does.
         from ge_api.services.live_changes import notify_comparison_definition

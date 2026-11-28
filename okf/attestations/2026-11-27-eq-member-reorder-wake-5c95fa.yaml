@@ -1,0 +1,78 @@
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T22:49:19.995849Z"
+  kind: reread
+  status: pass
+  method: "read the comparison_definition paragraph at 478-500 against _rewrite_members, set_member_order, replace_owned_tasks and the model-groups settings read, then replaced the 'reordering alone sends none' sentence; no other row of the note was re-read"
+  details: "a member reorder that moves a place now sends the same recipient-scoped wake; an unchanged order sends none"
+- note: "okf/architectures/in-app-docs.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:27:23.086648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for the member order, the comparison_definition wake and the ordinal UPDATE; only okf/datasets/custom-benchmarks.md states them and it was re-read and updated, the other three were named only because a note they depend on changed and were not read"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:38:11.323604Z"
+  kind: reread
+  status: pass
+  method: "re-read the member and comparison passages at 766-772 and 1573-1580 after the rule 6 review, and changed what a reorder wakes and what the one UPDATE rewrites; no other part of the note was read"
+  details: "a reorder that writes any ordinal wakes the audience, including closing a gap a task deletion left, and the UPDATE renumbers only the members whose place moved"
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:39:06.661315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:39:06.661315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-27T23:39:06.661315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes for the member order and the ordinal UPDATE; custom-benchmarks.md depends on them and they were named only because it changed, so none was read"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T01:07:59.338246Z"
+  kind: reread
+  status: pass
+  method: "re-read the same comparison_definition passage at 478-492 after review thread 68-CZM, and replaced the 'an order already in place sends none' clause with the gap case the UPDATE actually matches; no other row was read"
+  details: "a save that writes no ordinal sends none, but one closing a gap a task deletion left does"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T01:53:17.572340Z"
+  kind: reread
+  status: pass
+  method: "re-read the same comparison_definition clause at 478-492 after review thread 68-1ha, and made it say a save wakes on a drop or on a written ordinal; no other row was read"
+  details: "a save that neither drops nor writes an ordinal sends none; a drop wakes even when no survivor moves"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T03:58:30.299787Z"
+  kind: reread
+  status: pass
+  method: "Resolved the rebase conflict in the same comparison_definition paragraph against _rewrite_members' one ordinal UPDATE and the drop/reorder tests, keeping main's detail-tab, REST-access and private-save sentences beside the branch's wake rule; no other row of the note was read"
+  details: "the wake rule keeps both halves, a drop or a written ordinal, and main's recipient-subject detail sentences are unchanged"
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/eq-member-reorder-wake"
+  at: "2026-11-28T04:41:34.648527Z"
+  kind: reread
+  status: pass
+  method: "Read the member-save paths after the review finding on lines 521-523: _rewrite_members (custom_benchmarks.py 602-643) and the version-move save that ends at notify_comparison_definition (929-987), then scoped the no-wake clause to the rewrite; no other row of the note was read"
+  details: "the no-wake clause now says the rewrite sends nothing when it neither drops a member nor writes an ordinal, so a version repoint's wake no longer contradicts it"
