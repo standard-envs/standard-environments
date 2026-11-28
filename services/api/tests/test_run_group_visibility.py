@@ -590,6 +590,7 @@ async def test_a_withheld_group_hides_its_stockout_and_quota_pacing(
     await session.flush()
 
     [shared] = await _run_group_reads(session, (group,))
+    [still_full] = await _run_group_reads(session, (group,), principal=owner)
     await drain_group_asks(session)
     row = await _row(session, group_id)
 
@@ -598,6 +599,9 @@ async def test_a_withheld_group_hides_its_stockout_and_quota_pacing(
     assert shared.quota_paced is None
     assert row.summary["stockout"] is None
     assert row.summary["quota_paced"] is None
+    assert still_full.trial_data_visible is True
+    assert still_full.stockout is not None
+    assert still_full.quota_paced is not None
 
 
 async def test_a_recalculated_list_row_masks_what_its_stored_row_masks(

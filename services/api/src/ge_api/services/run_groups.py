@@ -2044,10 +2044,9 @@ async def _run_group_reads(
     groups: tuple[RunGroup, ...],
     *,
     principal: Principal | None = None,
-    trial_data_visible: Mapping[UUID, bool | None] | None = None,
 ) -> list[RunGroupRead]:
-    """Batch the requested groups' current state and retained metrics; a group missing
-    from *trial_data_visible*, or None there, gets its trial access checked here."""
+    """Batch the requested groups' current state and retained metrics, withheld
+    where *principal* (None: the group's shared audience) cannot open the trials."""
     if not groups:
         return []
     return await _with_trial_access(
@@ -2055,7 +2054,7 @@ async def _run_group_reads(
         groups,
         await _calculated_reads(session, groups),
         principal=principal,
-        trial_data_visible=trial_data_visible,
+        trial_data_visible=None,
     )
 
 
