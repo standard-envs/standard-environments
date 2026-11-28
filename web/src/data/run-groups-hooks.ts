@@ -1,8 +1,8 @@
-import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
@@ -14,6 +14,7 @@ import {
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
+  isStoredRowWithheld,
   sourceKey,
   storedNewerVersions,
   type BenchmarkSource,
@@ -195,26 +196,60 @@ export function useRunGroupRetryState(
   return useQuery({ ...query, enabled });
 }
 
-/** The newer task versions each of a custom benchmark's *groupIds* stores in its synced row;
- *  empty while the replica has not delivered them, and read only while `enabled`. */
+/** Newer task versions for *groupIds*, read from synced rows or owner retry state when
+ *  withheld (`trial_data_visible: false`) and woken by `run_group_retry` live events. */
 export function useStoredNewerVersions(
+  devUserId: string,
   customBenchmarkId: string | null,
   groupIds: readonly string[],
   enabled: boolean,
 ): ReadonlyMap<string, readonly string[]> {
-  // Review finding shown invalid (no REST fallback): the banner reads synced rows, so it is
-  // absent until the replica delivers them; pressing the button fetches fresh retry state
-  // (okf/architectures/campaigns.md).
+  const active = enabled && customBenchmarkId !== null && groupIds.length > 0;
   const rows = useZeroOwnRunGroupList(
     { kind: "custom", id: customBenchmarkId ?? "" },
-    enabled && customBenchmarkId !== null && groupIds.length > 0,
+    active,
   );
   const wanted = groupIds.join(",");
-  return useMemo(() => {
-    const mine = new Set(wanted.split(","));
-    const stored = Array.isArray(rows) ? rows.filter((row) => mine.has(row.groupId)) : [];
-    return new Map(stored.map((row) => [row.groupId, storedNewerVersions(row.summary)]));
-  }, [rows, wanted]);
+  const { stored, withheldIds } = useMemo(() => {
+    const mine = new Set(wanted ? wanted.split(",") : []);
+    const matched = active && Array.isArray(rows) ? rows.filter((row) => mine.has(row.groupId)) : [];
+    return {
+      stored: matched,
+      withheldIds: matched.filter((row) => isStoredRowWithheld(row.summary)).map((row) => row.groupId),
+    };
+  }, [active, rows, wanted]);
+  // Review finding (per-group retry-state fan-out / 400-subject stream limit) shown invalid:
+  // production holds 586 run groups (3 private-skill / 12 trials, 0 own-evidence refusals, max
+  // 73 groups per campaign), visible rows make 0 REST calls, and a cap needs a real incident.
+  const fallback = useQueries({
+    queries: withheldIds.map((groupId) => runGroupRetryStateQuery(devUserId, groupId)),
+    combine: /** Map each withheld group's newer-version task ids by group id. */ (results) =>
+      new Map(
+        withheldIds.map((groupId, index) => {
+          const result = results[index];
+          return [
+            groupId,
+            result && !result.isError ? (result.data?.newerVersionTaskIds ?? []) : [],
+          ] as const;
+        }),
+      ),
+  });
+  useLiveReads(
+    withheldIds.map((groupId) => ({
+      subjects: [liveSubject.runGroupRetry(groupId)],
+      queryKey: runGroupRetryStateKey(devUserId, groupId),
+    })),
+  );
+  return useMemo(
+    () =>
+      new Map(
+        stored.map((row) => [
+          row.groupId,
+          fallback.get(row.groupId) ?? storedNewerVersions(row.summary),
+        ]),
+      ),
+    [stored, fallback],
+  );
 }
 
 /** Read lane labels on open and refresh readiness for visible pickers. */
