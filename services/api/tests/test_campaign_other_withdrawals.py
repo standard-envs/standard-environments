@@ -13,8 +13,11 @@ import test_campaigns_convert_api as convert_api
 import test_private_round_completion_api as private_api
 import test_round_completion_api as round_api
 from test_campaign_carried_follow import _drop_member, _members
+from test_campaign_cells import _land
 from test_campaign_follow_asks import _committed
-from test_campaigns_api import ADMIN, OTHER, _range
+from test_campaign_outside_scores import _outside
+from test_campaigns_api import ADMIN, OTHER, USER, _range
+from test_campaigns_custom_api import _community, _start
 from test_private_round_completion_api import _newer_version
 from test_transaction_lock_order import _waits_on_a_lock
 
@@ -417,8 +420,8 @@ async def test_failed_task_follow_replay_and_last_close_reopen_the_carry(
 async def test_family_withdrawal_replay_does_not_deadlock_with_an_in_flight_join(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ):
-    """A family withdrawal replay takes FOR NO KEY UPDATE so an in-flight join's FK
-    key share and post-launch family projection both commit without a 40P01 deadlock."""
+    """A family withdrawal replay key-shares the campaign before tiles so an in-flight
+    join's FK key share and post-launch family projection commit without a 40P01."""
     captured_runs: list[dict] = []
     real_plan_run = convert_api._plan_run
 
@@ -574,6 +577,138 @@ async def test_family_withdrawal_replay_does_not_deadlock_with_an_in_flight_join
         assert joined_tile.group_id is not None
         campaign = await check.get_one(Campaign, campaign_id)
         assert campaign.finished_count == before - 1
+        counts_after = (
+            campaign.finished_count,
+            campaign.running_count,
+            campaign.claimed_count,
+            campaign.contributor_count,
+            campaign.score_so_far,
+        )
+        await campaign_cells.recount_campaigns(
+            check, {campaign_id}, ask_for_publish=False
+        )
+        await check.flush()
+        check.expire_all()
+        recounted = await check.get_one(Campaign, campaign_id)
+        assert (
+            recounted.finished_count,
+            recounted.running_count,
+            recounted.claimed_count,
+            recounted.contributor_count,
+            recounted.score_so_far,
+        ) == counts_after
+        await check.rollback()
+
+
+async def test_withdrawal_follow_does_not_deadlock_with_join_tile_write_before_recount(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """A withdrawal-only follow key-shares the campaign before tiles, so a join
+    holding a written tile before recount commits without a 40P01 deadlock."""
+    factory = await _committed(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        benchmark_id, run, tasks = await _community(
+            client, seed, fake_catalogs, count=3
+        )
+        [job] = await _outside(
+            client, seed, {"custom_benchmark_id": benchmark_id}, run, [tasks[2]]
+        )
+        scored = (await _land(seed, job, reward=0.5)).trial_id
+        added_task = await seed.get_one(Task, tasks[2])
+        added_digest = added_task.digest
+
+    # Publish the second holder before the campaign opens so its publish drain
+    # carries nothing onto the later added-back tile.
+    holder = await _publish_holder(client, factory, tasks[2])
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:2]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert dropped.status_code == 200, dropped.text
+    started = await _start(client, benchmark_id, run, first=0, last=0)
+    campaign_id = UUID(started["campaign_id"])
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(tasks[2]), "digest": added_digest}]},
+        headers=as_user(ADMIN),
+    )
+    assert appended.status_code == 200, appended.text
+
+    async with factory() as check:
+        open_scored = await check.get_one(CampaignTask, (campaign_id, tasks[2]))
+        assert (open_scored.ordinal, open_scored.state) == (2, "open")
+        assert not (await check.scalars(sa.select(CampaignFollowAsk))).all()
+
+    join_carried, release_join = asyncio.Event(), asyncio.Event()
+    real_recount = campaigns.recount_campaigns
+
+    async def pause_join_before_recount(session, campaign_ids, *args, **kwargs):
+        """Pause the join after adopt_scored wrote the tile and before recount locks."""
+        if _ACTOR.get() == "join" and not join_carried.is_set():
+            join_carried.set()
+            await release_join.wait()
+        return await real_recount(session, campaign_ids, *args, **kwargs)
+
+    monkeypatch.setattr(campaigns, "recount_campaigns", pause_join_before_recount)
+
+    async def run_join():
+        """Join ordinal 1 so adopt_scored writes tile 2 before recount_campaigns."""
+        token = _ACTOR.set("join")
+        try:
+            return await client.post(
+                f"/campaigns/{campaign_id}/joins",
+                json=_range(run, 1, 1, "join-recount-order"),
+                headers=as_user(USER),
+            )
+        finally:
+            _ACTOR.reset(token)
+
+    async def run_close():
+        """Unpublish the second holder (no live campaigns) while join holds tile 2."""
+        token = _ACTOR.set("close")
+        try:
+            return await client.post(
+                f"/custom-benchmarks/{holder}/unpublish", headers=as_user(ADMIN)
+            )
+        finally:
+            _ACTOR.reset(token)
+
+    join_task = asyncio.create_task(run_join())
+    close_task: asyncio.Task | None = None
+    blocked = False
+    try:
+        await asyncio.wait_for(join_carried.wait(), 20)
+        close_task = asyncio.create_task(run_close())
+        blocked = await _wait_for_lock(factory, close_task)
+        release_join.set()
+        join_response = await asyncio.wait_for(join_task, 30)
+        close_response = await asyncio.wait_for(close_task, 30)
+    finally:
+        release_join.set()
+        for task in (join_task, close_task):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(
+            *(t for t in (join_task, close_task) if t is not None),
+            return_exceptions=True,
+        )
+
+    assert join_carried.is_set() and blocked
+    assert join_response.status_code == 202, join_response.text
+    assert close_response.status_code == 200, close_response.text
+    async with factory() as check:
+        assert not (await check.scalars(sa.select(CampaignFollowAsk))).all()
+        carried = await check.get_one(CampaignTask, (campaign_id, tasks[2]))
+        assert (carried.state, carried.trial_id) == ("finished", scored)
+        joined = await check.get_one(CampaignTask, (campaign_id, tasks[1]))
+        assert joined.state in ("claimed", "running")
+        assert joined.group_id is not None
+        campaign = await check.get_one(Campaign, campaign_id)
+        assert campaign.finished_count == 1
         counts_after = (
             campaign.finished_count,
             campaign.running_count,

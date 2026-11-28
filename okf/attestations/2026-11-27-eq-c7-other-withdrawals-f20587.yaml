@@ -21,8 +21,8 @@
   details: "Document finish_ask withdrawing=bool(families) and existing live withdrawal serialization."
 - note: "okf/architectures/campaigns.md"
   by: "neon/c7-other-withdrawals"
-  at: "2026-11-27T22:25:43.995497Z"
+  at: "2026-11-28T02:37:00Z"
   kind: reread
   status: pass
-  method: "Reread Pinned tasks on Community, Closing a Community benchmark, and Event chain passages against campaign_cells.follow_jobs, follow_queued_jobs, campaign_follow_asks.finish_ask, and lock_order.lock_campaigns on f3bf0129a1. The rest of the note was not reread."
-  details: "Record that withdrawal-only follows without extra campaigns take FOR NO KEY UPDATE so finish_ask never deadlocks with an in-flight join's FK FOR KEY SHARE."
+  method: "Reread Pinned tasks on Community, Closing a Community benchmark, and Event chain passages against campaign_cells.follow_jobs, follow_queued_jobs, campaign_follow_asks.finish_ask, and lock_order.lock_campaigns on 8a033e9715. The rest of the note was not reread."
+  details: "Record that withdrawal-only follows without extra campaigns key-share campaigns before tiles (upgrading to FOR NO KEY UPDATE at recount) so they deadlock with neither an in-flight join's FK FOR KEY SHARE nor a join's tile-write-then-recount."
