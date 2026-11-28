@@ -614,12 +614,10 @@ async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_shar
         """The run as *principal*'s one live share, as `live_shared_runs` lends it."""
         return ([job.job_id] if principal.user_id == NON_OWNER.user_id else []), []
 
-    async def shared_keys(_session, principal, *, include_filter_keys):
-        """The same live share as the `live:` key `viewer_run_keys` gives its reader."""
-        keys = ["audience:signed_in"]
-        if principal.user_id == NON_OWNER.user_id:
-            keys.append(f"live:{job.job_id}")
-        return keys
+    async def shared_keys(_session, principal, *, include_filter_keys, live=None):
+        """The audience key and a `live:` key per run in *live*, the share the caller
+        read once, as `viewer_run_keys` gives them."""
+        return ["audience:signed_in", *(f"live:{run}" for run in live or ())]
 
     monkeypatch.setattr(sync_reads, "viewer_run_grants", shared)
     monkeypatch.setattr(sync_reads, "viewer_run_keys", shared_keys)
