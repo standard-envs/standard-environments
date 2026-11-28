@@ -314,6 +314,8 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
             "retained_metrics": None,
             "cost_usd": None,
             "harbor_aggregates": [],
+            "stockout": None,
+            "quota_paced": None,
         }
     )
 

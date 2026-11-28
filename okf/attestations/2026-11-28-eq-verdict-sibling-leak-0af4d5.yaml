@@ -12,3 +12,38 @@
   status: unknown
   method: "Dependency-only: Named only because docs_seed/runs.json changed one sentence of runs-section-0-trial-privacy. Searched it with rg for docs_seed, runs.json and verdict; its authoring rules and seed loader are untouched; the note body was not reread."
   details: "No change: one guide sentence now states the family rule for withheld verdicts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T05:19:29.023445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts; read lines 548-562 and 706-730 on how PlacementDecisionObserver stores quota_paced and how gcp_zone_stockouts marks are written. It describes storing them, not showing them, so the withheld-badge rule does not touch it; the rest was not read."
+  details: "No change: run_group_visibility.withhold_trial_derived_data now nulls stockout and quota_paced in a withheld read, which this note does not describe."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T05:19:30.231644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts and found no match; the note body was not read."
+  details: "No change: the edited run-submission.md passage covers the withheld group read (badges, recalculated rows, CALCULATION_VERSION 6), which this note does not cite."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T05:19:31.413394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts and found no match; the note body was not read."
+  details: "No change: the edited run-submission.md passage covers the withheld group read (badges, recalculated rows, CALCULATION_VERSION 6), which this note does not cite."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T05:19:32.654309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts and found no match; the note body was not read."
+  details: "No change: the edited run-submission.md passage covers the withheld group read (badges, recalculated rows, CALCULATION_VERSION 6), which this note does not cite."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T05:19:33.863717Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched it with rg -i for trial_data_visible, withheld/withhold, stockout, quota_paced, CALCULATION_VERSION and verdicts; the one match (line 35) is the review-document scrub fallback for trial routes, unrelated to group reads. The rest was not read."
+  details: "No change: nothing in this note describes run group list reads."

@@ -24,10 +24,12 @@ from test_group_void_rerun import _api_trial, _group_with_voids, _shared_job, _s
 from test_run_audience_keys import READER
 
 from ge_api.db.tables import (
+    GcpZoneStockout,
     Job,
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    RunGroupPlacementDecision,
     RunGroupSummary,
     RunGroupSummaryAsk,
     Task,
@@ -534,3 +536,99 @@ async def test_a_trialless_private_job_withholds_the_group(
         assert read.trial_data_visible is False
         assert read.children[0].status is None
         assert read.progress.running_count is None
+
+
+async def test_a_withheld_group_hides_its_stockout_and_quota_pacing(
+    client, session, users
+) -> None:
+    """Both badges exist only once the group's work is placed, so a reader who may
+    not open its trials learns neither that it runs nor how large its wave is."""
+    group_id, job, _task, trials = await _group_with_voids(
+        client, session, key="withheld-placement-badges"
+    )
+    job.status = RunStatus.RUNNING
+    job.terminal_status = None
+    job.finished_at = None
+    session.add(
+        RunGroupPlacementDecision(
+            group_id=group_id,
+            candidate_index=0,
+            region="us-central1",
+            zone="us-central1-a",
+            machine_type="n2-standard-4",
+            quota_paced_metric="CPUS",
+            quota_paced_headroom=8.0,
+            quota_paced_limit=24.0,
+            quota_paced_wave_size=2,
+            quota_paced_group_size=4,
+        )
+    )
+    session.add(
+        GcpZoneStockout(
+            zone="us-central1-a",
+            machine_type="n2-standard-4",
+            reason_code="ZONE_RESOURCE_POOL_EXHAUSTED",
+        )
+    )
+    await session.flush()
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    owner = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    [full] = await _run_group_reads(session, (group,), principal=owner)
+    assert full.stockout is not None
+    assert full.quota_paced is not None
+    trials[0].owner_only = True
+    await session.flush()
+
+    [shared] = await _run_group_reads(session, (group,))
+    await drain_group_asks(session)
+    row = await _row(session, group_id)
+
+    assert shared.trial_data_visible is False
+    assert shared.stockout is None
+    assert shared.quota_paced is None
+    assert row.summary["stockout"] is None
+    assert row.summary["quota_paced"] is None
+
+
+async def test_a_recalculated_list_row_masks_what_its_stored_row_masks(
+    client, session, users, monkeypatch
+) -> None:
+    """A list reader gets the same values whether the group's stored row is current
+    or missing and recalculated for the shared audience."""
+    from ge_api.services import run_group_summaries
+
+    group_id, _job, _task, _trials = await _group_with_voids(
+        client, session, key="recalculated-reader-mask"
+    )
+    await drain_group_asks(session)
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    assert (await _row(session, group_id)).trial_data_visible is True
+    # Stands in for a reader who cannot open a trial the shared audience can; no
+    # fixture makes one (reachability unproven).
+    monkeypatch.setattr(
+        run_group_summaries,
+        "group_trial_data_readable_to",
+        lambda _principal, _group=RunGroup: sa.false(),
+    )
+
+    async def listed() -> dict:
+        """The reader's one list item for the group's dataset."""
+        response = await client.get(
+            f"/run-groups?dataset_id={group.dataset_id}", headers=as_user(ADMIN)
+        )
+        assert response.status_code == 200, response.text
+        [read] = response.json()["items"]
+        return read
+
+    stored = await listed()
+    await session.execute(
+        sa.delete(RunGroupSummary).where(RunGroupSummary.group_id == group_id)
+    )
+    await session.flush()
+    recalculated = await listed()
+
+    assert stored["trial_data_visible"] is False
+    assert stored["attempts"]["scored_count"] is None
+    assert recalculated == stored

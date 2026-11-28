@@ -1236,6 +1236,21 @@ it("withholds trial values from an explicitly unsafe Zero row", () => {
   })).toEqual([]);
 });
 
+it("withholds the stockout and quota pacing badges with trial data", () => {
+  const stockout = { machine_type: "n2-standard-4", region: "us-central1", ttl_seconds: 600,
+    marks: [{ zone: "us-central1-a", observed_at: "2026-11-06T15:05:00Z" }] };
+  const quota_paced = { metric: "CPUS", headroom: 8, limit: 24, wave_size: 2, group_size: 4,
+    quota_console_url: null };
+  const now = Date.parse("2026-11-06T15:06:00Z");
+  const row = (visible: boolean) =>
+    fromStoredSummary({ ...storedSummary(stockout), quota_paced, trial_data_visible: visible }, now);
+
+  expect(row(true)?.stockout).not.toBeNull();
+  expect(row(true)?.quotaPaced).not.toBeNull();
+  expect(row(false)?.stockout).toBeNull();
+  expect(row(false)?.quotaPaced).toBeNull();
+});
+
 it("withholds child status, progress and elapsed time with trial data", () => {
   const group = fromWire(groupWireSchema.parse(groupWire({
     trial_data_visible: false,

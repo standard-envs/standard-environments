@@ -308,6 +308,8 @@ function GroupRow({
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
   // A row from the replica carries no children, so an expanded one reads them over REST.
   const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
+  // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
+  // a read authorized when it arrived, and the refetch replaces them with the withheld read.
   /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
   const freshDetail = detail.isError ? undefined : detail.data;
   const group = listed.summaryFacts && freshDetail ? freshDetail : listed;

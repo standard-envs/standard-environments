@@ -55,7 +55,7 @@ SPACING_SECONDS = 5
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 5
+CALCULATION_VERSION = 6
 #: The summary key a campaign group's newer task versions are stored under.
 NEWER_VERSIONS = "newer_version_task_ids"
 
@@ -369,13 +369,6 @@ async def _reads(
         elif not shared_projection and can_read_trials and not read.trial_data_visible:
             missing.append(group)
         else:
-            if (
-                principal is not None
-                and not owner
-                and read.trial_data_visible
-                and not row[3]
-            ):
-                read = withhold_trial_derived_data(read)
             reads[group.group_id] = read
     for read in await _run_group_reads(
         session, tuple(owner_missing), principal=principal
@@ -388,7 +381,18 @@ async def _reads(
         reads[read.group_id] = (
             read if read.trial_data_visible else withhold_trial_derived_data(read)
         )
-    return [reads[row[0].group_id] for row in rows]
+    # Stored and recalculated non-owner reads get one mask: either may answer for the
+    # shared audience, which can open trials this reader cannot (`row[3]`).
+    return [
+        withhold_trial_derived_data(read)
+        if principal is not None
+        and row[0].submitted_by != principal.user_id
+        and read.trial_data_visible
+        and not row[3]
+        else read
+        for row in rows
+        for read in (reads[row[0].group_id],)
+    ]
 
 
 async def read_stored_run_group(
