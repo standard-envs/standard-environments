@@ -31,10 +31,11 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import ge_api.routers.datasets as datasets_router
 import ge_api.services.completed_rounds as completed_rounds_service
+from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -63,13 +64,18 @@ from ge_api.db.tables import (
     TrialReward,
     User,
 )
+from ge_api.schemas import DatasetRoundKey
 from ge_api.services.completed_rounds import (
     mark_every_round_registry,
     membership_digest,
     register_completed_rounds,
     rekey_recent_trials,
 )
-from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.dataset_leaderboard import (
+    DatasetLeaderboard,
+    contributor_label,
+    dataset_leaderboard,
+)
 from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
@@ -80,6 +86,7 @@ from ge_api.testing import (
     as_user,
     drain_score_queue,
     recorded_disk_writes,
+    seed_dev_users,
     statement_log,
     status_read_first,
     worker_sessions,
@@ -219,6 +226,54 @@ async def _member(
     )
     await session.flush()
     return task
+
+
+async def _bind_app_component(
+    session: AsyncSession, dataset_id: UUID
+) -> RegistryComponent:
+    """Bind `app-a`, the app identity `_member` gives seed "a" tasks, to an approved
+    catalog component; the deferred app-binding trigger refuses a commit without it."""
+    app = CatalogApp(
+        slug="sheets",
+        name="Sheets",
+        version="2.1.0",
+        source_repo_url="https://example.invalid/sheets",
+        source_commit=_commit("sheets"),
+        license="Apache-2.0",
+        transport=McpTransport.STDIO,
+        # `transport_has_endpoint` requires one: a stdio server with nothing to
+        # execute is not a server.
+        command="sheets-mcp",
+        review_state=SecurityReviewState.APPROVED,
+        submitted_by=CURATOR,
+    )
+    session.add(app)
+    await session.flush()
+    component = RegistryComponent(
+        kind=ComponentKind.CATALOG_APP,
+        org="harbor",
+        name="sheets",
+        version="2.1.0",
+        digest=_digest("component"),
+        publisher_id=CURATOR,
+        app_id=app.app_id,
+        review_state=SecurityReviewState.APPROVED,
+    )
+    session.add(component)
+    await session.flush()
+    session.add(
+        CanonicalDatasetComponent(
+            dataset_id=dataset_id,
+            app_identity="app-a",
+            app_slug="sheets",
+            app_version="2.1.0",
+            component_id=component.component_id,
+            component_digest=component.digest,
+            layer_manifest_digest=_digest("layer"),
+        )
+    )
+    await session.flush()
+    return component
 
 
 async def _classify(
@@ -1274,6 +1329,125 @@ async def test_a_held_round_is_read_by_its_key_wherever_it_now_sits(
         url, headers=as_user(READER), params={"round_pool": keys[0]["round_pool"]}
     )
     assert partial.status_code == 422, partial.text
+
+
+async def test_a_held_round_moved_between_its_lookup_and_page_read_is_still_that_round(
+    isolated_engine, monkeypatch
+) -> None:
+    """A score committed after the held key is looked up and before the page is read
+    puts the held round first; the read still answers that round, at its new place."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    async with factory() as seeding:
+        await seed_dev_users(seeding)
+        dataset = await _publication(seeding, name="alpha", seed="a", task_count=3)
+        tasks = [await _member(seeding, dataset, ordinal=n, seed="a") for n in range(3)]
+        await _bind_app_component(seeding, dataset)
+        # Round 1.0.0 covers two tasks and comes first; round 2.0.0 covers one.
+        for version, covered in (("1.0.0", tasks[:2]), ("2.0.0", tasks[:1])):
+            for index, task in enumerate(covered):
+                job = await _run(seeding, task, status=RunStatus.SUCCEEDED)
+                await _score(
+                    seeding,
+                    job,
+                    task,
+                    seed=f"race-{version}-{index}",
+                    config_version=version,
+                )
+        await drain_score_queue(seeding)
+        await seeding.commit()
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+
+    async def second_round(
+        held_round: DatasetRoundKey | None = None,
+    ) -> DatasetLeaderboard:
+        """The reader's page at the second incomplete round, holding *held_round*."""
+        async with factory() as session:
+            return await dataset_leaderboard(
+                session,
+                reader,
+                dataset,
+                limit=20,
+                offset=0,
+                incomplete_offset=1,
+                missing_limit=20,
+                missing_offset=0,
+                held_round=held_round,
+            )
+
+    before = await second_round()
+    assert before.nearest_incomplete_round is not None
+    assert before.nearest_incomplete_round.covered_task_count == 1
+    held = before.nearest_incomplete_round.round_key
+    execute = AsyncSession.execute
+    moved = False
+
+    async def score_before_the_page_read(self, statement, *args, **kwargs):
+        """Once, just before the page statement, commit round 2.0.0's second task on
+        another connection, so the held round moves after its lookup has run."""
+        nonlocal moved
+        page_read = isinstance(statement, sa.Select) and (
+            "nearest_incomplete_community_round"
+            in str(statement.compile(dialect=self.bind.dialect))
+        )
+        if page_read and not moved:
+            moved = True
+            async with factory() as writer:
+                job = await _run(writer, tasks[1], status=RunStatus.SUCCEEDED)
+                await _score(
+                    writer,
+                    job,
+                    tasks[1],
+                    seed="race-2.0.0-1",
+                    config_version="2.0.0",
+                    finished_at=datetime(2026, 9, 8, tzinfo=UTC),
+                )
+                await drain_score_queue(writer)
+                await writer.commit()
+        return await execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", score_before_the_page_read)
+    after = await second_round(held)
+    assert moved
+    # Both rounds now cover two tasks, and round 2.0.0's later finish puts it first.
+    assert after.nearest_incomplete_round is not None
+    assert after.nearest_incomplete_round.round_key == held
+    assert after.nearest_incomplete_round.covered_task_count == 2
+    assert after.incomplete_round_offset == 0
+
+
+async def test_a_lone_config_digest_on_the_leaderboard_is_a_422(
+    client, two_publications
+) -> None:
+    """A digest sent without its round's pool and number is part of a round key, so
+    the read refuses it instead of reading as if no key were sent."""
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+        params={"config_digest": _digest("evaluation-1.0.0")},
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_a_long_config_digest_reads_the_leaderboard_with_no_round_held(
+    client, two_publications
+) -> None:
+    """A round key whose digest runs past 128 characters names no round, so the read
+    answers as if none were held; no length limit refuses it (Code rule 12)."""
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    unheld = await client.get(url, headers=as_user(READER))
+    response = await client.get(
+        url,
+        headers=as_user(READER),
+        params={
+            "config_digest": "d" * 129,
+            "round_pool": "community",
+            "round_number": 1,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == unheld.json()
 
 
 async def test_leaderboard_preserves_import_provenance_after_regrade(
@@ -3687,46 +3861,7 @@ async def test_dataset_detail_lists_approved_component_bindings(
     the database would refuse in production.
     """
     dataset_id = two_publications["alpha"]
-    app = CatalogApp(
-        slug="sheets",
-        name="Sheets",
-        version="2.1.0",
-        source_repo_url="https://example.invalid/sheets",
-        source_commit=_commit("sheets"),
-        license="Apache-2.0",
-        transport=McpTransport.STDIO,
-        # `transport_has_endpoint` requires one: a stdio server with nothing to
-        # execute is not a server.
-        command="sheets-mcp",
-        review_state=SecurityReviewState.APPROVED,
-        submitted_by=CURATOR,
-    )
-    session.add(app)
-    await session.flush()
-    component = RegistryComponent(
-        kind=ComponentKind.CATALOG_APP,
-        org="harbor",
-        name="sheets",
-        version="2.1.0",
-        digest=_digest("component"),
-        publisher_id=CURATOR,
-        app_id=app.app_id,
-        review_state=SecurityReviewState.APPROVED,
-    )
-    session.add(component)
-    await session.flush()
-    session.add(
-        CanonicalDatasetComponent(
-            dataset_id=dataset_id,
-            app_identity="app-a",
-            app_slug="sheets",
-            app_version="2.1.0",
-            component_id=component.component_id,
-            component_digest=component.digest,
-            layer_manifest_digest=_digest("layer"),
-        )
-    )
-    await session.flush()
+    component = await _bind_app_component(session, dataset_id)
 
     body = (await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))).json()
     assert body["components"] == [

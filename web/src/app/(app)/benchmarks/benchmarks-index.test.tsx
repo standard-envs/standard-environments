@@ -1044,6 +1044,36 @@ describe("BenchmarksPage", () => {
       expect(within(round).getByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
     });
 
+    it("returns to the closest round on Cancel after paging a held round's missing tasks", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:cancelled"));
+      const page = await showRound(user, keyedProgress(1, 216));
+      await user.click(await screen.findByRole("button", { name: "Complete this round (24 tasks)" }));
+      await screen.findByRole("group", { name: "Confirm round completion" });
+      // After the wake round 2 is closest; each read answers the round at its key or the place it asks for.
+      page.read.mockImplementation(async (_id, _signal, query) => {
+        const offset = query?.heldRound?.round_number === 1 ? 1 : query?.incompleteOffset ?? 0;
+        const progress = offset === 1 ? keyedProgress(1, 216) : keyedProgress(2, 238);
+        const missingOffset = query?.missingOffset ?? 0;
+        return {
+          total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
+          incompleteRoundTotal: 2, incompleteRoundOffset: offset,
+          nearestIncompleteRound: {
+            ...progress, missingTaskOffset: missingOffset,
+            missingTasks: [{ taskId: `round-${progress.roundNumber}-${missingOffset}`, name: `Round ${progress.roundNumber} task ${missingOffset}`, taskVersion: 1 }],
+          },
+        };
+      });
+      await deliverWake(page.client);
+      const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+      await user.click(within(round).getByRole("button", { name: "Next missing tasks" }));
+      await within(round).findAllByRole("link", { name: "Round 1 task 20" });
+
+      // The unheld page at this missing-task place was never read, so the held answer is only a placeholder.
+      await user.click(within(round).getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText("238/240 tasks complete · 2 remaining")).toBeInTheDocument();
+    });
+
     it("keeps a refused launch's reason on its held round until Done", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion")
