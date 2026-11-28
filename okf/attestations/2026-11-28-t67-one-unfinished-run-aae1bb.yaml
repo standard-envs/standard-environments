@@ -50,3 +50,15 @@
   kind: reread
   status: pass
   method: "Reread the T67 paragraph against the migration after adding the index build lock sentence (same transaction, SHARE lock, 736 rows / 512 kB heap from bin/ge-sql 2026-11-28)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T20:40:48.439371Z"
+  kind: reread
+  status: pass
+  method: "Reread the cancel bullet and T67 paragraph against dataset_pipelines.py _finish_closed_run and request_cancel, harbor_dataset_publish.py publish (identity locks, one transaction), bundles.py:835-901 version numbering and regrade.py:852 latest ordering; the added sentence states the same-identity safety, the newer-version ordering effect, and issue #2968. Other sections not reread this round."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T20:41:51.009444Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because dataset-loading-pipeline.md gained a sentence on a terminated execution's publish committing after the cancel finishes the row (#2968). Searched this note's body for dataset, cancel, terminate and activity stop: its dataset passage covers heartbeating, the 10-minute heartbeat timeout and WorkerShutdown and points to dataset-loading-pipeline.md; nothing here describes closed-execution cancel or publish ordering. Not reread in full."
