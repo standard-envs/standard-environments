@@ -85,7 +85,7 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
-from ge_core.publish_progress import end_pass, label_run, start_pass
+from ge_core.publish_progress import end_pass, label_run, record_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
@@ -1099,6 +1099,7 @@ class DatasetActivities:
         return result
 
     async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
+        """Import the curated envelope and read the accepted publication receipt."""
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
             raise ApplicationError(
@@ -1211,10 +1212,17 @@ class DatasetActivities:
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
-        result = await self._publish_once(context, request.run_id)
-        await self._update(
-            request.run_id, publication_dataset_id=UUID(result.dataset_id)
-        )
+        with record_run(request.run_id) as elapsed:
+            result = await self._publish_once(context, request.run_id)
+        dataset_id = UUID(result.dataset_id)
+        if (upload_seconds := elapsed.get("object_upload")) is None:
+            await self._update(request.run_id, publication_dataset_id=dataset_id)
+        else:
+            await self._update(
+                request.run_id,
+                publication_dataset_id=dataset_id,
+                upload_seconds=upload_seconds,
+            )
         return result
 
     @activity.defn(name="dataset_verify")

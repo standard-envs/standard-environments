@@ -5,11 +5,16 @@ import base64
 import datetime as dt
 import hashlib
 import io
+import json
 import math
 import sys
 import tarfile
 import threading
+from email import policy
+from email.parser import BytesParser
+from http import HTTPStatus
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 import requests
@@ -23,7 +28,10 @@ from gcs_test_support import (
     key_for,
     native_gcs_module,
 )
+from google.api_core.exceptions import Forbidden
+from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import RefreshError
+from google.cloud.storage import Client
 from pydantic import ValidationError
 
 import ge_core.adapters.factory as storage_factory
@@ -1687,3 +1695,136 @@ async def test_blocking_calls_see_the_callers_context_variables() -> None:
     marker.set("request-7")
 
     assert await run_blocking(marker.get) == "request-7"
+
+
+class PresenceBatchTransport(requests.Session):
+    """Answer the real SDK's multipart wire requests without a cloud bucket."""
+
+    def __init__(self, *, statuses=None, omit=None) -> None:
+        """Use the supplied per-key status sequence and optionally drop one reply."""
+        super().__init__()
+        self.statuses = statuses or {}
+        self.omit = omit
+        self.batches: list[list[str]] = []
+
+    def send(self, request, **kwargs):
+        """Record exact metadata requests and return a multipart response."""
+        assert request.method == "POST"
+        assert urlsplit(request.url).path == "/batch/storage/v1"
+        content_type = request.headers["Content-Type"]
+        body = request.body
+        if isinstance(body, str):
+            body = body.encode()
+        envelope = BytesParser(policy=policy.default).parsebytes(
+            f"Content-Type: {content_type}\r\n\r\n".encode() + body
+        )
+        keys = []
+        parts = []
+        for part in envelope.iter_parts():
+            request_line = part.get_payload(decode=True).splitlines()[0].decode()
+            method, target, _ = request_line.split()
+            assert method == "GET"
+            url = urlsplit(target)
+            assert parse_qs(url.query)["fields"] == ["name"]
+            key = unquote(url.path.split("/o/", 1)[1])
+            keys.append(key)
+            if key == self.omit:
+                continue
+            outcomes = self.statuses.get(key, [])
+            status = outcomes.pop(0) if outcomes else HTTPStatus.OK
+            payload = {"name": key} if status == 200 else {"error": {"message": key}}
+            parts.extend(
+                (
+                    "--presence-boundary",
+                    "Content-Type: application/http",
+                    f"Content-ID: response-{part['Content-ID']}",
+                    "",
+                    f"HTTP/1.1 {status} {HTTPStatus(status).phrase}",
+                    "Content-Type: application/json",
+                    "",
+                    json.dumps(payload),
+                )
+            )
+        self.batches.append(keys)
+        response = requests.Response()
+        response.status_code = 200
+        response.request = request
+        response.headers["Content-Type"] = "multipart/mixed; boundary=presence-boundary"
+        response._content = "\r\n".join([*parts, "--presence-boundary--", ""]).encode()
+        return response
+
+
+def _presence_store(transport: PresenceBatchTransport):
+    """Build the adapter using the real SDK with an isolated HTTP transport."""
+    client = Client(
+        project=PROJECT, credentials=AnonymousCredentials(), _http=transport
+    )
+    return native_gcs_module().GcsStorage(BUCKET, project=PROJECT, client=client)
+
+
+def _presence_digests() -> list[str]:
+    """Generate more digests than one provider request can carry."""
+    return [digest_of(str(index).encode()) for index in range(102)]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+async def test_all_exist_batches_the_exact_keys_and_checks_the_last_group(
+    missing: bool,
+) -> None:
+    """A 404 in the final group makes the entire declared set absent."""
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    transport = PresenceBatchTransport(statuses={keys[-1]: [404]} if missing else {})
+    store = _presence_store(transport)
+
+    assert await store.all_exist(digests) is (not missing)
+    assert transport.batches == [keys[:100], keys[100:]]
+
+
+async def test_all_exist_rejects_a_short_batch_response() -> None:
+    """A successful outer response with an omitted part is inconclusive."""
+    digest = digest_of(b"omitted")
+    transport = PresenceBatchTransport(omit=key_for(digest))
+
+    with pytest.raises(OSError, match="batch"):
+        await _presence_store(transport).all_exist([digest, digest_of(b"present")])
+
+
+async def test_all_exist_propagates_provider_denials() -> None:
+    """A forbidden subrequest is a provider error and receives no retry."""
+    digest = digest_of(b"forbidden")
+    key = key_for(digest)
+    transport = PresenceBatchTransport(statuses={key: [403]})
+
+    with pytest.raises(Forbidden):
+        await _presence_store(transport).all_exist([digest])
+
+    assert transport.batches == [[key]]
+
+
+async def test_all_exist_retries_the_entire_group_after_a_provider_error() -> None:
+    """A 503 followed by a missing key refuses without partial reuse."""
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    transport = PresenceBatchTransport(statuses={keys[-1]: [503], keys[-2]: [200, 404]})
+
+    assert not await _presence_store(transport).all_exist(digests)
+    assert transport.batches == [keys[:100], keys[100:], keys[100:]]
+
+
+async def test_all_exist_bypasses_storage_for_an_empty_set() -> None:
+    """There are no metadata requests for an empty manifest."""
+    transport = PresenceBatchTransport()
+
+    assert await _presence_store(transport).all_exist([])
+    assert transport.batches == []
+
+
+async def test_all_exist_refuses_a_confirmed_absence_despite_another_error() -> None:
+    """A mixed result with a missing digest still refuses in the first batch."""
+    digests = [digest_of(b"unavailable"), digest_of(b"absent")]
+    keys = [key_for(digest) for digest in digests]
+    transport = PresenceBatchTransport(statuses={keys[0]: [503], keys[1]: [404]})
+
+    assert not await _presence_store(transport).all_exist(digests)
+    assert transport.batches == [keys]
