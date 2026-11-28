@@ -66,11 +66,6 @@ function BenchmarkPromptsWorkspace({
   canPick = true,
 }: PromptsWorkspaceProps) {
   const queryClient = useQueryClient();
-  const listing = usePromptListing(devUserId, benchmarkId);
-  // The cached listing stays beside a failure notice, so a view kept mounted behind `hidden` marks with one in the cache
-  // (a new view's `refetchOnMount: "always"` clears the error before its first mark).
-  useMarkContent(queryView(listing, { keepsData: true }) === "content");
-  const conflict = listing.data?.rebaseConflict;
   const [recoveryDirty, setRecoveryDirty] = useState(false);
   const editReset = useContext(CustomBenchmarkEditReset);
   const [recoveryAccess, setRecoveryAccess] = useState({ editReset, withdrawn: readOnly && editReset > 0 });
@@ -80,6 +75,11 @@ function BenchmarkPromptsWorkspace({
   } else if (!readOnly && recoveryAccess.withdrawn) {
     setRecoveryAccess({ editReset, withdrawn: false });
   }
+  const listing = usePromptListing(devUserId, benchmarkId, recoveryAccess.withdrawn);
+  // The cached listing stays beside a failure notice, so a view kept mounted behind `hidden` marks with one in the cache
+  // (a new view's `refetchOnMount: "always"` clears the error before its first mark).
+  useMarkContent(queryView(listing, { keepsData: true }) === "content");
+  const conflict = listing.data?.rebaseConflict;
   const lastListingReset = useRef(editReset);
   useEffect(/** Reread the listing under the new grant after earlier reads settle. */ () => {
     if (lastListingReset.current === editReset) return;
@@ -140,6 +140,12 @@ function BenchmarkPromptsWorkspace({
   const failed = listing.error ? (
     <p role="alert" className={cn(PANEL, "text-err")}>
       {listing.error.message}
+      {recoveryAccess.withdrawn && conflict ? (
+        <button type="button" className={cn(BUTTON, "ml-2")} disabled={listing.isFetching}
+          onClick={/** Reread the viewer's listing after a failed downgrade refresh. */ () => void listing.refetch({ cancelRefetch: false })}>
+          Retry
+        </button>
+      ) : null}
     </p>
   ) : null;
   if (!listing.data) return failed;

@@ -373,6 +373,10 @@ local Discard clears it; that action does not delete current task content.
 If the benchmark detail confirms an Edit-to-View downgrade, the workspace closes
 recovery and clears its local recovery draft. It waits for any earlier listing read,
 then refreshes the exact viewer's listing once to show the committed prompt tree.
+If that read fails while a cached conflict hides the tree, the error offers Retry.
+Retry reads the viewer's listing on click and keeps recovery closed. The refresh
+over a cached conflict has no retry on failure, focus or reconnection. A first
+visit without a cached conflict follows the usual listing retry policy.
 The last retained discard refreshes the current task projection and migrates remaining
 declared edits. Server migration and publication remain blocked until review completes.
 Recovery GET, PUT and DELETE send both `X-Prompt-Draft-Id` and

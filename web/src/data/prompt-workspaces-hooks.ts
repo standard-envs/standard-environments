@@ -1,9 +1,9 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
-import { fetchPromptFile, fetchPromptListing, fetchPromptTree, type PromptRecoveryVersion } from "./prompt-workspaces-client";
+import { fetchPromptFile, fetchPromptListing, fetchPromptTree, type PromptListing, type PromptRecoveryVersion } from "./prompt-workspaces-client";
 
 /** Query keys for a benchmark's prompt workspace, under the benchmark's own key. */
 export const promptWorkspaceKeys = {
@@ -18,12 +18,16 @@ export const promptWorkspaceKeys = {
 };
 
 /** The benchmark's declared prompts, each marked when the workspace edited it. */
-export function usePromptListing(devUserId: string, benchmarkId: string) {
+export function usePromptListing(devUserId: string, benchmarkId: string, recoveryWithdrawn: boolean) {
+  const queryClient = useQueryClient();
+  const queryKey = promptWorkspaceKeys.listing(devUserId, benchmarkId);
+  const waitForRetry = recoveryWithdrawn && Boolean(queryClient.getQueryData<PromptListing>(queryKey)?.rebaseConflict);
   return useQuery({
-    queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId),
+    queryKey,
     queryFn: ({ signal }) => fetchPromptListing(benchmarkId, signal),
     // Edits made in another tab show on return, so built arms are checked against them.
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: !waitForRetry,
+    ...(waitForRetry ? { refetchOnReconnect: false, retry: false } : {}),
     // The workspace prunes remembered files against a listing fetched on this visit.
     refetchOnMount: "always",
   });
