@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/eq/zero-withheld-list-completeness"
+  at: "2026-11-28T09:07:49.917350Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaign and comparison notes for group lists, withheld rows, and sync authorization. The campaign own-list query and the recorded comparison experiment were not changed or rerun; the notes were not reread in full."
+  details: "Indirect coverage from the edited Zero display sync note."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent4/eq/zero-withheld-list-completeness"
+  at: "2026-11-28T09:07:49.917350Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaign and comparison notes for group lists, withheld rows, and sync authorization. The campaign own-list query and the recorded comparison experiment were not changed or rerun; the notes were not reread in full."
+  details: "Indirect coverage from the edited Zero display sync note."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/eq/zero-withheld-list-completeness"
+  at: "2026-11-28T09:07:55.378648Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group visibility section against readable_group_lists, the transform handler, forSource and the replica query tests. Production replication was not exercised."
+  details: "Documented the withheld grant source and full-list REST fallback until each scoped peer is scrubbed."

@@ -241,7 +241,20 @@ export const queries = defineQueries({
     // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
     // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.
     // The server always passes the list, empty when nothing is listed.
-    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups, ctx.withheldGroupLists)),
+    forSource: defineQuery(groupListArgs, /** Serve the full source once every withheld peer is scrubbed. */ ({args, ctx}) => {
+      const rows = sourceRows(args, ctx.listedGroups, ctx.withheldGroupLists);
+      const source = 'datasetId' in args ? args.datasetId : args.customBenchmarkId;
+      const required = ctx.withheldGroupLists?.filter(
+        /** A transform can combine grants for several sources or an own list. */ id =>
+          ctx.withheldGroupSources?.[id] === source && ctx.listedGroups?.includes(id),
+      );
+      if (!required?.length) return rows;
+      const relation = 'datasetId' in args ? 'datasetPeers' : 'benchmarkPeers';
+      return rows.where(/** An empty answer lets REST serve the complete source. */ ({and, exists}) => and(
+        ...required.map(/** Every required peer must have its withheld marker. */ id => exists(relation,
+          /** Match only the granted peer by its primary key. */ peer => peer.where('groupId', id).where('trialDataVisible', false))),
+      ));
+    }),
     // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
     // Review finding shown invalid (client result wider than the grant): a client has no `ctx.ownGroups`,
     // so rows `forSource` synced for another page can appear here, but nothing more syncs. The one reader,

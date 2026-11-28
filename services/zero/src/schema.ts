@@ -105,15 +105,19 @@ const runListParts = table('runListParts').from('run_list_parts').columns({
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
+const runGroupSummaryRelations = relationships(runGroupSummaries, /** Peers that share this group's source. */ ({many}) => ({
+  datasetPeers: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: runGroupSummaries}),
+  benchmarkPeers: many({sourceField: ['customBenchmarkId'], destField: ['customBenchmarkId'], destSchema: runGroupSummaries}),
+}));
 const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
   keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
   preferenceParts: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListParts}),
 }));
 
 export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [trialDisplayRelations, runListRelations]});
+  relationships: [trialDisplayRelations, runGroupSummaryRelations, runListRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; withheldGroupLists?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; withheldGroupLists?: string[]; withheldGroupSources?: Record<string, string>; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedEvidence?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
   runKeys?: string[]; runExtras?: string[]; runPreferenceSources?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]; runFloors?: RunFloor[]};
 /** A run its replica row may serve only once computed at or after `at` (epoch ms), the pass that narrowed it. */
 export type RunFloor = {id: string; at: number};

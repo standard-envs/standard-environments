@@ -95,6 +95,12 @@ class SyncResource(BaseModel):
     id: UUID
 
 
+class WithheldGroupListResource(SyncResource):
+    """A listed group whose source waits for the replica's withheld summary."""
+
+    source_id: UUID
+
+
 class PageSelection(BaseModel):
     """A stored leaderboard page a viewer asks to read: the benchmark, and a group and
     partition (the first group and its default partition when none)."""
@@ -398,7 +404,11 @@ async def readable_group_lists(
     allowed: list[SyncResource] = []
     for group_id, source, mine, trial_data_readable in rows:
         if not trial_data_readable:
-            allowed.append(SyncResource(kind="run_group_withheld", id=group_id))
+            allowed.append(
+                WithheldGroupListResource(
+                    kind="run_group_withheld", id=group_id, source_id=source
+                )
+            )
         if (source, False) in asked:
             allowed.append(SyncResource(kind="run_group_list", id=group_id))
         if mine and (source, True) in asked:
