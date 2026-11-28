@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -1902,18 +1903,28 @@ async def test_an_archived_benchmark_is_a_typed_refusal(
     assert built == {"status": "refused", "reason": "archived"}
 
 
-@pytest.mark.parametrize("reason", ["published", "archived"])
-async def test_a_list_for_a_published_or_archived_benchmark_is_refused_and_not_stored(
-    session, users, bundle_storage, tmp_path, reason
+@pytest.mark.parametrize(
+    ("closing", "reason"),
+    [("published", "published"), ("archived", "archived"), ("deleting", "archived")],
+)
+async def test_a_list_for_a_published_or_closed_benchmark_is_refused_and_not_stored(
+    session, users, bundle_storage, tmp_path, closing, reason
 ) -> None:
     """The refusal comes with the list, before the user is asked to confirm it."""
     parents = await _parents(session, bundle_storage, tmp_path, 2)
     chat = await _chat(session)
     list_id, _ = await _built(session, bundle_storage, chat, parents[:1])
-    if reason == "published":
+    if closing == "published":
         await set_published(session, CURATOR, chat.built_benchmark_id, published=True)
-    else:
+    elif closing == "archived":
         await archive_custom_benchmark(session, OWNER, chat.built_benchmark_id)
+    else:
+        # The mark `delete_benchmark` writes first and keeps after a partial purge.
+        await session.execute(
+            sa.update(CustomBenchmark)
+            .where(CustomBenchmark.benchmark_id == chat.built_benchmark_id)
+            .values(deletion_started_at=datetime.now(UTC))
+        )
 
     tools = await _turn(session, bundle_storage, chat)
     shown = await tools.call("show_picks", _list_body(parents))

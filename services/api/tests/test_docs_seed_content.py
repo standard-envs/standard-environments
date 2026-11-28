@@ -802,3 +802,12 @@ def test_retry_guide_states_which_jobs_gateway_calls_prove():
 
     assert "its job ran exactly one trial and was not planned for more" in text
     assert "A job whose judge rides the agent's own gateway is left out" in text
+
+
+def test_tasks_guide_says_which_benchmarks_a_chat_refuses():
+    """The builder section names which states and calls are refused, and what stays."""
+    text = _inline(_block("tasks", "tasks-build-with-agent-p")["content"])
+
+    assert "published, archived or being deleted" in text
+    assert "refuses a new list or a build" in text
+    assert "Forks that earlier calls of a build added stay" in text
