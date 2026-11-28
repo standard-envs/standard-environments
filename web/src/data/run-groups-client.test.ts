@@ -1170,6 +1170,7 @@ it("gives REST the read when a stored row will not parse", () => {
   expect(fromStoredSummary({ group_id: GROUP_ID }, 0)).toBeNull();
 });
 
+/** A stored summary without trial_data_visible reads as withheld: no counts, cost or errors. */
 it("fails closed on stored trial values without the shared privacy marker", () => {
   const summary: Record<string, unknown> = {
     ...storedSummary(),
@@ -1210,6 +1211,7 @@ it("fails closed on stored trial values without the shared privacy marker", () =
   expect(storedNewerVersions(summary)).toEqual([]);
 });
 
+/** A Zero row with trial_data_visible false loses its counts, cost and newer-version task ids. */
 it("withholds trial values from an explicitly unsafe Zero row", () => {
   const stored = fromStoredSummary({
     ...storedSummary(),
@@ -1251,6 +1253,7 @@ it("withholds the stockout and quota pacing badges with trial data", () => {
   expect(row(false)?.quotaPaced).toBeNull();
 });
 
+/** fromWire drops a withheld group's child status, stage, phase and progress counts. */
 it("withholds child status, progress and elapsed time with trial data", () => {
   const group = fromWire(groupWireSchema.parse(groupWire({
     trial_data_visible: false,
@@ -1278,6 +1281,7 @@ it("withholds child status, progress and elapsed time with trial data", () => {
   expect(group.elapsedSeconds).toBeNull();
 });
 
+/** A withheld REST group is never offered for Analyze, whatever its counts say. */
 it("does not offer Analyze from a withheld REST group", () => {
   const group = fromWire(groupWireSchema.parse(groupWire({
     trial_data_visible: false,
@@ -1299,6 +1303,7 @@ it("does not offer Analyze from a withheld REST group", () => {
   expect(hasAnalyzableSlots(group)).toBe(false);
 });
 
+/** A withheld stored row whose analyzable facts are stale still offers no Analyze. */
 it("does not offer Analyze when a withheld stored row carries stale facts", () => {
   const group = fromWire(groupWireSchema.parse(groupWire({
     trial_data_visible: false,
@@ -1329,6 +1334,7 @@ it("reads the failed execution's trial id only as the UUID the API declares", ()
   expect(read("../files/archive").success).toBe(false);
 });
 
+/** A REST group without trial_data_visible reads as withheld, hiding its errors and outcomes. */
 it("fails closed on a markerless REST group response", () => {
   const wire: Record<string, unknown> = groupWire({
     root_error: "private failure",
@@ -1364,4 +1370,42 @@ it("fails closed on a markerless REST group response", () => {
     outcomes: null,
     voidTrials: [],
   });
+});
+
+/** The API's withheld group, with every attempt and progress count null, parses and maps to nulls. */
+it("accepts the null attempt and progress counts of a withheld API group", () => {
+  const nullCounts = (names: readonly string[]) =>
+    Object.fromEntries(names.map((name) => [name, null]));
+  const wire = groupWire({
+    trial_data_visible: false,
+    attempts: {
+      ...nullCounts([
+        "complete_count", "scored_count", "void_count", "unscored_count",
+        "failed_count", "no_answer_count", "refusal_count",
+      ]),
+      total_count: 1,
+    },
+    progress: nullCounts([
+      "queued_count", "running_count", "placing_count", "acquiring_capacity_count",
+      "booting_count", "grading_count", "agent_placing_count",
+      "agent_acquiring_capacity_count", "agent_booting_count", "agent_running_count",
+      "grader_placing_count", "grader_acquiring_capacity_count", "grader_booting_count",
+      "grader_running_count", "terminal_count", "succeeded_count", "failed_count",
+      "cancelled_count",
+    ]),
+  });
+
+  const group = fromWire(groupWireSchema.parse(wire));
+
+  expect(group.attempts).toEqual({
+    completeCount: null,
+    scoredCount: null,
+    voidCount: null,
+    unscoredCount: null,
+    failedCount: null,
+    noAnswerCount: null,
+    refusalCount: null,
+    totalCount: 1,
+  });
+  expect(Object.values(group.progress).every((count) => count === null)).toBe(true);
 });
