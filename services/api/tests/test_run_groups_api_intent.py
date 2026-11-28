@@ -3004,6 +3004,7 @@ async def test_a_comparison_reads_its_groups_in_one_batch(
     real_reads = run_groups_service._run_group_reads
 
     async def counted(session, groups, **kwargs):
+        """Record how many groups one read batches, then run the real read."""
         batches.append(len(groups))
         return await real_reads(session, groups, **kwargs)
 
