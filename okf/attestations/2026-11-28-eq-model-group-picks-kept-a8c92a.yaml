@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/eq-model-group-picks-kept"
+  at: "2026-11-28T17:49:12.321409Z"
+  kind: reread
+  status: pass
+  method: "Re-read the completion paragraph at 1850-1866 against CompleteRoundAction in web/src/components/round-completion.tsx after the change: a failed plan keeps the version and credential for the same action s retry, and Done, Cancel or the other action returns them to the defaults; no other row of the note was read"
+  details: "the note now says a failed plan read is the one exception that keeps the version and credential it was sent with"

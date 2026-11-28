@@ -1858,7 +1858,9 @@ whose model list (`harness_models`) leaves out the round's model is not offered,
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
 Cancel, and each new `Complete this round` click return the plan to the default version (so a
 version the group stopped admitting cannot stick); a refusal that only asks for another judge
-keeps the pick. The cap follows each re-plan's default until the caller
+keeps the pick. Since 2026-11-28 a failed plan read is the one exception: the same action's
+retry keeps the version and credential it was sent with, so a 503 costs no pick, and Done,
+Cancel or the other action still returns the plan to the defaults. The cap follows each re-plan's default until the caller
 types one, so a new judge's subscription cap is not posted as none, and only the newest
 re-plan's answer shows. These are refused with 409
 and the reason, never planned:

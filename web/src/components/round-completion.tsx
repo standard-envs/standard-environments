@@ -406,6 +406,9 @@ function CompleteRoundAction({
       const launched = groupIds.length
         ? ` (${groupIds.length} of ${confirmed.requests.length} groups launched)`
         : "";
+      // A refused launch may be the pick's own doing, so it returns to the defaults.
+      setHarnessVersion(null);
+      setAgentCredential(null);
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
@@ -645,7 +648,7 @@ function CompleteRoundAction({
   /** Open the confirm for `next`: both actions read the same plan. */
   const open = (next: "complete" | "convert") => {
     setMode(next);
-    if (state.step === "failed") {
+    if (state.step === "failed" && next === mode) {
       void prepare(judge, harnessVersion, agentCredential);
       return;
     }
