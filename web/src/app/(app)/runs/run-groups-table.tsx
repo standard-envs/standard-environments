@@ -1093,7 +1093,7 @@ function GroupRow({
                     </RowLink>
                   ) : (
                     <RowLink
-                      href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
+                      href={`/tasks/${child.currentJobTaskId ?? child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
                       className="hover:underline"
                     >
                       job {child.currentJobId.slice(0, 8)}
@@ -1158,7 +1158,7 @@ function GroupRow({
                             · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                           </span>
                           <RowLink
-                            href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
+                            href={`/tasks/${execution.jobTaskId ?? execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
                             className="hover:underline"
                           >
                             job {execution.jobId.slice(0, 8)}

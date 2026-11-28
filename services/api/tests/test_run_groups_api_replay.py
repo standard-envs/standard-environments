@@ -905,6 +905,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "draft_revision_sequence": None,
             "job_id": str(source_id),
             "current_job_id": str(replacement_id),
+            "current_job_task_id": str(tasks[0].task_id),
             "status": "succeeded",
             "stage": None,
             "phase": None,

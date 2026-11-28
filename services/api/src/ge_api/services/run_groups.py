@@ -2306,6 +2306,7 @@ async def _calculated_reads(
             DraftRevision.sequence,
             representative_jobs.c.job_id.label("representative_job_id"),
             current_jobs.c.job_id.label("current_job_id"),
+            JobSubmission.task_id.label("current_job_task_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
             JobSubmission.last_error,
@@ -2510,6 +2511,7 @@ async def _calculated_reads(
         tuple[UUID, UUID], list[tuple[SandboxPhase, SandboxStage] | None]
     ] = {}
     current_job_ids: dict[tuple[UUID, UUID], list[UUID]] = {}
+    current_job_tasks: dict[tuple[UUID, UUID], list[UUID]] = {}
     execution_phase_stages: dict[UUID, list[tuple[SandboxPhase, SandboxStage]]] = {
         group.group_id: [] for group in groups
     }
@@ -2523,6 +2525,7 @@ async def _calculated_reads(
         draft_sequence,
         representative_job_id,
         current_job_id,
+        current_job_task_id,
         status,
         terminal_status,
         last_error,
@@ -2553,6 +2556,9 @@ async def _calculated_reads(
         if execution_stage is not None:
             execution_phase_stages[group_id].append(execution_stage)
         current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
+        current_job_tasks.setdefault((group_id, task_id), []).append(
+            current_job_task_id
+        )
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
         current = current_job_ids[(group_id, task_id)]
@@ -2581,6 +2587,11 @@ async def _calculated_reads(
                     job_id=representative_job_id,
                     # The drill-down opens the execution the status describes (166).
                     current_job_id=current[0] if len(current) == 1 else None,
+                    current_job_task_id=(
+                        current_job_tasks[(group_id, task_id)][0]
+                        if len(current) == 1
+                        else None
+                    ),
                     status=child_status,
                     stage=phase_stage[1] if phase_stage is not None else None,
                     phase=phase_stage[0] if phase_stage is not None else None,

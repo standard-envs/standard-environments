@@ -37,11 +37,13 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.schemas import RunGroupRead
 from ge_api.services import draft_deletion
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import (
     _run_group_reads,
+    canonical_run_group_digest,
 )
 from ge_api.testing import as_user, drain_group_asks, worker_sessions
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
@@ -725,6 +727,24 @@ async def test_worker_start_asks_for_missing_and_older_rows_only(
     assert await _asked(session, missing) == 1
     assert await _asked(session, older) == 1
     assert await _asked(session, current) == 0
+
+
+async def test_worker_start_asks_for_a_row_stored_before_regrade_took_slots(
+    client, session, users
+) -> None:
+    """A row written under `CALCULATION_VERSION` 4 holds newer versions a regrade now
+    takes from Use latest version, so worker start asks for it again."""
+    benchmark = await _benchmark(session, count=2)
+    group_id, _job = await _launched(client, session, "start-v4", benchmark)
+    await drain_group_asks(session)
+    (await _row(session, group_id)).shape = canonical_run_group_digest(
+        [4, summaries.without_prose(RunGroupRead.model_json_schema())]
+    )
+    await session.flush()
+
+    await summaries.ask_for_stale_rows(worker_sessions(session))
+
+    assert await _asked(session, group_id) == 1
 
 
 @pytest.mark.parametrize("reason", ["missing", "schema", "shape"])

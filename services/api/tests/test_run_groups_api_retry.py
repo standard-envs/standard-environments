@@ -2019,6 +2019,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "job_id": str(source_id),
         # Two current executions (the source's other slot and the replacement).
         "current_job_id": None,
+        "current_job_task_id": None,
         "status": "pending",
         "stage": None,
         "phase": None,
@@ -2047,6 +2048,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "draft_revision_sequence": None,
         "job_id": str(source_id),
         "current_job_id": None,
+        "current_job_task_id": None,
         "status": "failed",
         "stage": None,
         "phase": None,

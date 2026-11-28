@@ -136,7 +136,7 @@ from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import (
     GRADING_REPLACEMENT_ACTIVE,
     authoritative_trial,
-    regradable_trial,
+    regrade_evidence,
     rerunnable_trial,
 )
 from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
@@ -273,8 +273,8 @@ def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
 
 
 def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
-    """The current slots an operator retry replaces: failed ones no regrade holds, and
-    any a group cancel stopped. Retry-state counts and prices this same set."""
+    """The current slots an operator retry replaces and no regrade holds (one outlives a
+    group cancel): failed ones, and any a cancel stopped. Retry-state counts these."""
     if group.cancel_requested_at is not None:
         # Retrying a cancelled group reopens it: every slot the cancel left failed or
         # cancelled reruns, whatever stamp the cancel or the scheduler left on it.
@@ -282,15 +282,17 @@ def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
         # cancel returned, since `campaign_cells.follow_jobs` follows only a group that
         # still holds the cell; it spends the owner's own credential, as Retry failed
         # and Run again already do.
-        return _cancel_stopped_clause(group)
-    return sa.or_(
-        sa.and_(
-            JobSubmission.status == RunStatus.FAILED,
-            JobSubmission.cancel_requested_at.is_(None),
-            _operator_selectable_clause(),
-            ~_regrade_holds_slot(),
+        return sa.and_(_cancel_stopped_clause(group), ~_regrade_holds_slot())
+    return sa.and_(
+        sa.or_(
+            sa.and_(
+                JobSubmission.status == RunStatus.FAILED,
+                JobSubmission.cancel_requested_at.is_(None),
+                _operator_selectable_clause(),
+            ),
+            _cancel_stopped_clause(group),
         ),
-        _cancel_stopped_clause(group),
+        ~_regrade_holds_slot(),
     )
 
 
@@ -1070,12 +1072,12 @@ async def _regrade_candidates(
 async def _slots_regrade_takes(session: AsyncSession, group: RunGroup) -> list[UUID]:
     """The failed slots whose kept trial a Regrade press grades on the newest version,
     read without task.toml; Use latest version leaves these to it."""
+    # The press's own candidates, by kept evidence and not by grader code (review): a
+    # press grades any one-slot grader failure, so its agent needs no new run.
     # Review (an unscored newer-version regrade never reaches Use latest version)
-    # stands: Regrade's count still offers the slot, `regradable_trial` (issue 1870)
-    # regrades a not-scored trial as the trial page does, since a new agent run on the
-    # same grader would not score either; Retry failed still reruns it.
+    # stands: Regrade still offers the slot, and Retry failed still reruns it.
     found = await _regrade_candidates(
-        session, group, group.submitted_by, _slot_trial(regradable_trial)
+        session, group, group.submitted_by, _slot_trial(regrade_evidence)
     )
     if not found:
         return []  # a quiet group's summary pass sends no evidence reads
@@ -1185,6 +1187,7 @@ class GroupAttemptExecutionRead:
     sample_ordinal: int
     attempt_number: int
     job_id: UUID
+    job_task_id: UUID
     predecessor_job_id: UUID | None
     status: RunStatus
     reason_code: SystemErrorKind | None
@@ -1460,6 +1463,7 @@ async def list_run_group_attempt_execution_history(
                 sample_ordinal=sample_ordinal,
                 attempt_number=execution.attempt_number,
                 job_id=execution.job_id,
+                job_task_id=source.task_id,
                 predecessor_job_id=execution.predecessor_job_id,
                 status=source.status,
                 reason_code=execution.reason_code,
@@ -4214,17 +4218,46 @@ async def schedule_automatic_run_group_retries(
         < len(rows_by_source.get(source_job_id, []))
         == authoritative_counts.get(source_job_id, 0)
     )
-    locked_source_ids = set(
-        await session.scalars(
-            sa.select(JobSubmission.job_id)
+    # The trial page holds FOR SHARE on its trial's job until its regrade commits, so a
+    # source regrading a trial is locked with that trial's job, then its hold re-read.
+    regraded = await session.execute(
+        sa.select(JobSubmission.job_id, Trial.job_id)
+        .join(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
+        .where(JobSubmission.job_id == sa.any_(uuid_array(complete_source_ids)))
+    )
+    roots = {source: root for source, root in regraded.tuples()}
+    locked_rows = (
+        await session.execute(
+            sa.select(JobSubmission.job_id, _automatic_retryable_source())
             .where(
-                JobSubmission.job_id == sa.any_(uuid_array(complete_source_ids)),
-                _automatic_retryable_source(),
+                sa.or_(
+                    sa.and_(
+                        JobSubmission.job_id
+                        == sa.any_(uuid_array(complete_source_ids)),
+                        _automatic_retryable_source(),
+                    ),
+                    JobSubmission.job_id == sa.any_(uuid_array(list(roots.values()))),
+                )
             )
             .order_by(JobSubmission.job_id)
             .with_for_update(key_share=True, skip_locked=not named)
         )
+    ).tuples()
+    locked = {job_id: retryable for job_id, retryable in locked_rows}
+    retryable = [
+        job_id
+        for job_id in complete_source_ids
+        if locked.get(job_id) and roots.get(job_id, job_id) in locked
+    ]
+    held_now = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id == sa.any_(uuid_array(retryable)),
+                _regrade_holds_slot(),
+            )
+        )
     )
+    locked_source_ids = set(retryable) - held_now
     if previous_lock_timeout is not None:
         # Only the three waits above are bounded; the writes below wait as before.
         await _set_lock_timeout(session, previous_lock_timeout)

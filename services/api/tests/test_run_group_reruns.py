@@ -51,6 +51,8 @@ from ge_core.adapters.model_catalogs import GatewayCatalogSource
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GRADER_EXCEPTION,
+    TASK_IMAGE_BUILD_FAILED,
     VERIFIER_NOT_SCORED,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
@@ -1752,11 +1754,15 @@ async def test_an_archived_benchmark_offers_no_newer_version_and_keeps_its_state
     }
 
 
+@pytest.mark.parametrize(
+    "code", [VERIFIER_NOT_SCORED, GRADER_EXCEPTION, TASK_IMAGE_BUILD_FAILED]
+)
 async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
-    client, session, users
+    client, session, users, code: str
 ) -> None:
-    """A failed slot whose agent kept its answer, or whose trial a regrade graded, is
-    Regrade's; a slot with no agent output, or whose fix adds steps, reruns."""
+    """A failed slot whose agent kept its answer, whatever its grader recorded, or whose
+    trial a regrade graded, is Regrade's; one with no agent output, or whose fix adds
+    steps, reruns."""
     benchmark_id, forks = await _custom_benchmark(session, count=4)
     # One attempt, so each job ran for one slot, the only shape Regrade grades.
     first = await _launch(
@@ -1769,7 +1775,7 @@ async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
         job_id = jobs[fork.task_id]
         await _fail(session, job_id)
         job = await session.get(JobSubmission, job_id)
-        job.failure_stage, job.failure_reason = "grader", "verifier_not_scored"
+        job.failure_stage, job.failure_reason = "grader", code
         session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
         trial = _api_trial(job_id, fork, index, void=False)
         trial.harbor_payload = {
@@ -1777,7 +1783,7 @@ async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
             ATTEMPT_OUTCOME_KEY: "failed",
             ATTEMPT_FAILURE_KEY: {
                 "phase": "verifier",
-                "code": VERIFIER_NOT_SCORED,
+                "code": code,
                 "message": "[verifier] NOT SCORED",
                 "retryable": True,
             },
@@ -1838,6 +1844,99 @@ async def test_use_latest_version_leaves_a_slot_regrade_grades_on_the_fix(
     assert sorted(offered) == rerun
     assert latest.status_code == 202, latest.text
     assert sorted(child["task_id"] for child in latest.json()["children"]) == rerun
+
+
+@pytest.mark.parametrize("refusal", ["recorded_steps", "unknown_index", "refused"])
+async def test_use_latest_version_reruns_a_kept_answer_regrade_refuses_on_the_fix(
+    client, session, users, refusal: str
+) -> None:
+    """A kept answer Regrade would refuse on the fix (a record that ran steps, a fix of
+    unknown steps, or Harbor's refusal recorded on it) reruns; its twin does not."""
+    from ge_api.db.tables.jobs import REPLACE_GRADING
+    from ge_core.harbor.pin import running_harbor_commit
+    from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
+
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(
+        client, benchmark_id, {"mode": "all"}, f"latest-{refusal}", n_attempts=1
+    )
+    await _finish(session, first)
+    jobs = await _jobs(first)
+    trials = []
+    for index, fork in enumerate(forks):
+        job_id = jobs[fork.task_id]
+        await _fail(session, job_id)
+        job = await session.get(JobSubmission, job_id)
+        job.failure_stage, job.failure_reason = "grader", VERIFIER_NOT_SCORED
+        session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+        trial = _api_trial(job_id, fork, index, void=False)
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            ATTEMPT_OUTCOME_KEY: "failed",
+            ATTEMPT_FAILURE_KEY: {
+                "phase": "verifier",
+                "code": VERIFIER_NOT_SCORED,
+                "message": "[verifier] NOT SCORED",
+                "retryable": True,
+            },
+            "agent_result": {"n_input_tokens": 9},
+        }
+        if index == 1 and refusal == "recorded_steps":  # a legacy multi-step record
+            trial.harbor_payload["step_results"] = [
+                {"step_name": name, "agent_result": {"n_input_tokens": 9}}
+                for name in ("build", "check")
+            ]
+        session.add(trial)
+        trials.append(trial)
+        job.output_dir = f"/srv/ge/runs/{job_id}/jobs/{job_id}"
+        session.add(
+            JobProviderPhase(
+                job_id=job_id,
+                phase=LOCAL_SHIP_PHASE,
+                provider=job.environment,
+                external_job_name=str(job_id),
+                output_digest=_digest(f"run-tree-{job_id}"),
+            )
+        )
+        session.expire(job, ["provider_phases"])
+    await session.commit()
+    moved = [await _repoint(session, fork) for fork in forks]
+    for task in moved:
+        task.runtime_has_explicit_steps = False
+    if refusal == "unknown_index":
+        moved[1].runtime_has_explicit_steps = None  # an ingest that indexed no runtime
+    await session.commit()
+    if refusal == "refused":
+        # The trial page regraded it on the fix and the running Harbor refused it.
+        regrade = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=OWNER,
+            task_id=moved[1].task_id,
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+            estimated_usd=None,
+            retry_of_trial_id=trials[1].trial_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+        session.add(regrade)
+        await session.flush()
+        session.add(Job(job_id=regrade.job_id, harbor_payload={}, n_total_trials=1))
+        refused = _api_trial(regrade.job_id, moved[1], 5, void=False)
+        refused.exception_type = "RegradeError"
+        refused.harbor_payload = {
+            HARBOR_COMMIT_KEY: running_harbor_commit(),
+            "exception_info": {
+                "exception_type": "RegradeError",
+                "exception_message": "cannot regrade source trial: steps differ",
+            },
+        }
+        session.add(refused)
+        await session.commit()
+
+    offered = await _newer_ids(client, first)
+
+    assert offered == [str(moved[1].task_id)]
 
 
 @pytest.mark.parametrize("stage", ["agent", None])

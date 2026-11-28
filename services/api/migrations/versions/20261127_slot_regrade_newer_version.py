@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b4d81f3c6e27"
@@ -17,18 +18,29 @@ _PINNED = "fk_run_group_attempt_executions_job_id_task_id"
 _JOB = "fk_run_group_attempt_executions_job_id"
 
 
+def _exists(name: str) -> bool:
+    """Whether the key *name* is on the table: an upgrade rerun after a failed VALIDATE
+    finds the autocommitted swap already made."""
+    query = sa.text(
+        "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = :name "
+        f"AND conrelid = '{_TABLE}'::regclass)"
+    )
+    return bool(op.get_bind().scalar(query, {"name": name}))
+
+
 def upgrade() -> None:
     """Tie each execution to its job alone; the execution keeps the slot's task id."""
-    op.create_foreign_key(
-        _JOB,
-        _TABLE,
-        "job_submissions",
-        ["job_id"],
-        ["job_id"],
-        ondelete="RESTRICT",
-        postgresql_not_valid=True,
-    )
-    op.drop_constraint(_PINNED, _TABLE, type_="foreignkey")
+    if not _exists(_JOB):
+        op.create_foreign_key(
+            _JOB,
+            _TABLE,
+            "job_submissions",
+            ["job_id"],
+            ["job_id"],
+            ondelete="RESTRICT",
+            postgresql_not_valid=True,
+        )
+    op.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {_PINNED}")
     # The NOT VALID add's lock ends at this commit; the scan then blocks no writes.
     with op.get_context().autocommit_block():
         op.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {_JOB}")

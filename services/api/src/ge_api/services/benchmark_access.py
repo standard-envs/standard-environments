@@ -225,18 +225,36 @@ def same_task_step(
     )
 
 
-def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
-    """Whether a run in `shared` launched this job or holds it as a replacement."""
+def _in_shared_run(
+    principal: Principal, shared: Any, job_id: Any
+) -> sa.ColumnElement[bool]:
+    """Whether a run in `shared` launched this job or holds it as a replacement; one
+    on another version than its slot's, as a regrade on a newer one, needs that read."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
+    ran = aliased(JobSubmission)
     readable = sa.select(shared.c.group_id)
+    readable_version = (
+        sa.select(1)
+        .where(Task.task_id == ran.task_id, visible_to(principal))
+        .correlate(ran)
+        .exists()
+    )
     return sa.or_(
         sa.select(1)
         .where(member.job_id == job_id, member.group_id.in_(readable))
         .correlate_except(member)
         .exists(),
         sa.select(1)
-        .where(execution.job_id == job_id, execution.group_id.in_(readable))
-        .correlate_except(execution)
+        .select_from(execution)
+        .join(ran, ran.job_id == execution.job_id)
+        .where(
+            execution.job_id == job_id,
+            execution.group_id.in_(readable),
+            sa.or_(
+                ran.task_id.is_not_distinct_from(execution.task_id), readable_version
+            ),
+        )
+        .correlate_except(execution, ran)
         .exists(),
     )
 
@@ -317,13 +335,13 @@ def shared_job(
             ),
             sa.select(1)
             .select_from(chain)
-            .where(_in_shared_run(shared, chain.c.job_id))
+            .where(_in_shared_run(principal, shared, chain.c.job_id))
             .exists(),
         )
         .correlate_except(start)
         .exists()
     )
-    return sa.or_(_in_shared_run(shared, job_id), descends)
+    return sa.or_(_in_shared_run(principal, shared, job_id), descends)
 
 
 async def may_read_shared_group(

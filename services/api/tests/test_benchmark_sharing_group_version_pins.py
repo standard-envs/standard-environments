@@ -157,3 +157,82 @@ async def test_external_successor_regrade_cannot_enter_pinned_group_projection(
         session, slot_id, recipient
     )
     assert [row.job_id for row in history] == [source_id, replacement.job_id]
+
+
+async def test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private(
+    client, session, users, bundle_storage, tmp_path
+):
+    """A slot's regrade on a newer version that later leaves the benchmark, so a reader
+    of the shared run no longer sees it, is read only with access to that version."""
+    owner = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
+    parent = await _shared_parent(session, bundle_storage, tmp_path, edit=False)
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    benchmark_id = await session.scalar(sa.select(CustomBenchmarkShare.benchmark_id))
+    launched = await client.post(
+        "/run-groups",
+        headers=as_user(FORKER),
+        json={
+            "custom_benchmark_id": str(benchmark_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": "left-member-group",
+            "run": {
+                "agents": ["nop"],
+                "n_attempts": 1,
+                "sandbox": {"provider": "docker"},
+            },
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    group_id = UUID(launched.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(launched.json()["children"][0]["job_id"])
+    )
+    bundle = write_bundle(tmp_path / "left", name=f"{parent.org}/{parent.name}")
+    (bundle / "instruction.md").write_text("A version that left the benchmark.\n")
+    left = (
+        await ingest_bundle(session, bundle_storage, owner, bundle, layered=True)
+    ).task
+    left.visibility = TaskVisibility.PRIVATE
+    # As the press seats a regrade of the slot's run on a member that later moved on.
+    regrade = JobSubmission(
+        kind=source.kind,
+        submitted_by=FORKER,
+        task_id=left.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        source_agent_job_id=source.job_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot).where(RunGroupAttemptSlot.group_id == group_id)
+    )
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=1,
+            group_id=group_id,
+            task_id=slot.task_id,
+            job_id=regrade.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=source.job_id,
+        )
+    )
+    await session.flush()
+    path = f"/jobs/{regrade.job_id}"
+
+    hidden = await client.get(path, headers=as_user(STRANGER))
+    own_version = await client.get(f"/jobs/{source.job_id}", headers=as_user(STRANGER))
+    session.add(
+        TaskShare(
+            task_id=left.task_id, user_id=STRANGER, granted_by=FORKER, can_edit=False
+        )
+    )
+    left.visibility = TaskVisibility.SHARED
+    await session.flush()
+    shared = await client.get(path, headers=as_user(STRANGER))
+
+    assert (hidden.status_code, own_version.status_code) == (404, 200), hidden.text
+    assert shared.status_code == 200, shared.text

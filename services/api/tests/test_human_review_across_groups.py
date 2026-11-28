@@ -854,8 +854,9 @@ async def test_every_version_of_a_task_compares_in_one_round(
     assert {(read["state"], read["eligible_count"]) for read in runs} == {("ready", 2)}
 
 
+@pytest.mark.parametrize("lane", ["worker_local", "gcpbatch"])
 async def test_a_slot_regraded_on_a_newer_version_still_compares(
-    client, session, users, monkeypatch, bundle_storage, api_app
+    client, session, users, monkeypatch, bundle_storage, api_app, lane
 ):
     """A slot whose current run regrades its version 1 agent run on version 2 reviews
     that agent's copied output, so it stays eligible beside version 2's own run."""
@@ -877,6 +878,14 @@ async def test_a_slot_regraded_on_a_newer_version_still_compares(
         sa.select(Trial).where(Trial.job_id == source.job_id)
     )
     newer = await session.get(Task, second)
+    config = dict(source.harbor_job_config)
+    if lane == "gcpbatch":
+        # A Batch grader-only regrade runs no agent: `retry_grading_job` drops `agents`.
+        config.pop("agents", None)
+        config.pop("n_attempts", None)
+        config["source_jobs"] = [
+            {"action": "regrade", "type": "cas", "path": "cas:0:1", "trial": "t-0"}
+        ]
     # As `retry_grading_job` writes a version 2 regrade and a group press seats it.
     regrade = JobSubmission(
         job_id=uuid4(),
@@ -885,7 +894,7 @@ async def test_a_slot_regraded_on_a_newer_version_still_compares(
         task_id=second,
         status=RunStatus.SUCCEEDED,
         finished_at=datetime.now(UTC),
-        harbor_job_config=source.harbor_job_config,
+        harbor_job_config=config,
         estimated_usd=None,
         log_redaction_by_pattern=False,
         grading_purpose=REPLACE_GRADING,

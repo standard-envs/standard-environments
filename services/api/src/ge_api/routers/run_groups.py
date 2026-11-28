@@ -1130,8 +1130,8 @@ async def retry_run_group_route(
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
 ) -> RunGroupOperatorRetryRead:
-    """Retry the group's failed slots, or with `regrade` grade their kept runs again on
-    the newest version each owner may run, as the trial page's regrade does."""
+    """Retry the group's failed slots, or with `regrade` grade their kept runs again: on
+    a custom benchmark's newest member the owner may run, else on the slot's version."""
     spends_owner_keys = may_spend_owner_keys(principal, services.settings)
     lane_refusal = services.settings.runner.lane_refusal
     regrade = (
