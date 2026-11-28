@@ -232,8 +232,9 @@ patch marker; the 30 s pause of older histories was deleted): the execution's `/
 execution listing, a status change on its `analyses` row or an access-changing write's
 `look_at` mark wakes it. Analysis deletion signals each deleted workflow after commit; its
 next activity read sees no row and ends the execution. If that signal fails, the five-minute
-reconcile recovers it. It then retries finish with its secret intact until hand-back and filing
-succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
+`local-recovery` reconcile recovers it. It then retries finish with its secret intact until
+hand-back and filing succeed, before deleting the secret
+(`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and its recording of inputs, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Since 2026-10-31 (#1320) it opens no
 stored run file: the job reads and scrubs those, so a large selection no longer shares a GIL

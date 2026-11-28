@@ -897,7 +897,7 @@ ends access (a tombstone of the owner or payer, a credential revoke or rejected 
 the plugin's settings, a role change of the owner) set `look_at` (`temporal-orchestration.md`).
 A benchmark delete signals the exact active Task QA generation after its session row is
 cascaded away; its next activity sees the missing row and stops. If the signal fails, the
-five-minute remote-lane reconcile finds its open workflow with no session row and signals it.
+five-minute `local-recovery` reconcile finds its open workflow with no session row and signals it.
 The 10 s batch status sweep was removed on 2026-11-27. A credential that is never refreshed
 (an API key given an expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
