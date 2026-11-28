@@ -870,6 +870,7 @@ async def test_deleted_row_notice_ends_exact_workflow(sessions, monkeypatch) -> 
             sessionmaker=sessions,
             deployment=DEPLOYMENT,
             reconcile_remote_lanes=AsyncMock(),
+            mark_exited_supervisors=AsyncMock(return_value=[]),
             held_heads=AsyncMock(return_value=[]),
         )
         await JobActivities(
