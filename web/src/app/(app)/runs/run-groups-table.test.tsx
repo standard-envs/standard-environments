@@ -2071,6 +2071,7 @@ it.each([
   ["says a run does not", { regrade_on_newest: false }, {}, "grades them again without running the agent"],
   ["carries no word on it", {}, {}, "grades them again without running the agent"],
 ])("names the version Regrade grades when the retry state %s", async (_case, state, group, caption) => {
+  /** The row's reads: this case's retry state, an empty lineage and the one group. */
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     /** A JSON response with status 200. */
