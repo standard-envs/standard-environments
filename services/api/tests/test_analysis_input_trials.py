@@ -1,0 +1,355 @@
+"""A report is checked against the trials it recorded reading, so a later change to its
+target's members neither reopens nor hides it."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import USER
+from test_analyses_api import _report
+from test_analysis_input_privacy import (
+    ADMIN,
+    EVERYONE,
+    STRANGER,
+    _make_private,
+    _mark_trial_private,
+    _publish,
+    _readers,
+    _regrade,
+    _round,
+    _shared_group,
+)
+from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
+from test_custom_benchmark_rounds_api import _group as _custom_group
+from test_dataset_reads_api import (
+    _stored_round,
+    two_publications,  # noqa: F401 (fixture)
+)
+from test_group_void_rerun import _shared_job, _slots
+from test_run_audience_keys import READER
+from test_run_group_visibility import _add_local_regrade, _group_with_local_source
+
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisFile,
+    AnalysisInputTrial,
+    CompletedRound,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    Trial,
+)
+from ge_api.services.run_group_visibility import (
+    group_trial_data_readable_to,
+    shared_analysis,
+)
+from ge_api.services.visibility import trial_readable_to
+from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+ADMIN_PRINCIPAL = Principal(user_id=ADMIN, role=Role.ADMIN)
+
+
+async def _admin_opens_group(session, group_id: UUID) -> bool:
+    """Whether the admin can open every trial behind the group's page now."""
+    return bool(
+        await session.scalar(
+            sa.select(group_trial_data_readable_to(ADMIN_PRINCIPAL)).where(
+                RunGroup.group_id == group_id
+            )
+        )
+    )
+
+
+async def _listers(client, query: str, analysis_id: str) -> set[str]:
+    """The users whose list of the target's reports includes *analysis_id*."""
+    seen = set()
+    for user in EVERYONE:
+        listed = await client.get(f"/analyses?{query}", headers=as_user(user))
+        assert listed.status_code == 200, (user, listed.text)
+        if analysis_id in {row["analysis_id"] for row in listed.json()}:
+            seen.add(user)
+    return seen
+
+
+async def _second_attempt(session, member_id: UUID) -> UUID:
+    """Another trial of a round member's job that is not a member, as a retried
+    attempt the round did not pick leaves behind."""
+    member = await session.get(Trial, member_id)
+    assert member is not None
+    values = {
+        attr.key: getattr(member, attr.key)
+        for attr in sa.inspect(Trial).mapper.column_attrs
+    }
+    values.update(trial_id=uuid4(), trial_name=f"{member.trial_name}-retry")
+    session.add(Trial(**values))
+    await session.commit()
+    return values["trial_id"]
+
+
+async def test_a_group_report_keeps_hiding_once_its_since_private_input_is_replaced(
+    client, session, users, tmp_path: Path
+) -> None:
+    """An input that turns private after the write keeps the report from the admin and
+    the share readers, also once a readable regrade replaces it and the page reopens."""
+    group, task, _source_job, source, _voids = await _group_with_local_source(session)
+    regrade, trial = await _add_local_regrade(session, task, source, owner_only=False)
+    await session.commit()
+    group_id, trial_id = group.group_id, trial.trial_id
+    replaced_at = regrade.submitted_at + timedelta(seconds=2)
+    published = await _publish(client, f"group_id={group_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    assert await _readers(client, analysis_id) == set(EVERYONE)
+
+    await _mark_trial_private(session, trial_id)
+    assert await _readers(client, analysis_id) == {USER}
+    await session.refresh(task)
+    await session.refresh(source)
+    await _add_local_regrade(
+        session, task, source, owner_only=False, submitted_at=replaced_at
+    )
+    await session.commit()
+    assert await _admin_opens_group(session, group_id)
+    assert await _readers(client, analysis_id) == {USER}
+
+
+async def test_a_private_trial_the_group_gains_after_the_write_hides_no_report(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A private regrade added after the report was written is one it never read, so
+    the admin keeps the report though the group page now refuses them."""
+    group, task, _source_job, source, _voids = await _group_with_local_source(session)
+    await session.commit()
+    group_id = group.group_id
+    published = await _publish(client, f"group_id={group_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    before = await _readers(client, analysis_id)
+    assert before == set(EVERYONE)
+
+    await session.refresh(task)
+    await session.refresh(source)
+    await _add_local_regrade(session, task, source, owner_only=True)
+    await session.commit()
+    assert not await _admin_opens_group(session, group_id)
+    assert await _readers(client, analysis_id) == before
+
+
+async def test_a_round_report_hides_over_a_private_attempt_it_read_beyond_the_members(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """A round report reads every trial of its member jobs, as staging does, so a
+    non-member attempt turning private hides it from anyone who cannot open it."""
+    round_id, _job_id = await _round(session, two_publications["alpha"])
+    row = await session.get(CompletedRound, round_id)
+    assert row is not None
+    attempt = await _second_attempt(session, row.member_trial_ids[0])
+    assert attempt not in row.member_trial_ids
+    published = await _publish(client, f"round={round_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    assert {ADMIN, STRANGER} <= await _readers(client, analysis_id)
+
+    await _mark_trial_private(session, attempt)
+    assert not {ADMIN, STRANGER} & await _readers(client, analysis_id)
+
+
+async def test_an_upload_at_an_older_round_revision_is_refused_and_records_nothing(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """The round keeps only its current members, so an upload naming an older revision
+    cannot record what it read and is refused before its body is stored."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2, membership_digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1",
+        content=_report(tmp_path / "late"),
+        headers={**as_user(USER), "content-type": "application/gzip"},
+    )
+
+    assert late.status_code == 409, late.text
+    assert late.json()["detail"] == (
+        f"round {stored.round_id} cannot check revision 1; "
+        "upload against its current revision 2"
+    )
+    for table in (Analysis, AnalysisFile, AnalysisInputTrial):
+        assert await session.scalar(sa.select(sa.func.count()).select_from(table)) == 0
+
+
+async def test_a_report_written_before_inputs_were_recorded_keeps_the_member_check(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+) -> None:
+    """A report with no recorded inputs, like every one written before the table, is
+    still checked against its round's current members."""
+    round_id, _job_id = await _round(session, two_publications["alpha"])
+    row = await session.get(CompletedRound, round_id)
+    assert row is not None
+    member = row.member_trial_ids[0]
+    published = await _publish(client, f"round={round_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    await session.execute(
+        sa.delete(AnalysisInputTrial).where(
+            AnalysisInputTrial.analysis_id == UUID(analysis_id)
+        )
+    )
+    await session.commit()
+    assert ADMIN in await _readers(client, analysis_id)
+
+    await _mark_trial_private(session, member)
+    assert ADMIN not in await _readers(client, analysis_id)
+
+
+@pytest.mark.parametrize("kind", ["group", "round", "job"])
+async def test_a_report_whose_recorded_trial_is_gone_hides_from_every_reader(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    """For every target kind a recorded trial with no row left fails closed, so the
+    report and its entry in the target's list hide from all but a group's submitter."""
+    group_id, group_job_id = await _shared_group(session)
+    round_id, _member_job_id = await _round(session, two_publications["alpha"])
+    target, query = {
+        "group": (f"group_id={group_id}", f"group_id={group_id}"),
+        "round": (f"round={round_id}", f"round_id={round_id}"),
+        "job": (f"job_id={group_job_id}", f"job_id={group_job_id}"),
+    }[kind]
+    published = await _publish(client, target, USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    assert await _listers(client, query, analysis_id) == set(EVERYONE)
+    assert await _readers(client, analysis_id) == set(EVERYONE)
+
+    session.add(AnalysisInputTrial(analysis_id=UUID(analysis_id), trial_id=uuid4()))
+    await session.commit()
+    expected = {USER} if kind == "group" else set()
+    assert await _listers(client, query, analysis_id) == expected
+    assert await _readers(client, analysis_id) == expected
+
+
+async def test_a_recorded_group_report_hides_once_its_trialless_run_turns_private(
+    client, session, users, tmp_path: Path
+) -> None:
+    """No recorded trial names a group's run that has no trial yet, so that run is
+    checked as it is now, and turning it private hides the report from all but USER."""
+    benchmark, tasks = await _custom_benchmark(session, count=2)
+    benchmark.visibility = "public"
+    benchmark.published_at = datetime.now(UTC)
+    benchmark.published_by = ADMIN
+    for task in tasks:
+        task.visibility = TaskVisibility.BENCHMARK
+    group = await _custom_group(session, benchmark, tasks, submitted_by=USER)
+    await _shared_job(session, group, tasks[0], rewards=(0.5,), voids=0)
+    running = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=tasks[1].task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(running)
+    await session.flush()
+    session.add(
+        RunGroupJob(
+            group_id=group.group_id, task_id=tasks[1].task_id, job_id=running.job_id
+        )
+    )
+    await _slots(session, group, tasks[1], running, 1)
+    await session.commit()
+    group_id, running_id = group.group_id, running.job_id
+    published = await _publish(client, f"group_id={group_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    recorded = sa.select(sa.func.count()).where(
+        AnalysisInputTrial.analysis_id == UUID(analysis_id)
+    )
+    assert await session.scalar(recorded) == 1
+    assert await _readers(client, analysis_id) == set(EVERYONE)
+
+    await _make_private(session, running_id)
+    assert await _readers(client, analysis_id) == {USER}
+
+
+@pytest.mark.parametrize("kind", ["group", "job"])
+async def test_a_share_stops_once_a_trial_the_report_recorded_turns_private(
+    client, session, users, tmp_path: Path, kind: str
+) -> None:
+    """`shared_analysis` itself stops sharing a group or jobs report with a reader who
+    cannot open a trial it recorded; over HTTP `analysis_facts` refuses that first."""
+    group_id, job_id = await _shared_group(session)
+    target = f"group_id={group_id}" if kind == "group" else f"job_id={job_id}"
+    published = await _publish(client, target, USER, tmp_path)
+    assert published.status_code == 201, published.text
+    shared = sa.select(shared_analysis(Principal(user_id=READER, role=Role.LAB))).where(
+        Analysis.analysis_id == UUID(published.json()["analysis_id"])
+    )
+    assert await session.scalar(shared)
+
+    trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job_id).limit(1)
+    )
+    await _mark_trial_private(session, trial_id)
+    assert not await session.scalar(shared)
+
+
+async def test_a_report_over_a_trial_whose_job_was_deleted(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Deleting a job sets its trials' `job_id` NULL and keeps the rows, which stay
+    readable, so the recorded check does not count the trial as gone."""
+    _source_id, job_id, trial_id = await _regrade(session, private_source=False)
+    published = await _publish(client, f"job_id={job_id}", USER, tmp_path)
+    assert published.status_code == 201, published.text
+    analysis_id = published.json()["analysis_id"]
+    assert {USER, ADMIN} <= await _readers(client, analysis_id)
+
+    await session.execute(
+        sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+    )
+    await session.commit()
+    orphaned = sa.select(sa.func.count()).where(
+        Trial.trial_id == trial_id, Trial.job_id.is_(None)
+    )
+    assert await session.scalar(orphaned) == 1
+    for who in (
+        ADMIN_PRINCIPAL,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        Principal(user_id=READER, role=Role.LAB),
+    ):
+        reads = sa.select(sa.func.count()).where(
+            Trial.trial_id == trial_id, trial_readable_to(who)
+        )
+        assert await session.scalar(reads) == 1, who.user_id
+    # The delete cascades `analysis_jobs`, and main reads a jobs report naming no job
+    # to admins alone (ticket jobs-report-after-job-delete); the admin still reads it.
+    assert ADMIN in await _readers(client, analysis_id)

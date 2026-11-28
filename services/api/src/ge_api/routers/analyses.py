@@ -54,6 +54,7 @@ from ge_api.services.analyses import (
     list_analyses,
     may_read_analysis_file,
     may_read_analysis_metrics,
+    older_revision_refused,
     read_analysis_file,
     resolve_target,
     store_analysis,
@@ -293,6 +294,11 @@ async def publish(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"round {target.round_id} has no revision {revision}",
+            )
+        if revision is not None and revision < target.revision:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(older_revision_refused(target, revision)),
             )
         # The default is the revision the upload started against, not one the
         # registry reaches while a minutes-long body streams.

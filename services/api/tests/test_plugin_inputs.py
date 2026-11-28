@@ -1016,11 +1016,11 @@ def test_comparison_encoding_budget_includes_escaping_and_metadata():
         encode_comparison_snapshot("baseline", sources, max_bytes=len(body) - 1)
 
 
-async def test_a_row_scoped_jobs_target_reads_only_its_own_trials(
+async def test_a_row_scoped_jobs_target_names_only_its_own_trials(
     session, users, tmp_path: Path, api_app
 ) -> None:
-    """A multi-model run puts every model's trial in each task's job; a target narrowed
-    to one model's trials records and stages only those, the job left unredacted."""
+    """A target narrowed to one model's trials records only their routes and trees, the
+    job unredacted; the job's root files it stages still carry every model's trials."""
     from uuid import uuid4
 
     from test_trial_artifacts_api import RUNNER

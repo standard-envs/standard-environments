@@ -392,6 +392,18 @@ def group_trial_evidence_readable_to(
     )
 
 
+def group_trialless_jobs_readable_to(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """`group_trial_evidence_readable_to` for the group's trial-less jobs alone, which a
+    report's recorded trials cannot name."""
+    hidden_jobs = _hidden_jobs(_trialless_jobs(group=group), job_visible_to(principal))
+    return sa.or_(
+        group.submitted_by == principal.user_id,
+        ~hidden_jobs.correlate(group).exists(),
+    )
+
+
 async def group_holds_private_evidence(session: AsyncSession, group_id: UUID) -> bool:
     """Whether a trial or trial-less job behind the group is private evidence, which
     stamps a report published over it owner-only."""
@@ -412,11 +424,43 @@ async def group_holds_private_evidence(session: AsyncSession, group_id: UUID) ->
     )
 
 
+def recorded_inputs() -> sa.Exists:
+    """Whether the `Analysis` row recorded the trials its report read."""
+    from ge_api.db.tables import Analysis, AnalysisInputTrial
+
+    return (
+        sa.select(1)
+        .where(AnalysisInputTrial.analysis_id == Analysis.analysis_id)
+        .correlate_except(AnalysisInputTrial)
+        .exists()
+    )
+
+
+def refused_recorded_input(readable: sa.ColumnElement[bool]) -> sa.Exists:
+    """Whether a trial the `Analysis` row recorded is gone or refused by *readable*
+    now; a purge keeps the trial row, so a purge alone refuses nothing."""
+    from ge_api.db.tables import Analysis, AnalysisInputTrial
+
+    return (
+        sa.select(1)
+        .select_from(AnalysisInputTrial)
+        .outerjoin(Trial, Trial.trial_id == AnalysisInputTrial.trial_id)
+        .where(
+            AnalysisInputTrial.analysis_id == Analysis.analysis_id,
+            sa.or_(Trial.trial_id.is_(None), readable.is_not(True)),
+        )
+        .correlate_except(AnalysisInputTrial, Trial)
+        .exists()
+    )
+
+
 def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
-    """A report is shared through its group while the reader can open the group's
-    trials, or when every execution job it names is shared with them."""
+    """A report is shared through its group or every execution job it names, while the
+    reader can open each trial it recorded or, with none recorded, the group's."""
     from ge_api.db.tables import Analysis, AnalysisJob
 
+    refused = refused_recorded_input(trial_readable_to(principal))
+    recorded = recorded_inputs()
     group = (
         sa.select(1)
         .where(
@@ -426,7 +470,14 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
             # purge deletes stored files and decides nobody's access, so one rule holds
             # for the writer and every reader: each trial the report read passes
             # `trial_readable_to`, which a private input fails and a purge does not.
-            group_trial_evidence_readable_to(principal),
+            sa.or_(
+                sa.and_(
+                    recorded,
+                    sa.or_(RunGroup.submitted_by == principal.user_id, ~refused),
+                    group_trialless_jobs_readable_to(principal),
+                ),
+                sa.and_(~recorded, group_trial_evidence_readable_to(principal)),
+            ),
         )
         .correlate_except(RunGroup)
         .exists()
@@ -447,7 +498,8 @@ def shared_analysis(principal: Principal) -> sa.ColumnElement[bool]:
         .exists()
     )
     return sa.and_(
-        Analysis.owner_only.is_(False), sa.or_(group, sa.and_(named, ~foreign))
+        Analysis.owner_only.is_(False),
+        sa.or_(group, sa.and_(named, ~foreign, ~refused)),
     )
 
 

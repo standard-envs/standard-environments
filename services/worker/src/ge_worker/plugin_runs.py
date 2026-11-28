@@ -35,10 +35,12 @@ from ge_api.plugin_inputs import (
     bind_recorded_round,
     owner_only_inputs,
     public_inputs,
+    recorded_ids,
     stage_plugin_run,
     staging_target,
 )
 from ge_api.plugin_result_files import read_plugin_result
+from ge_api.services.analyses import CHECKED_INPUT_KINDS, record_input_trials
 from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.credentials import (
@@ -435,6 +437,12 @@ class PluginRunActivities:
                 analysis.owner_only = analysis.owner_only or await owner_only_inputs(
                     session, recorded
                 )
+                if analysis.target_kind in CHECKED_INPUT_KINDS:
+                    await record_input_trials(
+                        session,
+                        analysis.analysis_id,
+                        recorded_ids(recorded, "/trials/"),
+                    )
                 if analysis.target_kind == AnalysisTarget.ROUND:
                     analysis.public_inputs = (
                         analysis.public_inputs

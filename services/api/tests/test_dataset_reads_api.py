@@ -2915,8 +2915,8 @@ async def test_a_round_analysis_with_an_unparseable_task_toml_is_refused(
 async def test_a_round_analysis_goes_stale_when_its_round_changes(
     client, session, two_publications, tmp_path: Path
 ) -> None:
-    """An analysis of revision 1 reads as stale once the round is at revision 2,
-    and one that names revision 1 after the bump records no membership digest."""
+    """An analysis of revision 1 reads as stale once the round is at revision 2; an
+    upload naming revision 1 after the bump is refused (test_analysis_input_trials)."""
     stored = await _stored_round(session, two_publications["alpha"])
     headers = {**as_user(READER), "content-type": "application/gzip"}
     first = await client.post(
@@ -2930,30 +2930,27 @@ async def test_a_round_analysis_goes_stale_when_its_round_changes(
         .values(revision=2, membership_digest="sha256:" + "b" * 64)
     )
     await session.commit()
-    late = await client.post(
-        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1",
-        content=_report(tmp_path / "b"),
-        headers=headers,
-    )
 
     listed = (
         await client.get(f"/rounds/{stored.round_id}/analyses", headers=as_user(READER))
     ).json()
-    assert first.status_code == 201 and late.status_code == 201, late.text
-    assert [(a["stale"], a["current_revision"]) for a in listed] == [
-        (True, 2),
-        (True, 2),
-    ]
-    assert late.json()["membership_digest"] is None
+    assert first.status_code == 201, first.text
+    assert [(a["stale"], a["current_revision"]) for a in listed] == [(True, 2)]
 
 
 async def test_the_leaderboard_links_the_analysis_of_the_newest_revision(
     client, session, two_publications, tmp_path: Path
 ) -> None:
-    """Review (2026-10-08): a late upload of an earlier revision does not replace the
+    """Review (2026-10-08): a newer analysis of an earlier revision does not replace the
     link to an analysis of the round's current membership."""
     stored = await _stored_round(session, two_publications["alpha"])
     headers = {**as_user(READER), "content-type": "application/gzip"}
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1",
+        content=_report(tmp_path / "b"),
+        headers=headers,
+    )
+    assert late.status_code == 201, late.text
     await session.execute(
         sa.update(CompletedRound)
         .where(CompletedRound.round_id == stored.round_id)
@@ -2965,14 +2962,7 @@ async def test_the_leaderboard_links_the_analysis_of_the_newest_revision(
         content=_report(tmp_path / "a"),
         headers=headers,
     )
-    late = await client.post(
-        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
-        f"&membership_digest=sha256:{'a' * 64}",
-        content=_report(tmp_path / "b"),
-        headers=headers,
-    )
-    assert late.status_code == 201, late.text
-    # One transaction gives both rows the same now(); date the current one earlier.
+    # Date the current analysis before the one of revision 1.
     await session.execute(
         sa.update(Analysis)
         .where(Analysis.analysis_id == UUID(current.json()["analysis_id"]))
@@ -2992,17 +2982,11 @@ async def test_the_leaderboard_links_the_analysis_of_the_newest_revision(
 async def test_an_upload_cannot_name_a_store_root(
     client, session, two_publications, tmp_path: Path
 ) -> None:
-    """Review (2026-10-08): the digest of an earlier revision is not taken from the
-    client, and the analysis's membership digest is never a content-store root."""
+    """Review (2026-10-08): the membership digest is not taken from the client, and
+    the analysis's membership digest is never a content-store root."""
     from ge_api.services.content_store_sweep import live_root_digests
 
     stored = await _stored_round(session, two_publications["alpha"])
-    await session.execute(
-        sa.update(CompletedRound)
-        .where(CompletedRound.round_id == stored.round_id)
-        .values(revision=2, membership_digest="sha256:" + "b" * 64)
-    )
-    await session.commit()
     pinned = "sha256:" + "e" * 64
     late = await client.post(
         f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
@@ -3012,7 +2996,7 @@ async def test_an_upload_cannot_name_a_store_root(
     )
 
     assert late.status_code == 201, late.text
-    assert late.json()["membership_digest"] is None
+    assert late.json()["membership_digest"] == stored.membership_digest != pinned
     assert pinned not in await live_root_digests(session)
     stored_row = (await session.scalars(sa.select(Analysis))).one()
     assert stored_row.manifest_digest in await live_root_digests(session)
@@ -3150,8 +3134,8 @@ async def test_a_report_the_page_cannot_open_is_refused_at_publish(
 async def test_a_default_revision_is_the_one_before_the_upload_streamed(
     client, session, two_publications, tmp_path: Path, monkeypatch
 ) -> None:
-    """Review (Codex, PR 783): the round moving on while the body streams leaves the
-    analysis on the revision it started against, so it reads as stale."""
+    """Review (Codex, PR 783): the round moving on while the body streams refuses the
+    upload, whose recorded inputs would be the members of a revision it did not read."""
     import ge_api.services.analyses as analyses_service
 
     stored = await _stored_round(session, two_publications["alpha"])
@@ -3171,14 +3155,14 @@ async def test_a_default_revision_is_the_one_before_the_upload_streamed(
 
     monkeypatch.setattr(analyses_service, "store_streamed_bundle", bump_then_store)
     published = await client.post(
-        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        f"/rounds/{round_id}/analyses?producer=run-analysis",
         content=_report(tmp_path / "a"),
         headers={**as_user(READER), "content-type": "application/gzip"},
     )
 
-    assert published.status_code == 201, published.text
-    assert (published.json()["round_revision"], published.json()["stale"]) == (1, True)
-    assert published.json()["membership_digest"] is None
+    assert published.status_code == 409, published.text
+    assert "cannot check revision 1" in published.json()["detail"]
+    assert (await session.scalars(sa.select(Analysis))).all() == []
 
 
 async def test_a_round_analysis_manifest_is_a_live_store_root(

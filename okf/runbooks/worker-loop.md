@@ -1453,7 +1453,9 @@ latency before changing the worker count.
 
 Staging persists owner-only provenance when recorded inputs include a private skill
 execution. Reports retain that protection after source jobs are removed, including
-round reports discovered during staging rather than named at admission.
+round reports discovered during staging rather than named at admission. For a group,
+round or jobs report, staging also records the trials it read (`record_input_trials`), and
+the report's read check uses those rows after the target's members change (2026-11-28).
 
 The job is always called as the impersonated Batch worker account (`plugin_run_jobs`),
 which holds the executor role and `run.viewer` on it; the VM's own account holds neither,

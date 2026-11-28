@@ -19,6 +19,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
 from ge_api.db.tables import (
     Analysis,
     AnalysisAttempt,
+    AnalysisInputTrial,
     CompletedRound,
     ImprovementIssue,
     IssueVerdict,
@@ -199,6 +200,24 @@ async def test_a_private_reports_issues_and_verdicts_reach_nobody_else(
     assert [row["verdicts"] for row in admin] == [[]]
     mine = (await client.get(url, headers=as_user(OWNER))).json()
     assert [v["verdict"] for v in mine[0]["verdicts"]] == ["improved"]
+
+
+async def test_an_issue_hides_with_its_report_once_a_recorded_trial_is_gone(
+    client, session
+) -> None:
+    """An issue is checked as its report is, so once a trial the report read has no row
+    left, the admin loses the issue and the group's submitter keeps it."""
+    group = await _custom_run_group(session, OWNER)
+    report = await _analysis(session, group, by=OWNER)
+    await _issue(session, report, group)
+    await session.commit()
+    url = f"/improvement-issues?custom_benchmark_id={group.custom_benchmark_id}"
+    assert len((await client.get(url, headers=as_user(ADMIN))).json()) == 1
+
+    session.add(AnalysisInputTrial(analysis_id=report.analysis_id, trial_id=uuid4()))
+    await session.commit()
+    assert (await client.get(url, headers=as_user(ADMIN))).json() == []
+    assert len((await client.get(url, headers=as_user(OWNER))).json()) == 1
 
 
 async def test_everyone_a_benchmark_is_shared_with_sees_one_state_and_why(

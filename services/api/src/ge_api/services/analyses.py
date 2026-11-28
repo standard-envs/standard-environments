@@ -20,6 +20,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
+    AnalysisInputTrial,
     AnalysisJob,
     AnalysisSource,
     AnalysisTarget,
@@ -42,8 +43,12 @@ from ge_api.services.bundle_stream import (
 )
 from ge_api.services.run_group_membership import credited_membership
 from ge_api.services.run_group_visibility import (
+    _contributing_trial_ids,
     group_holds_private_evidence,
     group_trial_evidence_readable_to,
+    group_trialless_jobs_readable_to,
+    recorded_inputs,
+    refused_recorded_input,
     shared_analysis,
     submitter_evidence_readable_for_retry,
 )
@@ -274,6 +279,93 @@ async def reads_private_evidence(
         JobSubmission.job_id.in_(job_ids), ~job_evidence_allowed(None)
     )
     return bool(job_ids) and bool(await session.scalar(sa.select(private)))
+
+
+#: The targets whose reports record the trials they read for their read check.
+CHECKED_INPUT_KINDS = frozenset(
+    {AnalysisTarget.ROUND, AnalysisTarget.RUN_GROUP, AnalysisTarget.JOBS}
+)
+
+
+async def target_input_trials(
+    session: AsyncSession, spec: AnalysisTargetSpec
+) -> list[UUID]:
+    """The trials an upload over *spec* names: a group's contributing trials, a round's
+    members or every trial of a jobs target's jobs (an upload names no trials)."""
+    if spec.kind is AnalysisTarget.RUN_GROUP and spec.group_id is not None:
+        found = await _contributing_trial_ids(session, [spec.group_id])
+        return sorted(found.get(spec.group_id, set()))
+    if spec.kind is AnalysisTarget.ROUND:
+        round_row = await session.get(CompletedRound, spec.round_id)
+        if round_row is None:
+            return []
+        members = list(round_row.member_trial_ids)
+        query = sa.select(Trial.trial_id).where(Trial.trial_id.in_(members))
+    elif spec.kind is AnalysisTarget.JOBS:
+        query = sa.select(Trial.trial_id).where(Trial.job_id.in_(spec.job_ids))
+    else:
+        return []
+    return list(await session.scalars(query.order_by(Trial.trial_id)))
+
+
+async def record_input_trials(
+    session: AsyncSession, analysis_id: UUID, trial_ids: Iterable[UUID]
+) -> None:
+    """Record the trials a report read, replacing an earlier staging's rows: those named
+    and every trial of their jobs, since each job's root files carry all its trials."""
+    await session.execute(
+        sa.delete(AnalysisInputTrial).where(
+            AnalysisInputTrial.analysis_id == analysis_id
+        )
+    )
+    named = list(dict.fromkeys(trial_ids))
+    if not named:
+        return
+    # Siblings get the same `trial_readable_to` answer today (the stamp's inputs are the
+    # job's; 0 of 387 multi-trial jobs differ, 2026-11-28), so no test can split them.
+    jobs = sa.select(Trial.job_id).where(Trial.trial_id.in_(named))
+    # A named trial with no stored files staged no root files, yet its siblings are
+    # still recorded, which hides more and keeps one rule (ruled 2026-11-28).
+    siblings = await session.scalars(
+        sa.select(Trial.trial_id).where(Trial.job_id.in_(jobs)).order_by(Trial.trial_id)
+    )
+    rows = [
+        {"analysis_id": analysis_id, "trial_id": trial_id}
+        for trial_id in dict.fromkeys([*named, *siblings])
+    ]
+    await session.execute(sa.insert(AnalysisInputTrial), rows)
+
+
+async def _recorded_inputs(
+    session: AsyncSession, analysis_ids: Iterable[UUID], principal: Principal
+) -> dict[UUID, tuple[bool, bool]]:
+    """Each report among *analysis_ids* with recorded inputs, mapped to whether one is
+    gone or refused and whether its group or the group's trial-less jobs are refused."""
+    from ge_api.services.visibility import trial_readable_to
+
+    wanted = set(analysis_ids)
+    if not wanted:
+        return {}
+    trialless_hidden = sa.and_(
+        Analysis.target_kind == AnalysisTarget.RUN_GROUP,
+        sa.or_(
+            RunGroup.group_id.is_(None),
+            ~group_trialless_jobs_readable_to(principal),
+        ),
+    )
+    rows = await session.execute(
+        sa.select(
+            Analysis.analysis_id,
+            refused_recorded_input(trial_readable_to(principal)),
+            trialless_hidden,
+        )
+        .outerjoin_from(Analysis, RunGroup, RunGroup.group_id == Analysis.group_id)
+        .where(Analysis.analysis_id.in_(wanted), recorded_inputs())
+    )
+    return {
+        analysis_id: (bool(refused), bool(trialless))
+        for analysis_id, refused, trialless in rows.all()
+    }
 
 
 async def target_owner_only(
@@ -540,6 +632,9 @@ async def store_analysis(
         AnalysisJob(analysis_id=row.analysis_id, job_id=job_id)
         for job_id in spec.job_ids
     )
+    await record_input_trials(
+        session, row.analysis_id, await target_input_trials(session, spec)
+    )
     await session.flush()
     from ge_api.services.live_changes import (
         notify_benchmark_analyses,
@@ -555,17 +650,26 @@ async def store_analysis(
     return row
 
 
+def older_revision_refused(target: CompletedRound, revision: int) -> AnalysisRefused:
+    """The refusal of an upload against an older revision of *target*: the round keeps
+    only its current members, so what that upload read cannot be recorded."""
+    return AnalysisRefused(
+        f"round {target.round_id} cannot check revision {revision}; "
+        f"upload against its current revision {target.revision}"
+    )
+
+
 def place_round(row: Analysis, target: CompletedRound, revision: int | None) -> None:
-    """Point *row* at *target*'s *revision*, its current one when None; the membership
-    digest is kept only for the current revision, which the round still holds."""
+    """Point *row* at *target*'s current revision, which *revision* names when given;
+    an older one is refused, also when the round moved while the body streamed."""
     revision = target.revision if revision is None else revision
     if not 1 <= revision <= target.revision:
         raise AnalysisRefused(f"round {target.round_id} has no revision {revision}")
+    if revision < target.revision:
+        raise older_revision_refused(target, revision)
     row.round_id = target.round_id
     row.round_revision = revision
-    row.membership_digest = (
-        target.membership_digest if revision == target.revision else None
-    )
+    row.membership_digest = target.membership_digest
 
 
 @dataclass(frozen=True)
@@ -716,30 +820,62 @@ async def analysis_facts(
     group_reports = [r for r in rows if r.target_kind == AnalysisTarget.RUN_GROUP]
     round_reports = [r for r in rows if r.target_kind == AnalysisTarget.ROUND]
     job_reports = [r for r in rows if r.target_kind == AnalysisTarget.JOBS]
+    recorded = await _recorded_inputs(
+        session,
+        [r.analysis_id for r in (*group_reports, *round_reports, *job_reports)],
+        principal,
+    )
+    # A report written before its inputs were recorded is checked against its target.
     readable_groups = await _readable_groups(
         session,
-        {r.group_id for r in group_reports if r.group_id is not None},
+        {
+            r.group_id
+            for r in group_reports
+            if r.group_id is not None and r.analysis_id not in recorded
+        },
         group_trial_evidence_readable_to(principal),
     )
     hidden_rounds = await _rounds_reading_hidden(
         session,
-        {r.round_id for r in round_reports if r.round_id is not None},
+        {
+            r.round_id
+            for r in round_reports
+            if r.round_id is not None and r.analysis_id not in recorded
+        },
         trial_readable_to(principal),
     )
     hidden_trials = await _hidden_trials(
         session,
-        {job for r in job_reports for job in job_ids.get(r.analysis_id, [])},
+        {
+            job
+            for r in job_reports
+            if r.analysis_id not in recorded
+            for job in job_ids.get(r.analysis_id, [])
+        },
         trial_readable_to(principal),
     )
-    hidden_inputs = (
-        {r.analysis_id for r in group_reports if r.group_id not in readable_groups}
-        | {r.analysis_id for r in round_reports if r.round_id in hidden_rounds}
-        | {
-            r.analysis_id
-            for r in job_reports
-            if _hidden_job(job_ids.get(r.analysis_id, []), hidden_trials) is not None
-        }
-    )
+
+    def reads_hidden_input(row: Analysis) -> bool:
+        """Whether *row* read an input the caller cannot open, by its recorded trials
+        when it has them; a group's submitter reads every report over the group."""
+        if row.analysis_id in recorded and row.target_kind == AnalysisTarget.RUN_GROUP:
+            group = groups.get(row.group_id) if row.group_id is not None else None
+            submitter = group is not None and group.submitted_by == principal.user_id
+            refused, trialless_hidden = recorded[row.analysis_id]
+            return (refused and not submitter) or trialless_hidden
+        if row.analysis_id in recorded:
+            return recorded[row.analysis_id][0]
+        if row.target_kind == AnalysisTarget.RUN_GROUP:
+            return row.group_id not in readable_groups
+        if row.target_kind == AnalysisTarget.ROUND:
+            return row.round_id in hidden_rounds
+        return _hidden_job(job_ids.get(row.analysis_id, []), hidden_trials) is not None
+
+    hidden_inputs = {
+        r.analysis_id
+        for r in (*group_reports, *round_reports, *job_reports)
+        if reads_hidden_input(r)
+    }
 
     comparison_ids = [
         row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON

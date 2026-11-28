@@ -186,6 +186,22 @@ class AnalysisTrial(Base):
     )
 
 
+class AnalysisInputTrial(Base):
+    """One trial a group, round or jobs report read, recorded when it was staged or
+    uploaded; its read check uses these rows instead of the target's current members."""
+
+    __tablename__ = "analysis_input_trials"
+    __table_args__ = (sa.Index("ix_analysis_input_trials_trial", "trial_id"),)
+
+    analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    # No foreign key: a recorded trial whose row is gone still hides the report.
+    trial_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
 class AnalysisFile(Base):
     """One file of a ready analysis's report, so readers page rows by path instead of
     decoding its manifest; `narrative` marks what every reader of the analysis sees."""

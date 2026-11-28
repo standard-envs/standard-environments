@@ -3794,7 +3794,11 @@ trial-less job. Readers who only have the benchmark share get the shared project
 still withholds it on REST if they cannot open every contributing trial). `group_trial_evidence_readable_to`
 is the same check without its purge filter, built from the same pieces (`_group_inputs_readable` over
 `_hidden_group_arms`). It decides who reads a report published over the group, which a private input
-hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28).
+hides and a purge alone does not; the group branch of `shared_analysis` and `analysis_facts` use it (2026-11-28) for a report
+that recorded no inputs. A report that recorded the trials it read (`analysis_input_trials`,
+report-input-trials) is checked against those trials with `trial_readable_to` instead, the
+group's submitter exempt, and against the group's trial-less jobs with
+`group_trialless_jobs_readable_to`.
 Unlike live trial-data reads, `group_trial_evidence_readable_to` keeps the group's submitter (`group.submitted_by == principal.user_id`) so a submitter keeps reading reports on their own group.
 REST detail and lineage apply the requesting reader's access; for a benchmark-share reader that check runs in the statement that looks
 up its grant. An expanded controller row (`mayControl`) always loads `/retry-state` and `/lineage`

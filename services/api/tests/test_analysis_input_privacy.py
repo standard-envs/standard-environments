@@ -23,6 +23,7 @@ from test_run_group_visibility import _add_local_regrade, _group_with_local_sour
 
 from ge_api.db.tables import (
     Analysis,
+    AnalysisInputTrial,
     AnalysisSource,
     CompletedRound,
     JobSubmission,
@@ -372,8 +373,8 @@ async def test_a_page_of_reports_checks_each_kinds_inputs_in_one_statement(
     two_publications,  # noqa: F811 (the imported fixture)
     tmp_path: Path,
 ) -> None:
-    """The read check costs one statement per kind on the page, however many reports
-    of that kind it lists."""
+    """The read check costs the same statements however many reports the page lists:
+    one for recorded inputs, plus one per kind for reports that recorded none."""
     group_id, group_job_id = await _shared_group(session)
     round_id, _member_job_id = await _round(session, two_publications["alpha"])
     ids = []
@@ -402,17 +403,26 @@ async def test_a_page_of_reports_checks_each_kinds_inputs_in_one_statement(
         calls += 1
         return await execute(*args, **kwargs)
 
-    session.execute = counted
-    try:
-        one_each = await analysis_facts(session, rows[:3], reader)
-        once = calls
+    async def count(page: list[Analysis]) -> int:
+        """The statements `analysis_facts` runs for *page*, each of them readable."""
+        nonlocal calls
         calls = 0
-        two_each = await analysis_facts(session, rows, reader)
-    finally:
-        del session.execute
+        session.execute = counted
+        try:
+            facts = await analysis_facts(session, page, reader)
+        finally:
+            del session.execute
+        assert set(facts.readable) == {row.analysis_id for row in page}
+        return calls
 
-    assert set(one_each.readable) == set(ids[:3])
-    assert set(two_each.readable) == set(ids)
-    # shared reports, named jobs, named trials, round revisions, groups, job owners,
-    # private jobs, retained refinements, then one input check per kind.
-    assert once == calls == 11
+    recorded = (await count(rows[:3]), await count(rows))
+    await session.execute(
+        sa.delete(AnalysisInputTrial).where(AnalysisInputTrial.analysis_id.in_(ids[3:]))
+    )
+    await session.commit()
+    unrecorded, mixed = await count(rows[3:]), await count(rows)
+    # Shared reports, named jobs, named trials, round revisions, groups, job owners,
+    # private jobs and retained refinements; then the recorded inputs with a recorded
+    # group's trial-less jobs; then one check per kind for reports that recorded none.
+    assert recorded == (9, 9)
+    assert (unrecorded, mixed) == (12, 12)

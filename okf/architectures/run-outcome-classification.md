@@ -2026,14 +2026,17 @@ reader's 100,000 entries with its folders, counted as members arrive; a file pas
 manifest past the reader's 16 MiB; or a `SUMMARY.md` that is missing or not UTF-8 (each 422).
 An unknown round is a 404; a revision the round never had, or a round removed while the body
 streamed, is a 409; a `revision` on a run group or jobs upload is a 422, since only a round
-has revisions. These rules apply to every
+has revisions. Since report-input-trials (2026-11-28) a `revision` older than the round's
+current one is a 409 before the body is read, and so is an upload whose round moves to a new
+revision while the body streams, since the round keeps only its current members to record
+what the report read. These rules apply to every
 round's analyses, whichever lane ran the round's trials. The route
 streams the body file by file into CAS through `store_streamed_bundle` without holding a database
-connection, and records an `analyses` row with target `round`: the round revision it read (the one current
-when the upload started, unless it names an earlier revision), the round's membership digest when that
-revision is current (null otherwise; the client never supplies it, and it is not a store
+connection, and records an `analyses` row with target `round`: the round's current revision,
+the round's membership digest (the client never supplies it, and it is not a store
 root), its manifest digest (a CAS root the sweep keeps), file count, producer, model and
-publisher. Nothing is written to the host's disk.
+publisher, and in `analysis_input_trials` every trial of the round's member jobs. Nothing is
+written to the host's disk.
 Publishing needs the contributor role (or admin), as `POST /bundles` does, so a `lab` or
 `dev` member gets 403. Any signed-in member reads every analysis, as they read the leaderboard;
 a visitor gets 401. `GET /rounds/{round_id}/analyses` lists all of them (or the newest `limit`, when asked) newest first with `stale`
@@ -2096,19 +2099,28 @@ when any of those inputs is private evidence (`trial_evidence_allowed(None)`, an
 same rule over the jobs it recorded (`plugin_inputs.owner_only_inputs`, which calls
 the jobs branch's `reads_private_evidence`), so a trial made owner-only between launch and
 staging is caught. No path clears the stamp, so a later regrade, replacement or purge never
-reopens it. Two gaps remain until ticket `report-input-trials` records each group and round
-report's input trials when it is written: a report whose since-private input the sweep replaces
-reads again, and an upload placed at an older revision is stamped from the current members; and
-a report hides from every reader, its writer included, over a trial it never read, because the
-read checks the group's or round's current members rather than what the report read. Both
-affect group and round reports on both plugin lanes (`cloud-run`, `gcpbatch`). A round report
-stages every trial of its member jobs and the staging stamp covers all of them, but until then
-the read check covers only the round's `member_trial_ids`.
-Every read checks the inputs again for its reader (`analysis_facts`, one statement for each
-target kind on the page). A run group uses `group_trial_evidence_readable_to`, the page check
-without its purge filter, which keeps the group submitter's exemption; a round's members and
-every trial of a jobs report's jobs use `trial_readable_to`. Admins get no exemption. A purge alone hides no
-report. The check reads trial and job rows, not run files, and runs
+reopens it. Each group, round and jobs report records the trials it read in
+`analysis_input_trials` (report-input-trials, 2026-11-28). An upload records the group's
+contributing trials, the round's members or the jobs' trials; staging replaces those rows with
+the `/trials/<id>` routes it recorded. `record_input_trials` adds every trial of each recorded
+trial's job, because staging copies the job folder's root `result.json`, `job.log` and
+`harbor.log` beside each trial, and Harbor's `result.json` holds every trial of the job. So a
+launch narrowed to one model's trials is checked against the other models' trials of its jobs
+too. A round upload must name the round's current revision: one naming an older revision,
+or one whose round moves while its body streams, gets a 409 and records nothing, because the
+round keeps only its current members.
+Every read checks the inputs again for its reader in `analysis_facts`. A report with recorded
+inputs is checked against those rows in one statement for the whole page: it hides when a
+recorded trial row is gone or `trial_readable_to` refuses it, so a later regrade, replacement or
+member change neither reopens nor hides it. A group report also keeps the group submitter's
+exemption and the check of the group's trial-less jobs, which no trial row names, in that same
+statement, so reading a report with recorded rows costs as many statements as the earlier
+check did. A report with
+no recorded rows, as every report written before the table, keeps the earlier check, one
+statement for each target kind: a run group uses `group_trial_evidence_readable_to`, the page
+check without its purge filter; a round's members and every trial of a jobs report's jobs use
+`trial_readable_to`. Both apply on both plugin lanes (`cloud-run`, `gcpbatch`). Admins get no
+exemption. A purge alone hides no report. The check reads trial and job rows, not run files, and runs
 before dispatch, so it covers uploads and launches on both plugin lanes (`cloud-run`,
 `gcpbatch`) and reports over runs from every trial lane alike. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis

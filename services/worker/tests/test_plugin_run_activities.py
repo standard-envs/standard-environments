@@ -2271,6 +2271,103 @@ async def test_staging_stamps_a_report_that_read_an_owner_only_trial(
         assert analysis.owner_only
 
 
+async def test_staging_records_the_trials_a_report_read_and_a_restage_replaces_them(
+    sessions, store, tmp_path, monkeypatch
+):
+    """The trial routes a staging recorded become the report's input rows, without
+    their file sub-routes, and staging the report again replaces them."""
+    from ge_api.db.tables import AnalysisInputTrial
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    first, second, third = uuid4(), uuid4(), uuid4()
+    reads = [
+        {
+            f"/jobs/{uuid4()}": {},
+            f"/trials/{first}": {},
+            f"/trials/{first}/files": {},
+            f"/trials/{second}": {},
+        },
+        {f"/trials/{third}": {}},
+    ]
+
+    async def stage(*args, **kwargs):
+        """Return the next staging's recorded reads while bypassing artifact I/O."""
+        return "cas:sha256:" + "b" * 64 + "/analyze-runs", reads.pop(0)
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    recorded = []
+    for _ in range(2):
+        assert await activities.stage(str(analysis_id))
+        async with sessions() as session:
+            rows = await session.scalars(
+                sa.select(AnalysisInputTrial.trial_id).where(
+                    AnalysisInputTrial.analysis_id == analysis_id
+                )
+            )
+            recorded.append(set(rows))
+    assert recorded == [{first, second}, {third}]
+
+
+async def test_staging_a_launch_narrowed_to_one_model_records_its_whole_job(
+    sessions, store, tmp_path, monkeypatch
+):
+    """A launch narrowed to one model's trial still stages its job's root result.json
+    and logs, which carry the other model's trial, so both are recorded as read."""
+    from ge_api.db.tables import AnalysisInputTrial, Job, Trial
+    from ge_core.models.market import CredentialSource
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        job = JobSubmission(submitted_by=LAUNCHER, harbor_job_config={})
+        session.add(job)
+        await session.flush()
+        session.add(Job(job_id=job.job_id, harbor_payload={}))
+        await session.flush()
+        named, sibling = (
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name=f"task__{index}",
+                task_name="org/task",
+                task_digest="sha256:" + "c" * 64,
+                agent_name="codex",
+                model_name=model,
+                submitted_by=LAUNCHER,
+                credential_source=CredentialSource.UNKNOWN,
+                finished_at=datetime.now(UTC),
+                harbor_payload={},
+            )
+            for index, model in enumerate(
+                ("openai/gpt-5.6-terra", "anthropic/claude-sonnet-5-5")
+            )
+        )
+        session.add_all([named, sibling])
+        job_id, named_id, sibling_id = job.job_id, named.trial_id, sibling.trial_id
+
+    async def stage(*args, **kwargs):
+        """Return what a launch narrowed to the first model records, bypassing I/O."""
+        recorded = {f"/jobs/{job_id}": {}, f"/trials/{named_id}": {}}
+        return "cas:sha256:" + "b" * 64 + "/analyze-runs", recorded
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    assert await activities.stage(str(analysis_id))
+    async with sessions() as session:
+        rows = await session.scalars(
+            sa.select(AnalysisInputTrial.trial_id).where(
+                AnalysisInputTrial.analysis_id == analysis_id
+            )
+        )
+        assert set(rows) == {named_id, sibling_id}
+
+
 async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
     sessions, store, tmp_path, monkeypatch
 ) -> None:

@@ -1,0 +1,7 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq/report-input-trials"
+  at: "2026-11-28T13:25:36.796214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md changed. Searched the note for analysis_input_trials, record_input_trials, recorded input, shared_analysis, analysis_facts, trial_readable_to, older revision and report private/hidden/reader wording: no matches. The note was not re-read."
+  details: "Report read check over the trials each group, round or jobs report recorded reading (report-input-trials)."
