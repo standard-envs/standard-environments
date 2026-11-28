@@ -3768,12 +3768,14 @@ Before storing a shared row, `store_run_group` checks every source trial and eve
 unpurged external replacement regrade with one query against the least-privileged audience
 context (`_hidden_shared_group_ids` in `run_group_visibility.py` groups non-`owner_only` rows
 by distinct `(audience, benchmark_id)` with `group_id = ANY(uuid[])` over `_hidden_group_arms`,
-keeping bind parameters constant in `N` instead of hitting asyncpg's 32,767 limit above ~565
-groups; measured 2026-11-28 on local Postgres 18: N=100 2,125 ms to 12.4 ms, N=1,000 CRASH to
-63.3 ms, N=10,000 CRASH to 318.7 ms warm median, failing closed on NULL or missing access).
-Owner-only groups need no check because only their submitter reads them. Dataset
-groups use an identity-free operator context; public custom benchmarks use a contributor
-with no grants; private custom benchmarks use only that benchmark's read-share context.
+keeping bind parameters constant as groups grow for a fixed set of audience buckets—bind count
+grows with distinct buckets rather than per group—instead of hitting asyncpg's 32,767 limit
+above ~565 groups; measured 2026-11-28 on local Postgres 18: N=100 2,125 ms to 12.4 ms, N=1,000
+CRASH to 63.3 ms, N=10,000 CRASH to 318.7 ms warm median, failing closed on NULL or missing
+access). Owner-only groups need no check because only their submitter reads them. Dataset
+groups use an identity-free operator context; both public and private custom benchmarks use
+the identity-free benchmark context `(None, custom_benchmark_id)`, and the visibility
+predicates evaluate that benchmark's visibility and read-share grants.
 Each context still excludes owner-only trial evidence and private skill-job evidence. In the
 two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a source trial
 whose job was purged is unreadable and withholds its benchmark group's whole shared row, on

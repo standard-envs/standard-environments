@@ -280,9 +280,9 @@ What Zero does not give a viewer (2026-11-15, read in `run_list_rows.py`, `publi
 Run group trial data (2026-11-27) stays in the shared row only when one identity-free,
 least-privileged audience check can open every contributing trial, including successful,
 unpurged external replacement regrades. Owner-only groups need no check because only their
-submitter reads them. Dataset groups use an identity-free operator; public custom benchmarks
-use a contributor with no grants; private custom benchmarks use only that benchmark's
-read-share context. Each check excludes owner-only trial evidence and private skill-job
+submitter reads them. Dataset groups use an identity-free operator; both public and private
+custom benchmarks use the identity-free benchmark context `(None, custom_benchmark_id)`, and
+the visibility predicates evaluate that benchmark's visibility and read-share grants. Each check excludes owner-only trial evidence and private skill-job
 evidence. Otherwise `run_group_summaries` stores `trial_data_visible: false` and removes
 trial outcomes, errors, ids, usage, costs, retained metrics, Harbor aggregates, leaderboard
 reasons and newer task-version ids from both `summary` and `detail`. `/sync/authorize`
