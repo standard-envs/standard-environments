@@ -275,7 +275,6 @@ function DraftRunControls({
   workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
 }) {
   const { identity, capabilities } = useIdentity();
-  const executionLanes = useExecutionLanes(identity.userId);
   const queryClient = useQueryClient();
   const router = useRouter();
   const refreshedJobState = useRef<string | null>(null);
@@ -362,6 +361,7 @@ function DraftRunControls({
     },
   });
   const active = run.job?.status === "pending" || run.job?.status === "running";
+  const executionLanes = useExecutionLanes(identity.userId, { watchChanges: !active });
   useEffect(() => {
     const job = run.job;
     if (!job) {
@@ -493,6 +493,12 @@ function DraftRunControls({
         lanes={(executionLanes.data?.lanes ?? []).filter(
           (lane) => lane.acceptsDrafts,
         )}
+        lanesLoading={executionLanes.isPending}
+        lanesError={executionLanes.error}
+        readinessRecheck={{
+          disabled: executionLanes.isFetching,
+          onRecheck: () => void executionLanes.refetch(),
+        }}
         judgeCredentialId={judgeCredentialId}
         onPickJudgeCredential={setJudgeCredentialId}
         judgeBackend={judgeBackend}

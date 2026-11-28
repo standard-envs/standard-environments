@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from run_groups_api_support import _REAL_REQUIRE_LOCAL_DOCKER, USER
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RunnerContractCheck, RunnerPreparationPolicy
 from ge_api.services.run_group_lanes import EXECUTION_LANES, _gcpbatch_reasons
+from ge_api.testing import allow_only_lanes, as_user
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.config import RunnerEnvironment
@@ -221,6 +225,76 @@ async def test_gcpbatch_reasons_skips_stored_read_when_settings_already_refuse(
 
     assert reasons == ["GE_GCPBATCH__PROJECT is unset"]
     assert statements == []
+
+
+@pytest.mark.parametrize("docker_allowed", [True, False], ids=["mixed", "batch-only"])
+async def test_lane_readiness_work_per_authenticated_read(
+    api_app,
+    client,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    docker_allowed: bool,
+) -> None:
+    """Count Docker CLI processes and stored Batch reads on the real route."""
+    base = api_app.state.services
+    services = _gcp_services(base, _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE))
+    docker_runner = base.runner_for("docker")
+    assert docker_runner is not None
+    api_app.state.services = replace(
+        services, runners={**services.runners, "docker": docker_runner}
+    )
+    lanes = ("docker", "gcpbatch") if docker_allowed else ("gcpbatch",)
+    allow_only_lanes(api_app, *lanes)
+    await _store_policy_and_check(session, services.settings.deployment)
+    probe_log = tmp_path / "docker-invocations"
+    probe_log.touch()
+    command = tmp_path / "docker"
+    command.write_text(
+        '#!/bin/sh\n[ "$1" = info ] || exit 1\n'
+        'printf "%s\\n" "$1" >> "$GE_TEST_DOCKER_LOG"\nprintf \'"test-version"\\n\'\n'
+    )
+    command.chmod(0o700)
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.require_local_docker",
+        _REAL_REQUIRE_LOCAL_DOCKER,
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.docker_client_environment",
+        lambda: {"PATH": str(tmp_path), "GE_TEST_DOCKER_LOG": str(probe_log)},
+    )
+    connection = (await session.connection()).sync_connection
+    reads: list[str] = []
+
+    def record_read(_connection, _cursor, statement, _parameters, _context, _many):
+        """Count actual SELECT statements touching the stored Batch verdict."""
+        if (
+            statement.lstrip().upper().startswith("SELECT")
+            and "runner_contract_checks" in statement
+        ):
+            reads.append(statement)
+
+    durations_ms: list[float] = []
+    event.listen(connection, "before_cursor_execute", record_read)
+    try:
+        for _ in range(6):
+            started = perf_counter()
+            response = await client.get("/run-groups/readiness", headers=as_user(USER))
+            durations_ms.append(round((perf_counter() - started) * 1000, 2))
+            assert response.status_code == 200, response.text
+            by_provider = {lane["provider"]: lane for lane in response.json()["lanes"]}
+            assert by_provider["gcpbatch"]["ready"] is True
+            assert by_provider["docker"]["ready"] is docker_allowed
+    finally:
+        event.remove(connection, "before_cursor_execute", record_read)
+    probes = probe_log.read_text().splitlines()
+    print(
+        f"lane readiness route counts: lanes={lanes}, requests={len(durations_ms)}, "
+        f"docker_processes={len(probes)}, contract_selects={len(reads)}, "
+        f"first_request_ms={durations_ms[0]}, warm_request_ms={durations_ms[1:]}"
+    )
+    assert len(reads) == 6
+    assert probes == ["info"] * (6 if docker_allowed else 0)
 
 
 async def test_gcpbatch_reasons_tolerates_no_runner_registered(

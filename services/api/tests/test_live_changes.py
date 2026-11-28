@@ -34,6 +34,8 @@ from ge_api.db.tables import (
     RelaySlot,
     RunGroup,
     RunListRow,
+    RunnerContractCheck,
+    RunnerPreparationPolicy,
     StoredDatasetRounds,
     User,
     UserCredential,
@@ -116,6 +118,136 @@ async def _sent(writer: AsyncSession, heard: asyncio.Queue[str]) -> list[str]:
     while (subject := await asyncio.wait_for(heard.get(), timeout=5)) != "end":
         sent.append(subject)
     return sent
+
+
+async def test_lane_readiness_notifies_on_committed_check_outcomes(isolated_engine):
+    """A pending check is quiet until it yields a different visible outcome."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    deployment, environment = "readiness-test", "gcpbatch"
+    subject = f"lane_readiness:{deployment}"
+    generation = datetime(2026, 11, 27, tzinfo=UTC)
+    async with factory() as writer:
+        writer.add(
+            RunnerPreparationPolicy(
+                deployment=deployment,
+                environment=environment,
+                preparation_identity="batch-runner-selection",
+                request_workflow_id="batch-runner-workflow",
+                configured_reference="us-east1-docker.pkg.dev/proj/runners/harbor:check",
+                updated_at=generation,
+            )
+        )
+        await writer.commit()
+        async with _heard(isolated_engine) as heard:
+            check = RunnerContractCheck(
+                deployment=deployment,
+                environment=environment,
+                preparation_identity="batch-runner-selection",
+                policy_updated_at=generation,
+                probe_id=uuid4(),
+            )
+            writer.add(check)
+            await writer.flush()
+            assert await _sent(writer, heard) == []
+            key = (deployment, environment)
+            update = sa.update(RunnerContractCheck).where(
+                RunnerContractCheck.deployment == deployment,
+                RunnerContractCheck.environment == environment,
+            )
+            failed = update.values(
+                checked_at=generation, reason="runner_image_behind_contract: old"
+            )
+            await writer.execute(failed)
+            async with factory() as marker:
+                assert await _sent(marker, heard) == []
+            await writer.rollback()
+            assert await _sent(writer, heard) == []
+
+            assert await writer.get(RunnerContractCheck, key) is not None
+            await writer.execute(failed)
+            assert await _sent(writer, heard) == [subject]
+            await writer.execute(
+                failed.values(checked_at=generation.replace(second=1), probe_id=uuid4())
+            )
+            assert await _sent(writer, heard) == []
+            await writer.execute(
+                failed.values(
+                    reason=None,
+                    digest="us-east1-docker.pkg.dev/proj/runners/harbor@sha256:"
+                    + "a" * 64,
+                )
+            )
+            assert await _sent(writer, heard) == [subject]
+            await writer.execute(
+                update.values(
+                    digest="us-east1-docker.pkg.dev/proj/runners/harbor@sha256:"
+                    + "b" * 64
+                )
+            )
+            assert await _sent(writer, heard) == []
+            await writer.delete(await writer.get_one(RunnerContractCheck, key))
+            await writer.flush()
+            assert await _sent(writer, heard) == [subject]
+
+
+async def test_lane_readiness_notifies_on_policy_selection_changes(isolated_engine):
+    """A policy rotation can supersede a recorded verdict without changing its row."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    deployment = "readiness-policy-test"
+    generation = datetime(2026, 11, 27, tzinfo=UTC)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        policy = RunnerPreparationPolicy(
+            deployment=deployment,
+            environment="gcpbatch",
+            preparation_identity="initial-runner-selection",
+            request_workflow_id="initial-runner-workflow",
+            configured_reference="us-east1-docker.pkg.dev/proj/runners/harbor:initial",
+            updated_at=generation,
+        )
+        writer.add(policy)
+        await writer.flush()
+        subject = f"lane_readiness:{deployment}"
+        assert await _sent(writer, heard) == [subject]
+        policy.preparation_identity = "rotated-runner-selection"
+        policy.request_workflow_id = "rotated-runner-workflow"
+        policy.configured_reference = (
+            "us-east1-docker.pkg.dev/proj/runners/harbor:rotated"
+        )
+        policy.updated_at = generation.replace(second=1)
+        await writer.flush()
+        assert await _sent(writer, heard) == [subject]
+        await writer.delete(policy)
+        await writer.flush()
+        assert await _sent(writer, heard) == [subject]
+
+
+async def test_lane_readiness_notices_reach_only_the_matching_deployment(monkeypatch):
+    """A shared database's deployment key stays inside the API listener."""
+    from ge_api import main
+
+    wakes = LiveWakes()
+    monkeypatch.setattr(main, "live_wakes", wakes)
+    monkeypatch.setattr(
+        main, "get_settings", lambda: SimpleNamespace(deployment="readiness-local")
+    )
+    with wakes.subscribe(frozenset({"lane_readiness"})) as stream:
+        main._receive_live_change(None, 1, LIVE_CHANNEL, "lane_readiness:other")
+        assert not stream.wake.is_set()
+        main._receive_live_change(
+            None, 1, LIVE_CHANNEL, "lane_readiness:readiness-local"
+        )
+        assert stream.take() == (["lane_readiness"], False, False)
+
+
+async def test_lane_readiness_is_readable_without_a_deployment_id(session, users):
+    """A signed-in viewer may ask for the bare event used by the readiness route."""
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    assert viewer is not None
+    assert await readable_subjects(
+        session, viewer, ["lane_readiness", "lane_readiness:other"]
+    ) == {"lane_readiness"}
 
 
 def _credential(owner: str, *, kind=CredentialKind.API_KEY) -> UserCredential:

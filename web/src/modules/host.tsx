@@ -270,7 +270,10 @@ export function ModuleHost({
     const extra = additionalTabs.find((tab) => tab.id === active.id);
     return (
       <div className={cn("flex min-h-0 flex-col", className)}>
-        <div className="flex h-[37px] shrink-0 items-center gap-1 border-b border-border bg-panel px-3">
+        <div className={cn(
+          "flex shrink-0 items-center gap-1 border-b border-border bg-panel px-3",
+          toolbar ? "min-h-[37px] flex-wrap py-1" : "h-[37px]",
+        )}>
           <div className="flex gap-0.5" role="tablist" aria-label={layout.name}>
             {tabs.map((tab) => (
               <button

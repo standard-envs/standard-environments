@@ -1,7 +1,8 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as zeroReads from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
@@ -108,15 +109,79 @@ describe("run group reads wait for their run group's changes", () => {
     expect(streamSubjects()).toEqual([]);
   });
 
-  it("reads lane readiness once on open and again on window focus, never on a timer", async () => {
-    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] } as unknown as api.RunGroupLaneReadiness);
+  it("leaves lane readiness alone on repeated window focus", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
     const { Wrapper } = liveWrapper();
-    renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(1);
-    await act(async () => { window.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(1); });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    try {
+      for (let visit = 0; visit < 5; visit += 1) {
+        await act(async () => {
+          focusManager.setFocused(false);
+          await vi.advanceTimersByTimeAsync(120_000);
+          focusManager.setFocused(true);
+          await vi.advanceTimersByTimeAsync(1);
+        });
+      }
+    } finally {
+      view.unmount();
+      focusManager.setFocused(undefined);
+    }
+    console.info(`lane readiness browser counts: open=1, additional reads across five focus cycles=${fetch.mock.calls.length - 1}`);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("rereads lane readiness on a committed readiness notice", async () => {
+    const lane = {
+      provider: "gcpbatch", label: "GCP Batch", description: "private VM pair",
+      acceptsDrafts: true, sizesBootDisk: true, canPrepare: false,
+    };
+    const pending = { lanes: [{ ...lane, ready: false, reason: "not ready: no check recorded" }] };
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue(pending);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.lanes[0].ready).toBe(false);
+    expect(streamSubjects()).toContain("lane_readiness");
+    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { emitChange(["scores"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockResolvedValue({ lanes: [{ ...lane, ready: true, reason: null }] });
+    await act(async () => { emitChange(["lane_readiness"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(view.result.current.data?.lanes[0].ready).toBe(true);
+  });
+
+  it("leaves a disabled readiness picker unsubscribed", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useExecutionLanes("dev-contributor", { enabled: false }), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(streamSubjects()).toEqual([]);
+  });
+
+  it.each([[403, 0], [503, 1]])(
+    "makes %i readiness status retryable on the heartbeat only for server errors",
+    async (status, retries) => {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(Response.json({ detail: "readiness unavailable" }, { status }))
+        .mockResolvedValue(Response.json({ lanes: [] }));
+      vi.stubGlobal("fetch", fetch);
+      const { Wrapper } = liveWrapper();
+      const view = renderHook(() => useExecutionLanes("dev-contributor"), { wrapper: Wrapper });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(view.result.current.error?.message).toContain("readiness unavailable");
+      const stream = FakeSource.instances.at(-1);
+      expect(stream).toBeDefined();
+
+      await act(async () => { stream?.emit("heartbeat"); await vi.advanceTimersByTimeAsync(1); });
+      expect(fetch).toHaveBeenCalledTimes(1 + retries);
+      if (retries) expect(view.result.current.data).toEqual({ lanes: [] });
+    },
+  );
 });
 
 describe("retry state reads wait for what can change a retry state", () => {

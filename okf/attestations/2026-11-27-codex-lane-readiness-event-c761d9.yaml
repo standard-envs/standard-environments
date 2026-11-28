@@ -1,0 +1,186 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:42.666072Z"
+  kind: reread
+  status: pass
+  method: "Compared the lane readiness paragraphs and subject list against the runner policy and check writers, readiness route, PostgreSQL triggers, deployment-filtered API listener and shared picker hook. The other sections were not reread."
+  details: "Open pickers refresh on the committed GCP Batch verdict or policy selection for their deployment. Docker probes remain on readiness reads and submit."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:42.666072Z"
+  kind: reread
+  status: pass
+  method: "Compared the lane readiness paragraphs and subject list against the runner policy and check writers, readiness route, PostgreSQL triggers, deployment-filtered API listener and shared picker hook. The other sections were not reread."
+  details: "Open pickers refresh on the committed GCP Batch verdict or policy selection for their deployment. Docker probes remain on readiness reads and submit."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:42.666072Z"
+  kind: reread
+  status: pass
+  method: "Compared the lane readiness paragraphs and subject list against the runner policy and check writers, readiness route, PostgreSQL triggers, deployment-filtered API listener and shared picker hook. The other sections were not reread."
+  details: "Open pickers refresh on the committed GCP Batch verdict or policy selection for their deployment. Docker probes remain on readiness reads and submit."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:43.619703Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup description against docs_seed/run-setup.json, useExecutionLanes, and Recheck readiness in the benchmark launcher. The other guide descriptions were not reread."
+  details: "The Run setup guide explains live Batch readiness and where to recheck Local Docker."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:44.642014Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the live-events source reference and searched for lane readiness and runner policy. This change adds a picker event rather than a documentation event. Did not reread the persistence and API sections."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T18:43:45.616910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the temporal-orchestration source reference and searched for runner readiness. Only the picker wake was added. Did not reread the capacity model and admission sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:21:21.999487Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraphs and guide summaries against the existing readiness query, the shared Recheck readiness button and its launcher, workbench and grader callers. The remaining sections were not reread."
+  details: "Saved and draft workbenches and grading retry can recheck on demand, just like the benchmark launcher."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:21:21.999487Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraphs and guide summaries against the existing readiness query, the shared Recheck readiness button and its launcher, workbench and grader callers. The remaining sections were not reread."
+  details: "Saved and draft workbenches and grading retry can recheck on demand, just like the benchmark launcher."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:21:21.999487Z"
+  kind: reread
+  status: pass
+  method: "Reread the readiness paragraphs and guide summaries against the existing readiness query, the shared Recheck readiness button and its launcher, workbench and grader callers. The remaining sections were not reread."
+  details: "Saved and draft workbenches and grading retry can recheck on demand, just like the benchmark launcher."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:23:47.349508Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench and grading retry descriptions against EmptyRun and TrialGradingRetryControl, which pass the readiness query refetch to the shared button. Other sections were not reread."
+  details: "Set up a run and grading retry have a Recheck readiness action."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:23:47.349508Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench and grading retry descriptions against EmptyRun and TrialGradingRetryControl, which pass the readiness query refetch to the shared button. Other sections were not reread."
+  details: "Set up a run and grading retry have a Recheck readiness action."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:23:48.381022Z"
+  kind: reread
+  status: pass
+  method: "Read the Web pages removal paragraph against the saved workbench. Generated tasks still use the ordinary private task workbench and its shared Run setup. Did not reread API and tooling sections."
+  details: "The workbench readiness action does not depend on how a task was authored."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:25:04.018581Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the run-outcome-classification source reference and searched grading retry and lane readiness terms. The recheck button affects lane status, not scoring. The scoring survey was not reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T19:50:43.231007Z"
+  kind: reread
+  status: pass
+  method: "Reread the picker and grading retry sections against useExecutionLanes, workbench run and setup rendering, the typed readiness fetch, and both grading submit actions. Compared the published Retry and rerun guide to those controls. Other sections were not reread."
+  details: "Only visible readiness pickers subscribe, HTTP refusals end heartbeat retries, and the grading toolbar wraps and protects an explicit lane choice."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:18:00.268808Z"
+  kind: reread
+  status: pass
+  method: "Reread the saved-workbench grading and guide paragraphs against the workbench picker panel, the explicit-lane submit guard and the Retry and rerun seed. The other sections were not reread."
+  details: "The viewport-bounded panel scrolls independently of task.toml. The guide lists pending and failed checks and the automatic preparation exception."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:18:00.268808Z"
+  kind: reread
+  status: pass
+  method: "Reread the saved-workbench grading and guide paragraphs against the workbench picker panel, the explicit-lane submit guard and the Retry and rerun seed. The other sections were not reread."
+  details: "The viewport-bounded panel scrolls independently of task.toml. The guide lists pending and failed checks and the automatic preparation exception."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:18:00.268808Z"
+  kind: reread
+  status: pass
+  method: "Reread the saved-workbench grading and guide paragraphs against the workbench picker panel, the explicit-lane submit guard and the Retry and rerun seed. The other sections were not reread."
+  details: "The viewport-bounded panel scrolls independently of task.toml. The guide lists pending and failed checks and the automatic preparation exception."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:33:02.278524Z"
+  kind: reread
+  status: pass
+  method: "Reread lane-readiness subscriptions and their draft workbench caller against the pending and running EmptyRun branch. Other sections were not reread."
+  details: "A pending or running draft job hides the picker and suspends readiness-change refetches."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T20:49:13.250587Z"
+  kind: reread
+  status: pass
+  method: "Reread the judge picker paragraph against the workbench panel portal, DocsDock workspace inert rule and command palette layer. Other sections were not reread."
+  details: "The judge panel shares workspace stacking and documentation inert rules, below both shell dialogs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T21:08:40.633613Z"
+  kind: reread
+  status: pass
+  method: "Compared the rebased lane-readiness picker and trigger sections against both migrations, the shared listener, and useExecutionLanes. Checked that the leaderboard wake paragraphs are unchanged from #2875. Other sections were not reread."
+  details: "The readiness revision follows the dataset rounds wake revision. The listener scopes readiness to its deployment and forwards leaderboard subjects as before."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T21:35:21.280225Z"
+  kind: reread
+  status: pass
+  method: "Reread the workbench change-judge and retry passages against the saved workbench panel, shared retry control and narrow DocsDock. Other sections were not reread."
+  details: "The saved workbench places the picker and shows the refusal once. It appears in the panel while open and in the toolbar after closing."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T21:35:21.280225Z"
+  kind: reread
+  status: pass
+  method: "Reread the workbench change-judge and retry passages against the saved workbench panel, shared retry control and narrow DocsDock. Other sections were not reread."
+  details: "The saved workbench places the picker and shows the refusal once. It appears in the panel while open and in the toolbar after closing."
+- note: "okf/architectures/live-events.md"
+  by: "codex/lane-readiness-event"
+  at: "2026-11-27T22:21:37.966894Z"
+  kind: reread
+  status: pass
+  method: "Compared the readiness and relay paragraphs with both migrations, the deployment listener and the committed-wake tests. Other sections were not reread."
+  details: "Lane readiness now follows the relay lapse revision. The two changes keep their deployment readiness subject and owner-scoped endpoint subject."

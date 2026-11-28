@@ -12,7 +12,7 @@ import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl, forkedCopy } from "@/data/test-support";
 
-import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { DraftWorkbench } from "./workbench";
 
@@ -555,6 +555,68 @@ describe("DraftWorkbench saving a private fork", () => {
 });
 
 describe("DraftWorkbench", () => {
+  it("rechecks lane readiness in the draft workbench", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+    const docker = {
+      provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+      acceptsDrafts: true, ready: true, reason: null,
+    };
+    const readiness = vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness")
+      .mockResolvedValueOnce({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] })
+      .mockResolvedValue({ lanes: [docker] });
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+    await lanes.findByRole("option", { name: /daemon stopped/ });
+    await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+    await lanes.findByRole("option", { name: docker.description });
+    expect(readiness).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["pending", "running"] as const)(
+    "pauses readiness while a draft run is %s and refreshes the reopened picker",
+    async (status) => {
+      const job: api.PlatformJob = {
+        id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+        submittedAt: "2026-08-29T12:00:00Z",
+        kind: "harbor_run", status, environment: "docker",
+        cancelRequestedAt: null, estimatedUsd: 1, trialIds: [], liveTrialIds: [],
+      };
+      vi.spyOn(api, "fetchActiveJob").mockResolvedValue(job);
+      const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue(job);
+      vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
+      vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+      const docker = {
+        provider: "docker", label: "Local Docker", description: "this worker (docker or gke)",
+        acceptsDrafts: true, ready: true, reason: null,
+      };
+      const readiness = vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness")
+        .mockResolvedValue({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] });
+      render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+      expect(await screen.findByRole("heading", { name: "Run in progress" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Recheck readiness" })).not.toBeInTheDocument();
+      await act(async () => { markReady(); });
+      expect(readiness).toHaveBeenCalled();
+      const reads = readiness.mock.calls.length;
+      await act(async () => {
+        // A confirmed stream only receives notices for the subjects it asked for.
+        if (streamSubjects().includes("lane_readiness")) emitChange(["lane_readiness"]);
+      });
+      expect(readiness).toHaveBeenCalledTimes(reads);
+
+      readiness.mockResolvedValue({ lanes: [docker] });
+      fetchJob.mockResolvedValue({ ...job, status: "succeeded" });
+      await act(async () => { emitChange([`job:${job.id}`]); });
+
+      const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+      expect(lanes.getByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
+      await act(async () => { markReady(); });
+      expect(await lanes.findByRole("option", { name: docker.description })).toBeEnabled();
+      expect(readiness).toHaveBeenCalledTimes(reads + 1);
+    },
+  );
+
   it("hides a lane that refuses draft subjects from the run-on select (229d)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
     vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({

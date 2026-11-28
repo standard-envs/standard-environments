@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-suppor
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialApi from "@/data/trial-stream";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
 
 import { RunDataPending, Workbench } from "./workbench";
 
@@ -47,10 +48,44 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("workbench run actions", () => {
+  it("rechecks lane readiness in the saved workbench", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const task: Task = {
+      id: taskId, org: "acme", name: "docker-task", version: "1",
+      digest: `sha256:${"a".repeat(64)}`, title: "Docker task",
+      instruction: "Complete the task.", domain: "finance", state: "accepted",
+      harborVersion: "1.4", contributorId: "dev-contributor",
+      updatedAt: "2026-09-02T12:00:00Z", apps: [], gate: [], gatePassed: false,
+      authorRunStatus: "not_applicable", provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task, criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    stubAgentRoster({ items: [] });
+    const docker = { ...LANES[0], label: "Local Docker", acceptsDrafts: true, reason: null };
+    const readiness = vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness)
+      .mockResolvedValueOnce({ lanes: [{ ...docker, ready: false, reason: "daemon stopped" }] })
+      .mockResolvedValue({ lanes: [docker] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><Workbench taskId={taskId} /></QueryClientProvider>);
+
+    const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+    await lanes.findByRole("option", { name: /daemon stopped/ });
+    await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
+    await lanes.findByRole("option", { name: docker.description });
+    expect(readiness).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {
+    installFakeEventSource();
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
     const task: Task = {
@@ -114,7 +149,7 @@ describe("workbench run actions", () => {
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
     });
     const Wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
     );
 
     render(<Workbench taskId={taskId} initialJobId={fromUrl ? jobId : undefined} />, {
@@ -125,6 +160,11 @@ describe("workbench run actions", () => {
     expect(screen.getByText("GCP Batch")).toBeInTheDocument();
     expect(screen.getByText("pending")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
+    await act(async () => { markReady(); });
+    const readiness = vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness);
+    const reads = readiness.mock.calls.length;
+    await act(async () => { emitChange(["lane_readiness"]); });
+    expect(readiness).toHaveBeenCalledTimes(reads);
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     expect(cancelButton).toBeEnabled();
     fetchJob.mockResolvedValue({ ...pendingJob, status: "cancelled" });
@@ -135,8 +175,18 @@ describe("workbench run actions", () => {
     if (fromUrl) expect(active).not.toHaveBeenCalled();
     else expect(active).toHaveBeenCalled();
     await userEvent.click(await screen.findByRole("button", { name: "New run" }));
-    if (fromUrl) expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${taskId}`);
-    else expect(await screen.findByText("Set up a run")).toBeInTheDocument();
+    if (fromUrl) {
+      expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${taskId}`);
+    } else {
+      const lanes = within(await screen.findByRole("combobox", { name: "run on" }));
+      expect(lanes.getByRole("option", { name: LANES[0].description })).toBeEnabled();
+      readiness.mockResolvedValue({
+        lanes: [{ ...LANES[0], label: "Local Docker", acceptsDrafts: true, ready: false, reason: "daemon stopped" }],
+      });
+      await act(async () => { markReady(); });
+      expect(await lanes.findByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
+      expect(readiness).toHaveBeenCalledTimes(reads + 1);
+    }
   });
 
   it("disables both run actions until the judge catalog loads", async () => {

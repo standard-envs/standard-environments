@@ -440,6 +440,7 @@ export const liveSubject = {
   comparisonDefinition: (id: string, recipient?: string) =>
     id ? (recipient === undefined ? `comparison_definition:${id}` : recipient ? `comparison_definition:${id}:${recipient}` : null) : null,
   scores: "scores",
+  laneReadiness: "lane_readiness",
   /** A platform gateway listing a background refresh replaced after the roster or judge read answered. */
   platformModels: "platform_models",
   pipelines: "pipelines",

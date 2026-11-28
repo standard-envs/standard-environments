@@ -40,6 +40,7 @@ HEARTBEAT_SECONDS = 15
 BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
+LANE_READINESS_SUBJECT = "lane_readiness"
 
 #: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
 #: that UUID addressed to this account, and the other rules name their audiences.
@@ -64,6 +65,7 @@ LIVE_KINDS: dict[
     "repo_imports": "self",
     "skill2env": "self",
     "scores": "open",
+    LANE_READINESS_SUBJECT: "open",
     # Review (PR 1597), declined: any viewer may hear a Building page's wake. It names
     # an id the page holds and says only that a page of that owner was rebuilt, like
     # `scores`; gating it means a per-viewer leaderboard read check on each subscription

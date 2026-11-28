@@ -68,6 +68,10 @@ for a saved key says a gateway launch includes the token bound plus a request
 fee once for each trial when that key's catalog price has one, and that model
 calls inside a trial sit outside that bound. Its CLI route says that same fee
 is in the gateway quote for those redirected orders.
+Run setup's Execution section explains when GCP Batch readiness refreshes. It points
+to Recheck readiness in the launcher and workbenches after a Local Docker daemon change.
+Retry and rerun explains the same action beside the grading lane picker, both
+actions' readiness checks, and when automatic preparation allows submission.
 The Evaluations guide's fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
