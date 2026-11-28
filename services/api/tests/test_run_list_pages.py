@@ -287,7 +287,9 @@ async def test_a_page_is_read_live_and_logged_until_a_build_finishes(
     names that it was; a finished build is read from the rows with no such line."""
     await _runs(session, 2)
     await _stored(session)
+    # `_stored` answers asks as the pass does, which records the build; drop it too.
     await session.execute(sa.delete(RunListRow))
+    await session.execute(sa.delete(RunListState))
     principal, filters = VIEWERS["operator"], RunFilters()
     live, live_total = await _live(session, principal, filters, limit=50, offset=0)
 
@@ -337,6 +339,7 @@ async def test_a_row_that_cannot_serve_is_read_live_and_named(
     principal, filters = VIEWERS["operator"], RunFilters(include_purged=True)
     live, live_total = await _live(session, principal, filters, limit=500, offset=0)
 
+    caplog.clear()  # the setup's pass logs its rebuild asks
     with caplog.at_level(logging.WARNING, logger=READS_LOG):
         page, total = await read_runs(session, principal, filters, limit=500, offset=0)
 
