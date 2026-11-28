@@ -1787,26 +1787,32 @@ async def test_all_exist_batches_the_exact_keys_and_checks_the_last_group(
     assert transport.batches == [keys[:100], keys[100:]]
 
 
-@pytest.mark.parametrize("last_size", ["0", "1"])
+@pytest.mark.parametrize(
+    ("last_size", "last_expected_size", "matches"),
+    [("0", 0, True), ("1", 0, False), ("4", 5, False)],
+)
 async def test_all_exist_compares_sizes_in_the_final_metadata_batch(
-    last_size: str,
+    last_size: str, last_expected_size: int, matches: bool
 ) -> None:
+    """Final-batch metadata must match each expected byte count."""
     digests = _presence_digests()
     keys = [key_for(digest) for digest in digests]
     sizes = dict.fromkeys(keys[:-1], "5")
     sizes[keys[-1]] = last_size
     expected = dict.fromkeys(digests[:-1], 5)
-    expected[digests[-1]] = 0
+    expected[digests[-1]] = last_expected_size
     transport = PresenceBatchTransport(sizes=sizes)
 
-    assert await _presence_store(transport).all_exist(
-        digests, expected_sizes=expected
-    ) is (last_size == "0")
+    assert (
+        await _presence_store(transport).all_exist(digests, expected_sizes=expected)
+        is matches
+    )
     assert transport.batches == [keys[:100], keys[100:]]
 
 
 @pytest.mark.parametrize("provider_size", [None, "-1", 0, "0.0", "unknown"])
 async def test_all_exist_requires_valid_size_metadata(provider_size: object) -> None:
+    """Reject malformed provider sizes before confirming object presence."""
     digest = digest_of(b"unconfirmed")
     sizes = {} if provider_size is None else {key_for(digest): provider_size}
     transport = PresenceBatchTransport(sizes=sizes)

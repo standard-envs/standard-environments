@@ -264,14 +264,15 @@ async def test_sparse_import_matches_full_and_replay_checks_carried_payloads(
     assert outcomes[0][0] == (target.root / MANIFEST_NAME).read_bytes()
 
 
-@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize("operation", ["publish", "replay", "license_update"])
 async def test_sparse_publication_refuses_an_unopened_carried_diagnostic_of_wrong_size(
     session: AsyncSession,
     users: dict[str, str],
     publisher_factory: PublisherFactory,
     tmp_path: Path,
-    replay: bool,
+    operation: str,
 ) -> None:
+    """Refuse truncated carried diagnostics before accepting any sparse outcome."""
     payload = b'{"category":"converter_crash"}\n'
     diagnostic = digest_bytes(payload)
     fixtures = []
@@ -306,18 +307,30 @@ async def test_sparse_publication_refuses_an_unopened_carried_diagnostic_of_wron
 
     _object_path(target.root, diagnostic).unlink()
     scope = session_scope_for(session)
+    published_digest = target.manifest_digest
     run = await _new_run(session, users["admin"], target.manifest_digest)
     wrapper = PredecessorCheckingPublisher(
         publisher, scope, storage, ImportLimits(), run
     )
-    if replay:
+    if operation != "publish":
         assert (
             await _publish(target, wrapper, reader, sparse=True)
         ).status == "accepted"
+    if operation == "replay":
         await session.refresh(run)
         assert run.reuse_base_manifest_digest == base.manifest_digest
         wrapper = PredecessorCheckingPublisher(
             publisher, scope, storage, ImportLimits(), run, replay=True
+        )
+    elif operation == "license_update":
+        document = json.loads((target.root / MANIFEST_NAME).read_bytes())
+        document["provenance"].update(
+            license_expression="MIT", license_source="urn:ge:test:2910:license"
+        )
+        target = CanonicalFixture(target.root, write_manifest(target.root, document))
+        run = await _new_run(session, users["admin"], target.manifest_digest)
+        wrapper = PredecessorCheckingPublisher(
+            publisher, scope, storage, ImportLimits(), run
         )
     storage._path_for(diagnostic).write_bytes(payload[:-1])
 
@@ -327,15 +340,24 @@ async def test_sparse_publication_refuses_an_unopened_carried_diagnostic_of_wron
     assert [item.code for item in result.diagnostics] == ["publication_conflict"]
     attempts = await read_import_attempts(session, target.manifest_digest)
     assert [attempt.status for attempt in attempts] == (
-        ["accepted", "refused"] if replay else ["refused"]
+        ["accepted", "refused"] if operation == "replay" else ["refused"]
     )
     assert attempts[-1].dataset_id is None
-    dataset_id = await session.scalar(
-        sa.select(CanonicalDatasetPublication.dataset_id).where(
-            CanonicalDatasetPublication.manifest_digest == target.manifest_digest
+    publication = await session.scalar(
+        sa.select(CanonicalDatasetPublication).where(
+            CanonicalDatasetPublication.manifest_digest == published_digest
         )
     )
-    assert dataset_id == (attempts[0].dataset_id if replay else None)
+    if operation == "publish":
+        assert publication is None
+    else:
+        assert publication is not None
+        assert (publication.license_expression, publication.license_source) == (
+            "UNKNOWN",
+            None,
+        )
+        if operation == "replay":
+            assert publication.dataset_id == attempts[0].dataset_id
 
 
 @pytest.mark.parametrize(

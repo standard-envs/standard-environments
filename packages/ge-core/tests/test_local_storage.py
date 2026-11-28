@@ -363,6 +363,7 @@ async def test_all_exist_checks_every_local_object(storage: LocalFileStorage) ->
 async def test_all_exist_compares_stored_sizes_without_opening_objects(
     storage: LocalFileStorage,
 ) -> None:
+    """Match each stored file size without reading its contents."""
     empty = (await storage.put_bytes(b"")).digest
     other = (await storage.put_bytes(b"four")).digest
     digests = [empty, other]
