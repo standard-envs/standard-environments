@@ -5,3 +5,27 @@
   status: pass
   method: "Re-read the completion paragraph at 1850-1866 against CompleteRoundAction in web/src/components/round-completion.tsx after the change: a failed plan keeps the version and credential for the same action s retry, and Done, Cancel or the other action returns them to the defaults; no other row of the note was read"
   details: "the note now says a failed plan read is the one exception that keeps the version and credential it was sent with"
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/eq-model-group-picks-kept"
+  at: "2026-11-28T18:25:09.023309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for round completion, Complete this round, failed plan, harness version and credential; it states none of the panel behaviour this change touches, so only the note it depends on changed and this one was not read"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek/eq-model-group-picks-kept"
+  at: "2026-11-28T18:25:10.291934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for round completion, Complete this round, failed plan, harness version and credential; it states none of the panel behaviour this change touches, so only the note it depends on changed and this one was not read"
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "deepseek/eq-model-group-picks-kept"
+  at: "2026-11-28T18:25:11.660075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for round completion, Complete this round, failed plan, harness version and credential; it states none of the panel behaviour this change touches, so only the note it depends on changed and this one was not read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/eq-model-group-picks-kept"
+  at: "2026-11-28T18:25:13.092483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for round completion, Complete this round, failed plan, harness version and credential; it states none of the panel behaviour this change touches, so only the note it depends on changed and this one was not read"
