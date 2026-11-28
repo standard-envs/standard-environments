@@ -1226,7 +1226,8 @@ it("keeps the picks a failed plan was sent with, for its retry alone", async () 
   expect(within(confirm).getByRole("combobox", { name: "CLI version" })).toHaveValue("0.156.1");
   expect(within(confirm).getByRole("combobox", { name: "Agent credential" })).toHaveValue(SIGN_IN);
 
-  // A second failure, then Done: leaving the failed step drops all three picks.
+  // A second failure, then Done: leaving the failed step drops the two picks, and the
+  // judge stays as main keeps it.
   failures = 1;
   await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.155.0");
   expect(await screen.findByRole("alert")).toBeInTheDocument();

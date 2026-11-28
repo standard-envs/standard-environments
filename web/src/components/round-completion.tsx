@@ -312,14 +312,18 @@ function CompleteRoundAction({
     setJudge(null);
     setChoosingJudge(false);
   };
-  /** Read the plan on the picks the panel holds, and open the confirm or say why it
-   * cannot open; `open` clears a pick a refused launch left behind before this runs. */
-  const prepare = async (chosen: CompletionJudge | null) => {
+  /** Read the plan on the picks its caller passes, and open the confirm or say why it
+   * cannot open; only a failed plan's retry keeps a pick. */
+  const prepare = async (
+    chosen: CompletionJudge | null,
+    version: string | null,
+    credential: string | null,
+  ) => {
     planRead.current += 1;
     setState({ step: "preparing" });
     edited.current = { cap: false };
     try {
-      const completion = await fetchPlan(chosen, harnessVersion, agentCredential);
+      const completion = await fetchPlan(chosen, version, credential);
       prefill(completion);
       dropPicks(completion);
       if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
@@ -406,12 +410,10 @@ function CompleteRoundAction({
     }
   };
   /** Close the confirm, a launch's status or a failed plan, dropping any re-plan still
-   * answering and every pick, as a fresh open would. */
+   * answering and the version and credential picks. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
-    setJudge(null);
-    setChoosingJudge(false);
     setHarnessVersion(null);
     setAgentCredential(null);
     setState({ step: "idle" });
@@ -643,15 +645,14 @@ function CompleteRoundAction({
   /** Open the confirm for `next`: both actions read the same plan. */
   const open = (next: "complete" | "convert") => {
     setMode(next);
-    if (state.step !== "failed") {
-      // Each new plan starts from the round's defaults, so a stale or refused pick
-      // cannot stick; only the retry of a failed plan keeps what that plan was sent with.
-      setJudge(null);
-      setChoosingJudge(false);
-      setHarnessVersion(null);
-      setAgentCredential(null);
+    if (state.step === "failed") {
+      void prepare(judge, harnessVersion, agentCredential);
+      return;
     }
-    void prepare(judge);
+    // A fresh plan starts from the round's defaults, so a stale pick cannot stick.
+    setHarnessVersion(null);
+    setAgentCredential(null);
+    void prepare(judge, null, null);
   };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
