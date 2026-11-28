@@ -21,7 +21,14 @@ from test_group_void_rerun import _shared_job
 from test_run_audience_keys import READER
 from test_run_group_visibility import _add_local_regrade, _group_with_local_source
 
-from ge_api.db.tables import Analysis, CompletedRound, JobSubmission, RunGroup, Trial
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
+    CompletedRound,
+    JobSubmission,
+    RunGroup,
+    Trial,
+)
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.run_group_visibility import group_trial_data_readable_to
 from ge_api.testing import as_user
@@ -264,6 +271,46 @@ async def test_a_report_whose_run_turns_private_hides_from_who_cannot_open_it(
 
     for analysis_id in published:
         assert await _readers(client, analysis_id) == {USER}
+
+
+async def test_a_saved_comparison_hides_from_its_admin_once_a_source_reads_private(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A comparison saved over a readable report hides from the admin who launched it
+    once that source's run turns private: it opens only while every source does."""
+    source_id, regrade_id, regrade_trial_id = await _regrade(
+        session, private_source=False
+    )
+    response = await _publish(client, f"job_id={regrade_id}", USER, tmp_path)
+    assert response.status_code == 201, response.text
+    source = await session.get(Analysis, UUID(response.json()["analysis_id"]))
+    assert source is not None
+    comparison = Analysis(
+        target_kind="comparison",
+        submitted_by=ADMIN,
+        public_inputs=False,
+        producer="run-analysis@0.4.0",
+        status="ready",
+        baseline_analysis_id=source.analysis_id,
+        manifest_digest=source.manifest_digest,
+        file_count=source.file_count,
+        unpacked_bytes=source.unpacked_bytes,
+    )
+    session.add(comparison)
+    await session.flush()
+    session.add(
+        AnalysisSource(
+            analysis_id=comparison.analysis_id, source_analysis_id=source.analysis_id
+        )
+    )
+    await session.commit()
+    url = f"/analyses/{comparison.analysis_id}"
+    assert (await client.get(url, headers=as_user(ADMIN))).status_code == 200
+
+    await _make_private(session, source_id)
+    await _mark_trial_private(session, regrade_trial_id)
+
+    assert (await client.get(url, headers=as_user(ADMIN))).status_code == 404
 
 
 async def test_a_private_run_whose_submitter_was_deleted_still_hides_its_report(
