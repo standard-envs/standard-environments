@@ -126,10 +126,11 @@ async def _size(url: str, models: int, deadline: bool) -> None:
 
 
 def main() -> None:
-    """Each size on its own temporary database."""
+    """Each size on its own temporary database, once `OUT` exists for their plans."""
     _load_sources()
     from ge_api import testing
 
+    OUT.mkdir(parents=True, exist_ok=True)
     os.environ["GE_API_CLOUD_SQL_INSTANCE"] = ""
     dsn = os.environ.get("GE_API_TEST_DATABASE_URL", DSN)
     for models, deadline in SIZES:

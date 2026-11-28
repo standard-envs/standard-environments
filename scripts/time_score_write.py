@@ -20,10 +20,30 @@ from scripts.local_test_database import is_local_test_database
 from scripts.time_board_rebuild import ASYNC_SCHEMES, _load_sources
 
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_eq_15"
-#: The revision before PR 15's migration, and the number of blocks and writes each.
-BEFORE, PAIRS, WRITES = "cfba8154769b", 3, 50
+#: PR 15's migration, and the number of blocks and writes each.
+MIGRATION, PAIRS, WRITES = "5a1c0e15b7d2", 3, 50
 #: Models seeded on 330 tasks: 10 is `time_board_rebuild.py`'s; 45 is about production.
 MODELS = int(os.environ.get("GE_EQ15_SEED_MODELS", "10"))
+
+
+def _config() -> Any:
+    """The API's Alembic config, as the test helper builds it."""
+    from alembic.config import Config
+
+    from ge_api.testing import API_ROOT
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    return config
+
+
+def _before() -> str:
+    """The revision PR 15's migration follows, so the before side takes off only its
+    triggers and keeps every later column the timed write reads."""
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(_config())
+    return cast(str, script.get_revision(MIGRATION).down_revision)
 
 
 def _migrate(url: str, target: str) -> None:
@@ -32,12 +52,8 @@ def _migrate(url: str, target: str) -> None:
 
     import sqlalchemy as sa
     from alembic import command
-    from alembic.config import Config
 
-    from ge_api.testing import API_ROOT
-
-    config = Config(str(API_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    config = _config()
     sync = sa.make_url(url).set(drivername="postgresql+psycopg")
     rendered = sync.render_as_string(hide_password=False)
     config.set_main_option("sqlalchemy.url", rendered)
@@ -170,11 +186,11 @@ def main() -> None:
         print(f"machine: {platform.platform()} {platform.machine()}")
         print(f"database host: {urlsplit(dsn).hostname}; seeded: {counts}")
         results: dict[str, list[float]] = {"before": [], "after": []}
-        n = 0
+        n, parent = 0, _before()
         for pair in range(PAIRS):
             order = ("before", "after") if pair % 2 == 0 else ("after", "before")
             for side in order:
-                _migrate(url, BEFORE if side == "before" else "head")
+                _migrate(url, parent if side == "before" else "head")
                 seconds, holds = asyncio.run(_block(url, n))
                 n += WRITES
                 results[side].extend(seconds)
