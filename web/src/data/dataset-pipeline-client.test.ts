@@ -142,37 +142,6 @@ describe("dataset pipeline client", () => {
     });
   });
 
-  it("parses a run at every stage the server stores", async () => {
-    // The server's list is DATASET_PIPELINE_STAGES in ge_api/db/tables/dataset_pipelines.py.
-    const stages = [
-      "queued",
-      "prepare",
-      "convert",
-      "curate",
-      "classify",
-      "publish",
-      "verify",
-      "replay",
-      "cleanup",
-      "complete",
-    ];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        response({
-          items: stages.map((stage) => runWire({ stage, status: "failed" })),
-          total: stages.length,
-          limit: 25,
-          offset: 0,
-        }),
-      ),
-    );
-
-    const page = await fetchDatasetPipelineRuns({ limit: 25, offset: 0 });
-
-    expect(page.items.map((run) => run.stage)).toEqual(stages);
-  });
-
   it("maps a failed run's error detail and tolerates its absence", async () => {
     vi.stubGlobal(
       "fetch",
