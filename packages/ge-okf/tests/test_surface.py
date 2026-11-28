@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
 from ge_okf.cli import app
 from ge_okf.graph import KnowledgeGraphBuilder, build_knowledge_graph
 from ge_okf.models import NodeType, RelationType
@@ -23,7 +24,16 @@ def _git(repo: Path, *args: str) -> str:
     """Run git in *repo* and return what it printed."""
     identity = ["-c", "user.name=t", "-c", "user.email=t@example"]
     return subprocess.run(
-        ["git", "-C", str(repo), *identity, "-c", "commit.gpgsign=false", *args],
+        [
+            "git",
+            *GIT_NO_AUTO_MAINTENANCE,
+            "-C",
+            str(repo),
+            *identity,
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
         check=True,
         capture_output=True,
         text=True,

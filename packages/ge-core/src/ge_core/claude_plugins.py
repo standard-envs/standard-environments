@@ -13,6 +13,7 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
 from ge_core.run_plugins import ClaudePluginPin, load_plugins, plugins_root
 
 #: Where the plugin-run image keeps each fetched plugin (images/plugin-run/Dockerfile).
@@ -49,7 +50,16 @@ def install(pins: Iterable[ClaudePluginPin], dest: Path) -> None:
         target.mkdir(parents=True)
         for argv in (
             ["git", "init", "-q"],
-            ["git", "fetch", "-q", "--depth", "1", pin.repo, pin.commit],
+            [
+                "git",
+                *GIT_NO_AUTO_MAINTENANCE,
+                "fetch",
+                "-q",
+                "--depth",
+                "1",
+                pin.repo,
+                pin.commit,
+            ],
             ["git", "checkout", "-q", "--detach", pin.commit],
         ):
             subprocess.run(argv, cwd=target, check=True)

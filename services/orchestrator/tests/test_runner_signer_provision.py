@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
+
 
 @pytest.mark.parametrize("suffix", ["", ".git"])
 def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
@@ -40,7 +42,9 @@ def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
 
 def _git(path, *args):
     """Run real Git only within the isolated seed and bare source fixtures."""
-    return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+    return subprocess.check_output(
+        ["git", *GIT_NO_AUTO_MAINTENANCE, "-C", str(path), *args], text=True
+    ).strip()
 
 
 def test_provision_trust_allows_shared_worktree_clone_only(tmp_path):

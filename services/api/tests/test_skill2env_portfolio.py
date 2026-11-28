@@ -1,6 +1,7 @@
 """Skill2Env exact-version containment, portfolio membership, and retained history."""
 
 import json
+import os
 import shutil
 import subprocess
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
 from ge_api.services.generated_task_receipts import runtime_validated_tasks
 from ge_api.services.owned_run_deletion import preview_owned_deletion
 from ge_api.services.run_visibility import job_visible_to
+from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -329,17 +331,8 @@ def _files(root: Path) -> dict[str, bytes]:
     }
 
 
-@pytest.mark.parametrize("revalidated", [False, True])
-async def test_original_project_survives_referenced_sync_after_generation_purge(
-    session, users, bundle_storage, tmp_path, revalidated
-):
-    """Portfolio provenance keeps the original Git snapshot after phase removal."""
-    from ge_api.db.tables import JobProviderPhase
-    from ge_api.services.content_store_sweep import sweep_content_store
-    from ge_api.services.storage_sync import sync_storage
-    from ge_core.adapters.local_storage import LocalFileStorage
-
-    snapshot = tmp_path / "original-project"
+def _create_snapshot_repo(snapshot: Path) -> str:
+    """Create a committed Git repository at *snapshot* and return its HEAD commit."""
     snapshot.mkdir()
     (snapshot / "source.py").write_text("original = True\n")
     for args in [
@@ -356,11 +349,49 @@ async def test_original_project_survives_referenced_sync_after_generation_purge(
         ),
     ]:
         subprocess.run(
-            ["git", "-C", str(snapshot), *args], check=True, capture_output=True
+            ["git", *GIT_NO_AUTO_MAINTENANCE, "-C", str(snapshot), *args],
+            check=True,
+            capture_output=True,
         )
-    commit = subprocess.check_output(
+    return subprocess.check_output(
         ["git", "-C", str(snapshot), "rev-parse", "HEAD"], text=True
     ).strip()
+
+
+def test_snapshot_repo_commit_does_not_start_detached_maintenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fixture commits disable auto-maintenance before `.git` is walked or hashed."""
+    trace = tmp_path / "git-trace2.jsonl"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+
+    _create_snapshot_repo(tmp_path / "original-project")
+
+    events = [json.loads(line) for line in trace.read_text().splitlines() if line]
+    assert any(event.get("event") == "cmd_name" for event in events)
+    maintenance = [
+        event.get("argv", [])
+        for event in events
+        if event.get("event") == "child_start"
+        and "maintenance" in event.get("argv", [])
+    ]
+    assert maintenance == []
+
+
+@pytest.mark.parametrize("revalidated", [False, True])
+async def test_original_project_survives_referenced_sync_after_generation_purge(
+    session, users, bundle_storage, tmp_path, revalidated
+):
+    """Portfolio provenance keeps the original Git snapshot after phase removal."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.content_store_sweep import sweep_content_store
+    from ge_api.services.storage_sync import sync_storage
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    snapshot = tmp_path / "original-project"
+    commit = _create_snapshot_repo(snapshot)
     original = await bundle_storage.put_dir_layered(snapshot)
     task = await accepted_parent(
         session, bundle_storage, tmp_path, "project", generated=True

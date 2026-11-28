@@ -4,6 +4,7 @@ a role's skills folder, as Harbor ships skills to a session."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -87,6 +88,32 @@ def test_install_fetches_the_commit_and_a_run_copies_its_skills(tmp_path: Path) 
     assert copy_skills([pin], dest, base) == ["ce-babysit-pr"]
     assert (dest / "ce-babysit-pr" / "scripts" / "pr-snapshot").is_file()
     assert not (dest / "notes").exists()
+
+
+def test_install_fetch_does_not_start_detached_maintenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`install` disables auto-maintenance on fetch before removing `.git`."""
+    repo, head = _repo(tmp_path)
+    pin = ClaudePluginPin.model_construct(
+        name="kit", repo=str(repo), commit=head, skills="skills"
+    )
+    trace = tmp_path / "git-trace2.jsonl"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+
+    install([pin], tmp_path / "plugins")
+
+    events = [json.loads(line) for line in trace.read_text().splitlines() if line]
+    assert any(event.get("event") == "cmd_name" for event in events)
+    maintenance = [
+        event.get("argv", [])
+        for event in events
+        if event.get("event") == "child_start"
+        and "maintenance" in event.get("argv", [])
+    ]
+    assert maintenance == []
 
 
 def test_a_skill_already_in_the_home_is_never_replaced(tmp_path: Path) -> None:

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.git_cmd import GIT_NO_AUTO_MAINTENANCE
+
 SCRIPT = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
 
 
@@ -55,6 +57,7 @@ def test_checkout_and_installed_environment_are_readable_under_root_umask(
     subprocess.run(
         [
             "git",
+            *GIT_NO_AUTO_MAINTENANCE,
             "-C",
             str(seed),
             "-c",
