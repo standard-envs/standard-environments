@@ -57,7 +57,7 @@ class DatasetWorkflowClient(Protocol):
         definition: PipelineContract,
     ) -> str:
         """Start the run's workflow or attach to its running execution; raises
-        `PipelineWorkflowClosed` once it closed, `PipelineWorkflowRefused` if refused."""
+        `PipelineWorkflowClosed` once closed, `PipelineWorkflowRefused` if refused."""
 
     async def cancel(self, *, workflow_id: str) -> None:
         """Ask Temporal to cancel; raises `PipelineWorkflowMissing` when it holds no
