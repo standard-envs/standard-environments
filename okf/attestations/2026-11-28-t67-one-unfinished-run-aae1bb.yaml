@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because dataset-loading-pipeline.md depends on it. Searched the body for DatasetPublishWorkflow, dataset-publish, start_run, unfinished and 409; it lists the workflows the dataset orchestrator runs and their queues, which this diff does not change. Not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T17:44:24.530440Z"
+  kind: reread
+  status: pass
+  method: "Review round: re-read _redrivable_run (requester, force_add and conversion identity), _redrive (refusal, lost reply and stray id write nothing; closed with the row unfinished raises PipelineRunActive), the commit before the re-drive's start, and the web client's requestError run_id message; checked the rewritten One unfinished run per definition paragraph against them."
+  details: "Re-drive needs the same requester; nothing on the re-drive writes the row; a closed execution with the row unfinished is named and a cancel finishes it; the Dataset imports page shows the run id."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/t67-one-unfinished-run"
+  at: "2026-11-28T17:44:25.631573Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Dataset imports paragraph of settings-admin.json after its wording named another requester; the note's sentence still matches."
+  details: "No change to the note's claim."

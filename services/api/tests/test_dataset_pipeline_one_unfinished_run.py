@@ -13,6 +13,7 @@ from test_dataset_pipelines_api import _finish_run
 from test_dataset_pipelines_start_cancel_api import (
     ScriptedClient,
     _admitted_definition_id,
+    _closed,
     _lost,
     _worker_starts,
 )
@@ -21,6 +22,7 @@ from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_pipelines import (
     PipelineRunActive,
     PipelineWorkflowDispatchFailed,
+    PipelineWorkflowRefused,
     start_run,
 )
 from ge_api.testing import seed_dev_users
@@ -175,9 +177,116 @@ async def test_an_unstarted_run_being_cancelled_is_named(session, users) -> None
     assert client.calls == []
 
 
+async def test_another_requesters_retry_is_named(session, users) -> None:
+    """A queued run is re-driven only for its own requester, whose spending rights
+    the worker checks; anyone else gets the 409 and no start."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    client = ScriptedClient()
+
+    with pytest.raises(PipelineRunActive) as active:
+        await start_run(
+            session,
+            client,
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["dev"],
+        )
+
+    assert active.value.run_id == run_id
+    assert client.calls == []
+
+
+async def test_a_refused_re_drive_leaves_the_run_queued(session, users) -> None:
+    """An earlier start may have landed, so a refusal of the re-drive writes nothing:
+    the run stays queued with no code and the caller gets the dispatch failure."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    client = ScriptedClient(starts=[PipelineWorkflowRefused("permission denied")])
+
+    with pytest.raises(PipelineWorkflowDispatchFailed) as failed:
+        await start_run(
+            session,
+            client,
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.get(DatasetPipelineRun, run_id)
+    await session.refresh(run)
+    assert failed.value.run_id == run_id
+    assert client.calls == ["start"]
+    assert (run.status, run.error_code, run.finished_at) == ("queued", None, None)
+
+
+async def test_a_re_drive_finding_its_execution_closed_names_the_run(
+    session, users
+) -> None:
+    """A closed execution that left the row unfinished will never run it: the retry
+    gets the 409 naming it, which a cancel then finishes, not an accepted start."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+
+    with pytest.raises(PipelineRunActive) as active:
+        await start_run(
+            session,
+            ScriptedClient(starts=[_closed()]),
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert active.value.run_id == run_id
+
+
+async def test_a_re_drive_answered_under_another_id_cancels_it_and_writes_nothing(
+    session, users
+) -> None:
+    """A re-drive whose start reports another workflow cancels that stray and leaves
+    the run queued, since an earlier start under the run's id may have landed."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+
+    class Stray(ScriptedClient):
+        """Answers the start under a workflow id that is not the run's."""
+
+        async def start(self, *, run_id, definition_id, definition) -> str:
+            """Report a start under a stray id."""
+            await super().start(
+                run_id=run_id, definition_id=definition_id, definition=definition
+            )
+            return "dataset-publish-stray"
+
+    client = Stray(starts=[None], cancels=[None])
+
+    with pytest.raises(PipelineWorkflowDispatchFailed):
+        await start_run(
+            session,
+            client,
+            definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+            requested_by=users["admin"],
+        )
+
+    run = await session.get(DatasetPipelineRun, run_id)
+    await session.refresh(run)
+    assert client.calls == ["start", "cancel"]
+    assert (run.status, run.error_code, run.finished_at) == ("queued", None, None)
+
+
+async def test_no_transaction_is_open_while_a_re_drive_asks_temporal(
+    session, users
+) -> None:
+    """The re-drive's start runs with no database transaction open."""
+    run_id = await _queued_run_with_no_code(session, users["admin"])
+    client = ScriptedClient(starts=[None], session=session)
+
+    await start_run(
+        session,
+        client,
+        definition_id=(await session.get(DatasetPipelineRun, run_id)).definition_id,
+        requested_by=users["admin"],
+    )
+
+    assert client.open_at_call == [False]
+
+
 async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> None:
-    """A start whose insert meets another session's run, committed or not yet,
-    inserts nothing and names that run."""
+    """A start whose insert meets another session's uncommitted run waits for it,
+    inserts nothing, and names that run."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as setup:
         await seed_dev_users(setup)
@@ -198,6 +307,15 @@ async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> No
             )
         )
         await holder.flush()
+        inserting = asyncio.Event()
+
+        def reached(conn, cursor, statement, parameters, context, many) -> None:
+            """Mark the racer's insert, which waits on the holder's open one."""
+            del conn, cursor, parameters, context, many
+            if statement.startswith("INSERT INTO dataset_pipeline_runs"):
+                inserting.set()
+
+        sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", reached)
         racing = asyncio.create_task(
             start_run(
                 racer,
@@ -206,6 +324,7 @@ async def test_a_start_racing_an_uncommitted_run_is_named(isolated_engine) -> No
                 requested_by="dev-admin",
             )
         )
+        await inserting.wait()
         await holder.commit()
 
         with pytest.raises(PipelineRunActive) as active:

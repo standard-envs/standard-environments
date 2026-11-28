@@ -358,7 +358,11 @@ async def start_run(
     # overwrite the worker's first `running` transition.
     await session.commit()
     if run is None:
-        run = await _redrivable_run(session, definition_id, force_add, identity)
+        run = await _redrivable_run(
+            session, definition_id, requested_by, force_add, identity
+        )
+        await session.commit()
+        return await _redrive(session, workflow, run, definition_snapshot)
     workflow_id = run.workflow_id
     try:
         started_workflow_id = await workflow.start(
@@ -415,10 +419,14 @@ async def start_run(
 
 
 async def _redrivable_run(
-    session: AsyncSession, definition_id: UUID, force_add: bool, identity: str
+    session: AsyncSession,
+    definition_id: UUID,
+    requested_by: str,
+    force_add: bool,
+    identity: str,
 ) -> DatasetPipelineRun:
-    """The run whose insert conflicted, when it is the same request still unstarted;
-    else raise its id. One that finished since the conflict is named as well."""
+    """The run whose insert conflicted, when it is the same request still queued and
+    unstarted; else raise its id. One that finished since the conflict is named too."""
     run = await session.scalar(
         sa.select(DatasetPipelineRun)
         .where(DatasetPipelineRun.definition_id == definition_id)
@@ -427,13 +435,44 @@ async def _redrivable_run(
         .execution_options(populate_existing=True)
     )
     assert run is not None, "a conflicting insert leaves its run in place"
-    state = (run.finished_at, run.started_at, run.status, run.force_add)
-    if (
-        state == (None, None, "queued", force_add)
-        and run.conversion_identity == identity
-    ):
+    state = (run.finished_at, run.started_at, run.status)
+    asked = (run.requested_by, run.force_add, run.conversion_identity)
+    if state == (None, None, "queued") and asked == (requested_by, force_add, identity):
         return run
+    # Shown-invalid finding: a run whose execution closed unfinished does not hold the
+    # definition for good. Its cancel gets NOT_FOUND, starts the closed id, finds it
+    # closed and finishes the row (test_a_cancel_of_a_run_whose_execution_closed_...).
     raise PipelineRunActive(run.run_id)
+
+
+async def _redrive(
+    session: AsyncSession,
+    workflow: DatasetWorkflowClient,
+    run: DatasetPipelineRun,
+    definition: PipelineContract,
+) -> DatasetPipelineRun:
+    """Send a queued run's own start again. An earlier start may have landed, so no
+    failure here writes the row, and a closed execution left unfinished is named."""
+    try:
+        started_workflow_id = await workflow.start(
+            run_id=run.run_id, definition_id=run.definition_id, definition=definition
+        )
+    except PipelineWorkflowClosed:
+        await session.refresh(run)
+        if run.finished_at is None:
+            raise PipelineRunActive(run.run_id) from None
+        return run
+    except Exception as exc:
+        await session.refresh(run)
+        if run.started_at is not None:
+            return run
+        raise PipelineWorkflowDispatchFailed(str(exc), run_id=run.run_id) from exc
+    if started_workflow_id != run.workflow_id:
+        await workflow.cancel(workflow_id=started_workflow_id)
+        raise PipelineWorkflowDispatchFailed(
+            "workflow identity mismatch", run_id=run.run_id
+        )
+    return run
 
 
 async def _fail_refused_start(
@@ -585,6 +624,7 @@ __all__ = [
     "PipelineCancellationDispatchFailed",
     "PipelineBlocked",
     "PipelineNotFound",
+    "PipelineRunActive",
     "PipelineRunNotFound",
     "PipelineWorkflowClosed",
     "PipelineRunTerminal",

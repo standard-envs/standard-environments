@@ -235,6 +235,25 @@ describe("dataset pipeline client", () => {
     expect((caught as Error).message).not.toContain("/home/operator");
   });
 
+  it("names the unfinished run a refused start points at", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response({ detail: { code: "pipeline_run_active", run_id: RUN_ID } }, 409),
+      ),
+    );
+
+    const caught = await startDatasetPipelineRun(DEFINITION_ID).catch(
+      (error: unknown) => error,
+    );
+
+    expect(caught).toMatchObject({
+      status: 409,
+      code: "pipeline_run_active",
+      message: `pipeline run active: run ${RUN_ID}`,
+    });
+  });
+
   it("rejects malformed wire responses at the client boundary", async () => {
     vi.stubGlobal(
       "fetch",
