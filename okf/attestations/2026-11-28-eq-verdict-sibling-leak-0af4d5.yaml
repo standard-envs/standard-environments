@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: named because tests/test_run_groups_api_replay.py changed. Searched it with rg -i for run_groups_api_replay, statements, target_reads and run_group_targets; it cites that file only for its credential-retry tests. The rest was not read."
   details: "No change: the edited assertion is the target-batching test's statement count (now == 10), not a credential-retry test."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T08:43:53.961187Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md gained the run_group_withheld grant, the forSource/ownForSource list filter and the version 6 shape. Searched it with rg -i for run_group_withheld, withheld, CALCULATION_VERSION, sync/authorize, trial_data_visible, ownForSource and forSource; read the newer-version banner passage at lines 196-198 that links zero-display-sync.md; the rest of the note was not read."
+  details: "No change: ownForSource keeps a withheld group's row only while it is marked trialDataVisible false, and the banner already shows nothing for such a row, as the passage says."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-verdict-sibling-leak"
+  at: "2026-11-28T08:43:55.151946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched it with rg -i for run_group_withheld, withheld, withhold, CALCULATION_VERSION, sync/authorize, trial_data_visible, ownForSource, forSource and queries.ts and found no match; the note body was not read."
+  details: "No change: this research note describes none of the group grants, list filters or summary shape the edit changed."
