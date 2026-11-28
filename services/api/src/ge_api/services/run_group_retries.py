@@ -555,9 +555,9 @@ async def _regrade_versions(
     principal: Principal,
     task_ids: Collection[UUID],
 ) -> dict[UUID, Task]:
-    """Each of *task_ids* *principal* can see, with the version a Regrade grades: the
-    newer benchmark member Use latest version would rerun, else that version itself."""
-    own = {
+    """The version a Regrade grades for each of *task_ids*: the newer benchmark member
+    *principal* may run, else that version itself where they can see it."""
+    chosen = {
         task.task_id: task
         for task in await session.scalars(
             sa.select(Task).where(
@@ -567,13 +567,22 @@ async def _regrade_versions(
     }
     # A Library dataset's and a compared run's task lists never move, as in
     # `newer_version_task_ids`.
-    if not own or group.custom_benchmark_id is None or group.comparison_id is not None:
-        return own
+    if group.custom_benchmark_id is None or group.comparison_id is not None:
+        return chosen
+    keys = [(t.task_id, t.org, t.name, t.version) for t in chosen.values()]
+    # A replaced private version leaves its runner's view: its name and number only
+    # find the newer member they may run, and nothing else of it is read.
+    if hidden := set(task_ids) - chosen.keys():
+        unseen = await session.execute(
+            sa.select(Task.task_id, Task.org, Task.name, Task.version).where(
+                Task.task_id == sa.any_(uuid_array(hidden))
+            )
+        )
+        keys.extend(unseen.tuples())
     _, newest = await _runnable_newest_members(session, group, principal)
-    chosen = dict(own)
-    for task_id, task in own.items():
-        member = newest.get((task.org, task.name))
-        if member is not None and member.version > task.version:
+    for task_id, org, name, version in keys:
+        member = newest.get((org, name))
+        if member is not None and member.version > version:
             chosen[task_id] = member
     return chosen
 
@@ -4245,6 +4254,9 @@ async def schedule_automatic_run_group_retries(
                 )
             )
             .order_by(JobSubmission.job_id)
+            # Review finding shown invalid: `key_share=True` compiles to FOR NO KEY
+            # UPDATE, not FOR KEY SHARE. It conflicts with the page's FOR SHARE, so
+            # this read waits for that regrade's commit, or skips the row.
             .with_for_update(key_share=True, skip_locked=not named)
         )
     ).tuples()

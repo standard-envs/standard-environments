@@ -1247,7 +1247,10 @@ since in production they were mostly quotas that reset hours later.
   A run-group slot's regrade names its `task_id` (`_trial_regrade_job`): in a custom
   benchmark's group the newest benchmark member of the root task's `org/name` the run's
   owner may run, when that is newer than the root's version; otherwise, and in a Library
-  dataset's or a comparison's group, the root's own version (`_regrade_versions`). The
+  dataset's or a comparison's group, the root's own version (`_regrade_versions`). That
+  rule covers slots that kept a trial: a GCP Batch slot whose job failed at grading and
+  kept its output but no trial regrades on the slot's own version in every group
+  (`_build_frozen_grading_replacement` on the slot's `task_id`). The
   execution's foreign keys pin `(slot_id, group_id, task_id)` to the slot and `job_id`
   alone to its job (migration `b4d81f3c6e27` dropped the `(job_id, task_id)` pin,
   2026-11-27), so a regrade on a newer version is the slot's next attempt, its execution
@@ -1472,9 +1475,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   and in a Library dataset's or a comparison's group, the root's own version. The press
   (`_trial_regrade_job`) names that version as `task_id`, so an owner's newer version
   outside the benchmark, such as a private successor, never grades a slot its readers read
-  (`test_benchmark_sharing_group_version_pins.py`). A root version the owner cannot see,
-  and no version at all, is named `no task <root's task id>`, and `no task None` when the
-  root has no task id. On every lane
+  (`test_benchmark_sharing_group_version_pins.py`). In a custom benchmark's group, a root
+  version the owner can no longer see (a private version the benchmark replaced) still
+  grades on that newer member: its `org/name` and version are read only to find it. A view
+  or withdrawn grant runs no member, so it gets none. A root version the owner cannot see
+  with no such member, and no version at all, is named `no task <root's task id>`, and
+  `no task None` when the root has no task id. On every lane
   (Docker, GKE and GCP Batch), for a job that ran for one slot, a slot whose trial a
   regrade grades is no longer a failure (`_regrade_holds_slot`: a regrade is queued or
   running, or a completed one replaced the trial's grade, so `authoritative_trial`

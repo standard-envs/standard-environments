@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 from test_benchmark_sharing_forks import _shared_parent
 from test_forks_api import FORKER, STRANGER
-from test_run_groups_api_regrade import _fail, _keep_trial
+from test_run_groups_api_regrade import _fail, _keep_trial, _next_version
 
 from ge_api.db.tables import (
     Job,
@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     Task,
     TaskShare,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import run_list_rows as stored
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import read_run_group_attempt_execution_history
@@ -52,8 +53,6 @@ async def test_external_successor_regrade_cannot_enter_pinned_group_projection(
     client, session, users, bundle_storage, tmp_path, edit
 ):
     """Cross-version regrades stay external; registered retries stay on the slot."""
-    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-
     owner = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
     recipient = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     parent = await _shared_parent(session, bundle_storage, tmp_path, edit=edit)
@@ -189,8 +188,6 @@ async def test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private(
     run reads, lists and syncs that job only with their own access to the version."""
     owner = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
     parent = await _shared_parent(session, bundle_storage, tmp_path, edit=False)
-    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-
     benchmark_id = await session.scalar(sa.select(CustomBenchmarkShare.benchmark_id))
     launched = await client.post(
         "/run-groups",
@@ -260,4 +257,83 @@ async def test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private(
         (404, False, False),
         (200, True, True),
         (200, True, True),
+    )
+
+
+@pytest.mark.parametrize("grant", ["edit", "view", "withdrawn", "stranger"])
+async def test_only_an_editor_regrades_onto_the_member_that_replaced_a_version(
+    client, session, users, bundle_storage, tmp_path, grant
+):
+    """An Edit member's slot follows a replaced private version; a downgraded or
+    withdrawn grant, and a non-member, get no regrade."""
+    parent = await _shared_parent(session, bundle_storage, tmp_path, edit=True)
+    benchmark_id = await session.scalar(sa.select(CustomBenchmarkShare.benchmark_id))
+    launched = await client.post(
+        "/run-groups",
+        headers=as_user(STRANGER),
+        json={
+            "custom_benchmark_id": str(benchmark_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": f"replaced-member-{grant}",
+            "run": {
+                "agents": ["nop"],
+                "n_attempts": 1,
+                "sandbox": {"provider": "docker"},
+            },
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    group_id = launched.json()["group_id"]
+    job = await session.get(
+        JobSubmission, UUID(launched.json()["children"][0]["job_id"])
+    )
+    _fail(job, stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, job, parent, tmp_path, bundle_storage)
+    trial.submitted_by = STRANGER
+    newer = await _next_version(session, parent, f"replaced-{grant}")
+    member = sa.and_(
+        CustomBenchmarkShare.benchmark_id == benchmark_id,
+        CustomBenchmarkShare.user_id == STRANGER,
+    )
+    if grant == "view":
+        await session.execute(
+            sa.update(CustomBenchmarkShare).where(member).values(can_edit=False)
+        )
+    if grant == "withdrawn":
+        await session.execute(sa.delete(CustomBenchmarkShare).where(member))
+    await session.commit()
+    presser = as_user("dev-lab" if grant == "stranger" else STRANGER)
+
+    state = await client.get(f"/run-groups/{group_id}/retry-state", headers=presser)
+    pressed = await client.post(
+        f"/run-groups/{group_id}/retry",
+        headers=presser,
+        json={
+            "idempotency_key": f"press-{grant}",
+            "max_replacements": 256,
+            "action": "regrade",
+        },
+    )
+
+    made = await session.scalars(
+        sa.select(JobSubmission.task_id).where(
+            JobSubmission.retry_of_trial_id == trial.trial_id
+        )
+    )
+    answered = (
+        state.status_code,
+        state.json().get("regradable_count"),
+        pressed.status_code,
+        pressed.json().get("skipped_details"),
+        made.all(),
+    )
+    refused = (200, 0, 202, {f"no task {parent.task_id}": 1}, [])
+    assert (
+        answered
+        == {
+            "edit": (200, 1, 202, {}, [newer.task_id]),
+            "view": refused,
+            "withdrawn": refused,
+            "stranger": (404, None, 404, None, []),
+        }[grant]
     )
