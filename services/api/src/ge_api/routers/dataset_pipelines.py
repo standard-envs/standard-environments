@@ -164,6 +164,8 @@ async def create_dataset_pipeline_run(
     definition_id: UUID,
     body: DatasetPipelineRunCreate | None = None,
 ) -> DatasetPipelineRunRead:
+    """Start a run of the definition (202); 403 without owner-key spend, 404 unknown,
+    409 when blocked or a run is unfinished (naming it), 503 when dispatch fails."""
     if not may_spend_owner_keys(principal, services.settings):
         raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_KEYS_SPEND_REFUSAL)
     try:
