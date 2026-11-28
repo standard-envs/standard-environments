@@ -609,6 +609,8 @@ class MuseModelsCatalog(_HttpCatalog):
             if model is None:
                 continue
             variants = meta.get("variants")
+            # Review finding shown invalid: `max` is dropped on purpose. The effort goes
+            # to Harbor's `MuseCodeOptions.reasoning_effort`, whose Literal refuses it.
             efforts = tuple(
                 effort
                 for effort in (variants if isinstance(variants, dict) else ())

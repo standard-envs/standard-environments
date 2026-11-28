@@ -924,8 +924,9 @@ Harbor seeds the file only without a key (harbor-patches#106), just before the C
 and removes it once the CLI ends, so the verifier cannot read it (harbor-patches#107,
 [harbor-fork-chain.md](harbor-fork-chain.md)). Since 2026-11-28 the model list is the
 one `muse` itself reads, `GET https://api.meta.ai/muse-code/models` (`MuseModelsCatalog`,
-listing kind `models_api` like grok-build's, one unversioned list per user and credential
-kind). A key is sent as the bearer. A sign-in sends its `providers.meta.api_key`, because
+listing kind `models_api` like grok-build's). Each credential keeps its own unversioned
+list (`per_credential`), because Meta grants models per account, and admission checks the
+launching credential's list. A key is sent as the bearer. A sign-in sends its `providers.meta.api_key`, because
 that endpoint answers 401 to the sign-in's `access_token`. A sign-in with no
 `api_key` lists as `credential_unusable` without a request. Each request carries
 `x-client-id: tbh:exec`, as `muse exec` does. The body lists every Meta model with its
@@ -933,7 +934,8 @@ that endpoint answers 401 to the sign-in's `access_token`. A sign-in with no
 tool-calling, text output, not a `-contributor` twin): muse-ember-1.0, muse-wonder-1.0,
 muse-spark-1.3 and muse-spark-1.2 on 2026-11-28 (fixture
 `meta-muse-code-models-2026-11-28.json`). A model's efforts are its listed `variants`
-that `MUSE_CODE_EFFORT_VALUES` holds (Meta's `max` is dropped), its default effort is
+that `MUSE_CODE_EFFORT_VALUES` holds (Meta's `max` is dropped: the CLI takes it, but
+Harbor's `MuseCodeOptions.reasoning_effort` refuses it), its default effort is
 `options.reasoningEffort`, and its context length is `limit.context`. The agent card
 lists the stored models under `meta/` like any listed harness, with no model until the
 sweep stores a list. Admission refuses a `meta/<slug>` the launching credential's

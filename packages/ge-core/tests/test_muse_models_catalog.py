@@ -1,15 +1,15 @@
-"""Muse Code's model list: what `muse` reads from `GET /muse-code/models` (2026-11-28).
-
-Split from `test_provider_http_catalogs.py` so that module stops growing per adapter.
-"""
+"""Muse Code's model list from `GET /muse-code/models` (2026-11-28), split from
+`test_provider_http_catalogs.py` so that module stops growing per adapter."""
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import pytest
 
 from ge_core.adapters.provider_http_catalogs import MuseModelsCatalog
 from ge_core.models.credential import CredentialKind
@@ -96,7 +96,7 @@ async def test_muse_sign_in_lists_the_cli_s_four_models_with_its_api_key() -> No
         "muse-spark-1.2",
     ]
     assert by_id["muse-spark-1.3"].harbor_model_name == "meta/muse-spark-1.3"
-    # `max` is listed but muse-code's --reasoning-effort does not take it.
+    # `max` is listed, but Harbor's `MuseCodeOptions.reasoning_effort` refuses it.
     assert by_id["muse-spark-1.3"].efforts == (
         "minimal",
         "low",
@@ -158,6 +158,45 @@ async def test_muse_skips_an_entry_whose_metadata_is_not_an_object() -> None:
     )
 
     assert result.reason is None
+    assert len(result.models) == 4
+
+
+@pytest.mark.parametrize(
+    "body", [{"data": "not-a-list"}, {"models": []}, [], "not-an-object"]
+)
+async def test_muse_malformed_top_level_body_is_invalid(body: object) -> None:
+    """A body with no `data` list reads as an invalid response, not an empty list."""
+    result, _ = await _muse_list(
+        _muse_sign_in(),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(200, json=body),
+    )
+
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("tool_call", False), ("modalities", {"output": ["image"]})],
+)
+async def test_muse_hides_a_visible_model_the_cli_cannot_run(
+    field: str, value: object
+) -> None:
+    """A visible model that calls no tools or writes no text is still left out."""
+    body = json.loads(MUSE_MODELS_BODY)
+    shown = next(e for e in body["data"] if e["id"] == "muse-spark-1.2")
+    odd = copy.deepcopy(shown)
+    odd["id"] = "muse-odd-1.0"
+    odd["metadata"]["muse-code"][field] = value
+    body["data"].insert(0, odd)
+    result, _ = await _muse_list(
+        _muse_sign_in(),
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        lambda request: httpx.Response(200, json=body),
+    )
+
+    assert "muse-odd-1.0" not in {m.provider_model_id for m in result.models}
     assert len(result.models) == 4
 
 

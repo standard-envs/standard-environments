@@ -17,12 +17,14 @@ from ge_api.services.user_cli_models import (
     claim_listings,
     drop_listing_group,
     forget_sign_in,
+    listing_sign_in,
     read_listing,
     record_listing,
     request_listing,
     request_sign_in_listings,
     request_unlisted_groups,
 )
+from ge_core.cli_listing import listing_provider_id
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.user import Role
@@ -1020,3 +1022,61 @@ async def test_a_crashed_retry_keeps_the_last_failure_with_its_saved_list(sessio
     assert [model.provider_model_id for model in catalog.models] == [
         model["id"] for model in MODELS
     ]
+
+
+async def test_two_meta_sign_ins_keep_their_own_muse_lists(session) -> None:
+    """Meta grants models per account, so each Muse sign-in stores and reads back
+    its own list; a second sign-in's listing does not replace the first's."""
+    user_id = await _user(session)
+    muse = MODEL_PROVIDERS["muse"]
+    harness = listing_provider_id(muse)
+    kind = CredentialKind.OAUTH_SUBSCRIPTION
+    granted = [
+        {
+            "id": slug,
+            "harbor_model_name": f"meta/{slug}",
+            "display_name": slug,
+            "efforts": ["high"],
+            "default_effort": "high",
+        }
+        for slug in ("muse-spark-1.3", "muse-spark-1.2")
+    ]
+    lists = {A: granted, B: granted[1:]}
+    for key, models in lists.items():
+        session.add(
+            UserCredential(
+                credential_id=key,
+                user_id=user_id,
+                provider=muse.credential_provider,
+                kind=kind,
+                label=str(key),
+                secret_ref=f"file:{key}",
+                fingerprint=str(key),
+                hint="test",
+                is_default=False,
+                created_at=datetime.now(UTC),
+            )
+        )
+        await session.flush()
+        group = ListingGroup(
+            user_id=user_id,
+            harness=harness,
+            kind=kind,
+            sign_in=listing_sign_in(harness, key),
+        )
+        await record_listing(
+            session,
+            group=group,
+            version="*",
+            models=models,
+            reason=None,
+            reported_version=None,
+            listed_with=key,
+        )
+
+    for key, models in lists.items():
+        credential = await session.get(UserCredential, key)
+        catalog = await user_listed_catalog(session, muse, credential, version=None)
+        assert [m.provider_model_id for m in catalog.models] == [
+            m["id"] for m in models
+        ]
